@@ -7,6 +7,18 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Security
+
+- **The Docker image uses aiohttp 3.14.5.** It moves to Alpine 3.25, whose
+  aiohttp has the fixes for the advisories that affected the 3.13.5 of
+  Alpine 3.24. This ends the known issue of the releases since 0.9.0: the
+  image is now on a par with the bare metal package, which already needed
+  3.14.4.
+
+### Changed
+
+- The bare metal tarball carries idna 3.21.
+
 ## [0.14.0] - 2026-11-27
 
 ### Added

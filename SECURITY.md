@@ -20,7 +20,3 @@ The container runs privileged, because the fans and the drives need it, so the w
 - **Container:** the compose file runs it with a read-only root, `no-new-privileges`, a process limit, a small `/tmp` without exec, and a memory limit. Everything the core writes in `/config` is mode 0600.
 
 HTTPS, the self-signed certificate and `FORCE_HTTPS` are described in the [README](README.md#https).
-
-## Known issue
-
-The image uses Alpine's aiohttp (3.13.5 in Alpine 3.24), which several published advisories affect; they are fixed in aiohttp 3.14.4, and the image will move to it as soon as Alpine ships it. Until then, keep the port to your LAN (the default) and do not publish it to the Internet. The bare metal package already needs 3.14.4.
