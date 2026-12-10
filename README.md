@@ -2,16 +2,19 @@
 
 # hddfancontrol web UI
 
-[![GitHub release](https://img.shields.io/github/v/release/anto294/hddfancontrol_webui?style=plastic)](https://github.com/anto294/hddfancontrol_webui/releases)
+[![Latest release](https://img.shields.io/github/v/release/anto294/hddfancontrol_webui?label=release&color=2dd4bf)](https://github.com/anto294/hddfancontrol_webui/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/anto294/hddfancontrol_webui/total?color=2dd4bf)](https://github.com/anto294/hddfancontrol_webui/releases)
+[![Docker pulls](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fanto294%2Fhddfancontrol_webui%2Fbadges%2Fpulls.json)](https://github.com/anto294/hddfancontrol_webui/pkgs/container/hddfancontrol_webui)
+[![License: GPL v3+](https://img.shields.io/github/license/anto294/hddfancontrol_webui?color=blue)](LICENSE)
+[![Platform: Linux](https://img.shields.io/badge/platform-Linux-informational?logo=linux&logoColor=white)](#installation)
 [![Build](https://github.com/anto294/hddfancontrol_webui/actions/workflows/build.yml/badge.svg)](https://github.com/anto294/hddfancontrol_webui/actions/workflows/build.yml)
 [![Test](https://github.com/anto294/hddfancontrol_webui/actions/workflows/test.yml/badge.svg)](https://github.com/anto294/hddfancontrol_webui/actions/workflows/test.yml)
 [![Lint](https://github.com/anto294/hddfancontrol_webui/actions/workflows/lint.yml/badge.svg)](https://github.com/anto294/hddfancontrol_webui/actions/workflows/lint.yml)
-[![Docker image](https://img.shields.io/badge/ghcr.io-hddfancontrol__webui-2f8cff?style=plastic&logo=docker&logoColor=white)](https://github.com/anto294/hddfancontrol_webui/pkgs/container/hddfancontrol_webui)
-[![Downloads](https://img.shields.io/github/downloads/anto294/hddfancontrol_webui/total?style=plastic&label=downloads)](https://github.com/anto294/hddfancontrol_webui/releases)
-[![Pulls](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fanto294%2Fhddfancontrol_webui%2Fbadges%2Fpulls.json&style=plastic)](https://github.com/anto294/hddfancontrol_webui/pkgs/container/hddfancontrol_webui)
-[![License](https://img.shields.io/github/license/anto294/hddfancontrol_webui?style=plastic)](LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/anto294/hddfancontrol_webui?style=social)](https://github.com/anto294/hddfancontrol_webui/stargazers)
 
 Control the case fans of a NAS or a home server from the temperature of its hard drives, and spin the drives down when they are idle, from a web page. Built around [hddfancontrol](https://github.com/desbma/hddfancontrol) by desbma and [hd-idle](https://github.com/adelolmo/hd-idle) by adelolmo, for **any Linux system**: TrueNAS SCALE, Proxmox VE, Unraid, OpenMediaVault, Debian, Ubuntu, Fedora, Arch… As a Docker image or as a systemd service, on x86_64 and arm64.
+
+<sub>If the web UI is useful to you, a ⭐ on the repository helps others find it. Thank you!</sub>
 
 > [!NOTE]
 > The drive temperatures come from [hddfancontrol](https://github.com/desbma/hddfancontrol) by desbma, which measures the drives without waking them. This project runs it and hd-idle, keeps them running, drives the fans from what it measures (curve and auto modes, fan groups, limits per drive), and adds the web UI, manual control, the history, SMART data and alerts. It is not an official desbma project.
@@ -54,6 +57,7 @@ Open `https://<host>:28462` (the certificate is self-signed: accept it once), ty
 - [Troubleshooting](#troubleshooting)
 - [How it works](#how-it-works)
 - [Contributing](#contributing)
+- [Support the project](#support-the-project)
 - [Credits and license](#credits-and-license)
 
 ## What you can do with it
@@ -379,6 +383,10 @@ The web UI is two Python processes with aiohttp, the core and the gateway, which
 ## Contributing
 
 Bug reports, hardware reports and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) for the setup, the checks and the conventions. Vulnerabilities go through [SECURITY.md](SECURITY.md).
+
+## Support the project
+
+The web UI is free software, made in spare time. If it is useful to you, the simplest way to say so is to ⭐ **star the repository**: it helps other NAS owners find it. To support its development, use the **Sponsor** button at the top of this page, or [buy me a coffee](https://buymeacoffee.com/anto294). Bug reports and hardware reports are welcome in the [issues](https://github.com/anto294/hddfancontrol_webui/issues): **Prepare a support request** in the Fans tab fills one in with what it needs.
 
 ## Credits and license
 
