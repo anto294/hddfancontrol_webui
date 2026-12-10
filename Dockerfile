@@ -14,7 +14,7 @@ ARG SDPARM_VERSION=1.12
 ARG SDPARM_SHA256=c4c9efafdbeb662e2f9712707ec490932bd4d010bb1129ae7a99526546eeadbe
 
 # --- hddfancontrol, static, so the same file also ships in the bare metal tarball
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS hddfancontrol
+FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS hddfancontrol
 ARG HDDFANCONTROL_VERSION
 ARG HDDFANCONTROL_COMMIT
 # A failing command inside a pipe must fail the build.
@@ -47,7 +47,7 @@ RUN git clone --depth 1 --branch "${HDIDLE_VERSION}" https://github.com/adelolmo
 
 # --- sdparm: hddfancontrol uses it for the state of SAS drives. Alpine has it
 # only in edge/testing, so it is built from the Debian copy of the release.
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS sdparm
+FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS sdparm
 ARG SDPARM_VERSION
 ARG SDPARM_SHA256
 SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
@@ -67,7 +67,7 @@ COPY --from=hdidle /out/hd-idle /
 COPY --from=sdparm /out/sdparm /
 
 # --- the image
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 ARG APP_VERSION=dev
 # python3 and aiohttp come built from Alpine for every architecture: no
 # compiler, no pip, nothing downloaded at start.

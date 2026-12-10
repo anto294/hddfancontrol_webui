@@ -7,6 +7,20 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-10
+
+### Security
+
+- **The Docker image uses aiohttp 3.14.5.** It moves to Alpine 3.25, whose
+  aiohttp has the fixes for the advisories that affected the 3.13.5 of
+  Alpine 3.24. This ends the known issue of the releases since 0.9.0: the
+  image is now on a par with the bare metal package, which already needed
+  3.14.4.
+
+### Changed
+
+- The bare metal tarball carries idna 3.21.
+
 ## [0.14.0] - 2026-11-27
 
 ### Added
@@ -933,7 +947,8 @@ First release.
   `RESTORE_FAN_SETTINGS` is on by default: when hddfancontrol stops, the fans
   get their previous settings back instead of running at full speed.
 
-[Unreleased]: https://github.com/anto294/hddfancontrol_webui/compare/v0.14.0...main
+[Unreleased]: https://github.com/anto294/hddfancontrol_webui/compare/v0.14.1...main
+[0.14.1]: https://github.com/anto294/hddfancontrol_webui/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/anto294/hddfancontrol_webui/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/anto294/hddfancontrol_webui/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/anto294/hddfancontrol_webui/compare/v0.11.1...v0.12.0

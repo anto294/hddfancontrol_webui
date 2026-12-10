@@ -26,8 +26,9 @@ build step. Why: it runs on a NAS all the time. (2026-11-16)
 
 **No dependency that Alpine does not package.** The image uses Alpine's `python3` and
 `py3-aiohttp`. Why: a small image built from the distribution's packages, updated with
-it. Consequence: own cron parser (no `croniter`), and the image keeps Alpine's aiohttp
-until Alpine ships 3.14.4 (see [SECURITY.md](../SECURITY.md#known-issue)).
+it. Consequence: own cron parser (no `croniter`), and the image waits for Alpine to
+ship a fixed aiohttp: from 0.9.0 it carried Alpine 3.24's 3.13.5, affected by advisories
+fixed in 3.14.4, until 0.14.1 moved it to Alpine 3.25 and its aiohttp 3.14.5.
 (2026-11-17)
 
 ## Fan control
