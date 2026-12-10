@@ -1,0 +1,71 @@
+name: Build
+
+# Build the image and start it.
+
+on:
+  # experimental is checked like main: it publishes an image too (docker.yml).
+  push:
+    branches: [main, experimental]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Cancel superseded runs on the same branch or pull request.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    # Build the image for amd64 and start it: the web UI must answer and the
+    # three static programs must run. The other architectures are built by
+    # docker.yml.
+    name: Build and start the image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: hddfancontrol_webui:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Check the static programs
+        run: |
+          docker run --rm --entrypoint hddfancontrol hddfancontrol_webui:ci --version
+          docker run --rm --entrypoint sdparm hddfancontrol_webui:ci --version
+          docker run --rm --entrypoint sh hddfancontrol_webui:ci -c 'hd-idle -h; test -x /usr/local/bin/hd-idle'
+
+      - name: Start the web UI
+        run: |
+          docker run -d --name webui --read-only --tmpfs /tmp -v "$RUNNER_TEMP/config:/config" \
+            -e LOAD_SENSOR_MODULES=false -p 28462:28462 hddfancontrol_webui:ci
+          for _ in $(seq 30); do
+            curl -sf http://127.0.0.1:28462/healthz && break
+            sleep 1
+          done
+          # First start: nothing but the setup, with the code of the log.
+          curl -s http://127.0.0.1:28462/api/status | grep -q setup_required
+          code=$(docker logs webui 2>&1 | grep -o 'setup code: [0-9a-f-]*' | tail -n 1 | cut -d' ' -f3)
+          curl -sf -c "$RUNNER_TEMP/jar" -H 'X-Requested-With: fetch' -H 'Content-Type: application/json' \
+            -d "{\"code\":\"$code\",\"username\":\"ci\",\"password\":\"ci-password-1234\"}" \
+            http://127.0.0.1:28462/api/setup
+          curl -sf -b "$RUNNER_TEMP/jar" http://127.0.0.1:28462/api/status | python3 -m json.tool
+          curl -sf -b "$RUNNER_TEMP/jar" http://127.0.0.1:28462/ | grep -q hddfancontrol
+          # HTTPS is on by default, on the same port, with a self-signed certificate.
+          curl -skf https://127.0.0.1:28462/healthz
+          # The web server (the gateway) does not run as root.
+          docker exec webui ps -o user,args | grep '[h]ddfancontrol_webui.gateway' | grep -qv '^ *root\b'
+          docker stats --no-stream webui
+          docker stop webui
+          docker logs webui
