@@ -32,7 +32,7 @@ RUN target="$(rustc -vV | sed -n 's/^host: //p')" \
  && install -D "target/${target}/release/hddfancontrol" /out/hddfancontrol
 
 # --- hd-idle, cross-compiled: Go needs no emulation for other architectures
-FROM --platform=$BUILDPLATFORM golang:1.27-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS hdidle
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine3.25@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS hdidle
 ARG HDIDLE_VERSION
 ARG HDIDLE_COMMIT
 ARG TARGETOS
