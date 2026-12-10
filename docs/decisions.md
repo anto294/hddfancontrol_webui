@@ -370,6 +370,14 @@ fitted). The pure wheels of aiohttp and its dependencies serve every architectur
 Python version at once; their C speedups are not needed for one page on a LAN.
 (2026-11-20)
 
+**Three CI workflows: Lint, Test, Build.** `lint.yml` (black, flake8, ruff, mypy, the
+JSON and JavaScript checks, Bandit, shellcheck, hadolint, actionlint), `test.yml`
+(pytest on Python 3.11 and 3.14, coverage at least 95 %) and `build.yml` (the image,
+built and started), on the same events as before. The jobs keep their names. Why:
+GitHub gives a status badge per workflow, not per job; with one `ci.yml` the README
+could show only one light for everything, and a failing lint looked like a broken build.
+(2026-12-10)
+
 ## Support
 
 **Hardware we do not own is supported from what its owner sends, through a guided

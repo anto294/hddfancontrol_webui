@@ -3,7 +3,9 @@
 # hddfancontrol web UI
 
 [![GitHub release](https://img.shields.io/github/v/release/anto294/hddfancontrol_webui?style=plastic)](https://github.com/anto294/hddfancontrol_webui/releases)
-[![CI](https://img.shields.io/github/actions/workflow/status/anto294/hddfancontrol_webui/ci.yml?style=plastic&label=CI)](https://github.com/anto294/hddfancontrol_webui/actions/workflows/ci.yml)
+[![Build](https://github.com/anto294/hddfancontrol_webui/actions/workflows/build.yml/badge.svg)](https://github.com/anto294/hddfancontrol_webui/actions/workflows/build.yml)
+[![Test](https://github.com/anto294/hddfancontrol_webui/actions/workflows/test.yml/badge.svg)](https://github.com/anto294/hddfancontrol_webui/actions/workflows/test.yml)
+[![Lint](https://github.com/anto294/hddfancontrol_webui/actions/workflows/lint.yml/badge.svg)](https://github.com/anto294/hddfancontrol_webui/actions/workflows/lint.yml)
 [![Docker image](https://img.shields.io/badge/ghcr.io-hddfancontrol__webui-2f8cff?style=plastic&logo=docker&logoColor=white)](https://github.com/anto294/hddfancontrol_webui/pkgs/container/hddfancontrol_webui)
 [![Downloads](https://img.shields.io/github/downloads/anto294/hddfancontrol_webui/total?style=plastic&label=downloads)](https://github.com/anto294/hddfancontrol_webui/releases)
 [![Pulls](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fanto294%2Fhddfancontrol_webui%2Fbadges%2Fpulls.json&style=plastic)](https://github.com/anto294/hddfancontrol_webui/pkgs/container/hddfancontrol_webui)

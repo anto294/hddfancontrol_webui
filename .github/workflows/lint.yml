@@ -1,4 +1,6 @@
-name: CI
+name: Lint
+
+# Static checks: formatting, lint, types, Bandit, shellcheck, hadolint, actionlint.
 
 on:
   # experimental is checked like main: it publishes an image too (docker.yml).
@@ -80,31 +82,6 @@ jobs:
       - name: Scan with bandit
         run: bandit -r hddfancontrol_webui
 
-  test:
-    # 3.11 is the oldest Python of the bare metal package (Debian 12), 3.14
-    # the one of the image.
-    name: Test (Python ${{ matrix.python }})
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ["3.11", "3.14"]
-    steps:
-      - name: Check out code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Set up Python ${{ matrix.python }}
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: ${{ matrix.python }}
-
-      - name: Install the package and the test tools
-        run: python -m pip install . pytest pytest-aiohttp pytest-asyncio pytest-cov
-
-      - name: Run tests
-        run: python -m pytest -v --cov --cov-report=term-missing --cov-fail-under=95
-
   shell:
     # actionlint shellchecks the inline run: blocks only; install.sh is a
     # standalone file it never looks at. shellcheck is preinstalled.
@@ -142,55 +119,3 @@ jobs:
 
       - name: Lint workflows
         run: ./actionlint -color
-
-  image:
-    # Build the image for amd64 and start it: the web UI must answer and the
-    # three static programs must run. The other architectures are built by
-    # docker.yml.
-    name: Build and start the image
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - name: Build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          load: true
-          tags: hddfancontrol_webui:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Check the static programs
-        run: |
-          docker run --rm --entrypoint hddfancontrol hddfancontrol_webui:ci --version
-          docker run --rm --entrypoint sdparm hddfancontrol_webui:ci --version
-          docker run --rm --entrypoint sh hddfancontrol_webui:ci -c 'hd-idle -h; test -x /usr/local/bin/hd-idle'
-
-      - name: Start the web UI
-        run: |
-          docker run -d --name webui --read-only --tmpfs /tmp -v "$RUNNER_TEMP/config:/config" \
-            -e LOAD_SENSOR_MODULES=false -p 28462:28462 hddfancontrol_webui:ci
-          for _ in $(seq 30); do
-            curl -sf http://127.0.0.1:28462/healthz && break
-            sleep 1
-          done
-          # First start: nothing but the setup, with the code of the log.
-          curl -s http://127.0.0.1:28462/api/status | grep -q setup_required
-          code=$(docker logs webui 2>&1 | grep -o 'setup code: [0-9a-f-]*' | tail -n 1 | cut -d' ' -f3)
-          curl -sf -c "$RUNNER_TEMP/jar" -H 'X-Requested-With: fetch' -H 'Content-Type: application/json' \
-            -d "{\"code\":\"$code\",\"username\":\"ci\",\"password\":\"ci-password-1234\"}" \
-            http://127.0.0.1:28462/api/setup
-          curl -sf -b "$RUNNER_TEMP/jar" http://127.0.0.1:28462/api/status | python3 -m json.tool
-          curl -sf -b "$RUNNER_TEMP/jar" http://127.0.0.1:28462/ | grep -q hddfancontrol
-          # HTTPS is on by default, on the same port, with a self-signed certificate.
-          curl -skf https://127.0.0.1:28462/healthz
-          # The web server (the gateway) does not run as root.
-          docker exec webui ps -o user,args | grep '[h]ddfancontrol_webui.gateway' | grep -qv '^ *root\b'
-          docker stats --no-stream webui
-          docker stop webui
-          docker logs webui
