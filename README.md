@@ -12,6 +12,8 @@
 [![Lint](https://github.com/anto294/hddfancontrol_webui/actions/workflows/lint.yml/badge.svg)](https://github.com/anto294/hddfancontrol_webui/actions/workflows/lint.yml)
 [![GitHub stars](https://img.shields.io/github/stars/anto294/hddfancontrol_webui?style=social)](https://github.com/anto294/hddfancontrol_webui/stargazers)
 
+**Website:** [drsprojects.app/hddfancontrol](https://drsprojects.app/hddfancontrol/) · **Docs:** [docs.drsprojects.app/hddfancontrol](https://docs.drsprojects.app/hddfancontrol/)
+
 Control the case fans of a NAS or a home server from the temperature of its hard drives, and spin the drives down when they are idle, from a web page. Built around [hddfancontrol](https://github.com/desbma/hddfancontrol) by desbma and [hd-idle](https://github.com/adelolmo/hd-idle) by adelolmo, for **any Linux system**: TrueNAS SCALE, Proxmox VE, Unraid, OpenMediaVault, Debian, Ubuntu, Fedora, Arch… As a Docker image or as a systemd service, on x86_64 and arm64.
 
 <sub>If the web UI is useful to you, a ⭐ on the repository helps others find it. Thank you!</sub>
