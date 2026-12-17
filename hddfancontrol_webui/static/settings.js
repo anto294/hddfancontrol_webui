@@ -510,7 +510,7 @@ async function importSettings(file) {
     result.textContent = t("error.backup_invalid");
     return;
   }
-  if (!doc || doc.kind !== BACKUP_KIND || typeof doc.settings !== "object") {
+  if (!doc || doc.kind !== BACKUP_KIND || !doc.settings || typeof doc.settings !== "object") {
     result.textContent = t("error.backup_invalid");
     return;
   }
