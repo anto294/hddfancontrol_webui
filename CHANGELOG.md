@@ -24,6 +24,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   to set a fan speed. The image now has `ipmitool`; `BMC=false` turns it
   off. The hardware support request carries what the web UI knows of the
   BMC: model, firmware, configuration, who drives the fans, every sensor.
+
+## [0.15.0] - 2026-12-17
+
+### Added
+
 - **Alert for a fan that cannot be controlled.** When the PWM value of a chosen
   fan cannot be written for 2 minutes (the driver answers an error), the page and
   the notifications say so, with the error, in the quiet hours too. It was only a
@@ -1070,7 +1075,8 @@ First release.
   `RESTORE_FAN_SETTINGS` is on by default: when hddfancontrol stops, the fans
   get their previous settings back instead of running at full speed.
 
-[Unreleased]: https://github.com/anto294/hddfancontrol_webui/compare/v0.14.3...main
+[Unreleased]: https://github.com/anto294/hddfancontrol_webui/compare/v0.15.0...main
+[0.15.0]: https://github.com/anto294/hddfancontrol_webui/compare/v0.14.3...v0.15.0
 [0.14.3]: https://github.com/anto294/hddfancontrol_webui/compare/v0.14.2...v0.14.3
 [0.14.2]: https://github.com/anto294/hddfancontrol_webui/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/anto294/hddfancontrol_webui/compare/v0.14.0...v0.14.1
