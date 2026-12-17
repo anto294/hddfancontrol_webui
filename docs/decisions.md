@@ -82,6 +82,14 @@ output is worse than writing to none. Two chips can also swap their numbers: the
 are then moved all at once, and what the history of a path says of wear counts only from
 when its chip is the one there now. (2026-11-16, 2026-12-17)
 
+**A missing fan whose path is another fan's now gets a path of its own.** Why: fans are
+told apart by path everywhere (settings, labels, `missing_pwms`, the page). When a fan
+moved to the old path of a missing one, both were taken for missing, so the one that was
+there was not controlled; and the settings saved with the same path twice were refused at
+the next start, which fell back to the environment, often with no drive and no fan. A
+file already saved so is read: two fans at one path are accepted when their chips differ,
+and put right at once. `apply` still refuses them. (2026-12-17)
+
 **Writing `/config` is never a condition for controlling the fans.** When a fan is found
 at a new hwmon number, saving the corrected settings at start and moving its label are
 logged as errors when they fail, and the start goes on; an apply fails only when the

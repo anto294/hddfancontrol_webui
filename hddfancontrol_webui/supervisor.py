@@ -47,10 +47,11 @@ from .const import (
 )
 from .fancontrol import NULL_HOLD_INTERVALS, SAFETY_HOT, DriveTemps, FanController, NotManual
 from .hardware import Hardware
-from .settings import SOURCE_FILE, Settings, SettingsError, SettingsStore, hddfancontrol_args, hdidle_args
+from .settings import SOURCE_FILE, Pwm, Settings, SettingsError, SettingsStore, hddfancontrol_args, hdidle_args
 
 _THRESHOLDS = re.compile(r"start/stop thresholds: (\d+)/(\d+)")
 _TEST_FAILED = re.compile(r"test failed: (.*)$")
+_HWMON_NUMBER = re.compile(r"/hwmon([0-9]+)/")
 
 MODE_RUNNING = "running"
 MODE_WAITING = "waiting"
@@ -371,6 +372,32 @@ class PwmTestState:
 
 
 # ---------------------------
+#   _aside
+# ---------------------------
+def _aside(pwms: list[Pwm], gone: list[int], known: set[str]) -> dict[int, str]:
+    """New paths, {index: path}, for the fans whose chip is gone (gone) and whose old path is another fan's now.
+
+    They take a hwmon number that nothing has, one per chip, until
+    Hardware.locate finds the chip again by its own path.
+    """
+    if not gone:
+        return {}
+    taken = known | {pwm.path for index, pwm in enumerate(pwms) if index not in gone}
+    # A path without a number is no hwmon output (the BMC of the experimental branch): it takes none.
+    used = [int(number) for path in taken | {pwm.path for pwm in pwms} for number in _HWMON_NUMBER.findall(path)]
+    free = 1 + max(used, default=0)
+    numbers: dict[str | None, int] = {}
+    result: dict[int, str] = {}
+    for index in gone:
+        pwm = pwms[index]
+        if pwm.path in taken:
+            number = numbers.setdefault(pwm.chip, free + len(numbers))
+            result[index] = f"/sys/class/hwmon/hwmon{number}/{pwm.path.rsplit('/', 1)[-1]}"
+        taken.add(pwm.path)
+    return result
+
+
+# ---------------------------
 #   Supervisor
 # ---------------------------
 class Supervisor:
@@ -556,9 +583,12 @@ class Supervisor:
         number of that chip changed (at a reboot), the path is corrected and
         the label follows; when the chip is gone, the fan is listed in
         missing_pwms and not controlled, since the old path may now belong
-        to another chip.
+        to another chip. It then gets a path of its own (_aside): two fans
+        under one path would both be taken for missing, and the settings
+        saved with them refused at the next start.
         """
-        pwms, missing = [], []
+        pwms: list[Pwm] = []
+        gone: list[int] = []
         moves: dict[str, str] = {}
         for pwm in settings.pwms:
             if self.hardware is None:
@@ -570,7 +600,7 @@ class Supervisor:
                 continue
             where = await asyncio.to_thread(self.hardware.locate, pwm.path, chip)
             if where is None:
-                missing.append(pwm.path)
+                gone.append(len(pwms))
                 where = pwm.path
             elif where != pwm.path:
                 self._log(f"The fan chip moved: {pwm.path} is now {where}")
@@ -581,7 +611,15 @@ class Supervisor:
             # merely gone) is never written: the path came from a file, not from
             # the list of outputs.
             known = await asyncio.to_thread(self.hardware.pwm_paths)
-            missing += [pwm.path for pwm in pwms if pwm.path not in known and pwm.path not in missing]
+            old = [pwm.path for pwm in settings.pwms]
+            for index, path in _aside(pwms, gone, known).items():
+                self._log(f"The chip of {pwms[index].path} is gone and another fan has that path: it is kept as {path}")
+                if old.count(old[index]) == 1:
+                    moves[old[index]] = path
+                pwms[index] = replace(pwms[index], path=path)
+            missing = [pwm.path for index, pwm in enumerate(pwms) if index in gone or pwm.path not in known]
+        else:
+            missing = []
         if moves and self._on_pwm_moved is not None:
             # The labels follow the fans. Done last, so that a start that fails above and is tried again
             # never moves them twice. Labels that cannot be written never stop a start or an apply.
@@ -607,6 +645,12 @@ class Supervisor:
             {"field": f"pwms.{index}.path", "code": "unknown_pwm", "params": {}}
             for index, pwm in enumerate(settings.pwms)
             if pwm.path not in known and pwm.chip is None
+        ]
+        paths = [pwm.path for pwm in settings.pwms]
+        problems += [
+            {"field": f"pwms.{index}.path", "code": "duplicate", "params": {}}
+            for index, path in enumerate(paths)
+            if path in paths[:index]
         ]
         for key, drives in (("drives", settings.drives), ("monitor_drives", settings.monitor_drives)):
             for index, drive in enumerate(drives):

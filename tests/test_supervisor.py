@@ -7,6 +7,7 @@ import json
 import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -16,8 +17,9 @@ from conftest import ScriptMaker
 from hddfancontrol_webui import supervisor as supervisor_module
 from hddfancontrol_webui.fancontrol import FanController, PwmWriter
 from hddfancontrol_webui.hardware import Hardware
-from hddfancontrol_webui.settings import SettingsError, SettingsStore, from_dict
-from hddfancontrol_webui.supervisor import Busy, Daemon, LogBuffer, ReadOnly, Supervisor
+from hddfancontrol_webui.labels import Labels
+from hddfancontrol_webui.settings import Pwm, SettingsError, SettingsStore, from_dict
+from hddfancontrol_webui.supervisor import Busy, Daemon, LogBuffer, ReadOnly, Supervisor, _aside
 from hddfancontrol_webui.templog import TempLog
 
 PWM1 = "/sys/class/hwmon/hwmon2/pwm1"
@@ -1051,6 +1053,106 @@ async def test_recheck_says_which_fans_came_back_and_which_are_gone(
     came_back = [text for text in lines() if "came back" in text]
     assert came_back == ["The chip of these fans came back, they are controlled again: /sys/class/hwmon/hwmon3/pwm1"]
     await supervisor.stop()
+
+
+async def test_a_fan_at_the_old_path_of_a_missing_one(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A chosen fan that moves where a missing one was is controlled, and the settings are read again at the next start."""
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "calls.log"))
+    hwmon = fake_sys / "class/hwmon"
+    nct, it87 = "/sys/devices/platform/nct6775.656", "/sys/devices/platform/it87.2608"
+    paths = {number: f"/sys/class/hwmon/hwmon{number}/pwm1" for number in (2, 3, 4, 5)}
+    store = SettingsStore(tmp_path / "config", {})
+    fan = {"start": 200, "stop": 75}
+    store.save(
+        from_dict({**CONFIG, "pwms": [{**fan, "path": paths[2], "chip": nct}, {**fan, "path": paths[3], "chip": it87}]})
+    )
+    labels = Labels(tmp_path / "config")
+    labels.set(paths[2], "Front")
+    labels.set(paths[3], "Rear")
+
+    def make() -> Supervisor:
+        """The web UI after one more boot, with the settings and labels of the disk."""
+        return Supervisor(
+            SettingsStore(tmp_path / "config", {}),
+            LogBuffer(echo=False),
+            None,
+            FanController(PwmWriter(fake_sys), lambda: None, lambda text: None),
+            hddfancontrol=make_script("hddfancontrol", FAKE_HDDFANCONTROL),
+            hdidle=make_script("hd-idle", "time.sleep(60)"),
+            hardware=Hardware(fake_dev, fake_sys),
+            on_pwm_moved=labels.move,
+        )
+
+    # This boot: the it87 did not load, and the nct6775 took its number.
+    (hwmon / "hwmon2").rename(hwmon / "hwmon3")
+    for _ in range(2):  # the second start reads what the first one saved
+        supervisor = make()
+        assert supervisor.source == "file" and supervisor.store.error is None
+        await supervisor.start()
+        assert [(pwm.path, pwm.chip) for pwm in supervisor.settings.pwms] == [(paths[3], nct), (paths[4], it87)]
+        assert supervisor.missing_pwms == [paths[4]] and supervisor.mode == "running"
+        values = supervisor.fans.writer.values
+        await wait_for(partial(values.__contains__, paths[3]))
+        assert list(values) == [paths[3]]
+        assert labels.all() == {paths[3]: "Front", paths[4]: "Rear"}
+        await supervisor.stop()
+    # The it87 is back, under yet another number.
+    (hwmon / "hwmon5").mkdir()
+    for name, value in {"name": "it8613", "pwm1": "100", "pwm1_enable": "2", "fan1_input": "700"}.items():
+        (hwmon / "hwmon5" / name).write_text(value + "\n")
+    (fake_sys / "devices/platform/it87.2608").mkdir(parents=True)
+    (hwmon / "hwmon5" / "device").symlink_to("../../../devices/platform/it87.2608")
+    supervisor = make()
+    await supervisor.start()
+    assert [pwm.path for pwm in supervisor.settings.pwms] == [paths[3], paths[5]] and not supervisor.missing_pwms
+    assert labels.all() == {paths[3]: "Front", paths[5]: "Rear"}
+    # Two fans at one path cannot be saved from outside, whatever chips they claim.
+    twice = from_dict({**CONFIG, "pwms": [{**fan, "path": paths[3], "chip": nct}, {**fan, "path": paths[3], "chip": it87}]})
+    with pytest.raises(SettingsError) as refused:
+        await supervisor.apply(twice)
+    assert [problem["code"] for problem in refused.value.problems] == ["duplicate"]
+    await supervisor.stop()
+
+
+async def test_settings_saved_with_two_fans_at_one_path(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """The file that 0.14.3 could save is read and put right: the fan that is there keeps the path and its name."""
+    nct, it87 = "/sys/devices/platform/nct6775.656", "/sys/devices/platform/it87.2608"
+    fan = {"path": PWM1, "start": 200, "stop": 75}
+    (tmp_path / "config").mkdir()
+    document = {**CONFIG, "pwms": [{**fan, "chip": it87}, {**fan, "chip": nct}]}
+    (tmp_path / "config" / "settings.json").write_text(json.dumps(document))
+    store = SettingsStore(tmp_path / "config", {})
+    labels = Labels(tmp_path / "config")
+    labels.set(PWM1, "Front")
+    fans = FanController(PwmWriter(fake_sys), lambda: None, lambda text: None)
+    supervisor = Supervisor(
+        store, LogBuffer(echo=False), None, fans, hardware=Hardware(fake_dev, fake_sys), on_pwm_moved=labels.move
+    )
+    assert store.error is None
+    settings, missing = await supervisor._placed(supervisor.settings)
+    aside = "/sys/class/hwmon/hwmon3/pwm1"
+    assert [(pwm.path, pwm.chip) for pwm in settings.pwms] == [(aside, it87), (PWM1, nct)] and missing == [aside]
+    assert labels.all() == {PWM1: "Front"}
+
+
+def test_aside_keeps_the_fans_of_a_chip_together() -> None:
+    """Missing fans move only off a path that is taken, with one new number per chip and no path twice."""
+    path = "/sys/class/hwmon/hwmon{}/pwm{}".format
+    pwms = [
+        Pwm(path(2, 1), 200, 75, "a"),
+        Pwm(path(2, 2), 200, 75, "a"),
+        Pwm(path(2, 3), 200, 75, "a"),
+        Pwm(path(7, 1), 200, 75, "b"),
+        Pwm(path(7, 1), 200, 75, "c"),
+        Pwm(path(3, 1), 200, 75, "d"),
+    ]
+    known = {path(2, 1), path(2, 2), path(3, 1)}
+    assert _aside(pwms, [0, 1, 2, 3, 4], known) == {0: path(8, 1), 1: path(8, 2), 4: path(9, 1)}
+    assert _aside(pwms, [], known) == {}
+    other = Pwm("ipmi:fans", 200, 75)  # no hwmon output (the experimental branch)
+    assert _aside([other, pwms[0]], [1], known) == {1: path(4, 1)}
 
 
 def running(name: str) -> list[asyncio.Task[Any]]:

@@ -16,6 +16,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- **A missing fan no longer takes another one, and the settings, with it.** When the
+  chip of a chosen fan was gone at a boot and another chosen fan had moved to its old
+  hwmon number, neither was controlled. The settings were saved with the same fan
+  path twice, so the next start refused them and used the environment variables. The
+  fan that is there is now controlled, and settings saved that way are read again.
 - **Fan control that fails to start is tried again.** An error at the start was
   logged once, and the fans stayed as the board drives them until somebody pressed
   **Restart**. The web UI now tries again until it works: after 5 seconds, then less

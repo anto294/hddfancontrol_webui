@@ -96,7 +96,9 @@ The PWM outputs are kept with the `/sys/devices/…` path of their chip. When th
 numbers change at a reboot (`hwmon2` becomes `hwmon3`), `Supervisor._placed` finds the
 same output again (`Hardware.locate`), saves the settings and moves the label. A fan
 whose chip is gone is listed in `missing_pwms` and only that fan is not controlled: the
-others are, and hddfancontrol measures the drives all the same. When no fan is left to
+others are, and hddfancontrol measures the drives all the same. When its old path is
+another fan's now, the missing fan is kept, with its label, under a hwmon number that
+nothing has (`_aside`), so that no path stands for two fans. When no fan is left to
 control, the mode is `fans_missing` rather than `running`. While the list is not
 empty the supervisor looks again every `PLACE_PERIOD` (60 s) and after each sensor scan
 of the page (`recheck_fans`), and restarts with the fan as soon as its chip is back. The
