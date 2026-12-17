@@ -70,7 +70,8 @@ COPY --from=sdparm /out/sdparm /
 FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 ARG APP_VERSION=dev
 # python3 and aiohttp come built from Alpine for every architecture: no
-# compiler, no pip, nothing downloaded at start.
+# compiler, no pip, nothing downloaded at start. Without tzdata a TZ such as
+# Europe/Rome is silently UTC.
 RUN apk add --no-cache \
       hdparm \
       kmod \
@@ -80,7 +81,8 @@ RUN apk add --no-cache \
       py3-aiohttp \
       python3 \
       smartmontools \
-      tini
+      tini \
+      tzdata
 COPY --from=hddfancontrol /out/hddfancontrol /usr/local/bin/
 COPY --from=hdidle /out/hd-idle /usr/local/bin/
 COPY --from=sdparm /out/sdparm /usr/local/bin/

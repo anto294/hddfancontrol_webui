@@ -212,6 +212,11 @@ errors with a code and parameters like the other settings. `GET /api/cron?expr=`
 the next runs as the server's clock sees them, for the preview under each field; the
 **Compose** button of each field builds the expression from a small form.
 
+In a container the local time is that of `TZ`, UTC without it. The image carries
+`tzdata` for this: without it a zone such as `Europe/Rome` is silently UTC (so it was
+until 0.14.3). `build.yml` starts the image with a `TZ` and reads the zone back from
+`/api/cron`.
+
 ## Hardware support request
 
 Support for hardware we do not own (a fan chip, a server whose fans belong to its BMC)
