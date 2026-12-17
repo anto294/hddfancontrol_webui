@@ -302,6 +302,29 @@ def test_a_failed_probe_does_not_end_the_hot_alert(
     monitor.history.close()
 
 
+def test_a_restart_of_fan_control_does_not_end_the_hot_alert(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Saving the settings hides the samples so far: the hot alert waits for the next one instead of ending."""
+    monitor = conditions_monitor(tmp_path, fake_sys, fake_dev, drive_temp_min=30, drive_temp_max=40, target_temp=35)
+    monkeypatch.setattr("hddfancontrol_webui.monitor.FRESH_SAMPLE_SECONDS", 10**9)
+    assert monitor.alerts is not None
+    monitor.temp_log.fence()
+    assert HOT not in monitor.conditions({}, now=0.0)  # nothing was hot before: nothing is held
+    monitor.temp_log._fence = None
+    kind, params = monitor.conditions({}, now=0.0)[HOT]
+    monitor.alerts.active[HOT] = {"kind": kind, "params": params, "since": 0}
+    monitor.alerts.active["safety"] = {"kind": "safety", "params": {}, "since": 0}
+    monitor.temp_log.fence()
+    assert monitor.temp_log.latest() is None
+    found = monitor.conditions({}, now=60.0)
+    assert found[HOT] == (kind, params) and "safety" not in found
+    assert HOT not in monitor.conditions({}, now=float(10**9 + 60))  # no sample for too long: it says nothing any more
+    monitor._settings = lambda: from_dict({})
+    assert HOT not in monitor.conditions({}, now=60.0)  # no drive is controlled any more
+    monitor.history.close()
+
+
 def test_conditions_hot_drive(tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A fresh sample at the maximum raises drive_hot; it ends only under the maximum minus the margin."""
     monitor = conditions_monitor(tmp_path, fake_sys, fake_dev, drive_temp_min=30, drive_temp_max=40, target_temp=35)

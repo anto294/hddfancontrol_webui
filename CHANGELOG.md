@@ -35,6 +35,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   sensor chosen in Settings was listed as a drive, could be the "hottest drive"
   and turned red at the limits of the drives. It now has its own line, with the
   name of its chip and the colors of its own range.
+- Saving the settings, a restart or a PWM test while a drive was hot sent "over" and
+  then the same alert again, and dropped the note taken of it. The alert now waits for
+  the next temperatures.
 - The help of **Other temperature sensors** said that a sensor without a range
   still counts in curve mode. Since the web UI drives the fans itself, it is only
   shown and recorded, in every mode.

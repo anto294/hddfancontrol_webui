@@ -137,6 +137,8 @@ class Monitor:
         # The last reading of each drive for the hot alert, held over a null like the fan control does.
         self._hot_temps = DriveTemps(0.0)
         self._hot_interval: float | None = None
+        # When the last fresh sample was taken (monotonic): hddfancontrol starts again at every save.
+        self._hot_sample_at: float | None = None
         self._last_sample: str | None = None
         # PWM (%) and speed (RPM) of every output, as read by the last record_once.
         self._fans: dict[str, tuple[float | None, int | None]] = {}
@@ -534,8 +536,9 @@ class Monitor:
         drives = {drive.name: drive for drive in self.hardware.drives(full=False)}
 
         latest = self.temp_log.latest()
-        fresh = latest is not None and time.time() - datetime.fromisoformat(latest["time"]).timestamp() < FRESH_SAMPLE_SECONDS
-        if latest is not None and fresh and settings.drives:
+        age = None if latest is None else time.time() - datetime.fromisoformat(latest["time"]).timestamp()
+        if latest is not None and age is not None and age < FRESH_SAMPLE_SECONDS and settings.drives:
+            self._hot_sample_at = now - max(0.0, age)
             # A null reading (sleeping, or a probe that failed during a scrub) keeps the drive's last
             # temperature for NULL_HOLD_INTERVALS, as for the fans: a failed probe must not end the
             # alert and start a new urgent one at the next sample.
@@ -557,6 +560,13 @@ class Monitor:
                 if temp >= limit:
                     label = self._drive_name(drive.ids if drive else [], name)
                     found[key] = (KIND_DRIVE_HOT, {"drive": label, "temp": f"{temp:g}", "max": f"{maximum:g}"})
+        elif latest is None and settings.drives and self._hot_sample_at is not None:
+            # hddfancontrol just started again (settings saved, restart, PWM test): no sample is not a
+            # drive that cooled down, so the alert waits for the next one, as long as a sample is fresh.
+            if now - self._hot_sample_at < FRESH_SAMPLE_SECONDS:
+                for key, alert in list(active.items()):
+                    if alert["kind"] == KIND_DRIVE_HOT:
+                        found[key] = (KIND_DRIVE_HOT, dict(alert["params"]))
 
         mode = status.get("mode")
         for pwm in settings.pwms:
