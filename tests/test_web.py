@@ -472,6 +472,15 @@ async def test_alert_notes_api(make_client: ClientMaker, tmp_path: Path) -> None
     status = await (await client.get("/api/status")).json()
     assert status["alerts"][0]["acknowledged"] is False
 
+    def full(_key: str, _signature: str) -> None:
+        raise sqlite3.OperationalError("database or disk is full")
+
+    client.app[MONITOR].history.save_note = full
+    response = await client.put("/api/alerts/ack", json={"key": "hot:sda", "acknowledged": True}, headers=FETCH)
+    assert response.status == 500 and (await response.json())["error"] == "save_failed"
+    status = await (await client.get("/api/status")).json()
+    assert status["alerts"][0]["acknowledged"] is False  # what was not saved is not shown as noted
+
 
 async def test_metrics(make_client: ClientMaker) -> None:
     """The Prometheus text has the drives, the fans, SMART and the alerts; it needs the login like the API."""

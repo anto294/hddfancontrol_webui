@@ -210,15 +210,16 @@ class Alerts:
         if key not in self.active:
             return False
         signature = self.signature(key, self.active[key]["kind"], self.active[key]["params"])
-        self.acks[key] = signature
         if self._store is not None:
             self._store.save_note(key, signature)
+        self.acks[key] = signature  # only once it is saved: the page is told when it could not be
         return True
 
     def unack(self, key: str) -> None:
         """Show again what was taken note of. Blocking."""
-        if self.acks.pop(key, None) is not None and self._store is not None:
+        if key in self.acks and self._store is not None:
             self._store.delete_notes([key])
+        self.acks.pop(key, None)
 
     async def update(self, conditions: dict[str, Condition]) -> None:
         """Raise the alerts that start now, remind of those still on, and end those that are over."""

@@ -44,6 +44,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Three kinds of malformed requests to the login (half a Unicode character, an unknown
   charset, an invalid `Origin`) were answered with an internal error and a traceback in
   the log. They are now refused like any other bad request.
+- **Take note** of an alert with a full or damaged `/config` gave a generic error and
+  hid the alert until the next restart. It now says that it could not save, and the
+  alert stays.
 - The help of **Other temperature sensors** said that a sensor without a range
   still counts in curve mode. Since the web UI drives the fans itself, it is only
   shown and recorded, in every mode.

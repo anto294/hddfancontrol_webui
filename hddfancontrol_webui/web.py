@@ -781,7 +781,7 @@ async def put_alert_ack(request: web.Request) -> web.Response:
                 return _json_error(404, "unknown_alert")
         else:
             await asyncio.to_thread(alerts.unack, data["key"])
-    except OSError as err:
+    except (OSError, sqlite3.Error) as err:  # the notes are in history.db
         _LOGGER.error("Cannot save the notes on alerts: %s", err)
         return _json_error(500, "save_failed")
     return web.json_response({"ok": True})
