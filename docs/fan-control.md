@@ -131,7 +131,9 @@ A slider per PWM output, for finding out which fan is which. Any output of the h
 be set, not only the configured ones. Manual control is never saved, and it ends by
 itself after `MANUAL_IDLE_TIMEOUT` (120 s) without a sign of the page: every open page
 asks for the status every few seconds, also from a background tab while manual control
-is on. A safety loop watches the drives meanwhile.
+is on. A safety loop watches the drives meanwhile: once it has put the fans at full
+speed, it writes 255 again at every check until manual control ends, so a fan whose
+write failed the first time does not stay slow next to a hot drive.
 
 ## Safety rules
 
@@ -167,7 +169,8 @@ measuring and `_watch_test` cancels the test when a drive reaches its maximum or
 temperatures stop coming (`test.stopped_by`: `hot`, `stale`). An unexpected error of the
 watch itself stops the test too (`error`, `PWM_TEST_STOPPED_ERROR`): without the watch a
 hot drive would go unseen. Whatever ends the test, `_after_test` always runs: an error of
-the watch is logged in the `finally` of `_run_pwm_test`, never raised past it, so the
+the watch is logged in the `finally` of `_run_pwm_test`, never raised past it, and a
+second cancel that comes while the watch is being stopped does not skip it, so the
 outputs are given back, the test stops counting as running and the daemons start again.
 Each output is cut at `PWM_TEST_MAX_S` (600 s). Other changes answer `Busy` during a test.
 

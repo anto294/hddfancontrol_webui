@@ -36,7 +36,6 @@ Safety, in every mode:
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
 import logging
 import os
@@ -883,13 +882,15 @@ class FanController:
             reason, hottest = SAFETY_STALE, None
         else:
             reason, hottest = self.drive_danger(settings, self._temps, started, stale_after)
-        if reason is not None and not self.safety:
-            with self._manual_lock:
+        began = reason is not None and not self.safety
+        with self._manual_lock:
+            if began:
                 self.safety = True
                 self.safety_reason = reason
-                for path in list(self.writer.values) + [p.path for p in settings.pwms]:
-                    with contextlib.suppress(OSError):
-                        self.writer.write(path, PWM_MAX)
+            if self.safety:
+                # At every step, not only the first: a fan whose write failed must not stay slow next to a hot drive.
+                self._full_speed(list(self.writer.values) + [p.path for p in settings.pwms])
+        if began:
             if reason == SAFETY_HOT:
                 self._log(f"WARNING: a drive is at {hottest:g} °C, every fan goes to full speed")
             else:

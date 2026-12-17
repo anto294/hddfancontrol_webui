@@ -24,6 +24,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **A PWM test cancelled just as it ends always gives the fans back.** In that
   instant the cancel could skip the last step: the test counted as running for
   good, and every change was refused until a restart of the container.
+- **In manual control, a fan that does not take full speed is tried again.** When a
+  drive got hot and the write failed, that fan stayed at the speed you had set
+  until manual control ended. Full speed is now written again at every check.
 
 ## [0.14.2] - 2026-12-17
 
