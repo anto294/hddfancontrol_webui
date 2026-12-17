@@ -468,13 +468,52 @@ async def test_notes_follow_the_drive_and_not_its_letter(tmp_path: Path) -> None
     assert first.ack(disk) and first.ack("smart:/dev/sda")
     # As 0.14.1 saved it, with the name of the drive.
     store.save_note(disk, json.dumps(smart("ST4000 (sda)")[1], sort_keys=True))
-    store.save_note("smart:broken", "[1")
+    for number, odd in enumerate(("[1", "[1]", "1", "{}")):  # a damaged note never stops the start
+        store.save_note(f"smart:odd{number}", odd)
 
     again = Alerts(lambda: settings, lambda _: None, store=store)
     await again.update({disk: smart("ST4000 (sdb)"), "smart:/dev/sda": smart("WD80 (sda)")})
     assert {a["key"]: a["acknowledged"] for a in again.status()} == {disk: True, "smart:/dev/sda": False}
     await again.update({disk: smart("ST4000 (sdb)", count=6)})
     assert again.status()[0]["acknowledged"] is False  # a new error still shows
+    store.close()
+
+
+async def test_a_warning_that_becomes_a_failure_is_a_new_alert(tmp_path: Path) -> None:
+    """A drive with a SMART warning that now fails is sent and shown, also over a note and with the same counts.
+
+    Only the parameters of the alert changed before: nothing was sent, the
+    page still called it a warning, and a note could hide it.
+    """
+    sent: list[tuple[str, bool]] = []
+
+    async def sender(url: str, fmt: str, text: str, urgent: bool) -> None:
+        sent.append((text, urgent))
+
+    settings = Settings(notify_url="https://x.example/")
+    store = History(tmp_path / "history.db")
+    key = "smart:/dev/disk/by-id/ata-A"
+    params = {"drive": "sda", "warnings": ["pending_sectors"], "counts": {"pending_sectors": 1}}
+    alerts = Alerts(lambda: settings, lambda _: None, sender, store=store)
+    await alerts.update({key: ("smart_warning", params)})
+    assert alerts.ack(key)
+    await alerts.update({key: ("smart_failing", params)})
+    await alerts.flush()
+    assert len(sent) == 2 and sent[1] == (render("en", "alert.smart_failing", params), True)
+    assert [(a["kind"], a["acknowledged"]) for a in alerts.status()] == [("smart_failing", False)]
+    assert [kind for _, kind in alerts.raised] == ["smart_warning", "smart_failing"]
+    # The same when it happened while the web UI was off: the note was on the warning.
+    again = Alerts(lambda: settings, lambda _: None, sender, store=store)
+    await again.update({key: ("smart_failing", params)})
+    assert again.status()[0]["acknowledged"] is False
+    # A note on the failure holds, and survives a restart.
+    assert again.ack(key)
+    await again.update({key: ("smart_failing", params)})
+    third = Alerts(lambda: settings, lambda _: None, sender, store=store)
+    await third.update({key: ("smart_failing", params)})
+    assert again.status()[0]["acknowledged"] and third.status()[0]["acknowledged"]
+    for each in (alerts, again, third):
+        await each.stop()
     store.close()
 
 

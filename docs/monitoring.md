@@ -142,7 +142,8 @@ hourly `tidy` keeps the names of each monitored drive that is here in `meta`
 
 `Monitor.conditions()` returns what is wrong now as `{key: (kind, params)}`.
 `Alerts.update` compares it with what was wrong before: each start and end is logged
-(`[alerts]`) and sent.
+(`[alerts]`) and sent. A change of kind is a new start: a drive with a SMART warning that
+now fails is sent as failing, and shows even if the warning was taken note of.
 
 | Kind | When |
 | --- | --- |

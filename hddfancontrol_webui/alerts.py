@@ -1,8 +1,9 @@
 """Keep the list of active alerts, log them and send a notification on each change.
 
 The monitor hands over every RECORD_PERIOD the conditions that hold now, as
-{key: (kind, params)}. A key that was not there before raises an alert; a
-key that is gone ends it. Each change is logged (in English) and, when an
+{key: (kind, params)}. A key that was not there before raises an alert, and
+so does one whose kind changed (a drive with a SMART warning that now
+fails); a key that is gone ends it. Each change is logged (in English) and, when an
 address is set, sent in the language of the settings, with the texts of the
 web UI (static/i18n, keys alert.<kind>).
 
@@ -176,27 +177,36 @@ class Alerts:
                 self.raised = [(float(ts), str(kind)) for ts, kind in json.loads(store.get_meta(RAISED_KEY) or "[]")]
 
     @staticmethod
-    def signature(key: str, params: dict[str, Any]) -> str:
-        """What an alert is about, without the values that change at every sample or boot."""
+    def signature(key: str, kind: str, params: dict[str, Any]) -> str:
+        """What an alert is about, without the values that change at every sample or boot.
+
+        A failing drive says so: its counts can be those of the warning it
+        had before, whose note must not hide it.
+        """
         left_out = (*VOLATILE_PARAMS, "drive") if STABLE_DRIVE in key else VOLATILE_PARAMS
-        return json.dumps({k: v for k, v in params.items() if k not in left_out}, sort_keys=True)
+        about = {k: v for k, v in params.items() if k not in left_out}
+        if kind == KIND_SMART_FAILING:
+            about["kind"] = kind
+        return json.dumps(about, sort_keys=True)
 
     def _saved_notes(self) -> dict[str, str]:
         """The notes of the store, with their signatures as signature() writes them now.
 
-        Those of 0.14.1 and before hold the name of the drive. Blocking.
+        Those of 0.14.1 and before hold the name of the drive, and do not say
+        that a drive was failing: such a drive shows again once. Blocking.
         """
         notes = self._store.notes() if self._store is not None else {}
         for key, saved in notes.items():
-            with suppress(ValueError, AttributeError):
-                notes[key] = self.signature(key, json.loads(saved))
+            with suppress(ValueError, TypeError, AttributeError):
+                about = json.loads(saved)
+                notes[key] = self.signature(key, about.pop("kind", ""), about)
         return notes
 
     def ack(self, key: str) -> bool:
         """Take note of an active alert. Blocking. False if unknown."""
         if key not in self.active:
             return False
-        signature = self.signature(key, self.active[key]["params"])
+        signature = self.signature(key, self.active[key]["kind"], self.active[key]["params"])
         self.acks[key] = signature
         if self._store is not None:
             self._store.save_note(key, signature)
@@ -213,9 +223,10 @@ class Alerts:
         settings = self._settings()
         count = len(self.raised)
         for key, (kind, params) in conditions.items():
-            if key in self.active:
+            if key in self.active and self.active[key]["kind"] == kind:
                 self.active[key]["params"] = params
                 continue
+            # New, or of another kind now: a SMART warning that became a failure is told as one.
             self.active[key] = {"kind": kind, "params": params, "since": now, "sent": now}
             self.raised.append((now, kind))
             self._log("ALERT: " + render("en", f"alert.{kind}", params))
@@ -250,7 +261,7 @@ class Alerts:
         if settings.notify_repeat_h <= 0:
             return
         for key, alert in self.active.items():
-            if self.acks.get(key) == self.signature(key, alert["params"]):
+            if self.acks.get(key) == self.signature(key, alert["kind"], alert["params"]):
                 continue
             if now - alert["sent"] < settings.notify_repeat_h * 3600:
                 continue
@@ -336,6 +347,6 @@ class Alerts:
     def status(self) -> list[dict[str, Any]]:
         """The alerts in force, oldest first, as JSON-ready data."""
         return [
-            {"key": key, **alert, "acknowledged": self.acks.get(key) == self.signature(key, alert["params"])}
+            {"key": key, **alert, "acknowledged": self.acks.get(key) == self.signature(key, alert["kind"], alert["params"])}
             for key, alert in sorted(self.active.items(), key=lambda item: item[1]["since"])
         ]

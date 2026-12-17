@@ -7,8 +7,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.14.2] - 2026-12-17
+
 ### Fixed
 
+- **A drive that goes from a SMART warning to failing is now reported.** The
+  alert already on was only updated: no notification was sent, the page still
+  showed a warning, and it could stay hidden if you had taken note of the
+  warning. It is now a new, urgent alert. A failing drive whose alert you had
+  hidden shows once more after the update.
 - **Alerts you took note of stay hidden after a restart.** The first check after
   a start runs before the first temperatures and the fan wear check: it took a
   hot drive or a worn fan for solved, forgot the note, and showed the alert
@@ -962,7 +969,8 @@ First release.
   `RESTORE_FAN_SETTINGS` is on by default: when hddfancontrol stops, the fans
   get their previous settings back instead of running at full speed.
 
-[Unreleased]: https://github.com/anto294/hddfancontrol_webui/compare/v0.14.1...main
+[Unreleased]: https://github.com/anto294/hddfancontrol_webui/compare/v0.14.2...main
+[0.14.2]: https://github.com/anto294/hddfancontrol_webui/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/anto294/hddfancontrol_webui/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/anto294/hddfancontrol_webui/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/anto294/hddfancontrol_webui/compare/v0.12.0...v0.13.0
