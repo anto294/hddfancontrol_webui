@@ -145,6 +145,13 @@ well be saved in that time. `Supervisor.start` then replaces what the save start
 used to start everything a second time over the first, which left a second hddfancontrol
 and a second control loop that no later stop could reach. (2026-12-17)
 
+**A fan that cannot be written raises an urgent alert.** A failed write was a line in the
+log at every step, and the page went on showing the fan as controlled while it stood at
+its last speed, next to drives that may get hot. Full speed cannot help: that is a write
+too. Urgent like a missing chip, since the fan is just as little controlled, and only
+after 120 s of failures: a single failed write is repaired by the next step, and must
+not wake anybody. (2026-12-17)
+
 ## Data
 
 **History and SMART summaries in SQLite.** Why: one file, no server, queries that

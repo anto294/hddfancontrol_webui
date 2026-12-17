@@ -7,6 +7,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- **Alert for a fan that cannot be controlled.** When the PWM value of a chosen
+  fan cannot be written for 2 minutes (the driver answers an error), the page and
+  the notifications say so, with the error, in the quiet hours too. It was only a
+  line in the log, repeated at every step; it is now logged once.
+
 ### Fixed
 
 - **Fan control that fails to start is tried again.** An error at the start was

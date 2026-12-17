@@ -56,6 +56,7 @@ KIND_FANS_MISSING = "fans_missing"
 KIND_DRIVE_MISSING = "drive_missing"
 KIND_SMART_ERROR = "smart_error"
 KIND_FAN_WEAR = "fan_wear"
+KIND_FAN_UNWRITABLE = "fan_unwritable"
 KINDS = (
     KIND_DRIVE_HOT,
     KIND_FAN_STALLED,
@@ -66,6 +67,7 @@ KINDS = (
     KIND_DRIVE_MISSING,
     KIND_SMART_ERROR,
     KIND_FAN_WEAR,
+    KIND_FAN_UNWRITABLE,
 )
 
 # Params that change at every sample: they are not part of what was taken note of.
@@ -90,7 +92,14 @@ RAISED_KEEP_S = 32 * 86400
 RAISED_MAX = 1000
 RAISED_KEY = "alerts_raised"
 # Alerts sent even in the quiet hours: something needs a hand now.
-URGENT_KINDS = (KIND_DRIVE_HOT, KIND_SAFETY, KIND_SMART_FAILING, KIND_FANS_MISSING, KIND_DRIVE_MISSING)
+URGENT_KINDS = (
+    KIND_DRIVE_HOT,
+    KIND_SAFETY,
+    KIND_SMART_FAILING,
+    KIND_FANS_MISSING,
+    KIND_FAN_UNWRITABLE,
+    KIND_DRIVE_MISSING,
+)
 # At most this many held messages go in the message sent after the quiet hours.
 HELD_LINES = 20
 

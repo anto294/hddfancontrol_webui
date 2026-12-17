@@ -17,6 +17,7 @@ from .alerts import (
     KIND_DRIVE_HOT,
     KIND_DRIVE_MISSING,
     KIND_FAN_STALLED,
+    KIND_FAN_UNWRITABLE,
     KIND_FAN_WEAR,
     KIND_FANS_MISSING,
     KIND_SAFETY,
@@ -43,6 +44,8 @@ TEMPS_HEARTBEAT = 600.0
 # A chosen fan that turned once and then shows 0 RPM this long, with a PWM
 # value well over its stop value, is reported as stalled.
 FAN_STALL_SECONDS = 120.0
+# A chosen fan whose PWM file could not be written for this long, with no write that worked.
+FAN_WRITE_SECONDS = 120.0
 # A hot drive alert ends this much under the maximum, so that it does not
 # start and end at every sample around the maximum.
 HOT_HYSTERESIS = 2.0
@@ -644,6 +647,12 @@ class Monitor:
             )
 
         fans = status.get("fans", {})
+        # Without a drive, or with its chip gone, a fan is not controlled at all: that is told elsewhere.
+        driven = chosen - set(status.get("missing_pwms", ())) if settings.complete else set()
+        for path, failure in fans.get("unwritable", {}).items():
+            if path in driven and failure["seconds"] >= FAN_WRITE_SECONDS:
+                params = {"fan": self._fan_name(path), "error": failure["error"]}
+                found[f"unwritable:{path}"] = (KIND_FAN_UNWRITABLE, params)
         if fans.get("safety") or fans.get("error") or fans.get("auto", {}).get("failsafe"):
             found["safety"] = (KIND_SAFETY, {})
 

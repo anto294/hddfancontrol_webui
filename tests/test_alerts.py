@@ -17,10 +17,10 @@ from aiohttp.test_utils import TestServer
 
 from hddfancontrol_webui import fancontrol
 from hddfancontrol_webui import notify as notify_module
-from hddfancontrol_webui.alerts import NOTE_GRACE_S, Alerts, render
+from hddfancontrol_webui.alerts import NOTE_GRACE_S, URGENT_KINDS, Alerts, render
 from hddfancontrol_webui.hardware import Hardware
 from hddfancontrol_webui.history import History
-from hddfancontrol_webui.monitor import FAN_STALL_SECONDS, SPUN_KEY, Monitor
+from hddfancontrol_webui.monitor import FAN_STALL_SECONDS, FAN_WRITE_SECONDS, SPUN_KEY, Monitor
 from hddfancontrol_webui.notify import NotifyError, send
 from hddfancontrol_webui.settings import Settings, from_dict
 
@@ -427,6 +427,30 @@ def test_the_fans_seen_turning_are_kept_whatever_happens(tmp_path: Path, fake_sy
     monitor._settings_ok = lambda: True
     assert monitor._seen_turning(Settings()) == set()
     assert monitor.history.get_meta(SPUN_KEY) == "[]"
+    monitor.history.close()
+
+
+def test_conditions_a_fan_that_cannot_be_written(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """Writes that fail for a while raise an urgent alert, for the fans under control only."""
+    monitor = conditions_monitor(tmp_path, fake_sys, fake_dev)
+
+    def told(seconds: float, path: str = PWM1, **status: Any) -> dict[str, Any]:
+        """The alerts of writes to path that failed for so long."""
+        fans = {"auto": {}, "unwritable": {path: {"error": "Input/output error", "seconds": seconds}}}
+        found = monitor.conditions({"mode": "running", "fans": fans, **status})
+        return {key: value for key, value in found.items() if key.startswith("unwritable:")}
+
+    assert not told(FAN_WRITE_SECONDS - 1)
+    alert = told(FAN_WRITE_SECONDS)["unwritable:" + PWM1]
+    assert alert == ("fan_unwritable", {"fan": "Front fan", "error": "Input/output error"})
+    assert alert[0] in URGENT_KINDS
+    text = render("en", "alert." + alert[0], alert[1])
+    assert text.startswith("Front fan cannot be controlled") and "(Input/output error)" in text
+    assert not told(3600, path="/sys/class/hwmon/hwmon2/pwm2")  # only moved by a slider
+    assert not told(3600, missing_pwms=[PWM1])  # its missing chip is told instead
+    settings = from_dict({"pwms": [{"path": PWM1, "start": 200, "stop": 60}]})
+    monitor._settings = lambda: settings  # without a drive, no fan is controlled
+    assert not told(3600)
     monitor.history.close()
 
 

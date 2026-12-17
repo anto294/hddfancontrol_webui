@@ -402,6 +402,57 @@ def test_manual_full_speed_is_written_again_after_a_failure(fake_sys: Path, monk
     assert sum("every fan goes to full speed" in line for line in lines) == 1
 
 
+async def test_failed_writes_are_told_once_and_timed(fake_sys: Path, fast: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A fan whose writes fail is logged once per error, with how long it lasts, over a restart too, until a write works."""
+    lines: list[str] = []
+    writer = PwmWriter(fake_sys)
+    fans = FanController(writer, lambda: None, lines.append)
+    clock = [1000.0]
+    monkeypatch.setattr(fancontrol.time, "monotonic", lambda: clock[0])
+    write = writer.write
+    error = OSError(5, "Input/output error")
+
+    def failing(path: str, value: int) -> None:
+        if path == PWM1:
+            raise error
+        write(path, value)
+
+    def said(text: str) -> int:
+        return sum(text in line for line in lines)
+
+    monkeypatch.setattr(writer, "write", failing)
+    fans._write(SETTINGS.pwms[0], 1.0)
+    assert fans.status()["unwritable"] == {PWM1: {"error": "Input/output error", "seconds": 0.0}}
+    clock[0] += 130
+    fans._full_speed([PWM1, PWM2])
+    assert fans.status()["unwritable"] == {PWM1: {"error": "Input/output error", "seconds": 130.0}}
+    assert said("cannot write") == 1 and read(fake_sys, "pwm2") == "255"
+    # Another error is logged again, and the time goes on.
+    error = OSError(16, "Device or resource busy")
+    fans._write(SETTINGS.pwms[0], 1.0)
+    assert said("cannot write") == 2 and fans.status()["unwritable"][PWM1]["seconds"] == 130.0
+    # Saving the settings (a stop and a start) does not make the fan look right; taking it out of them does.
+    await fans.stop()
+    fans.start_control(SETTINGS)
+    assert PWM1 in fans.status()["unwritable"]
+    await fans.stop()
+    fans.start_control(replace(SETTINGS, pwms=()))
+    assert not fans.status()["unwritable"]
+    await fans.stop()
+    # A write that works ends it, from the loop or from a slider.
+    fans._write(SETTINGS.pwms[0], 1.0)
+    monkeypatch.setattr(writer, "write", write)
+    fans._write(SETTINGS.pwms[0], 1.0)
+    assert not fans.status()["unwritable"] and said("can be written again") == 1
+    monkeypatch.setattr(writer, "write", failing)
+    fans._write(SETTINGS.pwms[0], 1.0)
+    monkeypatch.setattr(writer, "write", write)
+    fans.mode = "manual"
+    fans.set_manual(PWM1, 90)
+    assert not fans.status()["unwritable"] and said("can be written again") == 2
+    await fans.stop()
+
+
 async def test_manual_control_survives_an_error(fake_sys: Path, fast: None) -> None:
     """An unexpected error in manual control puts every fan touched at full speed and blocks the sliders."""
     current: dict[str, Any] = {"value": sample({"sda": 35.0, "coretemp.0/1": 60.0})}
