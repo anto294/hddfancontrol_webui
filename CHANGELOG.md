@@ -7,6 +7,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- **Fan control that fails to start is tried again.** An error at the start was
+  logged once, and the fans stayed as the board drives them until somebody pressed
+  **Restart**. The web UI now tries again until it works: after 5 seconds, then less
+  often, up to once a minute.
+
 ## [0.14.3] - 2026-12-17
 
 ### Changed

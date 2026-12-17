@@ -87,6 +87,13 @@ settings themselves cannot be saved. Why: after a reboot with a full or read-onl
 `/config`, an `OSError` used to stop the whole start (no fan control, no hddfancontrol,
 mode "stopped") with no retry; the next start finds the chip again anyway. (2026-11-20)
 
+**A start of fan control that fails is tried again until it works.** `startup` waits 5 s,
+then twice as long up to a minute. Why: an error there was logged once and the fans
+stayed with the chip, mode "stopped", until somebody opened the page and pressed
+Restart. On a NAS that boots by itself nobody may look for weeks. No limit on the number
+of tries: one a minute costs nothing, and giving up is the failure this is about.
+(2026-12-17)
+
 **The temperature samples of an earlier run of hddfancontrol are fenced off.** Before
 each start of hddfancontrol, `TempLog.fence` records the time of the newest sample, and
 nothing reads a sample that old again. Why: drives and extra sensors are told apart by

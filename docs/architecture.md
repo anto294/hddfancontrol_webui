@@ -140,7 +140,8 @@ cancelled at the stop; `checks` in the status is empty until they end.
 3. `Supervisor.start`: hddfancontrol, hd-idle, the fan controller. The page answers since
    before step 2, so a save, a restart or manual control may have started them already:
    it stops what runs first. During a PWM test it starts nothing, the end of the test
-   does.
+   does. A start that fails is logged and tried again after `START_RETRY_S` (5 s),
+   doubling up to `START_RETRY_MAX_S` (60 s), until it works; step 4 does not wait.
 4. `Monitor.start`: recording, SMART, alerts.
 
 Stop (SIGTERM or SIGINT):
