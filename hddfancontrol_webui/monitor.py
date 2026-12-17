@@ -84,6 +84,8 @@ WEAR_DROP = 0.15
 WEAR_MIN_SAMPLES = 30
 WEAR_MIN_RPM = 300.0
 WEAR_PERIOD = 86400.0
+# The baseline of a path that has none any more (an older version reads it as no baseline too).
+NO_BASELINE = "{}"
 
 # The meta key of the fans seen turning, as a JSON list of _fan_key(): a fan that stops
 # while the web UI is off must still raise fan_stalled after the start.
@@ -427,25 +429,52 @@ class Monitor:
                 status = self._status() if self._status is not None else {}
                 await self.alerts.update(await asyncio.to_thread(self.conditions, status))
 
+    def _fan_since(self, path: str, now: float) -> int:
+        """Since when the history of a PWM path is that of the fan there now (0: all of it). Blocking.
+
+        The history is kept by path, and the hwmon numbers of two chips can
+        swap at a boot: the RPM of one fan must not be told slower than that
+        of the other. The chip found at each path is kept in meta; with
+        another one there, the baseline of the path is dropped.
+        """
+        chip = self.hardware.chip_of(path)
+        if chip is None:
+            return 0
+        key = f"fan_at_{path}"
+        saved = self.history.get_meta(key)
+        at: dict[str, Any] = json.loads(saved) if saved else {"chip": chip, "since": 0}
+        if at["chip"] != chip:
+            self.history.set_meta(f"fan_baseline_{path}", NO_BASELINE)
+            at = {"chip": chip, "since": int(now)}
+        if json.dumps(at) != saved:
+            self.history.set_meta(key, json.dumps(at))
+        return int(at["since"])
+
     def fan_wear(self, now: float | None = None) -> dict[str, float]:
         """How much slower each chosen fan turns than at first, at the same PWM: {path: drop} for drops of WEAR_DROP. Blocking."""
         now = time.time() if now is None else now
         worn: dict[str, float] = {}
-        for pwm in self._settings().pwms:
+        chosen = self._settings().pwms
+        # Every output, not only the chosen ones: one of them may move there at the next boot.
+        since = {path: self._fan_since(path, now) for path in {*self._fans, *(pwm.path for pwm in chosen)}}
+        for pwm in chosen:
+            if pwm.chip and self.hardware.chip_of(pwm.path) != pwm.chip:
+                continue  # its chip is gone: another fan may be there
             key = f"fan_baseline_{pwm.path}"
             saved = self.history.get_meta(key)
-            if saved is None:
+            if saved in (None, NO_BASELINE):
                 # The fan's own first week: a fan added later, or moved to a new hwmon path, gets one too.
                 oldest = self.history.oldest("rpm", pwm.path)
-                if oldest is None or now - oldest < WEAR_BASELINE_AGE:
+                if oldest is None or now - max(oldest, since[pwm.path]) < WEAR_BASELINE_AGE:
                     continue
+                oldest = max(oldest, since[pwm.path])
                 base = self.history.fan_curve(pwm.path, oldest, oldest + WEAR_WINDOW)
                 if not base:
                     continue
                 self.history.set_meta(key, json.dumps({str(band): value for band, value in base.items()}))
             else:
                 base = {float(band): (rpm, count) for band, (rpm, count) in json.loads(saved).items()}
-            recent = self.history.fan_curve(pwm.path, int(now - WEAR_WINDOW), int(now))
+            recent = self.history.fan_curve(pwm.path, max(int(now - WEAR_WINDOW), since[pwm.path]), int(now))
             weight = ratio = 0.0
             for band, (rpm, count) in recent.items():
                 if band not in base:

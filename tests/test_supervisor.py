@@ -341,7 +341,7 @@ async def test_fans_follow_their_chip(
     store = SettingsStore(tmp_path / "config", {})
     store.save(from_dict(CONFIG))
     chip = "/sys/devices/platform/nct6775.656"
-    moved: list[tuple[str, str]] = []
+    moved: list[dict[str, str]] = []
     hddfancontrol = make_script("hddfancontrol", FAKE_HDDFANCONTROL)
     hdidle = make_script("hd-idle", "time.sleep(60)")
 
@@ -356,7 +356,7 @@ async def test_fans_follow_their_chip(
             hddfancontrol=hddfancontrol,
             hdidle=hdidle,
             hardware=Hardware(fake_dev, fake_sys),
-            on_pwm_moved=lambda old, new: moved.append((old, new)),
+            on_pwm_moved=moved.append,
         )
 
     supervisor = make()
@@ -370,7 +370,7 @@ async def test_fans_follow_their_chip(
     supervisor = make()
     await supervisor.start()
     assert supervisor.settings.pwms[0].path == moved_to and store.load()[0].pwms[0].path == moved_to
-    assert moved == [(PWM1, moved_to)]
+    assert moved == [{PWM1: moved_to}]
     await wait_for(lambda: moved_to in supervisor.fans.writer.values)
     await supervisor.stop()
 

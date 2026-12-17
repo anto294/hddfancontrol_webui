@@ -63,9 +63,23 @@ def test_move(tmp_path: Path) -> None:
     """The label of a fan follows its PWM file to a new hwmon number, and is kept on disk."""
     labels = Labels(tmp_path)
     labels.set("/sys/class/hwmon/hwmon2/pwm1", "Back 1")
-    labels.move("/sys/class/hwmon/hwmon2/pwm1", "/sys/class/hwmon/hwmon7/pwm1")
-    labels.move("/sys/class/hwmon/hwmon2/pwm5", "/sys/class/hwmon/hwmon7/pwm5")  # no label: nothing to do
+    labels.move({"/sys/class/hwmon/hwmon2/pwm1": "/sys/class/hwmon/hwmon7/pwm1"})
+    labels.move({"/sys/class/hwmon/hwmon2/pwm5": "/sys/class/hwmon/hwmon7/pwm5"})  # no label: nothing to do
     assert Labels(tmp_path).all() == {"/sys/class/hwmon/hwmon7/pwm1": "Back 1"}
+
+
+def test_move_of_two_chips_that_swap(tmp_path: Path) -> None:
+    """Two chips swap their hwmon numbers at a boot: each label follows its own fan, also when only one has a label."""
+    first, second = "/sys/class/hwmon/hwmon2/pwm1", "/sys/class/hwmon/hwmon3/pwm1"
+    labels = Labels(tmp_path)
+    labels.set(first, "Front")
+    labels.set(second, "Rear")
+    labels.set(DRIVE, "Disk")
+    labels.move({first: second, second: first})
+    assert Labels(tmp_path).all() == {second: "Front", first: "Rear", DRIVE: "Disk"}
+    labels.remove({first})
+    labels.move({first: second, second: first})
+    assert Labels(tmp_path).all() == {first: "Front", DRIVE: "Disk"}
 
 
 @pytest.mark.parametrize("content", [b"[" * 100000, b'{"a": "\xe9"}'])

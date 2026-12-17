@@ -31,6 +31,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **A missing fan no longer takes the speed of another one.** When the chip of a
   chosen fan was gone and another chip had its place in `/sys`, the fan found there
   could raise the alert of a stopped fan.
+- **Two fan chips that swap their hwmon numbers no longer mix up their fans.** After
+  such a boot each fan was still driven right, but a name given to a fan could end
+  up on the other one, and the alert of a worn fan could compare the two.
 - **`TLS_CERT` and `TLS_KEY` may be symbolic links**, as certbot gives them in its
   `live/` folder (mount the whole `/etc/letsencrypt`). Such a pair was not copied
   for the web server, and HTTPS stayed off when it could not read the key itself.

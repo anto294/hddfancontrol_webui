@@ -78,7 +78,9 @@ can be the hottest thing in a NAS case. (2026-11-16)
 
 **Fans are kept with the path of their chip and found again when the hwmon number
 changes.** Why: `hwmonN` numbers can change at every boot, and writing to the wrong
-output is worse than writing to none. (2026-11-16)
+output is worse than writing to none. Two chips can also swap their numbers: the labels
+are then moved all at once, and what the history of a path says of wear counts only from
+when its chip is the one there now. (2026-11-16, 2026-12-17)
 
 **Writing `/config` is never a condition for controlling the fans.** When a fan is found
 at a new hwmon number, saving the corrected settings at start and moving its label are

@@ -386,7 +386,7 @@ class Supervisor:
         hdidle: str = HDIDLE_BIN,
         read_only: bool = False,
         hardware: Hardware | None = None,
-        on_pwm_moved: Callable[[str, str], None] | None = None,
+        on_pwm_moved: Callable[[dict[str, str]], None] | None = None,
         fence_samples: Callable[[], None] | None = None,
         manual_timeout: float = MANUAL_IDLE_TIMEOUT,
         manual_watch_period: float = MANUAL_WATCH_PERIOD,
@@ -397,7 +397,7 @@ class Supervisor:
         With read_only, nothing is started and nothing can write the fans:
         the web UI only shows what it can read. With hardware, each fan is
         found again on its chip when the hwmon number changes, and
-        on_pwm_moved(old, new) is told (to move its label). fence_samples()
+        on_pwm_moved({old: new}) is told (to move the labels). fence_samples()
         (TempLog.fence) is called before each start of hddfancontrol, so the
         last sample of the run before is never read with new settings. Manual
         control ends by itself after manual_timeout seconds without
@@ -559,6 +559,7 @@ class Supervisor:
         to another chip.
         """
         pwms, missing = [], []
+        moves: dict[str, str] = {}
         for pwm in settings.pwms:
             if self.hardware is None:
                 pwms.append(pwm)
@@ -573,12 +574,7 @@ class Supervisor:
                 where = pwm.path
             elif where != pwm.path:
                 self._log(f"The fan chip moved: {pwm.path} is now {where}")
-                if self._on_pwm_moved is not None:
-                    # The label follows the fan; a label that cannot be written never stops a start or an apply.
-                    try:
-                        await asyncio.to_thread(self._on_pwm_moved, pwm.path, where)
-                    except OSError as err:
-                        self._log(f"ERROR: cannot move the label of {pwm.path} to {where}: {err}")
+                moves[pwm.path] = where
             pwms.append(replace(pwm, path=where, chip=chip))
         if self.hardware is not None:
             # A fan that is no PWM output of the host (and not one whose chip is
@@ -586,6 +582,13 @@ class Supervisor:
             # the list of outputs.
             known = await asyncio.to_thread(self.hardware.pwm_paths)
             missing += [pwm.path for pwm in pwms if pwm.path not in known and pwm.path not in missing]
+        if moves and self._on_pwm_moved is not None:
+            # The labels follow the fans. Done last, so that a start that fails above and is tried again
+            # never moves them twice. Labels that cannot be written never stop a start or an apply.
+            try:
+                await asyncio.to_thread(self._on_pwm_moved, moves)
+            except OSError as err:
+                self._log(f"ERROR: cannot move the labels of {', '.join(moves)}: {err}")
         return replace(settings, pwms=tuple(pwms)), missing
 
     async def _host_problems(self, settings: Settings) -> list[dict[str, Any]]:

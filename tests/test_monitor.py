@@ -465,6 +465,42 @@ def test_fan_wear_baseline_of_a_fan_added_later(tmp_path: Path, fake_sys: Path, 
     monitor.history.close()
 
 
+def test_fan_wear_never_compares_two_fans(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """Another chip at the path of a fan, after a boot, starts a new baseline: its slower fan is not a worn one."""
+    pwm = "/sys/class/hwmon/hwmon2/pwm1"
+    day, start = 86400, 1_000_000
+    chip = {"path": pwm, "start": 200, "stop": 75, "chip": "/sys/devices/platform/nct6775.656"}
+    settings = [from_dict({"drives": [DRIVE], "pwms": [chip]})]
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, settings[0])
+    monitor._settings = lambda: settings[0]
+
+    def record(first: int, last: int, rpm: float) -> None:
+        for ts in range(start + first * day, start + last * day, 600):
+            monitor.history.record(ts, [("pwm", pwm, 50.0), ("rpm", pwm, rpm)])
+
+    record(0, 21, 1500.0)
+    assert monitor.fan_wear(start + 21 * day) == {}
+    assert monitor.history.get_meta(f"fan_baseline_{pwm}")
+    # The boot: the it87 is hwmon2 now. Its chip gone, the chosen fan is not judged on it.
+    link = fake_sys / "class/hwmon/hwmon2/device"
+    link.unlink()
+    (fake_sys / "devices/platform/it87.2624").mkdir()
+    link.symlink_to("../../../devices/platform/it87.2624")
+    record(21, 22, 900.0)
+    assert monitor.fan_wear(start + 22 * day) == {}
+    # The fan of the it87 is chosen: the RPM of the other one is neither its baseline nor its last week.
+    settings[0] = from_dict({"drives": [DRIVE], "pwms": [{**chip, "chip": "/sys/devices/platform/it87.2624"}]})
+    record(22, 37, 900.0)
+    for after in (22, 23, 28, 37):
+        assert monitor.fan_wear(start + after * day) == {}
+    base = json.loads(monitor.history.get_meta(f"fan_baseline_{pwm}") or "{}")
+    assert [rpm for rpm, _count in base.values()] == [900.0]
+    # From there on it is judged like any other.
+    record(37, 44, 700.0)
+    assert monitor.fan_wear(start + 44 * day)[pwm] == pytest.approx(1 - 700 / 900, abs=0.01)
+    monitor.history.close()
+
+
 async def test_a_failing_job_does_not_stop_the_purge(
     tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
