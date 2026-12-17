@@ -541,6 +541,17 @@ class Monitor:
                 return f"{device.name or device.hwmon} {os.path.basename(path)}"
         return os.path.basename(path)
 
+    def _reading(self, pwm: Pwm) -> tuple[float | None, int | None]:
+        """PWM (%) and speed (RPM) of a chosen fan, as last recorded; (None, None) when its path is another chip's now.
+
+        The hwmon numbers can change while the chip of the fan is missing,
+        or before a start of fan control that fails has placed the fans: the
+        fan found there is another one.
+        """
+        if pwm.chip and self.hardware.chip_of(pwm.path) != pwm.chip:
+            return None, None
+        return self._fans.get(pwm.path, (None, None))
+
     def _seen_turning(self, settings: Settings) -> set[str]:
         """The fans seen turning, now or in an earlier run, with those that turn now. Blocking: SQLite.
 
@@ -550,9 +561,9 @@ class Monitor:
         may be another fan, without a sensor), but not while settings.json is
         broken and the environment stands in, nor while the chip of a fan is
         not known: with the fans set by the environment, it is found at each
-        start, and later when its driver loads late. A failed write (a full disk) is
-        logged once and tried again at the next look: it never keeps the
-        alerts from being updated.
+        start, and later when its driver loads late. A failed write (a full
+        disk) is logged once and tried again at the next look: it never
+        keeps the alerts from being updated.
         """
         if self._spun is None:
             saved = self.history.get_meta(SPUN_KEY)
@@ -562,7 +573,7 @@ class Monitor:
                 self._spun_saved = set()
             self._spun = set(self._spun_saved)
         chosen = {_fan_key(pwm) for pwm in settings.pwms}
-        self._spun |= {_fan_key(pwm) for pwm in settings.pwms if self._fans.get(pwm.path, (None, None))[1]}
+        self._spun |= {_fan_key(pwm) for pwm in settings.pwms if self._reading(pwm)[1]}
         if self._settings_ok() and all(pwm.chip for pwm in settings.pwms):
             self._spun &= chosen
         if self._spun != self._spun_saved:
@@ -622,7 +633,7 @@ class Monitor:
         mode = status.get("mode")
         spun = self._seen_turning(settings)
         for pwm in settings.pwms:
-            percent, rpm = self._fans.get(pwm.path, (None, None))
+            percent, rpm = self._reading(pwm)
             # Halfway between stop and start, the fan turns for sure.
             threshold = (pwm.start + pwm.stop) / 2 * 100 / 255
             watching = mode not in ("pwm_test", "read_only") and _fan_key(pwm) in spun

@@ -28,6 +28,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   is refused, its output is set to manual mode again before the next try. That was
   done only once, at the start: after the module of the chip was loaded again, some
   chips could refuse every value until a restart.
+- **A missing fan no longer takes the speed of another one.** When the chip of a
+  chosen fan was gone and another chip had its place in `/sys`, the fan found there
+  could raise the alert of a stopped fan.
 - **`TLS_CERT` and `TLS_KEY` may be symbolic links**, as certbot gives them in its
   `live/` folder (mount the whole `/etc/letsencrypt`). Such a pair was not copied
   for the web server, and HTTPS stayed off when it could not read the key itself.

@@ -408,6 +408,26 @@ def test_a_fan_stopped_before_the_start_is_stalled(tmp_path: Path, fake_sys: Pat
     assert stalled(pwms=[fan])
 
 
+def test_the_fan_of_another_chip_is_not_the_chosen_one(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """While the chip of a fan is gone, the fan found at its path neither marks it as seen turning nor as stalled."""
+    speed = fake_sys / "class/hwmon/hwmon2/fan1_input"
+    (fake_sys / "class/hwmon/hwmon2/pwm1").write_text("200\n")
+    gone = {"path": PWM1, "start": 200, "stop": 60, "chip": "/sys/devices/platform/it87.2624"}
+    monitor = conditions_monitor(tmp_path, fake_sys, fake_dev, pwms=[gone])
+    status = {"mode": "fans_missing", "missing_pwms": [PWM1]}
+    monitor.record_once()  # it turns at 812 RPM, but it is the fan of the nct6775
+    monitor.conditions(status, now=0)
+    assert monitor.history.get_meta(SPUN_KEY) is None
+    monitor.history.set_meta(SPUN_KEY, json.dumps([gone["chip"] + "|pwm1"]))
+    monitor._spun = None
+    speed.write_text("0\n")
+    monitor.record_once()
+    monitor.conditions(status, now=0)
+    assert "stalled:" + PWM1 not in monitor.conditions(status, now=FAN_STALL_SECONDS)
+    assert "it87" in (monitor.history.get_meta(SPUN_KEY) or "")  # still chosen: not forgotten
+    monitor.history.close()
+
+
 def test_the_fans_seen_turning_are_kept_whatever_happens(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     """Not forgotten while settings.json is broken; a bad value or a failed write never stops the alerts."""
     monitor = conditions_monitor(tmp_path, fake_sys, fake_dev)
