@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import os
+import sqlite3
 import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime
@@ -32,7 +33,7 @@ from .fancontrol import NULL_HOLD_INTERVALS, DriveTemps, drive_ceiling
 from .hardware import Drive, Hardware
 from .health import assess
 from .history import History
-from .settings import Settings
+from .settings import Pwm, Settings
 from .smart import STATUS_ERROR, STATUS_STANDBY, failed_now, read_smart, start_selftest, trend_values
 from .templog import TempLog, split_sample
 
@@ -81,6 +82,10 @@ WEAR_MIN_SAMPLES = 30
 WEAR_MIN_RPM = 300.0
 WEAR_PERIOD = 86400.0
 
+# The meta key of the fans seen turning, as a JSON list of _fan_key(): a fan that stops
+# while the web UI is off must still raise fan_stalled after the start.
+SPUN_KEY = "fans_spun"
+
 # How often the SMART loop looks at its interval.
 SMART_CHECK_PERIOD = 60.0
 
@@ -88,6 +93,14 @@ _LOGGER = logging.getLogger(__name__)
 
 SmartReader = Callable[[str], Awaitable[dict[str, Any]]]
 SelfTest = Callable[[str, str], Awaitable[dict[str, Any]]]
+
+
+# ---------------------------
+#   _fan_key
+# ---------------------------
+def _fan_key(pwm: Pwm) -> str:
+    """A name of a fan output that a boot does not change: its chip and its file (the path, while the chip is not known)."""
+    return f"{pwm.chip}|{os.path.basename(pwm.path)}" if pwm.chip else pwm.path
 
 
 # ---------------------------
@@ -131,8 +144,10 @@ class Monitor:
         self._settings_ok = settings_ok or (lambda: True)
         # Whether the last tidy() held back its deletions, so that it says so once.
         self._tidy_held = False
-        # Fans seen turning (so they have a speed sensor), and since when a fan shows 0 RPM.
-        self._spun: set[str] = set()
+        # Chosen fans seen turning (so they have a speed sensor), by _fan_key(), as last saved
+        # in history.db (None: not read yet); and since when a fan shows 0 RPM.
+        self._spun: set[str] | None = None
+        self._spun_saved: set[str] = set()
         self._stall_since: dict[str, float] = {}
         # The last reading of each drive for the hot alert, held over a null like the fan control does.
         self._hot_temps = DriveTemps(0.0)
@@ -523,6 +538,37 @@ class Monitor:
                 return f"{device.name or device.hwmon} {os.path.basename(path)}"
         return os.path.basename(path)
 
+    def _seen_turning(self, settings: Settings) -> set[str]:
+        """The fans seen turning, now or in an earlier run, with those that turn now. Blocking: SQLite.
+
+        Kept in history.db, since without a speed sensor a fan always reads
+        0 RPM: only one that turned once can be told stalled. A fan taken out
+        of the settings is forgotten, so choosing it again starts afresh (it
+        may be another fan, without a sensor), but not while settings.json is
+        broken and the environment stands in. A failed write (a full disk) is
+        logged once and tried again at the next look: it never keeps the
+        alerts from being updated.
+        """
+        if self._spun is None:
+            saved = self.history.get_meta(SPUN_KEY)
+            try:
+                self._spun_saved = {str(key) for key in json.loads(saved or "[]")}
+            except (ValueError, TypeError):  # not a list: written again below
+                self._spun_saved = set()
+            self._spun = set(self._spun_saved)
+        chosen = {_fan_key(pwm) for pwm in settings.pwms}
+        self._spun |= {_fan_key(pwm) for pwm in settings.pwms if self._fans.get(pwm.path, (None, None))[1]}
+        if self._settings_ok():
+            self._spun &= chosen
+        if self._spun != self._spun_saved:
+            try:
+                self.history.set_meta(SPUN_KEY, json.dumps(sorted(self._spun)))
+                self._spun_saved = set(self._spun)
+                self._worked("saving the fans seen turning")
+            except sqlite3.Error as err:
+                self._failed("saving the fans seen turning", err)
+        return self._spun
+
     def conditions(self, status: dict[str, Any], now: float | None = None) -> dict[str, Condition]:
         """What is wrong now, as {key: (kind, params)}. Blocking: files and SQLite.
 
@@ -569,13 +615,12 @@ class Monitor:
                         found[key] = (KIND_DRIVE_HOT, dict(alert["params"]))
 
         mode = status.get("mode")
+        spun = self._seen_turning(settings)
         for pwm in settings.pwms:
             percent, rpm = self._fans.get(pwm.path, (None, None))
-            if rpm:
-                self._spun.add(pwm.path)
             # Halfway between stop and start, the fan turns for sure.
             threshold = (pwm.start + pwm.stop) / 2 * 100 / 255
-            watching = mode not in ("pwm_test", "read_only") and pwm.path in self._spun
+            watching = mode not in ("pwm_test", "read_only") and _fan_key(pwm) in spun
             if watching and rpm == 0 and percent is not None and percent >= threshold:
                 since = self._stall_since.setdefault(pwm.path, now)
                 if now - since >= FAN_STALL_SECONDS:

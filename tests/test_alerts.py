@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import socket
+import sqlite3
 import time
 from pathlib import Path
 from typing import Any
@@ -19,7 +20,7 @@ from hddfancontrol_webui import notify as notify_module
 from hddfancontrol_webui.alerts import NOTE_GRACE_S, Alerts, render
 from hddfancontrol_webui.hardware import Hardware
 from hddfancontrol_webui.history import History
-from hddfancontrol_webui.monitor import FAN_STALL_SECONDS, Monitor
+from hddfancontrol_webui.monitor import FAN_STALL_SECONDS, SPUN_KEY, Monitor
 from hddfancontrol_webui.notify import NotifyError, send
 from hddfancontrol_webui.settings import Settings, from_dict
 
@@ -370,6 +371,62 @@ def test_conditions_stalled_fan(tmp_path: Path, fake_sys: Path, fake_dev: Path) 
     (fake_sys / "class/hwmon/hwmon2/pwm1").write_text("100\n")  # under halfway between stop and start
     monitor.record_once()
     assert not monitor.conditions({"mode": "running"}, now=2000)
+    monitor.history.close()
+
+
+def test_a_fan_stopped_before_the_start_is_stalled(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """A fan seen turning in an earlier run, and stopped when the web UI starts, raises fan_stalled; one never seen does not."""
+    speed = fake_sys / "class/hwmon/hwmon2/fan1_input"
+    (fake_sys / "class/hwmon/hwmon2/pwm1").write_text("200\n")
+    speed.write_text("0\n")
+
+    def stalled(**settings: Any) -> bool:
+        """Start a web UI on the same history.db: does it tell the fan stalled?"""
+        monitor = conditions_monitor(tmp_path, fake_sys, fake_dev, **settings)
+        monitor.record_once()
+        monitor.conditions({"mode": "running"}, now=0)
+        found = monitor.conditions({"mode": "running"}, now=FAN_STALL_SECONDS)
+        monitor.history.close()
+        return any(key.startswith("stalled:") for key in found)
+
+    chip = "/sys/devices/platform/nct6775.656"
+    fan = {"path": PWM1, "start": 200, "stop": 60, "chip": chip}
+    assert not stalled(pwms=[fan])  # never seen turning: it may have no speed sensor
+    speed.write_text("800\n")
+    assert not stalled(pwms=[fan])
+    speed.write_text("0\n")
+    assert stalled(pwms=[fan])
+    # Another output found at the same path after a boot is another fan.
+    assert not stalled(pwms=[{**fan, "chip": "/sys/devices/platform/it87.2624"}])
+    # Taken out of the settings (just above), the first one starts afresh.
+    assert not stalled(pwms=[fan])
+
+
+def test_the_fans_seen_turning_are_kept_whatever_happens(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """Not forgotten while settings.json is broken; a bad value or a failed write never stops the alerts."""
+    monitor = conditions_monitor(tmp_path, fake_sys, fake_dev)
+    logged: list[str] = []
+    monitor._log = logged.append
+    monitor.history.set_meta(SPUN_KEY, "7")
+    monitor.record_once()
+    save = monitor.history.set_meta
+
+    def full(key: str, value: str) -> None:
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monitor.history.set_meta = full  # type: ignore[method-assign]  # the disk is full
+    for _ in range(2):
+        assert monitor._seen_turning(monitor._settings()) == {PWM1}
+    assert len(logged) == 1 and "disk is full" in logged[0]
+    monitor.history.set_meta = save  # type: ignore[method-assign]
+    monitor.conditions({"mode": "running"})
+    assert json.loads(monitor.history.get_meta(SPUN_KEY) or "") == [PWM1] and "works again" in logged[-1]
+    # The environment that stands in for a broken settings.json lists no fan.
+    monitor._settings_ok = lambda: False
+    assert monitor._seen_turning(Settings()) == {PWM1}
+    monitor._settings_ok = lambda: True
+    assert monitor._seen_turning(Settings()) == set()
+    assert monitor.history.get_meta(SPUN_KEY) == "[]"
     monitor.history.close()
 
 

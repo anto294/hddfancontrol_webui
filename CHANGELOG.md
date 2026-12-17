@@ -13,6 +13,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   logged once, and the fans stayed as the board drives them until somebody pressed
   **Restart**. The web UI now tries again until it works: after 5 seconds, then less
   often, up to once a minute.
+- **A fan that stopped while the web UI was off now raises its alert.** Only a fan
+  seen turning since the last start could be told stopped, so one that died with the
+  NAS off, or before an update, was never reported. The fans seen turning are now
+  remembered. After this update, each fan has to be seen turning once.
 
 ## [0.14.3] - 2026-12-17
 

@@ -259,6 +259,14 @@ user already knows of a SMART warning or a worn fan, and an update of the image 
 repeat it; but after a start the web UI cannot tell a drive that stayed hot from one that
 is hot again, and a message too many costs less than a missed one. (2026-12-17)
 
+**The fans seen turning are remembered across restarts.** A fan is told stalled only if
+it turned once, since an output without a speed sensor always reads 0 RPM. That was kept
+in memory: a fan that died with the NAS off, or before an update of the web UI, never
+raised an alert. It is now a list in `meta`, by the chip and the output. Not taken from
+the RPM history: that expires after `history_days`, and it is kept by path, which can
+belong to another fan after a boot. A fan taken out of the settings leaves the list, so
+choosing the output again (another fan may be on it) starts afresh. (2026-12-17)
+
 ## Security
 
 **Privilege separation: a root core on a Unix socket, an unprivileged gateway on the
