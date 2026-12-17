@@ -31,6 +31,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- **`TZ` now works in the Docker image.** The image had no time zone data, so a zone
+  such as `Europe/Rome` was silently taken as UTC: the SMART reads, the self-tests, the
+  summary and the quiet hours ran at UTC times. If you had shifted a schedule to make
+  up for it, set it back to local time.
 - **A missing fan no longer takes another one, and the settings, with it.** When the
   chip of a chosen fan was gone at a boot and another chosen fan had moved to its old
   hwmon number, neither was controlled. The settings were saved with the same fan
