@@ -132,6 +132,12 @@ and the checks only report. A daemon thread rather than `asyncio.to_thread`: a c
 that never returns would otherwise hold a thread of the shared pool, which
 `asyncio.run` waits for at exit. (2026-11-22)
 
+**The start stops what already runs, instead of refusing changes until it ran.** The
+first sensor scan can take minutes, and the page works meanwhile: the guided setup may
+well be saved in that time. `Supervisor.start` then replaces what the save started. Why: it
+used to start everything a second time over the first, which left a second hddfancontrol
+and a second control loop that no later stop could reach. (2026-12-17)
+
 ## Data
 
 **History and SMART summaries in SQLite.** Why: one file, no server, queries that

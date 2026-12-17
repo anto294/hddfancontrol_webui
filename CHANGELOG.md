@@ -13,6 +13,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   ones (a hot drive, fans at full speed, a failing or missing drive, missing
   fans) still go out at every start.
 
+### Fixed
+
+- **Settings saved in the first minute after a start no longer run fan control
+  twice.** The web UI answers while the sensor modules are still being looked
+  for. Saving the settings, pressing Restart, or starting manual control or a PWM
+  test in that time left a second hddfancontrol and a second fan control loop
+  running until the next restart of the container, out of reach of Restart and of
+  the PWM test.
+
 ## [0.14.2] - 2026-12-17
 
 ### Fixed

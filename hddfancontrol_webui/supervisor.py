@@ -456,18 +456,33 @@ class Supervisor:
         self.logs.add(SOURCE_WEBUI, text)
 
     async def start(self) -> None:
-        """Start everything with the settings in force."""
+        """Start everything with the settings in force.
+
+        The page answers before this runs: the first sensor scan may take
+        minutes, and settings saved, a restart or manual control meanwhile
+        have started everything already. So what runs is stopped first: a
+        second hddfancontrol or control loop started over the first would
+        leave that one running for good, out of reach of every stop. During
+        a PWM test nothing is started: its end does (_after_test).
+        """
         async with self._lock:
             settings, missing = await self._placed(self.settings)
             await self._keep_place(settings)
             self.settings, self.missing_pwms = settings, missing
-            if not self.read_only:
-                given = await asyncio.to_thread(self.fans.writer.restore_leftovers)
-                if given:
-                    self._log("The last run was killed: these fans got their mode back: " + ", ".join(given))
-            await self._start_daemons()
+            if not self.test.running:
+                await self._stop_daemons()
+                await self._give_back_leftovers()
+                await self._start_daemons()
         if self.hardware is not None and not self.read_only and (self._place_watch is None or self._place_watch.done()):
             self._place_watch = asyncio.create_task(self._watch_place(), name="place-watch")
+
+    async def _give_back_leftovers(self) -> None:
+        """Give back the fans that a killed run of this boot left in manual mode and this run does not drive."""
+        if self.read_only:
+            return
+        given = await asyncio.to_thread(self.fans.writer.restore_leftovers)
+        if given:
+            self._log("The last run was killed: these fans got their mode back: " + ", ".join(given))
 
     async def _keep_place(self, settings: Settings) -> None:
         """Save settings whose fans moved, or got their chip recorded, when the settings come from the file.
@@ -949,6 +964,8 @@ class Supervisor:
             # hddfancontrol pwm-test leaves the outputs in manual mode at its
             # last value: give each one back the mode and value it had.
             await asyncio.to_thread(self.fans.writer.restore)
+            # Not done yet when the test began before start() (during the first sensor scan).
+            await self._give_back_leftovers()
             await self.hddfancontrol.stop()  # it measured for the watch; _start_daemons starts it again
             self.test.running = False
             self.test.current = None

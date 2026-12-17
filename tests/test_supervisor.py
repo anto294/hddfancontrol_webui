@@ -1051,3 +1051,38 @@ async def test_recheck_says_which_fans_came_back_and_which_are_gone(
     came_back = [text for text in lines() if "came back" in text]
     assert came_back == ["The chip of these fans came back, they are controlled again: /sys/class/hwmon/hwmon3/pwm1"]
     await supervisor.stop()
+
+
+def running(name: str) -> list[asyncio.Task[Any]]:
+    """The tasks of this name that still run."""
+    return [task for task in asyncio.all_tasks() if task.get_name() == name and not task.done()]
+
+
+@pytest.mark.parametrize("before", ["save", "restart", "manual"])
+async def test_start_replaces_what_the_page_started_meanwhile(setup: tuple[Supervisor, Path], before: str) -> None:
+    """The page answers during the first sensor scan: what it started is stopped by start(), never doubled."""
+    supervisor, _ = setup
+    if before == "save":
+        await supervisor.apply(from_dict(CONFIG))
+    elif before == "restart":
+        await supervisor.restart()
+    else:
+        await supervisor.set_manual(True)
+    loop = "fan-manual" if before == "manual" else "fan-control"
+    assert len(running(loop)) == 1 and len(running("daemon-hddfancontrol")) == 1
+    await supervisor.start()
+    assert len(running(loop)) == 1 and len(running("daemon-hddfancontrol")) == 1
+    await supervisor.stop()
+    assert not running(loop) and not running("daemon-hddfancontrol")
+
+
+async def test_start_leaves_a_pwm_test_alone(setup: tuple[Supervisor, Path]) -> None:
+    """A PWM test asked during the first sensor scan goes on: the fan control starts at its end, once."""
+    supervisor, _ = setup
+    await supervisor.start_pwm_test([PWM1])
+    await supervisor.start()
+    assert supervisor.test.running and not supervisor.fans.active
+    await wait_for(lambda: not supervisor.test.running and supervisor.fans.active)
+    assert supervisor.test.results[PWM1]["status"] == "done"
+    assert len(running("fan-control")) == 1 and len(running("daemon-hddfancontrol")) == 1
+    await supervisor.stop()

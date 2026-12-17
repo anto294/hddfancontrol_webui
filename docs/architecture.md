@@ -137,7 +137,10 @@ cancelled at the stop; `checks` in the status is empty until they end.
    answers 202 at once and runs in the background (longer than the gateway's
    `CORE_TIMEOUT_S`); the page follows `sensors.state` in the status and reads the
    hardware again when it is `done`.
-3. `Supervisor.start`: hddfancontrol, hd-idle, the fan controller.
+3. `Supervisor.start`: hddfancontrol, hd-idle, the fan controller. The page answers since
+   before step 2, so a save, a restart or manual control may have started them already:
+   it stops what runs first. During a PWM test it starts nothing, the end of the test
+   does.
 4. `Monitor.start`: recording, SMART, alerts.
 
 Stop (SIGTERM or SIGINT):
