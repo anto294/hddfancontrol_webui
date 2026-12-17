@@ -912,12 +912,14 @@ class Supervisor:
             log("PWM test cancelled")
             raise
         finally:
-            if watch is not None:
-                try:
+            try:
+                if watch is not None:
                     await asyncio.shield(cancel_and_wait(watch))
-                except Exception as err:  # the outputs must be given back whatever the watch did
-                    log(f"ERROR: the watch of the PWM test failed: {err!r}")
-            await asyncio.shield(self._after_test(log))
+            except Exception as err:  # the outputs must be given back whatever the watch did
+                log(f"ERROR: the watch of the PWM test failed: {err!r}")
+            finally:
+                # Also after a cancel that came while waiting for the watch (Cancel, or the stop, as the test ends).
+                await asyncio.shield(self._after_test(log))
 
     async def _watch_test(self, task: asyncio.Task[Any], log: Callable[[str], None]) -> None:
         """Cancel the PWM test when a drive reaches its maximum or the temperatures stop coming in.

@@ -21,6 +21,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   test in that time left a second hddfancontrol and a second fan control loop
   running until the next restart of the container, out of reach of Restart and of
   the PWM test.
+- **A PWM test cancelled just as it ends always gives the fans back.** In that
+  instant the cancel could skip the last step: the test counted as running for
+  good, and every change was refused until a restart of the container.
 
 ## [0.14.2] - 2026-12-17
 

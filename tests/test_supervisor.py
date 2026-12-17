@@ -1086,3 +1086,24 @@ async def test_start_leaves_a_pwm_test_alone(setup: tuple[Supervisor, Path]) -> 
     assert supervisor.test.results[PWM1]["status"] == "done"
     assert len(running("fan-control")) == 1 and len(running("daemon-hddfancontrol")) == 1
     await supervisor.stop()
+
+
+async def test_cancel_while_the_pwm_test_ends(setup: tuple[Supervisor, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    """A cancel that comes while the end of the test waits for its watch does not skip giving the outputs back."""
+    supervisor, _ = setup
+    waiting = asyncio.Event()
+    real = supervisor_module.cancel_and_wait
+
+    async def slow(task: asyncio.Task[Any]) -> None:
+        if task.get_name() == "pwm-test-watch":
+            waiting.set()
+            await asyncio.sleep(0.2)
+        await real(task)
+
+    monkeypatch.setattr(supervisor_module, "cancel_and_wait", slow)
+    await supervisor.start()
+    await supervisor.start_pwm_test([PWM1])
+    await asyncio.wait_for(waiting.wait(), 5)
+    await supervisor.cancel_pwm_test()
+    await wait_for(lambda: not supervisor.test.running and supervisor.fans.active)
+    await supervisor.stop()
