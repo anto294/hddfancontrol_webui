@@ -33,9 +33,9 @@ MACROS = {
 }
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 DAYS = ("sun", "mon", "tue", "wed", "thu", "fri", "sat")
-# (low, high, names, names offset) of each field.
 # A number of a field: ASCII digits only (str.isdigit also takes "²", which int() refuses), and few of them.
 _NUMBER = re.compile(r"[0-9]{1,4}")
+# (low, high, names, names offset) of each field.
 FIELDS = (
     (0, 59, (), 0),
     (0, 23, (), 0),
