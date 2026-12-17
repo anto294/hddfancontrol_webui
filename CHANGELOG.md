@@ -31,6 +31,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   the same input twice in `HWMONS` (the page does not allow it), or under two
   paths, the last drive was taken for a sensor: its temperature did not move the
   fans, and its maximum was not checked.
+- **The Overview no longer counts the extra sensors as drives.** A CPU or chipset
+  sensor chosen in Settings was listed as a drive, could be the "hottest drive"
+  and turned red at the limits of the drives. It now has its own line, with the
+  name of its chip and the colors of its own range.
 
 ## [0.14.2] - 2026-12-17
 

@@ -137,6 +137,16 @@ async def test_status_and_health(make_client: ClientMaker) -> None:
     assert status["update"] is None  # no UpdateCheck (CHECK_UPDATES=false)
 
 
+async def test_status_tells_the_sensors_from_the_drives(make_client: ClientMaker) -> None:
+    """The extra sensors of the settings are named in the sample, so that the page draws no CPU as a drive."""
+    client = await make_client(env={"HWMONS": "/sys/class/hwmon/hwmon0/temp1_input"})
+    measures = [("sda X", 41.0), ("sdb Y", None), ("coretemp.0/1", 60.0)]
+    line = {"time_utc": "2026-11-16T10:01:00Z", "measures": [{"device": d, "temp_celcius": t} for d, t in measures]}
+    client.server.app[TEMP_LOG].path.write_text(json.dumps(line) + "\n")
+    latest = (await (await client.get("/api/status")).json())["latest"]
+    assert latest["temps"] == dict(measures) and latest["sensors"] == [["coretemp.0/1", 60.0]]
+
+
 async def test_status_names_a_newer_release(make_client: ClientMaker) -> None:
     """The status carries what the update check found."""
     client = await make_client()

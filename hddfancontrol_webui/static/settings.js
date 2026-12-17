@@ -71,7 +71,7 @@ function renderCurve() {
   } else {
     chart.append(svg("path", { d: `M${x(from)},${y(minSpeed)}H${x(low)}L${x(high)},${y(100)}H${width - pad.right}`, class: "series c1" }));
   }
-  const temps = state.status && state.status.latest ? Object.values(state.status.latest.temps).filter((v) => v !== null) : [];
+  const temps = latestDrives().map(([, value]) => value).filter((value) => value !== null);
   // In auto mode the dot sits at the speed the controller chose, when it runs.
   const autoSpeed = state.status && state.status.fans.auto.speed !== null ? state.status.fans.auto.speed * 100 : null;
   if (temps.length && (!auto || autoSpeed !== null)) {

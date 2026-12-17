@@ -45,3 +45,24 @@ every(10, async () => {
         [NODE, "-e", program], capture_output=True, text=True, timeout=30, check=True
     )  # noqa: S603  # node and our own script
     assert json.loads(result.stdout) == {"calls": 3, "errors": ["Error: network down"], "pending": 1}
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_latest_drives_leaves_the_sensors_out() -> None:
+    """The extra sensors of a sample are no drives: not in the list, the hottest or the count."""
+    program = function_source("app.js", "latestDrives") + """
+const out = [];
+for (const latest of [
+  null,
+  { temps: { "sda X": 41, "sdb Y": null, "coretemp.0/1": 60 }, sensors: [["coretemp.0/1", 60]] },
+  { temps: { "sda X": 41 } },
+]) {
+  globalThis.state = { status: { latest } };
+  out.push(latestDrives());
+}
+process.stdout.write(JSON.stringify(out));
+"""
+    result = subprocess.run(
+        [NODE, "-e", program], capture_output=True, text=True, timeout=30, check=True
+    )  # noqa: S603  # node and our own script
+    assert json.loads(result.stdout) == [[], [["sda X", 41], ["sdb Y", None]], [["sda X", 41]]]

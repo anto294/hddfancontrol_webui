@@ -217,10 +217,15 @@ async def get_status(request: web.Request) -> web.Response:
     data = app[SUPERVISOR].status()
     alerts = app[MONITOR].alerts
     report: SensorReport = app[STATE]["sensors"]
+    latest = await asyncio.to_thread(app[TEMP_LOG].latest)
+    if latest is not None:
+        # Only the settings say which temperatures are drives: the page must not draw a sensor as one.
+        _, measured = split_sample(latest, len(app[SUPERVISOR].settings.hwmons))
+        latest = {"time": latest["time"], "temps": latest["temps"], "sensors": measured}
     data.update(
         version=VERSION,
         sensors=report.to_dict(),
-        latest=await asyncio.to_thread(app[TEMP_LOG].latest),
+        latest=latest,
         smart_refreshing=app[MONITOR].smart_refreshing,
         checks=app[STATE]["checks"],
         alerts=alerts.status() if alerts is not None else [],
