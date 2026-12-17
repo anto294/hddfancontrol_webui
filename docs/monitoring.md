@@ -190,6 +190,9 @@ networks (`10/8`, `192.168/16`, `fc00::/7`…) stay allowed.
   raised.
 - **Reminders:** an alert still on is sent again every `notify_repeat_h` hours, unless
   someone took note of it.
+- **Restart:** the alerts that are on are sent again at a start, because the list of
+  alerts is not kept, only the notes are. One taken note of, and no worse, is sent again
+  only when its kind is urgent (the kinds below).
 - **Quiet hours** (`notify_quiet`, local time): only the urgent kinds (`drive_hot`,
   `safety`, `smart_failing`, `fans_missing`, `drive_missing`) go out; the rest is held
   and sent as one message when the quiet hours end.

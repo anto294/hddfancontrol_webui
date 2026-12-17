@@ -7,6 +7,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+
+- **A restart no longer sends again the alerts you took note of.** The urgent
+  ones (a hot drive, fans at full speed, a failing or missing drive, missing
+  fans) still go out at every start.
+
 ## [0.14.2] - 2026-12-17
 
 ### Fixed

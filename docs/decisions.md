@@ -234,6 +234,11 @@ hidden SMART alert again. The name is now left out when the alert is kept under 
 only as `/dev/sdX` the name stays in. Why: there the letter is all there is, and a note
 must never hide the alert of another drive. (2026-12-17)
 
+**A restart does not send again what was taken note of, unless it is urgent.** Why: the
+user already knows of a SMART warning or a worn fan, and an update of the image must not
+repeat it; but after a start the web UI cannot tell a drive that stayed hot from one that
+is hot again, and a message too many costs less than a missed one. (2026-12-17)
+
 ## Security
 
 **Privilege separation: a root core on a Unix socket, an unprivileged gateway on the
