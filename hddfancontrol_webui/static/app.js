@@ -429,6 +429,28 @@ function ackButton(key, acked) {
   return button;
 }
 
+// The drives of the last sample, as [log name, temperature]: the extra sensors of the settings are in it too.
+function latestDrives() {
+  const latest = state.status && state.status.latest;
+  if (!latest) return [];
+  const sensors = new Set((latest.sensors || []).map(([name]) => name));
+  return Object.entries(latest.temps).filter(([name]) => !sensors.has(name));
+}
+
+// "coretemp · Package id 0" for an extra sensor, the index-th of the settings; its level is that of its own range.
+function sensorLine(index, name, value) {
+  const hwmon = state.settings ? state.settings.hwmons[index] : undefined;
+  const input = hwmon ? state.hardware.hwmons.flatMap((device) => device.temps.map((temp) => ({ ...temp, chip: device.name || device.hwmon }))).find((temp) => temp.path === hwmon.path) : undefined;
+  const title = input ? `${input.chip} · ${input.label}` : name;
+  const label = el("span", { class: "meter-name" }, el("span", { class: "meter-title", text: title, title }), el("small", { class: "muted", text: t("settings.sensor") }));
+  const low = hwmon && typeof hwmon.temp_min === "number" ? hwmon.temp_min : null;
+  const high = hwmon && typeof hwmon.temp_max === "number" ? hwmon.temp_max : null;
+  const ranged = value !== null && low !== null && high !== null;
+  const level = !ranged || value < low ? "cool" : value >= high ? "hot" : value < (low + high) / 2 ? "mild" : "warm";
+  const fraction = ranged ? (value - low + 10) / (high - low + 15) : 0;
+  return el("div", { class: `meter drive ${level}` }, icon("thermometer"), label, bar(fraction, level), el("span"), el("span", { class: "meter-value", text: fmtTemp(value) }));
+}
+
 function renderOverview() {
   const status = state.status;
   if (!status) return;
@@ -444,7 +466,7 @@ function renderOverview() {
     // The bar runs from 10 degrees under the minimum to 5 over the maximum.
     const from = low - 10;
     const to = high + 5;
-    for (const [name, value] of Object.entries(status.latest.temps)) {
+    for (const [name, value] of latestDrives()) {
       const title = driveTitle(name);
       const label = el("span", { class: "meter-name" }, el("span", { class: "meter-title", text: title.name, title: title.name }), el("small", { class: "muted", text: title.sub }));
       if (value === null) {
@@ -456,6 +478,7 @@ function renderOverview() {
       const level = tempLevel(value, name.split(" ")[0]);
       temps.append(el("div", { class: `meter drive ${level}` }, icon("drive"), label, bar((value - from) / (to - from), level), trendMark(name.split(" ")[0]), el("span", { class: "meter-value", text: fmtTemp(value) })));
     }
+    (status.latest.sensors || []).forEach(([name, value], index) => temps.append(sensorLine(index, name, value)));
   } else {
     $("latest-time").textContent = t("overview.no_temps");
   }
@@ -463,7 +486,7 @@ function renderOverview() {
     const hottest = Math.max(...values);
     // The tile takes the worst level of any drive, each against its own limits.
     const order = ["cool", "mild", "warm", "hot"];
-    const worst = Object.entries(status.latest.temps)
+    const worst = latestDrives()
       .filter(([, value]) => value !== null)
       .map(([name, value]) => tempLevel(value, name.split(" ")[0]))
       .reduce((a, b) => (order.indexOf(b) > order.indexOf(a) ? b : a), "cool");

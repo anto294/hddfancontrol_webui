@@ -224,6 +224,14 @@ async def test_login_flow_and_forwarding(make_gateway: GatewayMaker) -> None:
     # An integer past Python's limit of digits is a ValueError of the parser: a 400, not a 500 with a traceback.
     huge = await client.post("/api/login", data="9" * 60000, headers={**FETCH, "Content-Type": "application/json"})
     assert huge.status == 400 and (await huge.json())["error"] == "invalid_json"
+    # Nor half a surrogate pair, nor a charset that does not exist.
+    for body, charset in (
+        ('{"username": "\\ud800", "password": "x"}', "utf-8"),
+        ('{"username": "a", "password": "x"}', "foo"),
+    ):
+        content = {**FETCH, "Content-Type": f"application/json; charset={charset}"}
+        odd = await client.post("/api/login", data=body, headers=content)
+        assert odd.status == 400 and (await odd.json())["error"] == "invalid_json"
     ok = await client.post("/api/login", json=GOOD, headers=FETCH)
     cookie = ok.headers["Set-Cookie"]
     assert ok.status == 200 and "HttpOnly" in cookie and "SameSite=Strict" in cookie
@@ -263,6 +271,7 @@ async def test_csrf(make_gateway: GatewayMaker) -> None:
     gw = await logged_in(make_gateway)
     assert (await gw.client.post("/api/restart")).status == 403
     assert (await gw.client.post("/api/restart", headers={**FETCH, "Origin": "http://evil.example"})).status == 403
+    assert (await gw.client.post("/api/restart", headers={**FETCH, "Origin": "http://["})).status == 403  # not a 500
     assert gw.seen == []
     assert (await gw.client.post("/api/restart", headers=FETCH)).status == 200
 

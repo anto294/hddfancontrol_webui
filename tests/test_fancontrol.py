@@ -380,6 +380,29 @@ async def test_auto_mode_survives_an_error(fake_sys: Path, fast: None) -> None:
     assert read(fake_sys, "pwm1_enable") == "5"
 
 
+def test_manual_full_speed_is_written_again_after_a_failure(fake_sys: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A fan whose write fails when a drive gets hot is tried again at every step, not left at the user's value."""
+    started = datetime.now(UTC)
+    hot = sample({"sda": 70.0, "coretemp.0/1": 50.0})
+    lines: list[str] = []
+    writer = PwmWriter(fake_sys)
+    fans = FanController(writer, lambda: hot, lines.append)
+    fans.mode = "manual"
+    fans.set_manual(PWM1, 10)
+    write = writer.write
+
+    def failing(path: str, value: int) -> None:
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(writer, "write", failing)
+    fans._manual_step(SETTINGS, 3600, started)
+    assert fans.safety and writer.values[PWM1] == 10
+    monkeypatch.setattr(writer, "write", write)
+    fans._manual_step(SETTINGS, 3600, started)
+    assert writer.values[PWM1] == 255
+    assert sum("every fan goes to full speed" in line for line in lines) == 1
+
+
 async def test_manual_control_survives_an_error(fake_sys: Path, fast: None) -> None:
     """An unexpected error in manual control puts every fan touched at full speed and blocks the sliders."""
     current: dict[str, Any] = {"value": sample({"sda": 35.0, "coretemp.0/1": 60.0})}

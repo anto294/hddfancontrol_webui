@@ -606,6 +606,10 @@ function renderBayEditor() {
     const chosen = state.settings ? drive.ids.find((id) => state.settings.drives.includes(id) || state.settings.monitor_drives.includes(id)) : undefined;
     return { id: chosen || drive.ids[0], ids: drive.ids, text: `${driveLabelById(drive.ids[0]) || shortModel(drive.model)} · ${drive.name}` };
   });
+  // A drive of the saved map that is not on the host now keeps its bay, unless it is taken out of it.
+  for (const id of bays.slots) {
+    if (id && !choices.some((choice) => choice.ids.includes(id))) choices.push({ id, ids: [id], text: `${driveLabelById(id) || shortPath(id)} · ${t("settings.not_found")}` });
+  }
   const slots = [];
   for (let index = 0; index < rows * cols; index += 1) {
     const current = before[index] || "";

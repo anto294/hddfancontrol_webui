@@ -2,7 +2,7 @@
 
 The credentials come from WEBUI_USERNAME and WEBUI_PASSWORD when the password
 variable is set; the web UI cannot change those. Otherwise they can be set in
-the web UI, and are kept in /config/auth.json as a scrypt hash, never as the
+the web UI, and are kept in /config/web/auth.json as a scrypt hash, never as the
 password itself. Without either, the gateway asks for the setup code of its
 log before anything else (gateway.py), and the credentials, once made, can
 be changed but not removed.

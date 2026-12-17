@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 
-from hddfancontrol_webui.templog import TAIL_BYTES, TempLog, parse_line
+from hddfancontrol_webui.templog import TAIL_BYTES, TempLog, parse_line, split_sample
 
 
 def line(time: str, *temps: tuple[str, float | None]) -> str:
@@ -27,6 +27,20 @@ def test_parse_line() -> None:
     assert parse_line('{"time_utc": "2026-02-13T12:50:01"}') is None
     naive = parse_line(line("2026-02-13T12:50:01", ("a", 1)))
     assert naive is not None and naive["time"].endswith("+00:00")
+
+
+def test_split_sample_counts_the_measures() -> None:
+    """The sensors are the last measures of the line: one listed twice has one name, and must not cost a drive."""
+    plain = parse_line(line("2026-02-13T12:50:01Z", ("sda X", 41.0), ("sdb Y", None), ("coretemp.0/1", 60.0)))
+    assert plain is not None and "measures" not in plain
+    assert split_sample(plain, 1) == ({"sda X": 41.0, "sdb Y": None}, [("coretemp.0/1", 60.0)])
+    assert split_sample(plain, 0)[0] == plain["temps"] and split_sample(plain, 9)[0] == {}
+    twice = parse_line(line("2026-02-13T12:50:01Z", ("sda X", 59.0), ("coretemp.0/1", 60.0), ("coretemp.0/1", 61.0)))
+    assert twice is not None and twice["temps"] == {"sda X": 59.0, "coretemp.0/1": 61.0}
+    assert split_sample(twice, 2) == ({"sda X": 59.0}, [("coretemp.0/1", 60.0), ("coretemp.0/1", 61.0)])
+    # A drive given twice (ata and /dev/sda) is one drive.
+    drive = parse_line(line("2026-02-13T12:50:01Z", ("sda X", 40.0), ("sda X", 40.0), ("coretemp.0/1", 60.0)))
+    assert drive is not None and split_sample(drive, 1)[0] == {"sda X": 40.0}
 
 
 def test_latest_follows_the_file(tmp_path: Path) -> None:

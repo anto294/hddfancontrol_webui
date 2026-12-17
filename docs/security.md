@@ -96,9 +96,10 @@ forge who it is.
 In the core, `core_guard` refuses a peer whose user id (`SO_PEERCRED`) is not the
 gateway's or root's, and writes every non-GET request to the audit log with the user
 and client the gateway gave, with its status: a 500 from an unexpected error too.
-A body that is no valid JSON (also one nested too deep, or an integer past Python's
-limit of digits) is a 400 `invalid_json` in both processes (`httputil.read_json`),
-never a 500 whose traceback would fill the log before any login. `settings.from_dict` is the only gate for values: drive
+A body that is no valid JSON (also one nested too deep, an integer past Python's limit
+of digits, half a surrogate pair or an unknown charset) is a 400 `invalid_json` in both
+processes (`httputil.read_json`), and an `Origin` that is no address a 403 `csrf`: never
+a 500 whose traceback would fill the log before any login. `settings.from_dict` is the only gate for values: drive
 paths, `pwmN` files under `/sys/class/hwmon`, hwmon inputs and chips under `/sys`, no
 `..`, everything checked before it reaches a command line or a file. Each pattern is
 matched whole (`fullmatch`, or `\Z`): `$` also matches before a final newline, which
@@ -120,7 +121,9 @@ never be removed: an installation must not go back to "open for setup".
 `tls.py`. With `ENABLE_TLS` (the default) the gateway uses `TLS_CERT`/`TLS_KEY`, or a
 self-signed pair it makes once with `openssl` in `/config/web/tls`. The core copies a
 given pair to `/config/web-tls` only from paths the gateway cannot change, and only PEM
-files, so a gateway taken over cannot make root read an arbitrary file.
+files, so a gateway taken over cannot make root read an arbitrary file. A path that is a
+symbolic link itself is not copied either (`O_NOFOLLOW` in `_read_pem`): the gateway gets
+it as given, and HTTPS stays off unless it can read it as its own user.
 
 `DualListener` serves HTTP and HTTPS on the same port: it peeks at the first byte of
 each connection, and `0x16` (a TLS handshake) goes to TLS. There is no HSTS on purpose:

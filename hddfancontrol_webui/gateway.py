@@ -744,7 +744,11 @@ async def csrf(request: web.Request, handler: Handler) -> web.StreamResponse:
     if request.headers.get(CSRF_HEADER) != "fetch":
         return json_error(403, "csrf")
     origin = request.headers.get("Origin")
-    if origin is not None and urlsplit(origin).netloc != request.host:
+    try:
+        foreign = origin is not None and urlsplit(origin).netloc != request.host
+    except ValueError:  # not an address ("http://["): no browser sends it, and it matches no host
+        foreign = True
+    if foreign:
         return json_error(403, "csrf")
     return await handler(request)
 

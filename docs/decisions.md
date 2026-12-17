@@ -132,6 +132,12 @@ and the checks only report. A daemon thread rather than `asyncio.to_thread`: a c
 that never returns would otherwise hold a thread of the shared pool, which
 `asyncio.run` waits for at exit. (2026-11-22)
 
+**The start stops what already runs, instead of refusing changes until it ran.** The
+first sensor scan can take minutes, and the page works meanwhile: the guided setup may
+well be saved in that time. `Supervisor.start` then replaces what the save started. Why: it
+used to start everything a second time over the first, which left a second hddfancontrol
+and a second control loop that no later stop could reach. (2026-12-17)
+
 ## Data
 
 **History and SMART summaries in SQLite.** Why: one file, no server, queries that
@@ -233,6 +239,13 @@ hidden SMART alert again. The name is now left out when the alert is kept under 
 `/dev/disk/by-id` path, and the hot alert is kept under that path too. For a drive known
 only as `/dev/sdX` the name stays in. Why: there the letter is all there is, and a note
 must never hide the alert of another drive. (2026-12-17)
+
+**No sample yet is not a drive that cooled down.** Each start of hddfancontrol hides the
+samples of the run before (`TempLog.fence`), so a save of the settings ended the alert of
+a hot drive, sent "over", and raised it again a minute later. The alert now waits for the
+next sample, until the last one is `FRESH_SAMPLE_SECONDS` (600 s) old. Why not for good:
+without temperatures for that long the alert would say something nobody measured; the
+safety alert covers that case. (2026-12-17)
 
 **A restart does not send again what was taken note of, unless it is urgent.** Why: the
 user already knows of a SMART warning or a worn fan, and an update of the image must not

@@ -88,7 +88,7 @@ for `data-theme="dark"`.
 
 | Tab | What |
 | --- | --- |
-| Overview | The Control card in three groups (fan control: state, mode, the speeds given; services: the programs and **Restart**; host: CPU), drives with bars and trends, fans, the bay map with animated drives (spinning platters, a head and a LED driven by real I/O; moving electrons for SSDs), the BMC state |
+| Overview | The Control card in three groups (fan control: state, mode, the speeds given; services: the programs and **Restart**; host: CPU), drives with bars and trends, the extra sensors after them (`latest.sensors` of the status names them: only the settings tell them from drives, and they count in no figure about the drives), fans, the bay map with animated drives (spinning platters, a head and a LED driven by real I/O; moving electrons for SSDs), the BMC state |
 | Fans | Every PWM output, its speed, RPM and name; manual control; the hardware support request |
 | Drives | SMART per drive, self-tests; a drive that is gone can be archived or deleted, and the archived ones restored |
 | History | Charts of temperatures, PWM and RPM, CSV export |
@@ -103,10 +103,17 @@ the field shows it so, with a note, and sends it back unchanged to keep it; a cl
 selects it all, so typing replaces it. A backup holds it masked too, and importing one
 keeps the address in force.
 
+The fan groups and the limits per drive list the drives ticked in the drive table and the
+paths under **Other drives** (`chosenDrives`): a controlled drive that is not on the host
+shows there, so a save while it is away keeps its group and its own limits. An interface
+name (`ata`) is many drives and has neither; `from_dict` refuses it there too.
+
 The **guided setup** opens by itself while the settings come from the environment with
 no drive and no fan, until it is closed once (`localStorage` `setupSkipped`). It builds
 a settings document from the answers and saves it through `PUT /api/settings`, like the
-Settings tab.
+Settings tab. The settings it does not ask about stay, except the ones the server would
+refuse with the answers: the limits of drives not chosen, and a target over the maximum,
+which goes 5 °C under it.
 
 Names (`labels.json`), the bay map (`bays.json`) and the BMC configuration (`bmc.json`)
 are saved on their own endpoints and never restart fan control.
@@ -114,4 +121,5 @@ are saved on their own endpoints and never restart fan control.
 In the bay map editor (Drives tab) the bays move like blocks: drag one by its grip onto
 another and the two swap their drives, or press one grip and then the other (the way for a
 keyboard). It uses pointer events, not HTML drag and drop, which touch screens lack. Nothing
-is saved until **Save the map**.
+is saved until **Save the map**. A drive of the map that is not on the host stays among the
+choices, marked "not found", so a save does not empty its bay.

@@ -57,7 +57,7 @@ from .notify import NOTIFY_FORBIDDEN, NotifyError
 from .sensors import SensorReport, scan_sensor_modules
 from .settings import SettingsError, from_dict, is_drive_path, restore_notify_url
 from .supervisor import Busy, ReadOnly, SettingsBroken, Supervisor
-from .templog import TempLog
+from .templog import TempLog, split_sample
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -222,10 +222,15 @@ async def get_status(request: web.Request) -> web.Response:
     alerts = app[MONITOR].alerts
     report: SensorReport = app[STATE]["sensors"]
     bmc = app[BMC]
+    latest = await asyncio.to_thread(app[TEMP_LOG].latest)
+    if latest is not None:
+        # Only the settings say which temperatures are drives: the page must not draw a sensor as one.
+        _, measured = split_sample(latest, len(app[SUPERVISOR].settings.hwmons))
+        latest = {"time": latest["time"], "temps": latest["temps"], "sensors": measured}
     data.update(
         version=VERSION,
         sensors=report.to_dict(),
-        latest=await asyncio.to_thread(app[TEMP_LOG].latest),
+        latest=latest,
         smart_refreshing=app[MONITOR].smart_refreshing,
         checks=app[STATE]["checks"],
         alerts=alerts.status() if alerts is not None else [],
@@ -819,7 +824,7 @@ async def put_alert_ack(request: web.Request) -> web.Response:
                 return _json_error(404, "unknown_alert")
         else:
             await asyncio.to_thread(alerts.unack, data["key"])
-    except OSError as err:
+    except (OSError, sqlite3.Error) as err:  # the notes are in history.db
         _LOGGER.error("Cannot save the notes on alerts: %s", err)
         return _json_error(500, "save_failed")
     return web.json_response({"ok": True})
@@ -1010,9 +1015,7 @@ async def get_metrics(request: web.Request) -> web.Response:
     temps: list[tuple[dict[str, Any], float]] = []
     asleep: list[tuple[dict[str, Any], float]] = []
     if latest:
-        settings = supervisor.settings
-        count = max(0, len(latest["temps"]) - len(settings.hwmons))
-        for name, value in list(latest["temps"].items())[:count]:
+        for name, value in split_sample(latest, len(supervisor.settings.hwmons))[0].items():
             kernel = name.split()[0]
             drive = by_name.get(kernel)
             label = next((labels[i] for i in (drive.ids if drive else []) if i in labels), "")

@@ -45,7 +45,9 @@ TREND_KEYS = (
 # reads the drives one after the other and must not hang on one.
 SMARTCTL_TIMEOUT = 120.0
 
-# Bits of the smartctl exit status.
+# Bits of the smartctl exit status. The first is also what it gives for a device
+# whose type it cannot tell, as behind many USB bridges: it read nothing then.
+EXIT_COMMAND_FAILED = 0x01
 EXIT_OPEN_FAILED = 0x02
 EXIT_SMART_FAILING = 0x08
 
@@ -143,8 +145,8 @@ def _selftest(data: dict[str, Any]) -> dict[str, Any] | None:
 def summarize(data: dict[str, Any], exit_code: int) -> dict[str, Any]:
     """Reduce the JSON of 'smartctl -j -a -l scttemp' to what the web UI shows."""
     messages = _messages(data)
-    if exit_code & EXIT_OPEN_FAILED and "smart_status" not in data:
-        if any("STANDBY" in m.upper() or "SLEEP" in m.upper() for m in messages):
+    if exit_code & (EXIT_COMMAND_FAILED | EXIT_OPEN_FAILED) and "smart_status" not in data:
+        if exit_code & EXIT_OPEN_FAILED and any("STANDBY" in m.upper() or "SLEEP" in m.upper() for m in messages):
             return {"status": STATUS_STANDBY}
         return {"status": STATUS_ERROR, "messages": messages}
 
@@ -321,6 +323,6 @@ async def start_selftest(device: str, kind: str, smartctl: str = SMARTCTL_BIN, l
     code = proc.returncode or 0
     if code & EXIT_OPEN_FAILED and any("STANDBY" in m.upper() or "SLEEP" in m.upper() for m in messages):
         return {"status": STATUS_STANDBY}
-    if code & (EXIT_OPEN_FAILED | 0x04):
+    if code & (EXIT_COMMAND_FAILED | EXIT_OPEN_FAILED | 0x04):
         return {"status": STATUS_ERROR, "messages": messages or [f"exit code {code}"]}
     return {"status": "started"}

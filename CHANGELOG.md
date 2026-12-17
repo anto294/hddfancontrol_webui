@@ -7,11 +7,65 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.14.3] - 2026-12-17
+
 ### Changed
 
 - **A restart no longer sends again the alerts you took note of.** The urgent
   ones (a hot drive, fans at full speed, a failing or missing drive, missing
   fans) still go out at every start.
+
+### Fixed
+
+- **Settings saved in the first minute after a start no longer run fan control
+  twice.** The web UI answers while the sensor modules are still being looked
+  for. Saving the settings, pressing Restart, or starting manual control or a PWM
+  test in that time left a second hddfancontrol and a second fan control loop
+  running until the next restart of the container, out of reach of Restart and of
+  the PWM test.
+- **A PWM test cancelled just as it ends always gives the fans back.** In that
+  instant the cancel could skip the last step: the test counted as running for
+  good, and every change was refused until a restart of the container.
+- **In manual control, a fan that does not take full speed is tried again.** When a
+  drive got hot and the write failed, that fan stayed at the speed you had set
+  until manual control ended. Full speed is now written again at every check.
+- **An extra sensor listed twice no longer hides a drive from fan control.** With
+  the same input twice in `HWMONS` (the page does not allow it), or under two
+  paths, the last drive was taken for a sensor: its temperature did not move the
+  fans, and its maximum was not checked.
+- **The Overview no longer counts the extra sensors as drives.** A CPU or chipset
+  sensor chosen in Settings was listed as a drive, could be the "hottest drive"
+  and turned red at the limits of the drives. It now has its own line, with the
+  name of its chip and the colors of its own range.
+- Saving the settings, a restart or a PWM test while a drive was hot sent "over" and
+  then the same alert again, and dropped the note taken of it. The alert now waits for
+  the next temperatures.
+- A drive that `smartctl` cannot talk to because it does not recognize its type, as
+  behind some USB enclosures, showed SMART as healthy, and a self-test on it as
+  started. It now shows as unreadable, with the message of `smartctl`.
+- Three kinds of malformed requests to the login (half a Unicode character, an unknown
+  charset, an invalid `Origin`) were answered with an internal error and a traceback in
+  the log. They are now refused like any other bad request.
+- **Take note** of an alert with a full or damaged `/config` gave a generic error and
+  hid the alert until the next restart. It now says that it could not save, and the
+  alert stays.
+- Saving the **Settings** while a controlled drive was not on the host, or one written
+  under **Other drives**, removed its own temperature limits and its place in the fan
+  groups. Those drives now show in both lists and keep them.
+- Saving the bay map while one of its drives was not on the host emptied its bay.
+- The guided setup could not save when a drive left out of it had its own limits, or when
+  the target of the auto mode was over the chosen maximum. When a fan could not be
+  written during **Identify**, manual control stayed on as long as a page was open.
+- The **Logs** tab can show the lines of the web server (`gateway`) and of the changes
+  made (`audit`) alone, like those of every other source.
+- The alert of the fans held at full speed always said that no drive temperature came
+  in, also when a drive was at its maximum during manual control or the fan control
+  had an error. It now names the three causes.
+- Importing a backup file whose settings are empty showed nothing; it now says that the
+  file is not valid.
+- The help of **Other temperature sensors** said that a sensor without a range
+  still counts in curve mode. Since the web UI drives the fans itself, it is only
+  shown and recorded, in every mode.
 
 ## [0.14.2] - 2026-12-17
 
@@ -975,7 +1029,8 @@ First release.
   `RESTORE_FAN_SETTINGS` is on by default: when hddfancontrol stops, the fans
   get their previous settings back instead of running at full speed.
 
-[Unreleased]: https://github.com/anto294/hddfancontrol_webui/compare/v0.14.2...main
+[Unreleased]: https://github.com/anto294/hddfancontrol_webui/compare/v0.14.3...main
+[0.14.3]: https://github.com/anto294/hddfancontrol_webui/compare/v0.14.2...v0.14.3
 [0.14.2]: https://github.com/anto294/hddfancontrol_webui/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/anto294/hddfancontrol_webui/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/anto294/hddfancontrol_webui/compare/v0.13.0...v0.14.0

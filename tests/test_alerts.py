@@ -202,7 +202,7 @@ async def test_alerts_without_address_or_with_a_failing_one() -> None:
     settings = Settings()
     alerts = Alerts(lambda: settings, logs.append, failing)
     await alerts.update({"safety": ("safety", {})})
-    assert logs == ["ALERT: No new drive temperature: every fan runs at full speed."]
+    assert len(logs) == 1 and logs[0].startswith("ALERT: Every fan runs at full speed for safety: ")
     with pytest.raises(NotifyError):
         await alerts.test()
     settings = Settings(notify_url="https://x.example/")
@@ -249,7 +249,7 @@ async def test_slow_notifications_do_not_hold_the_monitor_up() -> None:
 
 def test_render_falls_back_to_english() -> None:
     """A text missing in a language is the English one; an unknown key is itself."""
-    assert render("it", "alert.safety", {}).startswith("Nessuna")
+    assert render("it", "alert.safety", {}).startswith("Tutte le ventole")
     assert render("en", "alert.nothing", {}) == "alert.nothing"
 
 
@@ -299,6 +299,29 @@ def test_a_failed_probe_does_not_end_the_hot_alert(
     assert monitor.conditions({})[HOT][1]["temp"] == "40"
     sample(interval * (fancontrol.NULL_HOLD_INTERVALS + 2))  # asleep for good: the alert may end
     assert HOT not in monitor.conditions({})
+    monitor.history.close()
+
+
+def test_a_restart_of_fan_control_does_not_end_the_hot_alert(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Saving the settings hides the samples so far: the hot alert waits for the next one instead of ending."""
+    monitor = conditions_monitor(tmp_path, fake_sys, fake_dev, drive_temp_min=30, drive_temp_max=40, target_temp=35)
+    monkeypatch.setattr("hddfancontrol_webui.monitor.FRESH_SAMPLE_SECONDS", 10**9)
+    assert monitor.alerts is not None
+    monitor.temp_log.fence()
+    assert HOT not in monitor.conditions({}, now=0.0)  # nothing was hot before: nothing is held
+    monitor.temp_log._fence = None
+    kind, params = monitor.conditions({}, now=0.0)[HOT]
+    monitor.alerts.active[HOT] = {"kind": kind, "params": params, "since": 0}
+    monitor.alerts.active["safety"] = {"kind": "safety", "params": {}, "since": 0}
+    monitor.temp_log.fence()
+    assert monitor.temp_log.latest() is None
+    found = monitor.conditions({}, now=60.0)
+    assert found[HOT] == (kind, params) and "safety" not in found
+    assert HOT not in monitor.conditions({}, now=float(10**9 + 60))  # no sample for too long: it says nothing any more
+    monitor._settings = lambda: from_dict({})
+    assert HOT not in monitor.conditions({}, now=60.0)  # no drive is controlled any more
     monitor.history.close()
 
 

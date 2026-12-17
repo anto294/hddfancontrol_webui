@@ -1,13 +1,13 @@
 """HTTPS for the web UI: the certificate, and one port that answers both HTTPS and plain HTTP.
 
 With ENABLE_TLS the web UI speaks TLS with TLS_CERT and TLS_KEY, or with
-a self-signed certificate made at the first start in /config/tls (by the
+a self-signed certificate made at the first start in /config/web/tls (by the
 openssl program, so no Python dependency). The port stays the same: a
 TrueNAS app publishes one port, and a browser that still asks for
 http:// must get an answer, not a broken connection. So DualListener
 looks at the first byte of each connection: 0x16 opens a TLS handshake,
 anything else is plain HTTP. Both go to the same aiohttp server; with
-FORCE_HTTPS the web app redirects plain HTTP to HTTPS (web.py).
+FORCE_HTTPS the gateway sends plain HTTP to HTTPS (https_only, gateway.py).
 """
 
 from __future__ import annotations
