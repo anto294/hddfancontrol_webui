@@ -400,6 +400,13 @@ Why: many people now run this as root on their own NAS, where a small mistake re
 their fans and drives; and a green CI does not see a wrong sentence, a stale version or a
 workflow that no longer starts. (2026-12-17)
 
+**Conflicting pull requests are labelled on a schedule, not by `pull_request_target`.**
+`conflicts.yml` runs at every push to `main` and every six hours. Why: since December
+2026 GitHub refuses `pull_request_target` on public repositories unless a policy of the
+repository allows it, and the workflow failed at every pull request. Allowing it again
+would open the repository to any workflow that uses it, for a label that can wait a few
+hours. (2026-12-17)
+
 ## Support
 
 **Hardware we do not own is supported from what its owner sends, through a guided
