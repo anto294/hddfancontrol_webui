@@ -393,7 +393,7 @@
   "alert.fan_wear": "{fan} tourne {percent} % moins vite qu’au début, à PWM égal : ses roulements s’usent peut-être. Si vous l’avez remplacé, marquez cette alerte comme vue.",
   "alert.smart_failing": "{drive} : selon SMART, le disque est défaillant. Sauvegardez ses données et remplacez-le.",
   "alert.smart_warning": "{drive} : {problems} (SMART)",
-  "alert.safety": "Aucune nouvelle température des disques : tous les ventilateurs tournent à plein régime.",
+  "alert.safety": "Tous les ventilateurs tournent à plein régime par sécurité : aucune nouvelle température des disques, un disque à la température maximale ou une erreur du pilotage des ventilateurs. Ouvrez l’interface web pour en voir la cause.",
   "alert.over": "Retour à la normale : {text}",
   "alert.still": "Toujours en cours après {hours} h : {text}",
   "alert.held": "Pendant les heures silencieuses ({count}) :",

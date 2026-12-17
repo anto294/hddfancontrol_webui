@@ -393,7 +393,7 @@
   "alert.fan_wear": "{fan} gira un {percent} % más despacio que al principio con el mismo PWM: puede que se estén desgastando sus rodamientos. Si lo cambiaste, marca esta alerta como vista.",
   "alert.smart_failing": "{drive}: según SMART, el disco está fallando. Haz una copia de seguridad de sus datos y sustitúyelo.",
   "alert.smart_warning": "{drive}: {problems} (SMART)",
-  "alert.safety": "No hay temperaturas nuevas de los discos: todos los ventiladores van a máxima velocidad.",
+  "alert.safety": "Todos los ventiladores van a máxima velocidad por seguridad: no hay temperaturas nuevas de los discos, un disco llegó a la temperatura máxima o hubo un error en el control de los ventiladores. Abre la interfaz web para ver cuál es la causa.",
   "alert.over": "Resuelto: {text}",
   "alert.still": "Sigue activa tras {hours} h: {text}",
   "alert.held": "Durante las horas de silencio ({count}):",

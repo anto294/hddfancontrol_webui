@@ -202,7 +202,7 @@ async def test_alerts_without_address_or_with_a_failing_one() -> None:
     settings = Settings()
     alerts = Alerts(lambda: settings, logs.append, failing)
     await alerts.update({"safety": ("safety", {})})
-    assert logs == ["ALERT: No new drive temperature: every fan runs at full speed."]
+    assert len(logs) == 1 and logs[0].startswith("ALERT: Every fan runs at full speed for safety: ")
     with pytest.raises(NotifyError):
         await alerts.test()
     settings = Settings(notify_url="https://x.example/")
@@ -249,7 +249,7 @@ async def test_slow_notifications_do_not_hold_the_monitor_up() -> None:
 
 def test_render_falls_back_to_english() -> None:
     """A text missing in a language is the English one; an unknown key is itself."""
-    assert render("it", "alert.safety", {}).startswith("Nessuna")
+    assert render("it", "alert.safety", {}).startswith("Tutte le ventole")
     assert render("en", "alert.nothing", {}) == "alert.nothing"
 
 

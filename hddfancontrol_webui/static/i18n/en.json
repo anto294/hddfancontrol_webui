@@ -393,7 +393,7 @@
   "alert.fan_wear": "{fan} turns {percent} % slower than it did at first at the same PWM: its bearings may be wearing out. If you replaced it, take note of this.",
   "alert.smart_failing": "{drive}: SMART says the drive is failing. Back up its data and replace it.",
   "alert.smart_warning": "{drive}: {problems} (SMART)",
-  "alert.safety": "No new drive temperature: every fan runs at full speed.",
+  "alert.safety": "Every fan runs at full speed for safety: no new drive temperature, a drive at its maximum, or an error of the fan control. Open the web UI to see which.",
   "alert.over": "Back to normal: {text}",
   "alert.still": "Still going on after {hours} h: {text}",
   "alert.held": "During the quiet hours ({count}):",

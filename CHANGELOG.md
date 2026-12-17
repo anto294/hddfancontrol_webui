@@ -56,6 +56,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   written during **Identify**, manual control stayed on as long as a page was open.
 - The **Logs** tab can show the lines of the web server (`gateway`) and of the changes
   made (`audit`) alone, like those of every other source.
+- The alert of the fans held at full speed always said that no drive temperature came
+  in, also when a drive was at its maximum during manual control or the fan control
+  had an error. It now names the three causes.
 - Importing a backup file whose settings are empty showed nothing; it now says that the
   file is not valid.
 - The help of **Other temperature sensors** said that a sensor without a range

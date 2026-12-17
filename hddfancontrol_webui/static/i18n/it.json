@@ -393,7 +393,7 @@
   "alert.fan_wear": "{fan} gira il {percent} % più piano di quanto faceva all'inizio allo stesso PWM: i cuscinetti potrebbero consumarsi. Se l'hai sostituita, prendine nota.",
   "alert.smart_failing": "{drive}: lo SMART dice che il disco si sta guastando. Fai un backup dei dati e sostituiscilo.",
   "alert.smart_warning": "{drive}: {problems} (SMART)",
-  "alert.safety": "Nessuna nuova temperatura dei dischi: tutte le ventole vanno al massimo.",
+  "alert.safety": "Tutte le ventole vanno al massimo per sicurezza: nessuna nuova temperatura dei dischi, un disco alla temperatura massima o un errore del controllo delle ventole. Apri l'interfaccia web per vedere quale.",
   "alert.over": "Tornato alla normalità: {text}",
   "alert.still": "Ancora in corso dopo {hours} h: {text}",
   "alert.held": "Durante le ore silenziose ({count}):",
