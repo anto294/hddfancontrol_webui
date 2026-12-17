@@ -34,7 +34,7 @@ from .health import assess
 from .history import History
 from .settings import Settings
 from .smart import STATUS_ERROR, STATUS_STANDBY, failed_now, read_smart, start_selftest, trend_values
-from .templog import TempLog
+from .templog import TempLog, split_sample
 
 PURGE_PERIOD = 3600.0
 # The temperature line is logged when a value changes, and at least this often.
@@ -221,19 +221,18 @@ class Monitor:
         key: list[Any] = []
         latest = self.temp_log.latest()
         if latest is not None and settings.drives:
-            temps = list(latest["temps"].items())
-            split = len(temps) - len(settings.hwmons)
-            drives = [(name.split()[0], temp) for name, temp in temps[:split]]
+            by_name, measured = split_sample(latest, len(settings.hwmons))
+            drives = [(name.split()[0], temp) for name, temp in by_name.items()]
             key += [(name, None if temp is None else round(temp)) for name, temp in drives]
             text = "controlled: " + ", ".join(
                 f"{name} {temp:g}°C" if temp is not None else f"{name} asleep" for name, temp in drives
             )
             awake = [(temp, name) for name, temp in drives if temp is not None]
             if awake:
-                temp, name = max(awake)
-                text += f" (hottest {name} {temp:g}°C)"
+                hottest, name = max(awake)
+                text += f" (hottest {name} {hottest:g}°C)"
             parts.append(text)
-            sensors = [(name, temp) for name, temp in temps[split:] if temp is not None]
+            sensors = [(name, temp) for name, temp in measured if temp is not None]
             if sensors:
                 key += [(name, round(temp)) for name, temp in sensors]
                 parts.append("sensors: " + ", ".join(f"{name} {temp:g}°C" for name, temp in sensors))

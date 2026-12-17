@@ -27,6 +27,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **In manual control, a fan that does not take full speed is tried again.** When a
   drive got hot and the write failed, that fan stayed at the speed you had set
   until manual control ended. Full speed is now written again at every check.
+- **An extra sensor listed twice no longer hides a drive from fan control.** With
+  the same input twice in `HWMONS` (the page does not allow it), or under two
+  paths, the last drive was taken for a sensor: its temperature did not move the
+  fans, and its maximum was not checked.
 
 ## [0.14.2] - 2026-12-17
 

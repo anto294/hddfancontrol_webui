@@ -26,8 +26,10 @@ that is no finite number (`NaN`, an infinity) is no sample at all (`parse_line`)
 would pass every comparison with a maximum, so the line ends in the stale failsafe
 rather than in a drive left out. In a line hddfancontrol
 writes every drive first, then every extra hwmon input; an interface name such as
-`ata` gives one entry per drive, so the drives are every value but the last
-`len(hwmons)`.
+`ata` gives one entry per drive, so the drives are every measure but the
+last `len(hwmons)`. `split_sample` is the only place that tells the two apart, and it
+counts the measures of the line, not their names: a sensor listed twice has one name
+(`parse_line` then keeps the `measures`), and a drive would be taken for the second.
 
 Since that split depends on the settings a line was written with, the samples of an
 earlier run are never read with new ones: before each start of hddfancontrol the

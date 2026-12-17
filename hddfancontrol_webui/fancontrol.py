@@ -51,6 +51,7 @@ from typing import Any
 from .aio import cancel_and_wait
 from .settings import Hwmon, Pwm, Settings, is_pwm_path
 from .storage import write_atomic
+from .templog import split_sample
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -187,20 +188,6 @@ def curve_speed(temp: float, low: float, high: float, min_speed: float) -> float
 
 
 # ---------------------------
-#   _drive_temps
-# ---------------------------
-def _drive_temps(latest: dict[str, Any], hwmon_count: int) -> list[tuple[str, float | None]]:
-    """Return the drive entries of a sample.
-
-    hddfancontrol logs every drive first, then every hwmon input, and an
-    hwmon input is always there. So the drives are every value but the last
-    hwmon_count, however many drives an interface name such as 'ata' gave.
-    """
-    items = list(latest["temps"].items())
-    return items[: max(0, len(items) - hwmon_count)]
-
-
-# ---------------------------
 #   DriveTemps
 # ---------------------------
 class DriveTemps:
@@ -232,7 +219,7 @@ class DriveTemps:
         self._seen = latest["time"]
         temps: dict[str, float] = {}
         self.raw = {}
-        for name, temp in _drive_temps(latest, hwmon_count):
+        for name, temp in split_sample(latest, hwmon_count)[0].items():
             if temp is not None:
                 recent = self._recent.setdefault(name, [])
                 if new or not recent:
@@ -272,9 +259,8 @@ def _sensor_speed(latest: dict[str, Any] | None, hwmons: tuple[Hwmon, ...]) -> f
     """
     if not latest or not hwmons:
         return 0.0
-    values = list(latest["temps"].values())[-len(hwmons) :]
     speed = 0.0
-    for hwmon, temp in zip(hwmons, values, strict=False):
+    for hwmon, (_, temp) in zip(hwmons, split_sample(latest, len(hwmons))[1], strict=False):
         if temp is None or hwmon.temp_min is None or hwmon.temp_max is None:
             continue
         speed = max(speed, min(1.0, max(0.0, (temp - hwmon.temp_min) / (hwmon.temp_max - hwmon.temp_min))))

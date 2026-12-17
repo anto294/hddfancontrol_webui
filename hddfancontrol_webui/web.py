@@ -55,7 +55,7 @@ from .notify import NOTIFY_FORBIDDEN, NotifyError
 from .sensors import SensorReport, scan_sensor_modules
 from .settings import SettingsError, from_dict, is_drive_path, restore_notify_url
 from .supervisor import Busy, ReadOnly, SettingsBroken, Supervisor
-from .templog import TempLog
+from .templog import TempLog, split_sample
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -964,9 +964,7 @@ async def get_metrics(request: web.Request) -> web.Response:
     temps: list[tuple[dict[str, Any], float]] = []
     asleep: list[tuple[dict[str, Any], float]] = []
     if latest:
-        settings = supervisor.settings
-        count = max(0, len(latest["temps"]) - len(settings.hwmons))
-        for name, value in list(latest["temps"].items())[:count]:
+        for name, value in split_sample(latest, len(supervisor.settings.hwmons))[0].items():
             kernel = name.split()[0]
             drive = by_name.get(kernel)
             label = next((labels[i] for i in (drive.ids if drive else []) if i in labels), "")

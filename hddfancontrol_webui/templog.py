@@ -39,6 +39,10 @@ TAIL_BYTES = 16384
 def parse_line(line: str) -> dict[str, Any] | None:
     """Parse one line of the log into {time, temps}, or None if it is not a sample.
 
+    When a name comes twice (a sensor listed twice in the settings, or two
+    paths of it), temps holds it once: measures then keeps every [name,
+    temperature] of the line, for split_sample to count.
+
     A temperature that is no finite number (NaN, an infinity) makes the
     whole line no sample: NaN would pass every comparison with a maximum,
     and dropping only that drive would let its fans slow down. With no
@@ -48,17 +52,39 @@ def parse_line(line: str) -> dict[str, Any] | None:
         data = json.loads(line)
         time = datetime.fromisoformat(data["time_utc"].replace("Z", "+00:00"))
         temps: dict[str, float | None] = {}
+        measures: list[list[Any]] = []
         for measure in data["measures"]:
             value = measure["temp_celcius"]
             temp = None if value is None else float(value)
             if temp is not None and not math.isfinite(temp):
                 return None
             temps[str(measure["device"])] = temp
+            measures.append([str(measure["device"]), temp])
     except (ValueError, KeyError, TypeError, AttributeError):
         return None
     if time.tzinfo is None:
         time = time.replace(tzinfo=UTC)
-    return {"time": time.isoformat(), "temps": temps}
+    sample: dict[str, Any] = {"time": time.isoformat(), "temps": temps}
+    if len(temps) != len(measures):
+        sample["measures"] = measures
+    return sample
+
+
+# ---------------------------
+#   split_sample
+# ---------------------------
+def split_sample(sample: dict[str, Any], sensors: int) -> tuple[dict[str, float | None], list[tuple[str, float | None]]]:
+    """The drives of a sample, by name, and its sensors, in the order of the settings.
+
+    hddfancontrol logs every drive first, then every hwmon input, and an
+    hwmon input is always there. So the drives are every measure but the
+    last sensors ones, however many drives an interface name such as 'ata'
+    gave. Counted on the measures of the line, never on the names: a sensor
+    listed twice has one name, and a drive would be taken for the second.
+    """
+    measures = [(name, temp) for name, temp in sample.get("measures") or sample["temps"].items()]
+    cut = max(0, len(measures) - sensors)
+    return dict(measures[:cut]), measures[cut:]
 
 
 # ---------------------------
