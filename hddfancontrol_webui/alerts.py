@@ -11,7 +11,9 @@ in the database (table alert_notes) with the signature of the alert (its
 params without the values that change at every sample), so the alert shows
 again when it gets worse (a new SMART error). A note is deleted when its
 alert ends (a drive or fan that is gone ends its alerts), so the same
-problem coming back is shown again.
+problem coming back is shown again. After a start, the notes of the run
+before wait NOTE_GRACE_S for their alert to come back: the first look knows
+nothing yet of a hot drive (no sample) or of fan wear (not checked).
 
 Notifications go through a queue with one sender task, in order: a slow or
 dead server never holds up the monitor that raises the alerts.
@@ -64,6 +66,11 @@ KINDS = (
 
 # Params that change at every sample: they are not part of what was taken note of.
 VOLATILE_PARAMS = ("temp", "percent")
+# How long after the start a note of the run before waits for its alert: the
+# first temperatures, the fan wear check and the first SMART read (60 s) come
+# well within it, and an alert that ended while the web UI was off loses its
+# note soon enough to be shown when it comes back.
+NOTE_GRACE_S = 600.0
 # Messages waiting to be sent; more than this while the server is down are dropped.
 QUEUE_SIZE = 100
 # The starts of alerts are kept this long, for a summary (which covers at
@@ -133,10 +140,12 @@ class Alerts:
         sender: Sender = send,
         store: History | None = None,
         clock: Callable[[], float] = time.time,
+        uptime: Callable[[], float] = time.monotonic,
     ) -> None:
         """Read the address and language from settings(), log with log, send with sender.
 
         With store, the notes taken survive a restart in its database.
+        uptime times NOTE_GRACE_S: the clock can jump just after a boot.
         """
         self._settings = settings
         self._log = log
@@ -145,6 +154,10 @@ class Alerts:
         self.active: dict[str, dict[str, Any]] = {}
         # key -> signature of the alert when it was taken note of.
         self.acks: dict[str, str] = store.notes() if store is not None else {}
+        # The notes of the run before whose alert did not come back yet: kept until NOTE_GRACE_S after the start.
+        self._waiting: set[str] = set(self.acks)
+        self._uptime = uptime
+        self._started = uptime()
         self._queue: asyncio.Queue[Message] = asyncio.Queue(QUEUE_SIZE)
         self._worker: asyncio.Task[None] | None = None
         self._clock = clock
@@ -192,7 +205,11 @@ class Alerts:
             self._log("ALERT: " + render("en", f"alert.{kind}", params))
             self._notify(settings, kind, render(settings.notify_language, f"alert.{kind}", params), urgent=True)
         # A note lasts while the alert does: the next time it starts, it shows again.
-        dropped = [k for k in self.acks if k not in conditions]
+        # One of the run before waits for its alert first: a restart does not end it.
+        self._waiting -= conditions.keys()
+        if self._uptime() - self._started >= NOTE_GRACE_S:
+            self._waiting.clear()
+        dropped = [k for k in self.acks if k not in conditions and k not in self._waiting]
         for key in dropped:
             del self.acks[key]
         if dropped and self._store is not None:

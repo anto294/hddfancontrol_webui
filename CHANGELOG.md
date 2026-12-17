@@ -7,6 +7,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- **Alerts you took note of stay hidden after a restart.** The first check after
+  a start runs before the first temperatures and the fan wear check: it took a
+  hot drive or a worn fan for solved, forgot the note, and showed the alert
+  again a moment later.
+
 ## [0.14.1] - 2026-12-10
 
 ### Security

@@ -220,6 +220,13 @@ SMART trend of a drive deleted in the meantime cannot come back. (2026-11-22)
 with one drive more or less would replace the user's file, which only needed a fix.
 Settings → Save (or Reset) is the way out, and it shows what will be saved. (2026-11-22)
 
+**After a start, the notes on alerts wait for their alert.** A note ends with its alert,
+but the first look after a start comes before the first temperatures and the fan wear
+check: it took those alerts for over, deleted their notes, and the alerts the user had
+hidden showed again at every restart. The notes of the run before are now kept for
+`NOTE_GRACE_S` (600 s). Why a time and not for good: a problem solved while the web UI
+was off must be shown when it comes back. (2026-12-17)
+
 ## Security
 
 **Privilege separation: a root core on a Unix socket, an unprivileged gateway on the

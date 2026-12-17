@@ -16,7 +16,7 @@ from aiohttp.test_utils import TestServer
 
 from hddfancontrol_webui import fancontrol
 from hddfancontrol_webui import notify as notify_module
-from hddfancontrol_webui.alerts import Alerts, render
+from hddfancontrol_webui.alerts import NOTE_GRACE_S, Alerts, render
 from hddfancontrol_webui.hardware import Hardware
 from hddfancontrol_webui.history import History
 from hddfancontrol_webui.monitor import FAN_STALL_SECONDS, Monitor
@@ -407,15 +407,48 @@ async def test_notes_on_alerts(tmp_path: Path) -> None:
     )
     assert all(a["acknowledged"] for a in alerts.status())  # a new temperature is the same alert
 
-    again = Alerts(lambda: settings, lambda _: None, store=store)
+    uptime = {"now": 1000.0}
+    again = Alerts(lambda: settings, lambda _: None, store=store, uptime=lambda: uptime["now"])
     assert set(again.acks) == {"smart:a", "hot:sda"}
     worse = {**smart, "counts": {"crc_errors": 6}}
     await again.update({"smart:a": ("smart_warning", worse)})
     assert again.status()[0]["acknowledged"] is False  # one more CRC error: shown again
-    assert "hot:sda" not in again.acks  # the hot alert ended
+    uptime["now"] += NOTE_GRACE_S
+    await again.update({"smart:a": ("smart_warning", worse)})
+    assert "hot:sda" not in again.acks and "hot:sda" not in store.notes()  # the hot alert ended while it was off
     again.unack("smart:a")
     again.unack("smart:a")
     assert set(store.notes()) == set()
+    store.close()
+
+
+async def test_a_restart_keeps_the_notes(tmp_path: Path) -> None:
+    """An alert taken note of stays hidden after a restart, though the first looks do not see it yet.
+
+    The first look comes before the first sample and the fan wear check: it
+    deleted the notes of these alerts, which showed again a moment later.
+    """
+    settings = Settings()
+    store = History(tmp_path / "history.db")
+    wear = {"wear:p": ("fan_wear", {"fan": "Back", "percent": "17"})}
+    hot = {"hot:sda": ("drive_hot", {"drive": "sda", "temp": "51", "max": "50"})}
+    first = Alerts(lambda: settings, lambda _: None, store=store)
+    await first.update({**wear, **hot})
+    assert first.ack("wear:p") and first.ack("hot:sda")
+
+    uptime = {"now": 0.0}
+    again = Alerts(lambda: settings, lambda _: None, store=store, uptime=lambda: uptime["now"])
+    await again.update({})
+    assert set(store.notes()) == {"wear:p", "hot:sda"}  # a second restart right away keeps them too
+    uptime["now"] = 30.0
+    await again.update({**wear, **hot})
+    assert all(a["acknowledged"] for a in again.status())
+    # Once back, the note ends with its alert as always, also before the end of the wait.
+    uptime["now"] = 60.0
+    await again.update(wear)
+    assert set(again.acks) == set(store.notes()) == {"wear:p"}
+    await again.update({**wear, **hot})
+    assert [a["acknowledged"] for a in again.status()] == [True, False]
     store.close()
 
 
