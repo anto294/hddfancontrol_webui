@@ -7,6 +7,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.14.3] - 2026-12-17
+
 ### Changed
 
 - **A restart no longer sends again the alerts you took note of.** The urgent
@@ -1012,7 +1014,8 @@ First release.
   `RESTORE_FAN_SETTINGS` is on by default: when hddfancontrol stops, the fans
   get their previous settings back instead of running at full speed.
 
-[Unreleased]: https://github.com/anto294/hddfancontrol_webui/compare/v0.14.2...main
+[Unreleased]: https://github.com/anto294/hddfancontrol_webui/compare/v0.14.3...main
+[0.14.3]: https://github.com/anto294/hddfancontrol_webui/compare/v0.14.2...v0.14.3
 [0.14.2]: https://github.com/anto294/hddfancontrol_webui/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/anto294/hddfancontrol_webui/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/anto294/hddfancontrol_webui/compare/v0.13.0...v0.14.0
