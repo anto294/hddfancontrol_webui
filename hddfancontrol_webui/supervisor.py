@@ -427,6 +427,9 @@ class Supervisor:
         self.test = PwmTestState()
         self._test_task: asyncio.Task[None] | None = None
         self._lock = asyncio.Lock()
+        # Whether everything the settings ask for was started since the last stop, and whether start() failed.
+        self._up = False
+        self._start_failed = False
         # Set by release_fans at SIGTERM: nothing starts or changes any more.
         self.closing = False
 
@@ -464,15 +467,27 @@ class Supervisor:
         second hddfancontrol or control loop started over the first would
         leave that one running for good, out of reach of every stop. During
         a PWM test nothing is started: its end does (_after_test).
+
+        Called again after it failed (__main__.startup), it leaves alone what
+        a save, Restart or manual control got to work meanwhile: a try that
+        fails again must not stop it, nor one that works take the sliders
+        back. Once the fans were given back for good, it does nothing.
         """
         async with self._lock:
-            settings, missing = await self._placed(self.settings)
-            await self._keep_place(settings)
-            self.settings, self.missing_pwms = settings, missing
-            if not self.test.running:
-                await self._stop_daemons()
+            if self.closing:
+                return
+            again, self._start_failed = self._start_failed, True
+            if again and self._up:
                 await self._give_back_leftovers()
-                await self._start_daemons()
+            else:
+                settings, missing = await self._placed(self.settings)
+                await self._keep_place(settings)
+                self.settings, self.missing_pwms = settings, missing
+                if not self.test.running:
+                    await self._stop_daemons()
+                    await self._give_back_leftovers()
+                    await self._start_daemons()
+            self._start_failed = False
         if self.hardware is not None and not self.read_only and (self._place_watch is None or self._place_watch.done()):
             self._place_watch = asyncio.create_task(self._watch_place(), name="place-watch")
 
@@ -638,6 +653,11 @@ class Supervisor:
         """Start what the settings and the mode ask for. Everything must be stopped."""
         if self.closing:
             return
+        await self._start_wanted()
+        self._up = True
+
+    async def _start_wanted(self) -> None:
+        """The work of _start_daemons, which notes that it ended without an error."""
         if self.read_only:
             self._log(
                 "WARNING: /sys is read only (the container is not privileged), so the fans cannot be controlled: "
@@ -683,6 +703,7 @@ class Supervisor:
 
     async def _stop_daemons(self, final: bool = False) -> None:
         """Stop both daemons, then the fan controller, which gives the fans back last (final: the web UI exits)."""
+        self._up = False
         await asyncio.gather(self.hddfancontrol.stop(), self.hdidle.stop())
         await self.fans.stop(final)
 

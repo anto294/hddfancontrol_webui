@@ -1076,6 +1076,48 @@ async def test_start_replaces_what_the_page_started_meanwhile(setup: tuple[Super
     assert not running(loop) and not running("daemon-hddfancontrol")
 
 
+async def test_a_new_try_leaves_alone_what_was_made_to_work(
+    setup: tuple[Supervisor, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a start that failed, Restart may get the fans going: the next tries, good or bad, never stop them."""
+    supervisor, _ = setup
+    give_back = supervisor._give_back_leftovers
+
+    async def failing() -> None:
+        raise RuntimeError("no state")
+
+    monkeypatch.setattr(supervisor, "_give_back_leftovers", failing)
+    for _ in range(2):  # nothing works yet: each try starts over
+        with pytest.raises(RuntimeError):
+            await supervisor.start()
+        assert not supervisor.fans.active
+    await supervisor.restart()
+    loop = running("fan-control")
+    with pytest.raises(RuntimeError):
+        await supervisor.start()
+    assert len(loop) == 1 and running("fan-control") == loop
+    monkeypatch.setattr(supervisor, "_give_back_leftovers", give_back)
+    await supervisor.start()
+    assert running("fan-control") == loop
+    await supervisor.start()  # a start after one that worked is a new one
+    assert len(running("fan-control")) == 1 and running("fan-control") != loop
+    await supervisor.stop()
+
+
+async def test_start_after_the_fans_were_given_back_does_nothing(setup: tuple[Supervisor, Path], fake_sys: Path) -> None:
+    """A try that comes while the web UI stops leaves the fans at full speed with restore_fan_settings off."""
+    supervisor, _ = setup
+    await supervisor.apply(from_dict({**CONFIG, "restore_fan_settings": False}))
+    await wait_for(lambda: PWM1 in supervisor.fans.writer.values)
+    await supervisor.release_fans()
+    chip = fake_sys / "class/hwmon/hwmon2"
+    assert (chip / "pwm1").read_text().strip() == "255" and (chip / "pwm1_enable").read_text().strip() == "1"
+    await supervisor.start()
+    assert (chip / "pwm1").read_text().strip() == "255" and (chip / "pwm1_enable").read_text().strip() == "1"
+    assert not supervisor.fans.active and not running("place-watch")
+    await supervisor.stop()
+
+
 async def test_start_leaves_a_pwm_test_alone(setup: tuple[Supervisor, Path]) -> None:
     """A PWM test asked during the first sensor scan goes on: the fan control starts at its end, once."""
     supervisor, _ = setup
