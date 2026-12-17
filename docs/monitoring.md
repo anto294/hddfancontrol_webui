@@ -157,7 +157,10 @@ hourly `tidy` keeps the names of each monitored drive that is here in `meta`
 **Taking note.** A user can take note of an alert (`Alerts.ack`). The note stores the
 alert's parameters without the ones that move all the time (temperature, percent),
 and SMART parameters carry the error counts: an alert taken note of shows again when it
-gets worse. A note ends with its alert. After a restart the notes wait `NOTE_GRACE_S`
+gets worse. The name of a drive known by its by-id path is left out too: it can hold the
+kernel name (`sda`), which can change at every boot. The hot alert is kept under the
+by-id path for the same reason, so a note never passes to another drive that took the
+letter. A note ends with its alert. After a restart the notes wait `NOTE_GRACE_S`
 (600 s) for their alert to come back, because the first look does not know yet of a hot
 drive (there is no sample) or of fan wear (checked just after); an alert that does not
 come back in that time is over, and so is its note.

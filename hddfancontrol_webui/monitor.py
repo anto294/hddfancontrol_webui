@@ -29,7 +29,7 @@ from .alerts import (
 from .const import RECORD_PERIOD
 from .cron import parse
 from .fancontrol import NULL_HOLD_INTERVALS, DriveTemps, drive_ceiling
-from .hardware import Hardware
+from .hardware import Drive, Hardware
 from .health import assess
 from .history import History
 from .settings import Settings
@@ -176,11 +176,12 @@ class Monitor:
         /dev/disk/by-id path: its wwn- name when it has one, else the first in
         order, the same whichever name the settings use.
         """
-        names = {}
-        for drive in self.hardware.drives(full=False):
-            if drive.ids:
-                names[drive.name] = min(drive.ids, key=lambda i: (not os.path.basename(i).startswith("wwn-"), i))
-        return names
+        return {drive.name: self._stable_name(drive) for drive in self.hardware.drives(full=False) if drive.ids}
+
+    @staticmethod
+    def _stable_name(drive: Drive) -> str:
+        """The by-id path that names a drive: its wwn- one, else the first in order."""
+        return min(drive.ids, key=lambda i: (not os.path.basename(i).startswith("wwn-"), i))
 
     def record_once(self) -> int:
         """Store the newest temperatures, if new, and the fan speeds. Return how many values."""
@@ -548,8 +549,9 @@ class Monitor:
             by_kernel = {names[d]: d for d in settings.drives if d in names}
             for name, temp in self._hot_temps.raw.items():
                 kernel = name.split()[0]
-                key = f"hot:{kernel}"
                 drive = drives.get(kernel)
+                # By its stable name: after a boot, sda can be another drive, and a note must not pass to it.
+                key = f"hot:{self._stable_name(drive) if drive and drive.ids else kernel}"
                 # The ceiling of the fan controller holds whatever the settings say: the alert too.
                 maximum = min(settings.limits_of(by_kernel.get(kernel, ""))[2], drive_ceiling(kernel))
                 limit = maximum - (HOT_HYSTERESIS if key in active else 0.0)

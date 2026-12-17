@@ -227,6 +227,13 @@ hidden showed again at every restart. The notes of the run before are now kept f
 `NOTE_GRACE_S` (600 s). Why a time and not for good: a problem solved while the web UI
 was off must be shown when it comes back. (2026-12-17)
 
+**A note on an alert follows the drive, not its letter.** The note held the name shown
+in the alert (`ST4000VN006 (sda)`), so a boot that changed the letters showed every
+hidden SMART alert again. The name is now left out when the alert is kept under a
+`/dev/disk/by-id` path, and the hot alert is kept under that path too. For a drive known
+only as `/dev/sdX` the name stays in. Why: there the letter is all there is, and a note
+must never hide the alert of another drive. (2026-12-17)
+
 ## Security
 
 **Privilege separation: a root core on a Unix socket, an unprivileged gateway on the
