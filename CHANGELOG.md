@@ -41,6 +41,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - A drive that `smartctl` cannot talk to because it does not recognize its type, as
   behind some USB enclosures, showed SMART as healthy, and a self-test on it as
   started. It now shows as unreadable, with the message of `smartctl`.
+- Three kinds of malformed requests to the login (half a Unicode character, an unknown
+  charset, an invalid `Origin`) were answered with an internal error and a traceback in
+  the log. They are now refused like any other bad request.
 - The help of **Other temperature sensors** said that a sensor without a range
   still counts in curve mode. Since the web UI drives the fans itself, it is only
   shown and recorded, in every mode.
