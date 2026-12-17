@@ -38,6 +38,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Saving the settings, a restart or a PWM test while a drive was hot sent "over" and
   then the same alert again, and dropped the note taken of it. The alert now waits for
   the next temperatures.
+- A drive that `smartctl` cannot talk to because it does not recognize its type, as
+  behind some USB enclosures, showed SMART as healthy, and a self-test on it as
+  started. It now shows as unreadable, with the message of `smartctl`.
 - The help of **Other temperature sensors** said that a sensor without a range
   still counts in curve mode. Since the web UI drives the fans itself, it is only
   shown and recorded, in every mode.

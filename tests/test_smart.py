@@ -102,6 +102,9 @@ def test_standby_and_errors() -> None:
     assert summarize(asleep, 2) == {"status": "standby"}
     missing = {"smartctl": {"messages": [{"string": "Smartctl open device: /dev/x failed: No such device"}]}}
     assert summarize(missing, 2)["status"] == "error"
+    # A device whose type smartctl cannot tell (status 1): nothing was read, so it is not a healthy drive.
+    unknown = {"smartctl": {"messages": [{"string": "/dev/sdb: Unknown USB bridge [0x1234:0x5678]", "severity": "error"}]}}
+    assert summarize(unknown, 1) == {"status": "error", "messages": ["/dev/sdb: Unknown USB bridge [0x1234:0x5678]"]}
 
 
 async def test_read_smart(make_script: ScriptMaker) -> None:
@@ -233,6 +236,8 @@ async def test_start_selftest(make_script: ScriptMaker) -> None:
     assert await start_selftest("/dev/sda", "long", asleep) == {"status": "standby"}
     broken = make_script("st-bad", "print('nope'); sys.exit(4)")
     assert (await start_selftest("/dev/sda", "short", broken))["status"] == "error"
+    unknown = make_script("st-usb", "print('{}'); sys.exit(1)")
+    assert await start_selftest("/dev/sda", "short", unknown) == {"status": "error", "messages": ["exit code 1"]}
     assert (await start_selftest("/dev/sda", "short", "/nonexistent/smartctl"))["status"] == "error"
     hung = make_script("st-hung", "time.sleep(30)")
     assert (await start_selftest("/dev/sda", "short", hung, limit_s=0.2))["status"] == "error"
