@@ -37,6 +37,7 @@ CONFIG_DIR=/tmp/hfc LOAD_SENSOR_MODULES=false HDDFANCONTROL_BIN=<script> HDIDLE_
 
 ## Commits and pull requests
 
+- Every change is reviewed line by line before it is merged, however small, updates of dependencies included: many people run this as root on their own NAS. Reread your whole diff first, look for what it leaves out of date elsewhere, and say in the pull request what you tested and what you could not.
 - One logical change per commit, with an English message: a summary line, then what changed and why.
 - Every user-facing change gets an entry under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md).
 - A change to how something works, a safety rule, a default or a design choice updates its page in [docs/](docs/README.md) in the same pull request; a new choice gets an entry in [docs/decisions.md](docs/decisions.md).

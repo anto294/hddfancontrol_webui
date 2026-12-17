@@ -33,6 +33,7 @@ Web UI and process supervisor for [hddfancontrol](https://github.com/desbma/hddf
 
 ## Conventions
 
+- **Every change is reviewed scrupulously before it is committed, however small**: a line of docs, a workflow, a Dependabot bump too. Many people run this on their own NAS, as root and on their fans. Reread the whole diff line by line, look for what it leaves stale elsewhere (`git grep` the old name, version or behaviour), run the checks below, and for a dependency check the new hash or commit against its source. A green CI is needed, but it is not the review. Say what was checked and what could not be (real hardware).
 - One logical change per commit, with a detailed English message (summary, then what and why). Never batch unrelated changes. Run black before committing.
 - `docs/` must always be well written and current: a change that alters behaviour, a safety rule, a default or a design choice updates its page (`docs/README.md` lists them) in the same commit, and a new choice gets an entry with its reason in `docs/decisions.md`. Quote numbers with the constant they come from.
 - Format with **black** (line length 127, `pyproject.toml`). CI runs `black . --check`.

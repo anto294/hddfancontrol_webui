@@ -379,6 +379,13 @@ GitHub gives a status badge per workflow, not per job; with one `ci.yml` the REA
 could show only one light for everything, and a failing lint looked like a broken build.
 (2026-12-10)
 
+**Every change is reviewed line by line, however small.** Documentation, workflows and
+Dependabot's updates too: the whole diff is reread, what it leaves out of date elsewhere
+is looked for, and the new hash or commit of a dependency is checked against its source.
+Why: many people now run this as root on their own NAS, where a small mistake reaches
+their fans and drives; and a green CI does not see a wrong sentence, a stale version or a
+workflow that no longer starts. (2026-12-17)
+
 ## Support
 
 **Hardware we do not own is supported from what its owner sends, through a guided
