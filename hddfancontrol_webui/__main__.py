@@ -292,7 +292,7 @@ async def startup(
                 log(SOURCE_WEBUI, f"ERROR: cannot start fan control, trying again until it works: {failed}")
         else:
             if failed:
-                log(SOURCE_WEBUI, "Fan control started")
+                log(SOURCE_WEBUI, "The start of fan control works again")
             failed = ""
         if not monitoring:
             monitoring = True

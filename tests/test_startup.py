@@ -64,7 +64,7 @@ async def test_failures_of_the_start() -> None:
     assert state["checks"] == []
     texts = " | ".join(text for _source, text in lines)
     assert "sensor scan failed" in texts and "startup checks failed" in texts
-    assert texts.count("cannot start fan control") == 1 and "Fan control started" in texts  # not a line per try
+    assert texts.count("cannot start fan control") == 1 and "works again" in texts  # not a line per try
 
 
 async def test_the_stop_ends_the_tries() -> None:

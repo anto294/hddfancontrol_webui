@@ -93,8 +93,7 @@ stayed with the chip, mode "stopped", until somebody opened the page and pressed
 Restart. On a NAS that boots by itself nobody may look for weeks. No limit on the number
 of tries: one a minute costs nothing, and giving up is the failure this is about. A try
 never stops fans that Restart or a save got going since: it could fail again, and leave
-them without control.
-(2026-12-17)
+them without control. (2026-12-17)
 
 **The temperature samples of an earlier run of hddfancontrol are fenced off.** Before
 each start of hddfancontrol, `TempLog.fence` records the time of the newest sample, and

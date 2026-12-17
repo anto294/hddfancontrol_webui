@@ -141,9 +141,9 @@ cancelled at the stop; `checks` in the status is empty until they end.
    before step 2, so a save, a restart or manual control may have started them already:
    it stops what runs first. During a PWM test it starts nothing, the end of the test
    does. A start that fails is logged and tried again after `START_RETRY_S` (5 s),
-   doubling up to `START_RETRY_MAX_S` (60 s), until it works; step 4 does not wait. A new try
-   leaves alone what a save, Restart or manual control got to work meanwhile, and does
-   nothing once the fans were given back at the stop.
+   doubling up to `START_RETRY_MAX_S` (60 s), until it works; step 4 does not wait. A
+   new try leaves alone what a save, Restart or manual control got to work meanwhile,
+   and does nothing once the fans were given back at the stop.
 4. `Monitor.start`: recording, SMART, alerts.
 
 Stop (SIGTERM or SIGINT):
