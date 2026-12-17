@@ -517,6 +517,39 @@ async def test_a_warning_that_becomes_a_failure_is_a_new_alert(tmp_path: Path) -
     store.close()
 
 
+async def test_a_restart_does_not_send_what_was_taken_note_of(tmp_path: Path) -> None:
+    """After a restart an alert taken note of is not sent again, unless it is urgent or got worse."""
+    sent: list[str] = []
+
+    async def sender(url: str, fmt: str, text: str, urgent: bool) -> None:
+        sent.append(text.split(":")[0])
+
+    settings = Settings(notify_url="https://x.example/")
+    store = History(tmp_path / "history.db")
+
+    def smart(drive: str, count: int = 1) -> tuple[str, dict[str, Any]]:
+        return "smart_warning", {"drive": drive, "warnings": ["crc_errors"], "counts": {"crc_errors": count}}
+
+    hot = ("drive_hot", {"drive": "hot", "temp": "51", "max": "50"})
+    conditions = {"smart:a": smart("known"), "smart:b": smart("worse"), "smart:c": smart("new"), "hot:d": hot}
+    first = Alerts(lambda: settings, lambda _: None, sender, store=store)
+    await first.update(conditions)
+    await first.flush()
+    assert len(sent) == 4
+    for key in ("smart:a", "smart:b", "hot:d"):
+        assert first.ack(key)
+    sent.clear()
+
+    again = Alerts(lambda: settings, lambda _: None, sender, store=store)
+    await again.update({**conditions, "smart:b": smart("worse", 2)})
+    await again.flush()
+    assert len(sent) == 3 and "known" not in sent
+    assert [a["acknowledged"] for a in again.status()] == [True, False, False, True]
+    for alerts in (first, again):
+        await alerts.stop()
+    store.close()
+
+
 def test_render_smart_problems() -> None:
     """SMART warning codes become the sentences of the web UI."""
     text = render("it", "alert.smart_warning", {"drive": "sda", "warnings": ["crc_errors"]})

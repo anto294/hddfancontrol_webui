@@ -20,9 +20,12 @@ Notifications go through a queue with one sender task, in order: a slow or
 dead server never holds up the monitor that raises the alerts.
 
 An alert still on, and not taken note of, is sent again every
-notify_repeat_h hours. In the quiet hours (the minutes the notify_quiet
-cron expression matches) only the urgent kinds (URGENT_KINDS) are sent;
-the rest waits, and goes out as one message when the quiet hours end.
+notify_repeat_h hours. One that was taken note of before a restart is not
+sent again by the restart, unless its kind is urgent (URGENT_KINDS).
+
+In the quiet hours (the minutes the notify_quiet cron expression matches)
+only the urgent kinds are sent; the rest waits, and goes out as one
+message when the quiet hours end.
 """
 
 from __future__ import annotations
@@ -230,7 +233,10 @@ class Alerts:
             self.active[key] = {"kind": kind, "params": params, "since": now, "sent": now}
             self.raised.append((now, kind))
             self._log("ALERT: " + render("en", f"alert.{kind}", params))
-            self._notify(settings, kind, render(settings.notify_language, f"alert.{kind}", params), urgent=True)
+            # Its note is from the run before: the user knows. What is urgent goes out all the same: the
+            # web UI cannot tell whether a drive stayed hot or is hot again.
+            if kind in URGENT_KINDS or self.acks.get(key) != self.signature(key, kind, params):
+                self._notify(settings, kind, render(settings.notify_language, f"alert.{kind}", params), urgent=True)
         # A note lasts while the alert does: the next time it starts, it shows again.
         # One of the run before waits for its alert first: a restart does not end it.
         self._waiting -= conditions.keys()

@@ -234,6 +234,11 @@ hidden SMART alert again. The name is now left out when the alert is kept under 
 only as `/dev/sdX` the name stays in. Why: there the letter is all there is, and a note
 must never hide the alert of another drive. (2026-12-17)
 
+**A restart does not send again what was taken note of, unless it is urgent.** Why: the
+user already knows of a SMART warning or a worn fan, and an update of the image must not
+repeat it; but after a start the web UI cannot tell a drive that stayed hot from one that
+is hot again, and a message too many costs less than a missed one. (2026-12-17)
+
 ## Security
 
 **Privilege separation: a root core on a Unix socket, an unprivileged gateway on the
@@ -399,6 +404,13 @@ is looked for, and the new hash or commit of a dependency is checked against its
 Why: many people now run this as root on their own NAS, where a small mistake reaches
 their fans and drives; and a green CI does not see a wrong sentence, a stale version or a
 workflow that no longer starts. (2026-12-17)
+
+**Conflicting pull requests are labelled on a schedule, not by `pull_request_target`.**
+`conflicts.yml` runs at every push to `main` and every six hours. Why: since December
+2026 GitHub refuses `pull_request_target` on public repositories unless a policy of the
+repository allows it, and the workflow failed at every pull request. Allowing it again
+would open the repository to any workflow that uses it, for a label that can wait a few
+hours. (2026-12-17)
 
 ## Server fans through a BMC (experimental)
 

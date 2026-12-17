@@ -89,7 +89,7 @@ body:
         - **TrueNAS SCALE, Unraid and other systems where you install nothing:** a throw-away container, from the host's shell as root. It must be privileged to reach the BMC; the commands only read, and the container is gone when they end:
 
           ```sh
-          docker run --rm --privileged alpine:3.24 sh -c 'apk add -q ipmitool && ipmitool mc info && ipmitool sensor && ipmitool fru print 0 | grep -Ei "manufacturer|product name|board product"'
+          docker run --rm --privileged alpine:3.25 sh -c 'apk add -q ipmitool && ipmitool mc info && ipmitool sensor && ipmitool fru print 0 | grep -Ei "manufacturer|product name|board product"'
           ```
 
         - **Debian, Proxmox, Ubuntu:** `apt install ipmitool`, then:

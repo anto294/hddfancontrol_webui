@@ -4,10 +4,12 @@ on:
   # A push to main can make open pull requests conflict.
   push:
     branches: [main]
-  # pull_request_target so the label can also be set on pull requests from
-  # forks. Safe here: the workflow never checks out or runs PR code.
-  pull_request_target:
-    types: [opened, synchronize, reopened]
+  # The rest is found by a look every six hours: a pull request from a fork gets
+  # no token that can set a label, and GitHub no longer starts
+  # pull_request_target on public repositories by default.
+  schedule:
+    - cron: "37 */6 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
