@@ -24,6 +24,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   seen turning since the last start could be told stopped, so one that died with the
   NAS off, or before an update, was never reported. The fans seen turning are now
   remembered. After this update, each fan has to be seen turning once.
+- **A fan the board took back is put under control again.** When the value of a fan
+  is refused, its output is set to manual mode again before the next try. That was
+  done only once, at the start: after the module of the chip was loaded again, some
+  chips could refuse every value until a restart.
 - **`TLS_CERT` and `TLS_KEY` may be symbolic links**, as certbot gives them in its
   `live/` folder (mount the whole `/etc/letsencrypt`). Such a pair was not copied
   for the web server, and HTTPS stayed off when it could not read the key itself.

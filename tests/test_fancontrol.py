@@ -762,6 +762,30 @@ def test_writer_saves_an_output_only_once_it_is_taken(fake_sys: Path) -> None:
     assert (chip / "pwm4").read_text() == "120\n"
 
 
+def test_writer_takes_the_output_again_after_a_refused_value(fake_sys: Path, tmp_path: Path) -> None:
+    """A chip that took its output back and refuses the values is put in manual mode again; its first state is kept."""
+    chip = fake_sys / "class" / "hwmon" / "hwmon2"
+    writer = PwmWriter(fake_sys, tmp_path / "pwm-state.json", boot(tmp_path, "boot-1"))
+    writer.write(PWM1, 90)
+    (chip / "pwm1_enable").write_text("2\n")
+    writer.write(PWM1, 100)
+    assert read(fake_sys, "pwm1_enable") == "2"  # a value that is taken: the mode is not written at every step
+    (chip / "pwm1").rename(chip / "kept")
+    (chip / "pwm1").mkdir()  # a write fails, whoever runs the tests
+    with pytest.raises(OSError):
+        writer.write(PWM1, 110)
+    assert writer.values[PWM1] == 100
+    (chip / "pwm1").rmdir()
+    (chip / "kept").rename(chip / "pwm1")
+    writer.write(PWM1, 120)
+    assert read(fake_sys, "pwm1_enable") == "1" and read(fake_sys, "pwm1") == "120"
+    (chip / "pwm1_enable").write_text("2\n")
+    writer.write(PWM1, 130)
+    assert read(fake_sys, "pwm1_enable") == "2"  # once only
+    writer.restore()
+    assert read(fake_sys, "pwm1_enable") == "5"
+
+
 def test_writer_writes_only_pwm_outputs(fake_sys: Path) -> None:
     """Whatever the caller passes, only /sys/class/hwmon/hwmonN/pwmN files are written."""
     (fake_sys / "block" / "sda" / "device").mkdir(parents=True)

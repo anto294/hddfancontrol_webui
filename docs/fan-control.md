@@ -71,9 +71,12 @@ control.
 - It sets `pwmN_enable` to 1 (manual), then the value. It writes only paths that pass
   `is_pwm_path` (`/sys/class/hwmon/hwmonN/pwmN`).
 - A write that fails (the driver answers an error) leaves the other fans alone and is
-  tried again at every step. It is logged once, until the error changes or a write
-  works; `FanController` keeps how long it has lasted, over a save or a restart too, and
-  after 120 s the alert `fan_unwritable` is raised ([monitoring](monitoring.md#alerts)).
+  tried again at every step. `pwmN_enable` is then written again too (the state saved
+  first is kept): a chip that took its output back, such as one whose module was loaded
+  again, may refuse every value until it is in manual mode. The failure is logged once,
+  until the error changes or a write works; `FanController` keeps how long it has
+  lasted, over a save or a restart too, and after 120 s the alert `fan_unwritable` is
+  raised ([monitoring](monitoring.md#alerts)).
 - `restore()` gives every output its mode back. An output that was already in manual
   mode gets 255: its old value may be one a killed run left, and full speed is the safe
   one. So does an output whose `pwmN_enable` exists but cannot be read: its mode is

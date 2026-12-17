@@ -323,6 +323,8 @@ class PwmWriter:
         self._sys = sys_root
         self._saved: dict[str, tuple[str | None, str | None]] = {}
         self.values: dict[str, int] = {}
+        # Outputs whose value was refused: their mode is written again before the next one.
+        self._refused: set[str] = set()
         self._state_file = state_file
         try:
             self._boot = boot_id_file.read_text(encoding="utf-8").strip()
@@ -384,9 +386,12 @@ class PwmWriter:
         one tries the mode again instead of writing a value into a file that
         may not be a fan at all. An output whose driver has no pwmN_enable
         file is saved as it is. always: write the mode even when it already
-        reads as manual.
+        reads as manual. After a value that was refused the mode is written
+        again, the state saved first is kept: the chip may have taken the
+        output back (its module loaded again, another program), and some
+        drivers then refuse every value.
         """
-        if path in self._saved:
+        if path in self._saved and path not in self._refused:
             return
         if not is_pwm_path(path):
             raise ValueError(f"{path} is not a PWM output")
@@ -412,7 +417,12 @@ class PwmWriter:
         """Take the output in manual mode, the first time, and set its value."""
         value = max(0, min(PWM_MAX, int(value)))
         self._take(path, always=True)
-        self._file(path).write_text(f"{value}\n", encoding="utf-8")
+        try:
+            self._file(path).write_text(f"{value}\n", encoding="utf-8")
+        except OSError:
+            self._refused.add(path)
+            raise
+        self._refused.discard(path)
         self.values[path] = value
 
     def take(self, path: str) -> None:
@@ -427,6 +437,7 @@ class PwmWriter:
     def forget(self) -> None:
         """Drop what was saved without giving it back: the outputs stay as they are now."""
         self._saved.clear()
+        self._refused.clear()
         self.values.clear()
 
     def restore(self) -> None:
@@ -441,6 +452,7 @@ class PwmWriter:
         if self._saved:
             self._store_state()
         self._saved.clear()
+        self._refused.clear()
         self.values.clear()
 
     def restore_leftovers(self) -> list[str]:
