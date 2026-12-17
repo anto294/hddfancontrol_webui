@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -20,6 +21,14 @@ def function_source(script: str, name: str) -> str:
     match = re.search(rf"^function {name}\(.*?^\}}$", text, re.MULTILINE | re.DOTALL)
     assert match is not None, name
     return match.group(0)
+
+
+def run_node(program: str) -> Any:
+    """What a program for node writes, read as JSON."""
+    result = subprocess.run(
+        [NODE or "node", "-e", program], capture_output=True, text=True, timeout=30, check=True
+    )  # noqa: S603  # node and our own script
+    return json.loads(result.stdout)
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
@@ -41,10 +50,37 @@ every(10, async () => {
   process.stdout.write(JSON.stringify({ calls, errors, pending: queue.length }));
 })();
 """
-    result = subprocess.run(
-        [NODE, "-e", program], capture_output=True, text=True, timeout=30, check=True
-    )  # noqa: S603  # node and our own script
-    assert json.loads(result.stdout) == {"calls": 3, "errors": ["Error: network down"], "pending": 1}
+    assert run_node(program) == {"calls": 3, "errors": ["Error: network down"], "pending": 1}
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_chosen_drives_keep_those_away() -> None:
+    """A drive that is not on the host keeps its place in the fan groups and the limits; an interface name has none."""
+    program = "".join(
+        function_source(script, name)
+        for script, name in (
+            ("app.js", "shortPath"),
+            ("app.js", "shortModel"),
+            ("app.js", "driveLabelById"),
+            ("settings.js", "chosenDrives"),
+            ("settings.js", "otherDrives"),
+            ("settings.js", "driveKey"),
+        )
+    )
+    program += """
+const ids = ["/dev/disk/by-id/wwn-1", "/dev/disk/by-id/ata-X_1"];
+const away = "/dev/disk/by-id/wwn-2";
+globalThis.state = { labels: { [away]: "Spare" }, hardware: { drives: [{ name: "sda", model: "ATA X1", ids }] } };
+const line = { dataset: { drive: "sda" }, querySelector: (q) => (q.includes("drive_use") ? { checked: true } : { value: ids[1] }) };
+const nodes = { "drive-list": { querySelectorAll: () => [line] }, "other-drives": { value: ` ${away}  ata /dev/sdz ${away}` } };
+globalThis.$ = (id) => nodes[id];
+process.stdout.write(JSON.stringify([chosenDrives().map((d) => [d.key, d.id, d.name]), [ids[0], away].map(driveKey)]));
+"""
+    away = "/dev/disk/by-id/wwn-2"
+    assert run_node(program) == [
+        [["sda", "/dev/disk/by-id/ata-X_1", "X1"], [away, away, "Spare"], ["/dev/sdz", "/dev/sdz", "sdz"]],
+        ["sda", away],
+    ]
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
@@ -62,7 +98,4 @@ for (const latest of [
 }
 process.stdout.write(JSON.stringify(out));
 """
-    result = subprocess.run(
-        [NODE, "-e", program], capture_output=True, text=True, timeout=30, check=True
-    )  # noqa: S603  # node and our own script
-    assert json.loads(result.stdout) == [[], [["sda X", 41], ["sdb Y", None]], [["sda X", 41]]]
+    assert run_node(program) == [[], [["sda X", 41], ["sdb Y", None]], [["sda X", 41]]]

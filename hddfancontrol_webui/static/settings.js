@@ -194,22 +194,34 @@ function renderSettings() {
   renderCron();
 }
 
-// The drives ticked in the drive table now, as {kernel, id, name}.
+// The drives that control the fans as the form now stands, as {key, kernel, id, name}:
+// those ticked in the drive table, then the paths under "Other drives" (a drive that is
+// not on the host now, or given by another name), whose key is the path. Without those,
+// a save while a drive is away would drop its own limits and its fan groups. An
+// interface name such as "ata" is many drives: it has neither.
 function chosenDrives() {
   const chosen = [];
   for (const line of $("drive-list").querySelectorAll("tr[data-drive]")) {
     if (!line.querySelector("[name=drive_use]").checked) continue;
     const drive = state.hardware.drives.find((d) => d.name === line.dataset.drive);
     const id = line.querySelector("[name=drive_id]").value;
-    chosen.push({ kernel: line.dataset.drive, id, name: driveLabelById(id) || shortModel(drive ? drive.model : "") || line.dataset.drive });
+    chosen.push({ key: line.dataset.drive, kernel: line.dataset.drive, id, name: driveLabelById(id) || shortModel(drive ? drive.model : "") || line.dataset.drive });
+  }
+  for (const id of new Set(otherDrives())) {
+    if (id.startsWith("/")) chosen.push({ key: id, kernel: "", id, name: driveLabelById(id) || shortPath(id) });
   }
   return chosen;
 }
 
-// The kernel name of a drive of the settings (any of its stable names).
-function kernelOf(id) {
-  const drive = state.hardware.drives.find((d) => d.ids.includes(id) || `/dev/${d.name}` === id);
-  return drive ? drive.name : null;
+// What is typed under "Other drives": paths and interface names.
+function otherDrives() {
+  return $("other-drives").value.split(/\s+/).filter(Boolean);
+}
+
+// The key in chosenDrives() of a drive of the settings (any of its stable names).
+function driveKey(id) {
+  const drive = state.hardware.drives.find((d) => d.ids.includes(id));
+  return drive ? drive.name : id;
 }
 
 // Fan groups: for each fan ticked, the drives it follows (none ticked = every drive).
@@ -227,10 +239,10 @@ function renderGroups(settings) {
   }
   for (const path of fans) {
     const saved = (state.settings ? state.settings.pwms : []).find((pwm) => pwm.path === path);
-    const ticked = !fresh && typed.has(path) ? typed.get(path) : new Set((saved ? saved.drives : []).map(kernelOf).filter(Boolean));
+    const ticked = !fresh && typed.has(path) ? typed.get(path) : new Set((saved ? saved.drives : []).map(driveKey));
     const group = el("fieldset", { class: "group", "data-fan": path }, el("legend", { text: pwmLabel(path) }));
     for (const drive of drives) {
-      group.append(el("label", { class: "chip" }, el("input", { type: "checkbox", value: drive.kernel, checked: ticked.has(drive.kernel) }), ` ${drive.name} `, el("small", { class: "muted", text: drive.kernel })));
+      group.append(el("label", { class: "chip" }, el("input", { type: "checkbox", value: drive.key, checked: ticked.has(drive.key) }), ` ${drive.name} `, el("small", { class: "muted", text: drive.kernel })));
     }
     group.append(el("small", { class: "muted group-note", text: t("settings.groups_all") }));
     box.append(group);
@@ -246,11 +258,11 @@ function renderLimits(settings) {
   const form = $("settings-form");
   table.replaceChildren(headRow(t("settings.drive"), t("settings.limit_min"), t("settings.limit_target"), t("settings.limit_max"), t("settings.limit_drive")));
   for (const drive of chosenDrives()) {
-    const hardware = state.hardware.drives.find((d) => d.name === drive.kernel);
+    const hardware = state.hardware.drives.find((d) => d.name === drive.key);
     const ids = hardware ? hardware.ids : [drive.id];
     const ownKey = state.settings ? Object.keys(state.settings.drive_limits || {}).find((id) => ids.includes(id)) : undefined;
     const own = ownKey ? state.settings.drive_limits[ownKey] : {};
-    const values = !fresh && typed.has(drive.kernel) ? typed.get(drive.kernel) : ["min", "target", "max"].map((k) => own[k] ?? "");
+    const values = !fresh && typed.has(drive.key) ? typed.get(drive.key) : ["min", "target", "max"].map((k) => own[k] ?? "");
     const smart = state.smartData ? Object.entries(state.smartData).find(([id]) => ids.includes(id)) : undefined;
     const recommended = smart ? smart[1].temp_limit ?? null : null;
     const max = numberInput("limit_max", values[2], { step: 0.5, min: 0, max: 120, placeholder: form.drive_temp_max.value, "aria-label": `${t("settings.limit_max")} · ${drive.name}` });
@@ -261,7 +273,7 @@ function renderLimits(settings) {
     table.append(
       el(
         "tr",
-        { "data-drive": drive.kernel, "data-id": drive.id },
+        { "data-drive": drive.key, "data-id": drive.id },
         el("td", {}, el("strong", { text: drive.name }), " ", el("small", { class: "muted", text: drive.kernel })),
         el("td", {}, numberInput("limit_min", values[0], { step: 0.5, min: 0, max: 120, placeholder: form.drive_temp_min.value, "aria-label": `${t("settings.limit_min")} · ${drive.name}` })),
         el("td", {}, numberInput("limit_target", values[1], { step: 0.5, min: 0, max: 120, placeholder: form.target_temp.value, "aria-label": `${t("settings.limit_target")} · ${drive.name}` })),
@@ -314,7 +326,7 @@ function collectSettings() {
     const own = line.querySelector("[name=drive_spin]").value;
     if (own !== "") doc.spin_down_drives[id] = Number(own);
   }
-  for (const other of $("other-drives").value.split(/\s+/).filter(Boolean)) {
+  for (const other of otherDrives()) {
     doc.drives.push(other);
     if (state.settings && other in state.settings.spin_down_drives) doc.spin_down_drives[other] = state.settings.spin_down_drives[other];
   }
@@ -326,7 +338,7 @@ function collectSettings() {
     const group = $("group-list").querySelector(`[data-fan="${CSS.escape(line.dataset.path)}"]`);
     const ticked = group ? [...group.querySelectorAll("input:checked")].map((i) => i.value) : [];
     const drives = chosenDrives();
-    const follows = ticked.length === drives.length ? [] : drives.filter((d) => ticked.includes(d.kernel)).map((d) => d.id);
+    const follows = ticked.length === drives.length ? [] : drives.filter((d) => ticked.includes(d.key)).map((d) => d.id);
     doc.pwms.push({
       path: line.dataset.path,
       start: optionalNumber(line.querySelector("[name=pwm_start]").value),
@@ -855,7 +867,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
     document.querySelector(`[data-cron-field="${name}"] .cron-compose`).addEventListener("click", () => toggleComposer(name));
   }
-  for (const id of ["drive-list", "pwm-list"]) {
+  for (const id of ["drive-list", "pwm-list", "other-drives"]) {
     $(id).addEventListener("change", () => {
       renderGroups();
       renderLimits();

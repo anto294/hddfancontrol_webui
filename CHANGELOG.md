@@ -47,6 +47,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **Take note** of an alert with a full or damaged `/config` gave a generic error and
   hid the alert until the next restart. It now says that it could not save, and the
   alert stays.
+- Saving the **Settings** while a controlled drive was not on the host, or one written
+  under **Other drives**, removed its own temperature limits and its place in the fan
+  groups. Those drives now show in both lists and keep them.
 - The help of **Other temperature sensors** said that a sensor without a range
   still counts in curve mode. Since the web UI drives the fans itself, it is only
   shown and recorded, in every mode.

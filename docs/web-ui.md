@@ -102,6 +102,11 @@ the field shows it so, with a note, and sends it back unchanged to keep it; a cl
 selects it all, so typing replaces it. A backup holds it masked too, and importing one
 keeps the address in force.
 
+The fan groups and the limits per drive list the drives ticked in the drive table and the
+paths under **Other drives** (`chosenDrives`): a controlled drive that is not on the host
+shows there, so a save while it is away keeps its group and its own limits. An interface
+name (`ata`) is many drives and has neither; `from_dict` refuses it there too.
+
 The **guided setup** opens by itself while the settings come from the environment with
 no drive and no fan, until it is closed once (`localStorage` `setupSkipped`). It builds
 a settings document from the answers and saves it through `PUT /api/settings`, like the
