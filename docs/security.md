@@ -121,7 +121,9 @@ never be removed: an installation must not go back to "open for setup".
 `tls.py`. With `ENABLE_TLS` (the default) the gateway uses `TLS_CERT`/`TLS_KEY`, or a
 self-signed pair it makes once with `openssl` in `/config/web/tls`. The core copies a
 given pair to `/config/web-tls` only from paths the gateway cannot change, and only PEM
-files, so a gateway taken over cannot make root read an arbitrary file.
+files, so a gateway taken over cannot make root read an arbitrary file. A path that is a
+symbolic link itself is not copied either (`O_NOFOLLOW` in `_read_pem`): the gateway gets
+it as given, and HTTPS stays off unless it can read it as its own user.
 
 `DualListener` serves HTTP and HTTPS on the same port: it peeks at the first byte of
 each connection, and `0x16` (a TLS handshake) goes to TLS. There is no HSTS on purpose:
