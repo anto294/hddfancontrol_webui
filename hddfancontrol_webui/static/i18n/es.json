@@ -391,7 +391,7 @@
   "alert.drive_hot": "{drive} está a {temp} °C, en el máximo de {max} °C o por encima.",
   "alert.fan_stalled": "{fan} no gira: 0 RPM con el PWM al {percent} %. Revisa el ventilador y su cable.",
   "alert.fan_wear": "{fan} gira un {percent} % más despacio que al principio con el mismo PWM: puede que se estén desgastando sus rodamientos. Si lo cambiaste, marca esta alerta como vista.",
-  "alert.fan_unwritable": "No se puede controlar {fan}: falla la escritura de su archivo PWM ({error}). Puede quedarse en su última velocidad.",
+  "alert.fan_unwritable": "No se puede controlar {fan}: falla la escritura de su archivo PWM ({error}). Es posible que se quede en su última velocidad.",
   "alert.smart_failing": "{drive}: según SMART, el disco está fallando. Haz una copia de seguridad de sus datos y sustitúyelo.",
   "alert.smart_warning": "{drive}: {problems} (SMART)",
   "alert.safety": "Todos los ventiladores van a máxima velocidad por seguridad: no hay temperaturas nuevas de los discos, un disco llegó a la temperatura máxima o hubo un error en el control de los ventiladores. Abre la interfaz web para ver cuál es la causa.",
