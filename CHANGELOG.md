@@ -24,6 +24,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   seen turning since the last start could be told stopped, so one that died with the
   NAS off, or before an update, was never reported. The fans seen turning are now
   remembered. After this update, each fan has to be seen turning once.
+- **`TLS_CERT` and `TLS_KEY` may be symbolic links**, as certbot gives them in its
+  `live/` folder (mount the whole `/etc/letsencrypt`). Such a pair was not copied
+  for the web server, and HTTPS stayed off when it could not read the key itself.
+  Links are followed only where the user of the web server cannot change them.
 
 ## [0.14.3] - 2026-12-17
 

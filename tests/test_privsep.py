@@ -170,7 +170,7 @@ def test_given_tls(tmp_path: Path, as_root: list[tuple[str, int, int]]) -> None:
 def test_given_tls_never_reads_what_the_gateway_can_change(
     tmp_path: Path, as_root: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A pair in a place of the gateway's user, or a link, a FIFO, a huge or binary file, is not copied by root."""
+    """A pair in a place of the gateway's user, or a FIFO, a huge, binary or not PEM file, is not copied by root."""
     config = tmp_path / "config"
     config.mkdir()
     secret = tmp_path / "secret"
@@ -185,7 +185,7 @@ def test_given_tls_never_reads_what_the_gateway_can_change(
     pair = (str(web / "cert.pem"), str(web / "key.pem"))
     assert given_tls(config, gateway, *pair) == pair
     assert not (config / "web-tls").exists()
-    # Not the gateway's: still no last link, no FIFO, nothing huge, nothing binary; never a half copy.
+    # Not the gateway's: still no link to a file that is not PEM, no FIFO, nothing huge, nothing binary; never a half copy.
     key = tmp_path / "k.pem"
     key.write_text(KEY)
     fifo = tmp_path / "fifo"
@@ -199,6 +199,46 @@ def test_given_tls_never_reads_what_the_gateway_can_change(
     for bad in (web / "cert.pem", fifo, huge, binary, plain):
         assert given_tls(config, root_owned, str(key), str(bad)) == (str(key), str(bad))
         assert not (config / "web-tls").exists()
+
+
+def test_given_tls_follows_the_links_the_gateway_cannot_change(tmp_path: Path, as_root: Any) -> None:
+    """The live/ links of certbot are copied; a path that goes anywhere through a place of the gateway is passed as given."""
+    config = tmp_path / "config"
+    config.mkdir()
+    live, archive = tmp_path / "le" / "live" / "nas", tmp_path / "le" / "archive" / "nas"
+    live.mkdir(parents=True)
+    archive.mkdir(parents=True)
+    (archive / "fullchain1.pem").write_text(CERT)
+    (archive / "privkey1.pem").write_text(KEY)
+    cert, key = live / "fullchain.pem", live / "privkey.pem"
+    cert.symlink_to("../../archive/nas/fullchain1.pem")
+    key.symlink_to("../../archive/nas/privkey1.pem")
+    other = WebUser("web", os.getuid() + 1, os.getgid() + 1)
+    copies = (str(config / "web-tls" / "cert.pem"), str(config / "web-tls" / "key.pem"))
+    assert given_tls(config, other, str(cert), str(key)) == copies
+    assert Path(copies[0]).read_text() == CERT and Path(copies[1]).read_text() == KEY
+    # Through a linked folder, where ".." is that of the real folder, and an absolute link.
+    (tmp_path / "short").symlink_to(live)
+    key.unlink()
+    key.symlink_to(archive / "privkey1.pem")
+    through = (f"{tmp_path}/short/../nas/fullchain.pem", f"{tmp_path}/short/./privkey.pem")
+    assert given_tls(config, other, *through) == copies
+    # The first and the last place are root's, the one in between everyone's: the gateway could turn the link.
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "hop.pem").symlink_to(archive / "privkey1.pem")
+    key.unlink()
+    key.symlink_to(shared / "hop.pem")
+    shared.chmod(0o777)
+    assert given_tls(config, other, str(cert), str(key)) == (str(cert), str(key))
+    assert not (config / "web-tls").exists()
+    shared.chmod(0o755)
+    assert given_tls(config, other, str(cert), str(key)) == copies
+    # A link to itself ends.
+    key.unlink()
+    key.symlink_to(key)
+    assert given_tls(config, other, str(cert), str(key)) == (str(cert), str(key))
+    assert not (config / "web-tls").exists()
 
 
 def test_given_tls_refuses_a_folder_the_gateway_can_write(tmp_path: Path, as_root: Any) -> None:

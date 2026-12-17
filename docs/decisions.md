@@ -344,6 +344,14 @@ address for every ten tries at full speed. (2026-11-20)
 HTTPS share one port. Why: encrypted by default without any setup; HSTS would lock users
 out of a self-signed certificate for good. (0.7.0/0.9.0, 2026-11-17)
 
+**A certificate given as a symbolic link is copied, after a check of every step.** Why:
+certbot gives its certificates as links (`live/` to `archive/`), and refusing a last link
+left HTTPS off for a reason hard to guess. The link was refused because a gateway taken
+over could turn it towards a file of root's. What matters is who can change it: root now
+follows the links one by one, and copies the pair only if no folder and no link on the
+way can be changed by the gateway's user. The old check looked at the path as written and
+at its end, not at a link in between. (2026-12-17)
+
 **Default port 28462.** Why: 8080 collides with half the apps of a NAS. (0.9.0,
 2026-11-17)
 
