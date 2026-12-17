@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from hddfancontrol_webui import const
 from hddfancontrol_webui.settings import from_dict
 
 STATIC = Path(__file__).parent.parent / "hddfancontrol_webui" / "static"
@@ -31,6 +32,15 @@ def run_node(program: str) -> Any:
         [NODE or "node", "-e", program], capture_output=True, text=True, timeout=30, check=True
     )  # noqa: S603  # node and our own script
     return json.loads(result.stdout)
+
+
+def test_the_logs_tab_lists_every_source() -> None:
+    """Each source of the log (const.py) can be chosen alone in the Logs tab."""
+    page = (STATIC / "index.html").read_text(encoding="utf-8")
+    listed = re.search(r'<select id="log-source".*?</select>', page, re.DOTALL)
+    assert listed is not None
+    sources = {value for name, value in vars(const).items() if name.startswith("SOURCE_")}
+    assert set(re.findall(r"<option>([^<]+)</option>", listed.group(0))) == sources
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")

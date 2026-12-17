@@ -54,6 +54,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - The guided setup could not save when a drive left out of it had its own limits, or when
   the target of the auto mode was over the chosen maximum. When a fan could not be
   written during **Identify**, manual control stayed on as long as a page was open.
+- The **Logs** tab can show the lines of the web server (`gateway`) and of the changes
+  made (`audit`) alone, like those of every other source.
 - Importing a backup file whose settings are empty showed nothing; it now says that the
   file is not valid.
 - The help of **Other temperature sensors** said that a sensor without a range
