@@ -220,6 +220,20 @@ SMART trend of a drive deleted in the meantime cannot come back. (2026-11-22)
 with one drive more or less would replace the user's file, which only needed a fix.
 Settings → Save (or Reset) is the way out, and it shows what will be saved. (2026-11-22)
 
+**After a start, the notes on alerts wait for their alert.** A note ends with its alert,
+but the first look after a start comes before the first temperatures and the fan wear
+check: it took those alerts for over, deleted their notes, and the alerts the user had
+hidden showed again at every restart. The notes of the run before are now kept for
+`NOTE_GRACE_S` (600 s). Why a time and not for good: a problem solved while the web UI
+was off must be shown when it comes back. (2026-12-17)
+
+**A note on an alert follows the drive, not its letter.** The note held the name shown
+in the alert (`ST4000VN006 (sda)`), so a boot that changed the letters showed every
+hidden SMART alert again. The name is now left out when the alert is kept under a
+`/dev/disk/by-id` path, and the hot alert is kept under that path too. For a drive known
+only as `/dev/sdX` the name stays in. Why: there the letter is all there is, and a note
+must never hide the alert of another drive. (2026-12-17)
+
 ## Security
 
 **Privilege separation: a root core on a Unix socket, an unprivileged gateway on the
@@ -378,6 +392,13 @@ built and started), on the same events as before. The jobs keep their names. Why
 GitHub gives a status badge per workflow, not per job; with one `ci.yml` the README
 could show only one light for everything, and a failing lint looked like a broken build.
 (2026-12-10)
+
+**Every change is reviewed line by line, however small.** Documentation, workflows and
+Dependabot's updates too: the whole diff is reread, what it leaves out of date elsewhere
+is looked for, and the new hash or commit of a dependency is checked against its source.
+Why: many people now run this as root on their own NAS, where a small mistake reaches
+their fans and drives; and a green CI does not see a wrong sentence, a stale version or a
+workflow that no longer starts. (2026-12-17)
 
 ## Server fans through a BMC (experimental)
 

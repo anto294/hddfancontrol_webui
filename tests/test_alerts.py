@@ -16,7 +16,7 @@ from aiohttp.test_utils import TestServer
 
 from hddfancontrol_webui import fancontrol
 from hddfancontrol_webui import notify as notify_module
-from hddfancontrol_webui.alerts import Alerts, render
+from hddfancontrol_webui.alerts import NOTE_GRACE_S, Alerts, render
 from hddfancontrol_webui.hardware import Hardware
 from hddfancontrol_webui.history import History
 from hddfancontrol_webui.monitor import FAN_STALL_SECONDS, Monitor
@@ -26,6 +26,8 @@ from hddfancontrol_webui.settings import Settings, from_dict
 from .test_monitor import DRIVE, make_monitor
 
 PWM1 = "/sys/class/hwmon/hwmon2/pwm1"
+# The hot alert of sda (tests/conftest.py), by its stable name.
+HOT = "hot:/dev/disk/by-id/wwn-0x5000c500e0000001"
 
 
 @pytest.fixture
@@ -267,7 +269,7 @@ def test_conditions_hot_drive_at_the_ceiling(
     monitor = conditions_monitor(tmp_path, fake_sys, fake_dev, drive_temp_min=30, drive_temp_max=50, target_temp=35)
     monkeypatch.setattr("hddfancontrol_webui.monitor.FRESH_SAMPLE_SECONDS", 10**9)
     monkeypatch.setattr("hddfancontrol_webui.fancontrol.DRIVE_CEILING", 39.0)  # the sample says 40
-    assert monitor.conditions({})["hot:sda"] == ("drive_hot", {"drive": "sda", "temp": "40", "max": "39"})
+    assert monitor.conditions({})[HOT] == ("drive_hot", {"drive": "sda", "temp": "40", "max": "39"})
     monitor.history.close()
 
 
@@ -283,7 +285,7 @@ def test_a_failed_probe_does_not_end_the_hot_alert(
 
     monitor = conditions_monitor(tmp_path, fake_sys, fake_dev, drive_temp_min=30, drive_temp_max=40, target_temp=35)
     monkeypatch.setattr("hddfancontrol_webui.monitor.FRESH_SAMPLE_SECONDS", 10**9)
-    assert "hot:sda" in monitor.conditions({})
+    assert HOT in monitor.conditions({})
     log = tmp_path / "temps.jsonl"
     first = datetime.fromisoformat(json.loads(log.read_text().splitlines()[-1])["time_utc"])
     interval = monitor._settings().interval_s
@@ -294,9 +296,9 @@ def test_a_failed_probe_does_not_end_the_hot_alert(
         log.write_text(log.read_text() + json.dumps(line) + "\n")
 
     sample(interval)  # one failed probe: still hot
-    assert monitor.conditions({})["hot:sda"][1]["temp"] == "40"
+    assert monitor.conditions({})[HOT][1]["temp"] == "40"
     sample(interval * (fancontrol.NULL_HOLD_INTERVALS + 2))  # asleep for good: the alert may end
-    assert "hot:sda" not in monitor.conditions({})
+    assert HOT not in monitor.conditions({})
     monitor.history.close()
 
 
@@ -305,16 +307,16 @@ def test_conditions_hot_drive(tmp_path: Path, fake_sys: Path, fake_dev: Path, mo
     monitor = conditions_monitor(tmp_path, fake_sys, fake_dev, drive_temp_min=30, drive_temp_max=40, target_temp=35)
     monkeypatch.setattr("hddfancontrol_webui.monitor.FRESH_SAMPLE_SECONDS", 10**9)
     found = monitor.conditions({})
-    assert found["hot:sda"] == ("drive_hot", {"drive": "sda", "temp": "40", "max": "40"})
+    assert found[HOT] == ("drive_hot", {"drive": "sda", "temp": "40", "max": "40"})
     assert monitor.alerts is not None
-    monitor.alerts.active["hot:sda"] = {"kind": "drive_hot", "params": {}, "since": 0}
+    monitor.alerts.active[HOT] = {"kind": "drive_hot", "params": {}, "since": 0}
     monitor._settings = lambda: from_dict({"drives": [DRIVE], "drive_temp_min": 30, "drive_temp_max": 41, "target_temp": 35})
-    assert "hot:sda" in monitor.conditions({})  # 40 > 41 - 2: still on
+    assert HOT in monitor.conditions({})  # 40 > 41 - 2: still on
     # A drive's own maximum counts over the common one.
     monitor.alerts.active.clear()
     own = {DRIVE: {"max": 39}}
     monitor._settings = lambda: from_dict({"drives": [DRIVE], "drive_temp_min": 30, "drive_temp_max": 50, "drive_limits": own})
-    assert monitor.conditions({})["hot:sda"][1]["max"] == "39"
+    assert monitor.conditions({})[HOT][1]["max"] == "39"
     # The same for a drive given by its by-path name, as the fan controller reads it.
     by_path = fake_dev / "disk" / "by-path"
     by_path.mkdir()
@@ -324,9 +326,9 @@ def test_conditions_hot_drive(tmp_path: Path, fake_sys: Path, fake_dev: Path, mo
     monitor._settings = lambda: from_dict(
         {"drives": [path], "drive_temp_min": 30, "drive_temp_max": 40, "target_temp": 35, "drive_limits": own}
     )
-    assert "hot:sda" not in monitor.conditions({})  # 40 under its own 60
+    assert HOT not in monitor.conditions({})  # 40 under its own 60
     monkeypatch.setattr("hddfancontrol_webui.monitor.FRESH_SAMPLE_SECONDS", 1)
-    assert "hot:sda" not in monitor.conditions({})  # an old sample says nothing
+    assert HOT not in monitor.conditions({})  # an old sample says nothing
     monitor.history.close()
 
 
@@ -407,15 +409,72 @@ async def test_notes_on_alerts(tmp_path: Path) -> None:
     )
     assert all(a["acknowledged"] for a in alerts.status())  # a new temperature is the same alert
 
-    again = Alerts(lambda: settings, lambda _: None, store=store)
+    uptime = {"now": 1000.0}
+    again = Alerts(lambda: settings, lambda _: None, store=store, uptime=lambda: uptime["now"])
     assert set(again.acks) == {"smart:a", "hot:sda"}
     worse = {**smart, "counts": {"crc_errors": 6}}
     await again.update({"smart:a": ("smart_warning", worse)})
     assert again.status()[0]["acknowledged"] is False  # one more CRC error: shown again
-    assert "hot:sda" not in again.acks  # the hot alert ended
+    uptime["now"] += NOTE_GRACE_S
+    await again.update({"smart:a": ("smart_warning", worse)})
+    assert "hot:sda" not in again.acks and "hot:sda" not in store.notes()  # the hot alert ended while it was off
     again.unack("smart:a")
     again.unack("smart:a")
     assert set(store.notes()) == set()
+    store.close()
+
+
+async def test_a_restart_keeps_the_notes(tmp_path: Path) -> None:
+    """An alert taken note of stays hidden after a restart, though the first looks do not see it yet.
+
+    The first look comes before the first sample and the fan wear check: it
+    deleted the notes of these alerts, which showed again a moment later.
+    """
+    settings = Settings()
+    store = History(tmp_path / "history.db")
+    wear = {"wear:p": ("fan_wear", {"fan": "Back", "percent": "17"})}
+    hot = {"hot:sda": ("drive_hot", {"drive": "sda", "temp": "51", "max": "50"})}
+    first = Alerts(lambda: settings, lambda _: None, store=store)
+    await first.update({**wear, **hot})
+    assert first.ack("wear:p") and first.ack("hot:sda")
+
+    uptime = {"now": 0.0}
+    again = Alerts(lambda: settings, lambda _: None, store=store, uptime=lambda: uptime["now"])
+    await again.update({})
+    assert set(store.notes()) == {"wear:p", "hot:sda"}  # a second restart right away keeps them too
+    uptime["now"] = 30.0
+    await again.update({**wear, **hot})
+    assert all(a["acknowledged"] for a in again.status())
+    # Once back, the note ends with its alert as always, also before the end of the wait.
+    uptime["now"] = 60.0
+    await again.update(wear)
+    assert set(again.acks) == set(store.notes()) == {"wear:p"}
+    await again.update({**wear, **hot})
+    assert [a["acknowledged"] for a in again.status()] == [True, False]
+    store.close()
+
+
+async def test_notes_follow_the_drive_and_not_its_letter(tmp_path: Path) -> None:
+    """After a boot sda can be sdb: the note of a by-id drive stays, one under a name that can move does not pass on."""
+    settings = Settings()
+    store = History(tmp_path / "history.db")
+    disk = "smart:/dev/disk/by-id/ata-A"
+
+    def smart(name: str, count: int = 5) -> tuple[str, dict[str, Any]]:
+        return "smart_warning", {"drive": name, "warnings": ["crc_errors"], "counts": {"crc_errors": count}}
+
+    first = Alerts(lambda: settings, lambda _: None, store=store)
+    await first.update({disk: smart("ST4000 (sda)"), "smart:/dev/sda": smart("ST4000 (sda)")})
+    assert first.ack(disk) and first.ack("smart:/dev/sda")
+    # As 0.14.1 saved it, with the name of the drive.
+    store.save_note(disk, json.dumps(smart("ST4000 (sda)")[1], sort_keys=True))
+    store.save_note("smart:broken", "[1")
+
+    again = Alerts(lambda: settings, lambda _: None, store=store)
+    await again.update({disk: smart("ST4000 (sdb)"), "smart:/dev/sda": smart("WD80 (sda)")})
+    assert {a["key"]: a["acknowledged"] for a in again.status()} == {disk: True, "smart:/dev/sda": False}
+    await again.update({disk: smart("ST4000 (sdb)", count=6)})
+    assert again.status()[0]["acknowledged"] is False  # a new error still shows
     store.close()
 
 

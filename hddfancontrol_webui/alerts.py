@@ -11,7 +11,9 @@ in the database (table alert_notes) with the signature of the alert (its
 params without the values that change at every sample), so the alert shows
 again when it gets worse (a new SMART error). A note is deleted when its
 alert ends (a drive or fan that is gone ends its alerts), so the same
-problem coming back is shown again.
+problem coming back is shown again. After a start, the notes of the run
+before wait NOTE_GRACE_S for their alert to come back: the first look knows
+nothing yet of a hot drive (no sample) or of fan wear (not checked).
 
 Notifications go through a queue with one sender task, in order: a slow or
 dead server never holds up the monitor that raises the alerts.
@@ -64,6 +66,15 @@ KINDS = (
 
 # Params that change at every sample: they are not part of what was taken note of.
 VOLATILE_PARAMS = ("temp", "percent")
+# A key with such a path names its drive for good. The name in the text is then
+# not part of the note either: it can hold the kernel name (sda), which can
+# change at every boot, or be a label the user changes.
+STABLE_DRIVE = "/dev/disk/by-id/"
+# How long after the start a note of the run before waits for its alert: the
+# first temperatures, the fan wear check and the first SMART read (60 s) come
+# well within it, and an alert that ended while the web UI was off loses its
+# note soon enough to be shown when it comes back.
+NOTE_GRACE_S = 600.0
 # Messages waiting to be sent; more than this while the server is down are dropped.
 QUEUE_SIZE = 100
 # The starts of alerts are kept this long, for a summary (which covers at
@@ -133,10 +144,12 @@ class Alerts:
         sender: Sender = send,
         store: History | None = None,
         clock: Callable[[], float] = time.time,
+        uptime: Callable[[], float] = time.monotonic,
     ) -> None:
         """Read the address and language from settings(), log with log, send with sender.
 
         With store, the notes taken survive a restart in its database.
+        uptime times NOTE_GRACE_S: the clock can jump just after a boot.
         """
         self._settings = settings
         self._log = log
@@ -144,7 +157,11 @@ class Alerts:
         self._store = store
         self.active: dict[str, dict[str, Any]] = {}
         # key -> signature of the alert when it was taken note of.
-        self.acks: dict[str, str] = store.notes() if store is not None else {}
+        self.acks: dict[str, str] = self._saved_notes()
+        # The notes of the run before whose alert did not come back yet: kept until NOTE_GRACE_S after the start.
+        self._waiting: set[str] = set(self.acks)
+        self._uptime = uptime
+        self._started = uptime()
         self._queue: asyncio.Queue[Message] = asyncio.Queue(QUEUE_SIZE)
         self._worker: asyncio.Task[None] | None = None
         self._clock = clock
@@ -159,15 +176,27 @@ class Alerts:
                 self.raised = [(float(ts), str(kind)) for ts, kind in json.loads(store.get_meta(RAISED_KEY) or "[]")]
 
     @staticmethod
-    def signature(params: dict[str, Any]) -> str:
-        """What an alert is about, without the values that change at every sample."""
-        return json.dumps({k: v for k, v in params.items() if k not in VOLATILE_PARAMS}, sort_keys=True)
+    def signature(key: str, params: dict[str, Any]) -> str:
+        """What an alert is about, without the values that change at every sample or boot."""
+        left_out = (*VOLATILE_PARAMS, "drive") if STABLE_DRIVE in key else VOLATILE_PARAMS
+        return json.dumps({k: v for k, v in params.items() if k not in left_out}, sort_keys=True)
+
+    def _saved_notes(self) -> dict[str, str]:
+        """The notes of the store, with their signatures as signature() writes them now.
+
+        Those of 0.14.1 and before hold the name of the drive. Blocking.
+        """
+        notes = self._store.notes() if self._store is not None else {}
+        for key, saved in notes.items():
+            with suppress(ValueError, AttributeError):
+                notes[key] = self.signature(key, json.loads(saved))
+        return notes
 
     def ack(self, key: str) -> bool:
         """Take note of an active alert. Blocking. False if unknown."""
         if key not in self.active:
             return False
-        signature = self.signature(self.active[key]["params"])
+        signature = self.signature(key, self.active[key]["params"])
         self.acks[key] = signature
         if self._store is not None:
             self._store.save_note(key, signature)
@@ -192,7 +221,11 @@ class Alerts:
             self._log("ALERT: " + render("en", f"alert.{kind}", params))
             self._notify(settings, kind, render(settings.notify_language, f"alert.{kind}", params), urgent=True)
         # A note lasts while the alert does: the next time it starts, it shows again.
-        dropped = [k for k in self.acks if k not in conditions]
+        # One of the run before waits for its alert first: a restart does not end it.
+        self._waiting -= conditions.keys()
+        if self._uptime() - self._started >= NOTE_GRACE_S:
+            self._waiting.clear()
+        dropped = [k for k in self.acks if k not in conditions and k not in self._waiting]
         for key in dropped:
             del self.acks[key]
         if dropped and self._store is not None:
@@ -217,7 +250,7 @@ class Alerts:
         if settings.notify_repeat_h <= 0:
             return
         for key, alert in self.active.items():
-            if self.acks.get(key) == self.signature(alert["params"]):
+            if self.acks.get(key) == self.signature(key, alert["params"]):
                 continue
             if now - alert["sent"] < settings.notify_repeat_h * 3600:
                 continue
@@ -303,6 +336,6 @@ class Alerts:
     def status(self) -> list[dict[str, Any]]:
         """The alerts in force, oldest first, as JSON-ready data."""
         return [
-            {"key": key, **alert, "acknowledged": self.acks.get(key) == self.signature(alert["params"])}
+            {"key": key, **alert, "acknowledged": self.acks.get(key) == self.signature(key, alert["params"])}
             for key, alert in sorted(self.active.items(), key=lambda item: item[1]["since"])
         ]

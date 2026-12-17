@@ -7,6 +7,21 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- **Alerts you took note of stay hidden after a restart.** The first check after
+  a start runs before the first temperatures and the fan wear check: it took a
+  hot drive or a worn fan for solved, forgot the note, and showed the alert
+  again a moment later.
+- **They stay hidden when a drive changes its letter.** Linux can give a drive
+  another `sdX` name at every boot, and the note kept that name: the same SMART
+  warning looked new. It now follows the drive itself, and renaming a drive no
+  longer shows its hidden alerts either.
+
+### Changed
+
+- The bare metal tarball carries idna 3.22.
+
 ## [0.14.1] - 2026-12-10
 
 ### Security
