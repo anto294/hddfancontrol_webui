@@ -50,6 +50,7 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Saving the **Settings** while a controlled drive was not on the host, or one written
   under **Other drives**, removed its own temperature limits and its place in the fan
   groups. Those drives now show in both lists and keep them.
+- Saving the bay map while one of its drives was not on the host emptied its bay.
 - The help of **Other temperature sensors** said that a sensor without a range
   still counts in curve mode. Since the web UI drives the fans itself, it is only
   shown and recorded, in every mode.
