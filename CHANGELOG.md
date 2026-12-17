@@ -18,6 +18,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   warning looked new. It now follows the drive itself, and renaming a drive no
   longer shows its hidden alerts either.
 
+### Changed
+
+- The bare metal tarball carries idna 3.22.
+
 ## [0.14.1] - 2026-12-10
 
 ### Security
