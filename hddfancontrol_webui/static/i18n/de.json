@@ -231,7 +231,7 @@
   "settings.spin_down_command": "Befehlstyp",
   "settings.spin_down_command_help": "ata für SATA-Laufwerke, scsi für SAS-Laufwerke und manche USB-Gehäuse.",
   "settings.hwmons": "Weitere Temperatursensoren",
-  "settings.hwmons_help": "Die Lüfter auch nach diesen Sensoren regeln: proportional zwischen Minimum und Maximum, ab dem Maximum mit voller Drehzahl. Ohne Bereich wählt hddfancontrol im Kurvenmodus selbst einen, und der Automatikmodus ignoriert den Sensor. Vermeide CPU-Sensoren, außer die CPU verbraucht wenig Strom.",
+  "settings.hwmons_help": "Die Lüfter auch nach diesen Sensoren regeln: proportional zwischen Minimum und Maximum, ab dem Maximum mit voller Drehzahl. Ohne Bereich wird der Sensor nur angezeigt und aufgezeichnet; die Lüfter richten sich nicht nach ihm. Vermeide CPU-Sensoren, außer die CPU verbraucht wenig Strom.",
   "settings.hwmons_chosen": "{count} in Verwendung",
   "settings.sensor": "Sensor",
   "settings.now": "Jetzt",

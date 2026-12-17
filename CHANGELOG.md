@@ -35,6 +35,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   sensor chosen in Settings was listed as a drive, could be the "hottest drive"
   and turned red at the limits of the drives. It now has its own line, with the
   name of its chip and the colors of its own range.
+- The help of **Other temperature sensors** said that a sensor without a range
+  still counts in curve mode. Since the web UI drives the fans itself, it is only
+  shown and recorded, in every mode.
 
 ## [0.14.2] - 2026-12-17
 

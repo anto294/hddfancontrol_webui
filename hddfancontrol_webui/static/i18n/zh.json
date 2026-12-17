@@ -231,7 +231,7 @@
   "settings.spin_down_command": "命令类型",
   "settings.spin_down_command_help": "SATA 硬盘用 ata，SAS 硬盘和部分 USB 硬盘盒用 scsi。",
   "settings.hwmons": "其他温度传感器",
-  "settings.hwmons_help": "风扇同时参考这些传感器：在最低和最高温度之间按比例调整，达到最高温度时全速运转。未设置范围时，曲线模式下由 hddfancontrol 自动选择，自动模式则忽略该传感器。除非 CPU 功耗很低，否则不建议使用 CPU 传感器。",
+  "settings.hwmons_help": "风扇同时参考这些传感器：在最低和最高温度之间按比例调整，达到最高温度时全速运转。未设置范围时，该传感器仅用于显示和记录，不会影响风扇。除非 CPU 功耗很低，否则不建议使用 CPU 传感器。",
   "settings.hwmons_chosen": "{count} 个使用中",
   "settings.sensor": "传感器",
   "settings.now": "当前",

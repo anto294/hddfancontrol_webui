@@ -231,7 +231,7 @@
   "settings.spin_down_command": "コマンドの種類",
   "settings.spin_down_command_help": "SATAドライブにはata、SASドライブと一部のUSBケースにはscsi。",
   "settings.hwmons": "その他の温度センサー",
-  "settings.hwmons_help": "これらのセンサーにも合わせてファンを回します。最低と最高の間は比例、最高からは全速です。範囲を指定しない場合、カーブモードではhddfancontrolが自動で決め、自動モードではそのセンサーを無視します。消費電力の小さいCPUでない限り、CPUセンサーは避けてください。",
+  "settings.hwmons_help": "これらのセンサーにも合わせてファンを回します。最低と最高の間は比例、最高からは全速です。範囲を指定しない場合、そのセンサーは表示と記録だけに使われ、ファンには影響しません。消費電力の小さいCPUでない限り、CPUセンサーは避けてください。",
   "settings.hwmons_chosen": "{count} 個を使用中",
   "settings.sensor": "センサー",
   "settings.now": "現在",

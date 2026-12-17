@@ -231,7 +231,7 @@
   "settings.spin_down_command": "Type de commande",
   "settings.spin_down_command_help": "ata pour les disques SATA, scsi pour les disques SAS et certains boîtiers USB.",
   "settings.hwmons": "Autres capteurs de température",
-  "settings.hwmons_help": "Faire aussi tourner les ventilateurs selon ces capteurs : proportionnellement entre le minimum et le maximum, à plein régime à partir du maximum. Sans plage, hddfancontrol en choisit une en mode courbe, et le mode auto ignore le capteur. Évitez les capteurs du CPU, sauf si celui-ci consomme peu.",
+  "settings.hwmons_help": "Faire aussi tourner les ventilateurs selon ces capteurs : proportionnellement entre le minimum et le maximum, à plein régime à partir du maximum. Sans plage, le capteur est seulement affiché et enregistré : il n’agit pas sur les ventilateurs. Évitez les capteurs du CPU, sauf si celui-ci consomme peu.",
   "settings.hwmons_chosen": "{count} utilisés",
   "settings.sensor": "Capteur",
   "settings.now": "Actuelle",

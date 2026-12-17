@@ -231,7 +231,7 @@
   "settings.spin_down_command": "Tipo de comando",
   "settings.spin_down_command_help": "ata para discos SATA, scsi para discos SAS e alguns cases USB.",
   "settings.hwmons": "Outros sensores de temperatura",
-  "settings.hwmons_help": "As ventoinhas também respondem a estes sensores: proporcionalmente entre a mínima e a máxima, no máximo a partir da máxima. Sem uma faixa, o hddfancontrol escolhe uma no modo curva, e o modo automático ignora o sensor. Evite sensores de CPU, a menos que a CPU consuma pouca energia.",
+  "settings.hwmons_help": "As ventoinhas também respondem a estes sensores: proporcionalmente entre a mínima e a máxima, no máximo a partir da máxima. Sem uma faixa, o sensor é apenas exibido e registrado: não influencia as ventoinhas. Evite sensores de CPU, a menos que a CPU consuma pouca energia.",
   "settings.hwmons_chosen": "{count} em uso",
   "settings.sensor": "Sensor",
   "settings.now": "Agora",

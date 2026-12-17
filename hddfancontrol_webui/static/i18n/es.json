@@ -231,7 +231,7 @@
   "settings.spin_down_command": "Tipo de comando",
   "settings.spin_down_command_help": "ata para discos SATA; scsi para discos SAS y algunas cajas USB.",
   "settings.hwmons": "Otros sensores de temperatura",
-  "settings.hwmons_help": "Mueve también los ventiladores según estos sensores: en proporción entre el mínimo y el máximo, a máxima velocidad desde el máximo. Sin un rango, hddfancontrol elige uno en el modo curva, y el modo auto ignora el sensor. Evita los sensores de la CPU, salvo que consuma poco.",
+  "settings.hwmons_help": "Mueve también los ventiladores según estos sensores: en proporción entre el mínimo y el máximo, a máxima velocidad desde el máximo. Sin un rango, el sensor solo se muestra y se registra: no influye en los ventiladores. Evita los sensores de la CPU, salvo que consuma poco.",
   "settings.hwmons_chosen": "{count} en uso",
   "settings.sensor": "Sensor",
   "settings.now": "Ahora",
