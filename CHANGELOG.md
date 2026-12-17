@@ -9,6 +9,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- **A drive that goes from a SMART warning to failing is now reported.** The
+  alert already on was only updated: no notification was sent, the page still
+  showed a warning, and it could stay hidden if you had taken note of the
+  warning. It is now a new, urgent alert. A failing drive whose alert you had
+  hidden shows once more after the update.
 - **Alerts you took note of stay hidden after a restart.** The first check after
   a start runs before the first temperatures and the fan wear check: it took a
   hot drive or a worn fan for solved, forgot the note, and showed the alert
