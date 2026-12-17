@@ -548,7 +548,9 @@ class Monitor:
         0 RPM: only one that turned once can be told stalled. A fan taken out
         of the settings is forgotten, so choosing it again starts afresh (it
         may be another fan, without a sensor), but not while settings.json is
-        broken and the environment stands in. A failed write (a full disk) is
+        broken and the environment stands in, nor while the chip of a fan is
+        not known: with the fans set by the environment, it is found at each
+        start, and later when its driver loads late. A failed write (a full disk) is
         logged once and tried again at the next look: it never keeps the
         alerts from being updated.
         """
@@ -561,7 +563,7 @@ class Monitor:
             self._spun = set(self._spun_saved)
         chosen = {_fan_key(pwm) for pwm in settings.pwms}
         self._spun |= {_fan_key(pwm) for pwm in settings.pwms if self._fans.get(pwm.path, (None, None))[1]}
-        if self._settings_ok():
+        if self._settings_ok() and all(pwm.chip for pwm in settings.pwms):
             self._spun &= chosen
         if self._spun != self._spun_saved:
             try:

@@ -400,6 +400,12 @@ def test_a_fan_stopped_before_the_start_is_stalled(tmp_path: Path, fake_sys: Pat
     assert not stalled(pwms=[{**fan, "chip": "/sys/devices/platform/it87.2624"}])
     # Taken out of the settings (just above), the first one starts afresh.
     assert not stalled(pwms=[fan])
+    speed.write_text("800\n")
+    assert not stalled(pwms=[fan])
+    speed.write_text("0\n")
+    # Set by the environment, its chip is not known until the start of fan control: not forgotten meanwhile.
+    assert not stalled(pwms=[{**fan, "chip": None}])
+    assert stalled(pwms=[fan])
 
 
 def test_the_fans_seen_turning_are_kept_whatever_happens(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
