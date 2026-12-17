@@ -6,8 +6,6 @@ import asyncio
 import threading
 from typing import Any
 
-import pytest
-
 from hddfancontrol_webui.__main__ import startup
 from hddfancontrol_webui.aio import cancel_and_wait
 from hddfancontrol_webui.sensors import SensorReport
@@ -41,7 +39,7 @@ async def test_hung_checks_never_hold_up_the_fans() -> None:
 
 
 async def test_failures_of_the_start() -> None:
-    """A failing check or scan is logged and the start goes on; a failing fan start is logged and raised, the monitor started."""
+    """A failing check or scan is logged and the start goes on; a failing fan start is tried again, the monitor started once."""
     lines: list[tuple[str, str]] = []
     events: list[str] = []
     state: dict[str, Any] = {"checks": []}
@@ -53,16 +51,36 @@ async def test_failures_of_the_start() -> None:
         raise RuntimeError("no sensors-detect")
 
     async def start_fans() -> None:
-        raise RuntimeError("no fans")
+        events.append("fans")
+        if events.count("fans") < 4:
+            raise RuntimeError("no fans")
 
-    with pytest.raises(RuntimeError, match="no fans"):
-        await startup(state, checks, scan, start_fans, lambda: events.append("monitor"), lambda s, t: lines.append((s, t)))
+    await asyncio.wait_for(
+        startup(state, checks, scan, start_fans, lambda: events.append("monitor"), lambda s, t: lines.append((s, t)), 0.01), 2
+    )
     await state["checks_task"]
-    assert events == ["monitor"]
+    assert events == ["fans", "monitor", "fans", "fans", "fans"]
     assert state["sensors"].detect_error == "RuntimeError('no sensors-detect')"
     assert state["checks"] == []
     texts = " | ".join(text for _source, text in lines)
-    assert "sensor scan failed" in texts and "cannot start fan control" in texts and "startup checks failed" in texts
+    assert "sensor scan failed" in texts and "startup checks failed" in texts
+    assert texts.count("cannot start fan control") == 1 and "works again" in texts  # not a line per try
+
+
+async def test_the_stop_ends_the_tries() -> None:
+    """A start of the fans that keeps failing is cancelled with its task."""
+
+    async def start_fans() -> None:
+        raise OSError("no /sys")
+
+    monitors: list[str] = []
+    task = asyncio.create_task(
+        startup({"checks": []}, list, None, start_fans, lambda: monitors.append("x"), lambda s, t: None, 0.01)
+    )
+    await asyncio.sleep(0.1)
+    assert not task.done() and monitors == ["x"]
+    await cancel_and_wait(task)
+    assert task.cancelled()
 
 
 async def test_without_scan_and_stopped_checks() -> None:

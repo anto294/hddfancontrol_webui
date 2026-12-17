@@ -21,7 +21,7 @@ and the log says so once. A corrupt database is set aside and a new one started,
 fails on it.
 
 The same database keeps the last SMART summary per drive, the notes on alerts and a
-small `meta` table (last summary sent, fan wear baselines, self-test times).
+small `meta` table (last summary sent, fan wear baselines, fans seen turning, self-test times).
 
 A `[temps]` line goes to the log when the temperatures change, and at least every
 `TEMPS_HEARTBEAT` (10 min).
@@ -148,11 +148,12 @@ now fails is sent as failing, and shows even if the warning was taken note of.
 | Kind | When |
 | --- | --- |
 | `drive_hot` | A drive at its maximum, or at the 65/80 °C ceiling; it ends 2 °C lower. A null reading keeps the last one for `NULL_HOLD_INTERVALS` intervals (`DriveTemps`, as for the fans), so a failed probe does not end it. Nor does a new start of hddfancontrol (settings saved, a restart, a PWM test), which hides the samples so far: the alert waits for the next sample, until the last one is `FRESH_SAMPLE_SECONDS` (600 s) old |
-| `fan_stalled` | 0 RPM for `FAN_STALL_SECONDS` (120 s) at a speed where the fan surely turns (halfway between stop and start) |
-| `fan_wear` | At the same PWM, the RPM of a chosen fan over the last week dropped by `WEAR_DROP` (15 %) from its baseline (the first week of its history, taken once that history is two weeks old (`WEAR_BASELINE_AGE`) and then kept, so a slow drop over months still shows); checked daily. With `history_days` under 14 the purge never lets a history get that old, so the check never starts: the settings page says so under the field |
+| `fan_stalled` | 0 RPM for `FAN_STALL_SECONDS` (120 s) at a speed where the fan surely turns (halfway between stop and start), for a chosen fan seen turning before: without a speed sensor a fan always reads 0 RPM. The fans seen turning are kept in `meta` (`SPUN_KEY`), by chip and output, so a fan that stopped while the web UI was off is told after the start. A fan taken out of the settings is forgotten. A path that is another chip's now (`_reading`) says nothing about the chosen fan |
+| `fan_wear` | At the same PWM, the RPM of a chosen fan over the last week dropped by `WEAR_DROP` (15 %) from its baseline (the first week of its history, taken once that history is two weeks old (`WEAR_BASELINE_AGE`) and then kept, so a slow drop over months still shows); checked daily. The history is kept by path: `_fan_since` keeps in `meta` the chip found at each one (`fan_at_<path>`), and another chip there (two swapped their hwmon numbers at a boot) starts a new baseline. With `history_days` under 14 the purge never lets a history get that old, so the check never starts: the settings page says so under the field |
 | `smart_failing`, `smart_warning`, `smart_error` | The SMART verdict, worrying attributes, or SMART that cannot be read |
 | `drive_missing` | A monitored drive gone from `/dev` |
 | `fans_missing` | The chip of a chosen fan is gone (often a kernel update) |
+| `fan_unwritable` | The PWM file of a chosen fan could not be written for `FAN_WRITE_SECONDS` (120 s), with no write that worked: the driver refuses it, or its module was unloaded. The time is counted between failed writes (`unwritable` in the status of the fan controller), so one failed write never raises it |
 | `safety` | A safety rule of the fan controller holds the fans at full speed, or the control loop failed |
 
 **Taking note.** A user can take note of an alert (`Alerts.ack`). The note stores the
@@ -194,8 +195,8 @@ networks (`10/8`, `192.168/16`, `fc00::/7`…) stay allowed.
   alerts is not kept, only the notes are. One taken note of, and no worse, is sent again
   only when its kind is urgent (the kinds below).
 - **Quiet hours** (`notify_quiet`, local time): only the urgent kinds (`drive_hot`,
-  `safety`, `smart_failing`, `fans_missing`, `drive_missing`) go out; the rest is held
-  and sent as one message when the quiet hours end.
+  `safety`, `smart_failing`, `fans_missing`, `fan_unwritable`, `drive_missing`) go out;
+  the rest is held and sent as one message when the quiet hours end.
 - **Summary** (`notify_summary`): the drives and fans in one message. The time of the
   last one is kept in `meta`; it is never sent at the very first look. It counts the
   alerts started in its period from the starts kept in `meta` (`RAISED_KEEP_S`, 32

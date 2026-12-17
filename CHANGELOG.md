@@ -24,6 +24,40 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   to set a fan speed. The image now has `ipmitool`; `BMC=false` turns it
   off. The hardware support request carries what the web UI knows of the
   BMC: model, firmware, configuration, who drives the fans, every sensor.
+- **Alert for a fan that cannot be controlled.** When the PWM value of a chosen
+  fan cannot be written for 2 minutes (the driver answers an error), the page and
+  the notifications say so, with the error, in the quiet hours too. It was only a
+  line in the log, repeated at every step; it is now logged once.
+
+### Fixed
+
+- **A missing fan no longer takes another one, and the settings, with it.** When the
+  chip of a chosen fan was gone at a boot and another chosen fan had moved to its old
+  hwmon number, neither was controlled. The settings were saved with the same fan
+  path twice, so the next start refused them and used the environment variables. The
+  fan that is there is now controlled, and settings saved that way are read again.
+- **Fan control that fails to start is tried again.** An error at the start was
+  logged once, and the fans stayed as the board drives them until somebody pressed
+  **Restart**. The web UI now tries again until it works: after 5 seconds, then less
+  often, up to once a minute.
+- **A fan that stopped while the web UI was off now raises its alert.** Only a fan
+  seen turning since the last start could be told stopped, so one that died with the
+  NAS off, or before an update, was never reported. The fans seen turning are now
+  remembered. After this update, each fan has to be seen turning once.
+- **A fan the board took back is put under control again.** When the value of a fan
+  is refused, its output is set to manual mode again before the next try. That was
+  done only once, at the start: after the module of the chip was loaded again, some
+  chips could refuse every value until a restart.
+- **A missing fan no longer takes the speed of another one.** When the chip of a
+  chosen fan was gone and another chip had its place in `/sys`, the fan found there
+  could raise the alert of a stopped fan.
+- **Two fan chips that swap their hwmon numbers no longer mix up their fans.** After
+  such a boot each fan was still driven right, but a name given to a fan could end
+  up on the other one, and the alert of a worn fan could compare the two.
+- **`TLS_CERT` and `TLS_KEY` may be symbolic links**, as certbot gives them in its
+  `live/` folder (mount the whole `/etc/letsencrypt`). Such a pair was not copied
+  for the web server, and HTTPS stayed off when it could not read the key itself.
+  Links are followed only where the user of the web server cannot change them.
 
 ## [0.14.3] - 2026-12-17
 

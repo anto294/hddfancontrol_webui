@@ -74,6 +74,9 @@ from .web import STATE, create_app
 
 # Where the package is imported from (root's): the gateway imports it from there only.
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent
+# A failed start of fan control is tried again after this long, doubling up to the maximum.
+START_RETRY_S = 5.0
+START_RETRY_MAX_S = 60.0
 
 
 # ---------------------------
@@ -272,6 +275,7 @@ async def startup(
     start_fans: Callable[[], Awaitable[None]],
     start_monitor: Callable[[], None],
     log: Callable[[str, str], None],
+    retry_s: float = START_RETRY_S,
 ) -> None:
     """The start, in the background: the startup checks beside it, the sensor scan (when given), then the fans and the monitor.
 
@@ -280,7 +284,10 @@ async def startup(
     being controlled. They run in a daemon thread of their own
     (in_daemon_thread) as state["checks_task"], which the lifecycle cancels
     at the stop; state["checks"] stays [] until they end. A failed sensor
-    scan does not stop the start either.
+    scan does not stop the start either. A failed start of the fans is tried
+    again after retry_s seconds, then twice as long up to START_RETRY_MAX_S,
+    until it works: nobody may be there to press Restart. The monitor
+    starts after the first try, whatever came of it.
     """
 
     async def run_checks_now() -> None:
@@ -297,13 +304,26 @@ async def startup(
         except Exception as err:  # any failure: report it and go on
             log(SOURCE_SENSORS, f"WARNING: the sensor scan failed: {err!r}")
             state["sensors"] = SensorReport(state="done", detect_error=repr(err))
-    try:
-        await start_fans()
-    except Exception as err:
-        log(SOURCE_WEBUI, f"ERROR: cannot start fan control: {err!r}")
-        raise
-    finally:
-        start_monitor()
+    monitoring = False
+    failed = ""
+    while True:
+        try:
+            await start_fans()
+        except Exception as err:  # whatever it is, the fans must not stay uncontrolled for good
+            if repr(err) != failed:
+                failed = repr(err)
+                log(SOURCE_WEBUI, f"ERROR: cannot start fan control, trying again until it works: {failed}")
+        else:
+            if failed:
+                log(SOURCE_WEBUI, "The start of fan control works again")
+            failed = ""
+        if not monitoring:
+            monitoring = True
+            start_monitor()
+        if not failed:
+            return
+        await asyncio.sleep(retry_s)
+        retry_s = min(2 * retry_s, START_RETRY_MAX_S)
 
 
 # ---------------------------

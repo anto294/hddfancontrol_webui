@@ -177,6 +177,12 @@ def test_duplicate_pwm() -> None:
     """The same PWM file cannot be listed twice."""
     pwm = {"path": PWM, "start": 200, "stop": 75}
     assert problems({"pwms": [pwm, pwm]}) == {"pwms.1.path": "duplicate"}
+    # With another chip each, they are two fans that one path cannot tell apart (Supervisor._placed does).
+    one, two = ({**pwm, "chip": f"/sys/devices/platform/it87.{n}"} for n in (1, 2))
+    assert len(from_dict({"pwms": [one, two]}).pwms) == 2
+    for pair in ([one, one], [one, pwm], [pwm, one]):
+        assert problems({"pwms": pair}) == {"pwms.1.path": "duplicate"}
+    assert problems({"pwms": [one, two, one]}) == {"pwms.2.path": "duplicate"}
 
 
 def test_temperature_order() -> None:

@@ -344,6 +344,8 @@ class PwmWriter:
         self._sys = sys_root
         self._saved: dict[str, tuple[str | None, str | None]] = {}
         self.values: dict[str, int] = {}
+        # Outputs whose value was refused: their mode is written again before the next one.
+        self._refused: set[str] = set()
         self._state_file = state_file
         try:
             self._boot = boot_id_file.read_text(encoding="utf-8").strip()
@@ -405,9 +407,12 @@ class PwmWriter:
         one tries the mode again instead of writing a value into a file that
         may not be a fan at all. An output whose driver has no pwmN_enable
         file is saved as it is. always: write the mode even when it already
-        reads as manual.
+        reads as manual. After a value that was refused the mode is written
+        again, the state saved first is kept: the chip may have taken the
+        output back (its module loaded again, another program), and some
+        drivers then refuse every value.
         """
-        if path in self._saved:
+        if path in self._saved and path not in self._refused:
             return
         if not is_pwm_path(path):
             raise ValueError(f"{path} is not a PWM output")
@@ -440,7 +445,12 @@ class PwmWriter:
             self.values[path] = value
             return
         self._take(path, always=True)
-        self._file(path).write_text(f"{value}\n", encoding="utf-8")
+        try:
+            self._file(path).write_text(f"{value}\n", encoding="utf-8")
+        except OSError:
+            self._refused.add(path)
+            raise
+        self._refused.discard(path)
         self.values[path] = value
 
     def take(self, path: str) -> None:
@@ -457,6 +467,7 @@ class PwmWriter:
     def forget(self) -> None:
         """Drop what was saved without giving it back: the outputs stay as they are now."""
         self._saved.clear()
+        self._refused.clear()
         self.values.clear()
 
     def restore(self) -> None:
@@ -475,6 +486,7 @@ class PwmWriter:
         if self._saved:
             self._store_state()
         self._saved.clear()
+        self._refused.clear()
         self.values.clear()
 
     def restore_leftovers(self) -> list[str]:
@@ -533,6 +545,15 @@ def _sysfs_number(text: str | None) -> bool:
 #   FanController
 # ---------------------------
 @dataclass
+class _WriteFailure:
+    """The writes of an output that fail, with none that worked since the first."""
+
+    error: str
+    first: float  # monotonic
+    last: float
+
+
+@dataclass
 class _ControlState:
     """What the curve or auto mode did last."""
 
@@ -565,6 +586,9 @@ class FanController:
         # The last unexpected error of the control loop, while it lasts.
         self.error: str | None = None
         self.auto = _ControlState()
+        # The outputs whose last write failed. Kept over a stop, so that saving the settings
+        # does not make a fan that cannot be written look right for a while.
+        self._unwritable: dict[str, _WriteFailure] = {}
         self._settings = Settings()
         # The API sets manual values from a worker thread while the safety
         # loop runs in the event loop: checking safety and writing must be one
@@ -586,6 +610,8 @@ class FanController:
         self.error = None
         self._lost = None
         self.auto = _ControlState()
+        chosen = {pwm.path for pwm in settings.pwms}
+        self._unwritable = {path: failure for path, failure in self._unwritable.items() if path in chosen}
         self._task = asyncio.create_task(self._run_control(settings), name="fan-control")
 
     def start_manual(self, settings: Settings) -> None:
@@ -621,6 +647,7 @@ class FanController:
                 # Hot drives: the fans stay at full speed.
                 return
             self.writer.write(path, value)
+            self._write_worked(path)
 
     async def stop(self, final: bool = False) -> None:
         """Stop and give the fans back.
@@ -658,23 +685,45 @@ class FanController:
         # The failsafe and speeds of a loop that ended must not show as current.
         self.auto = _ControlState()
 
+    def _write_failed(self, path: str, err: Exception) -> str | None:
+        """Note a failed write; return the line to log, or None when the same error was logged already."""
+        now = time.monotonic()
+        text = (isinstance(err, OSError) and err.strerror) or f"{type(err).__name__}: {err}"
+        before = self._unwritable.get(path)
+        self._unwritable[path] = _WriteFailure(text, before.first if before else now, now)
+        if before is not None and before.error == text:
+            return None
+        return f"ERROR: cannot write {path}, trying again at every step: {text}"
+
+    def _write_worked(self, path: str) -> None:
+        """Note a write that worked, and say so after a failed one."""
+        if self._unwritable.pop(path, None) is not None:
+            self._log(f"{path} can be written again")
+
     def _write(self, pwm: Pwm, speed: float) -> None:
         """Set one configured fan to a speed."""
         running = self.writer.values.get(pwm.path, 0) > 0
         try:
             self.writer.write(pwm.path, speed_to_pwm(speed, pwm, running))
         except OSError as err:
-            self._log(f"Cannot write {pwm.path}: {err}")
+            if line := self._write_failed(pwm.path, err):
+                self._log(line)
+        else:
+            self._write_worked(pwm.path)
 
     def _full_speed(self, paths: list[str]) -> None:
         """Put these outputs at full speed, whatever fails, then log what failed. Used when the control loop fails."""
-        failed = []
+        failed: list[str | None] = []
+        worked: list[str] = []
         for path in dict.fromkeys(paths):
             try:
                 self.writer.write(path, PWM_MAX)
+                worked.append(path)
             except Exception as err:  # the other fans must still be written
-                failed.append(f"Cannot write {path}: {err}")
-        for line in failed:
+                failed.append(self._write_failed(path, err))
+        for path in worked:
+            self._write_worked(path)
+        for line in filter(None, failed):
             self._log(line)
 
     def _failed(self, err: Exception, paths: list[str]) -> None:
@@ -932,6 +981,11 @@ class FanController:
             "safety_reason": self.safety_reason,
             "error": self.error,
             "values": dict(self.writer.values),
+            # How long the writes of an output have failed, from the first to the last one.
+            "unwritable": {
+                path: {"error": failure.error, "seconds": failure.last - failure.first}
+                for path, failure in dict(self._unwritable).items()
+            },
             "auto": {
                 "hottest": self.auto.hottest,
                 "speed": self.auto.speed,

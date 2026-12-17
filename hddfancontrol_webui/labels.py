@@ -63,13 +63,17 @@ class Labels:
         with self._lock:
             return dict(self._labels)
 
-    def move(self, old: str, new: str) -> None:
-        """Give the label of old to new, when a fan's PWM file moved to another hwmon number."""
+    def move(self, moves: dict[str, str]) -> None:
+        """Give each label to its new path ({old: new}), when the PWM files of fans moved to other hwmon numbers.
+
+        All at once: two chips can swap their numbers, and one label after
+        the other would overwrite the second with the first.
+        """
         with self._lock:
-            if old not in self._labels or old == new:
+            moved = {new: self._labels[old] for old, new in moves.items() if old in self._labels and old != new}
+            if not moved:
                 return
-            labels = dict(self._labels)
-            labels[new] = labels.pop(old)
+            labels = {path: label for path, label in self._labels.items() if path not in moves} | moved
             write_atomic(self.path, json.dumps(labels, indent=2, ensure_ascii=False) + "\n")
             self._labels = labels
 

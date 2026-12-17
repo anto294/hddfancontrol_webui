@@ -25,6 +25,7 @@ that same user and nothing changes owner.
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
 import pwd
@@ -52,6 +53,8 @@ GIVEN_KEY = "key.pem"
 OLD_COPIES = ("given-cert.pem", "given-key.pem")
 # A certificate or key larger than this is not one.
 MAX_TLS_FILE = 1024 * 1024
+# How many links the path of a certificate may go through, as in the kernel.
+MAX_LINKS = 40
 # What every PEM certificate or key holds.
 PEM_MARK = "-----BEGIN "
 # The environment of the gateway: these names, and nothing else.
@@ -319,31 +322,58 @@ def _drop_old_copies(tls_dir: Path, log: logging.Logger) -> None:
 
 
 # ---------------------------
-#   _gateway_can_change
+#   _can_swap
 # ---------------------------
-def _gateway_can_change(source: str, user: WebUser) -> bool:
-    """Whether the gateway's user could change the file or put another in its place.
-
-    Every part of the path, as written and as its links lead, is checked:
-    one that the user owns, or a folder that it may write (its group's, or
-    everyone's without the sticky bit), lets it swap the file for a link to
-    a file of root's, which root would then copy for it.
-    """
+def _can_swap(info: os.stat_result, user: WebUser) -> bool:
+    """Whether the gateway's user owns this part of a path, or may write in this folder (its group's, or everyone's, not sticky)."""
     if user.uid is None:
         return False
-    for text in (os.path.abspath(source), os.path.realpath(source)):
-        path = Path(text)
-        for part in (path, *path.parents):
-            try:
-                info = part.lstat()
-            except FileNotFoundError:
-                continue
-            if info.st_uid == user.uid:
-                return True
-            if stat.S_ISDIR(info.st_mode) and not info.st_mode & stat.S_ISVTX:
-                if info.st_mode & stat.S_IWOTH or (info.st_mode & stat.S_IWGRP and info.st_gid == user.gid):
-                    return True
-    return False
+    if info.st_uid == user.uid:
+        return True
+    if not stat.S_ISDIR(info.st_mode) or info.st_mode & stat.S_ISVTX:
+        return False
+    return bool(info.st_mode & stat.S_IWOTH or (info.st_mode & stat.S_IWGRP and info.st_gid == user.gid))
+
+
+# ---------------------------
+#   _trusted_path
+# ---------------------------
+def _trusted_path(source: str, user: WebUser) -> str | None:
+    """Where source leads, its links followed; None when the gateway's user could change that. Raises OSError.
+
+    Every part is checked, from / to the file: the folders and links as
+    written, and those that each link leads through. One the gateway's user
+    could swap would let it point the path at a file of root's, which root
+    would then copy for it. The links are followed here, and not by the
+    kernel, so that no part is passed without a check.
+    """
+    here = "/"
+    if _can_swap(os.lstat(here), user):
+        return None
+    todo = os.path.join(os.getcwd(), source).split("/")[::-1]
+    links = 0
+    while todo:
+        part = todo.pop()
+        if part in ("", "."):
+            continue
+        if part == "..":
+            here = os.path.dirname(here)
+            continue
+        path = os.path.join(here, part)
+        info = os.lstat(path)
+        if _can_swap(info, user):
+            return None
+        if not stat.S_ISLNK(info.st_mode):
+            here = path
+            continue
+        links += 1
+        if links > MAX_LINKS:
+            raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), source)
+        target = os.readlink(path)
+        if target.startswith("/"):
+            here = "/"
+        todo += target.split("/")[::-1]
+    return here
 
 
 # ---------------------------
@@ -377,7 +407,8 @@ def given_tls(config_dir: Path, user: WebUser, cert: str, key: str, log: logging
     The copies go to /config/web-tls, root's folder that only the gateway's
     group may read, so the gateway cannot change them or what root writes.
     Root copies only files the gateway cannot change or replace by a link
-    (one in /config/web is the gateway's own: it reads it itself). A half
+    (one in /config/web is the gateway's own: it reads it itself); links
+    it cannot change are followed, such as those of certbot's live/. A half
     pair, or a pair that cannot be read, is returned as it was given: the
     gateway then reports it and leaves HTTPS off.
     """
@@ -386,16 +417,17 @@ def given_tls(config_dir: Path, user: WebUser, cert: str, key: str, log: logging
     if not (cert and key):
         shutil.rmtree(folder, ignore_errors=True)
         return cert, key
-    if any(_gateway_can_change(source, user) for source in (cert, key)):
-        shutil.rmtree(folder, ignore_errors=True)
-        log.info("TLS_CERT and TLS_KEY are in a place of the gateway's user: it reads them itself")
-        return cert, key
     try:
+        real_cert, real_key = _trusted_path(cert, user), _trusted_path(key, user)
+        if real_cert is None or real_key is None:
+            shutil.rmtree(folder, ignore_errors=True)
+            log.info("TLS_CERT and TLS_KEY are in a place of the gateway's user: it reads them itself")
+            return cert, key
         if folder.is_symlink():
             folder.unlink()
         folder.mkdir(mode=0o700, exist_ok=True)
         targets = []
-        for source, name in ((cert, GIVEN_CERT), (key, GIVEN_KEY)):
+        for source, name in ((real_cert, GIVEN_CERT), (real_key, GIVEN_KEY)):
             target = folder / name
             write_atomic(target, _read_pem(source))
             if user.gid is not None:

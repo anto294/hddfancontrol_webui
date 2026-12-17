@@ -100,7 +100,9 @@ The PWM outputs are kept with the `/sys/devices/…` path of their chip. When th
 numbers change at a reboot (`hwmon2` becomes `hwmon3`), `Supervisor._placed` finds the
 same output again (`Hardware.locate`), saves the settings and moves the label. A fan
 whose chip is gone is listed in `missing_pwms` and only that fan is not controlled: the
-others are, and hddfancontrol measures the drives all the same. When no fan is left to
+others are, and hddfancontrol measures the drives all the same. When its old path is
+another fan's now, the missing fan is kept, with its label, under a hwmon number that
+nothing has (`_aside`), so that no path stands for two fans. When no fan is left to
 control, the mode is `fans_missing` rather than `running`. While the list is not
 empty the supervisor looks again every `PLACE_PERIOD` (60 s) and after each sensor scan
 of the page (`recheck_fans`), and restarts with the fan as soon as its chip is back. The
@@ -145,7 +147,10 @@ cancelled at the stop; `checks` in the status is empty until they end.
 4. `Supervisor.start`: hddfancontrol, hd-idle, the fan controller. The page answers since
    before step 3, so a save, a restart or manual control may have started them already:
    it stops what runs first. During a PWM test it starts nothing, the end of the test
-   does.
+   does. A start that fails is logged and tried again after `START_RETRY_S` (5 s),
+   doubling up to `START_RETRY_MAX_S` (60 s), until it works; step 5 does not wait. A
+   new try leaves alone what a save, Restart or manual control got to work meanwhile,
+   and does nothing once the fans were given back at the stop.
 5. `Monitor.start`: recording, SMART, alerts.
 
 Stop (SIGTERM or SIGINT):

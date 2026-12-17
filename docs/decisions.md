@@ -78,7 +78,17 @@ can be the hottest thing in a NAS case. (2026-11-16)
 
 **Fans are kept with the path of their chip and found again when the hwmon number
 changes.** Why: `hwmonN` numbers can change at every boot, and writing to the wrong
-output is worse than writing to none. (2026-11-16)
+output is worse than writing to none. Two chips can also swap their numbers: the labels
+are then moved all at once, and what the history of a path says of wear counts only from
+when its chip is the one there now. (2026-11-16, 2026-12-17)
+
+**A missing fan whose path is another fan's now gets a path of its own.** Why: fans are
+told apart by path everywhere (settings, labels, `missing_pwms`, the page). When a fan
+moved to the old path of a missing one, both were taken for missing, so the one that was
+there was not controlled; and the settings saved with the same path twice were refused at
+the next start, which fell back to the environment, often with no drive and no fan. A
+file already saved so is read: two fans at one path are accepted when their chips differ,
+and put right at once. `apply` still refuses them. (2026-12-17)
 
 **Writing `/config` is never a condition for controlling the fans.** When a fan is found
 at a new hwmon number, saving the corrected settings at start and moving its label are
@@ -86,6 +96,14 @@ logged as errors when they fail, and the start goes on; an apply fails only when
 settings themselves cannot be saved. Why: after a reboot with a full or read-only
 `/config`, an `OSError` used to stop the whole start (no fan control, no hddfancontrol,
 mode "stopped") with no retry; the next start finds the chip again anyway. (2026-11-20)
+
+**A start of fan control that fails is tried again until it works.** `startup` waits 5 s,
+then twice as long up to a minute. Why: an error there was logged once and the fans
+stayed with the chip, mode "stopped", until somebody opened the page and pressed
+Restart. On a NAS that boots by itself nobody may look for weeks. No limit on the number
+of tries: one a minute costs nothing, and giving up is the failure this is about. A try
+never stops fans that Restart or a save got going since: it could fail again, and leave
+them without control. (2026-12-17)
 
 **The temperature samples of an earlier run of hddfancontrol are fenced off.** Before
 each start of hddfancontrol, `TempLog.fence` records the time of the newest sample, and
@@ -137,6 +155,13 @@ first sensor scan can take minutes, and the page works meanwhile: the guided set
 well be saved in that time. `Supervisor.start` then replaces what the save started. Why: it
 used to start everything a second time over the first, which left a second hddfancontrol
 and a second control loop that no later stop could reach. (2026-12-17)
+
+**A fan that cannot be written raises an urgent alert.** A failed write was a line in the
+log at every step, and the page went on showing the fan as controlled while it stood at
+its last speed, next to drives that may get hot. Full speed cannot help: that is a write
+too. Urgent like a missing chip, since the fan is just as little controlled, and only
+after 120 s of failures: a single failed write is repaired by the next step, and must
+not wake anybody. (2026-12-17)
 
 ## Data
 
@@ -252,6 +277,14 @@ user already knows of a SMART warning or a worn fan, and an update of the image 
 repeat it; but after a start the web UI cannot tell a drive that stayed hot from one that
 is hot again, and a message too many costs less than a missed one. (2026-12-17)
 
+**The fans seen turning are remembered across restarts.** A fan is told stalled only if
+it turned once, since an output without a speed sensor always reads 0 RPM. That was kept
+in memory: a fan that died with the NAS off, or before an update of the web UI, never
+raised an alert. It is now a list in `meta`, by the chip and the output. Not taken from
+the RPM history: that expires after `history_days`, and it is kept by path, which can
+belong to another fan after a boot. A fan taken out of the settings leaves the list, so
+choosing the output again (another fan may be on it) starts afresh. (2026-12-17)
+
 ## Security
 
 **Privilege separation: a root core on a Unix socket, an unprivileged gateway on the
@@ -321,6 +354,14 @@ address for every ten tries at full speed. (2026-11-20)
 **HTTPS on by default, self-signed when no certificate is given, no HSTS.** HTTP and
 HTTPS share one port. Why: encrypted by default without any setup; HSTS would lock users
 out of a self-signed certificate for good. (0.7.0/0.9.0, 2026-11-17)
+
+**A certificate given as a symbolic link is copied, after a check of every step.** Why:
+certbot gives its certificates as links (`live/` to `archive/`), and refusing a last link
+left HTTPS off for a reason hard to guess. The link was refused because a gateway taken
+over could turn it towards a file of root's. What matters is who can change it: root now
+follows the links one by one, and copies the pair only if no folder and no link on the
+way can be changed by the gateway's user. The old check looked at the path as written and
+at its end, not at a link in between. (2026-12-17)
 
 **Default port 28462.** Why: 8080 collides with half the apps of a NAS. (0.9.0,
 2026-11-17)

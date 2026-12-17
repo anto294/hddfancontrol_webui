@@ -402,12 +402,14 @@ def from_dict(data: Any) -> Settings:
         if not isinstance(path, str) or not is_pwm_path(path):
             check.add(prefix + "path", "invalid_pwm_path")
             continue
-        if any(p.path == path for p in pwms):
+        # Two chips at one path: up to 0.14.3, a fan that moved to the old path of a missing one was
+        # saved so. Supervisor._placed tells them apart by chip, so such a file is not refused.
+        chip = item.get("chip")
+        if any(p.path == path and (p.chip is None or chip in (None, p.chip)) for p in pwms):
             check.add(prefix + "path", "duplicate")
             continue
         start = check.integer(item, "start", -1, 0, 255, prefix)
         stop = check.integer(item, "stop", -1, 0, 255, prefix)
-        chip = item.get("chip")
         if chip is not None and (not isinstance(chip, str) or not is_sys_path(chip) or not chip.startswith(_CHIP_PREFIX)):
             check.add(prefix + "chip", "invalid_chip")
             chip = None
