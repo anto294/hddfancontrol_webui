@@ -11,6 +11,8 @@ from typing import Any
 
 import pytest
 
+from hddfancontrol_webui.settings import from_dict
+
 STATIC = Path(__file__).parent.parent / "hddfancontrol_webui" / "static"
 NODE = shutil.which("node")
 
@@ -18,7 +20,7 @@ NODE = shutil.which("node")
 def function_source(script: str, name: str) -> str:
     """The source of a top-level function of a static script, up to its closing brace at the start of a line."""
     text = (STATIC / script).read_text(encoding="utf-8")
-    match = re.search(rf"^function {name}\(.*?^\}}$", text, re.MULTILINE | re.DOTALL)
+    match = re.search(rf"^(?:async )?function {name}\(.*?^\}}$", text, re.MULTILINE | re.DOTALL)
     assert match is not None, name
     return match.group(0)
 
@@ -112,6 +114,53 @@ process.stdout.write(JSON.stringify([shown, selects[0].children.map((option) => 
         ["/dev/disk/by-id/wwn-1", "/dev/disk/by-id/wwn-2", ""],
         ["—", "X1 · sda", "wwn-2 · settings.not_found"],
     ]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_wizard_document_is_one_the_server_takes() -> None:
+    """The guided setup drops the limits of drives not chosen and a target over its maximum; the rest of the settings stays."""
+    program = function_source("wizard.js", "wizardDriveId") + function_source("wizard.js", "wizardDocument") + """
+const ids = (n) => [`/dev/disk/by-id/wwn-${n}`, `/dev/disk/by-id/ata-${n}`];
+globalThis.PRESETS = { cool: { min: 30, max: 45 } };
+globalThis.SPIN_DOWN = { never: 0 };
+globalThis.SAFE_START = 200;
+globalThis.SAFE_STOP = 75;
+globalThis.wizard = { preset: "cool", spinDown: "never", drives: new Set([ids(1)[0]]), pwms: new Set(["/sys/class/hwmon/hwmon1/pwm1"]), measured: {} };
+globalThis.state = {
+  hardware: { drives: [{ name: "sda", ids: ids(1) }, { name: "sdb", ids: ids(2) }] },
+  settings: { interval_s: 30, target_temp: 46, drive_limits: { [ids(1)[1]]: { max: 44 }, [ids(2)[0]]: { max: 44 }, "/dev/disk/by-id/wwn-9": { max: 44 } } },
+};
+process.stdout.write(JSON.stringify(wizardDocument()));
+"""
+    document = run_node(program)
+    assert document["drive_limits"] == {"/dev/disk/by-id/wwn-1": {"max": 44}} and document["target_temp"] == 40
+    settings = from_dict(document)
+    assert settings.interval_s == 30 and settings.drives == ("/dev/disk/by-id/wwn-1",)
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_wizard_ends_manual_control_when_the_fan_cannot_be_written() -> None:
+    """identify() turns manual control on, then writes the fan: when that fails, manual control must not stay on."""
+    program = function_source("wizard.js", "identify") + """
+const calls = [];
+globalThis.state = { status: { manual: false } };
+globalThis.stopIdentify = () => {};
+globalThis.alertBanner = () => {};
+globalThis.errorText = String;
+globalThis.pollStatus = () => {};
+globalThis.api = async (method, path, body) => {
+  calls.push([path, body.enabled ?? null]);
+  if (path.endsWith("/pwm")) throw new Error("write failed");
+};
+(async () => {
+  await identify("/sys/class/hwmon/hwmon1/pwm1");
+  state.status.manual = true; // turned on by the user in the Fans tab: not ours to end
+  await identify("/sys/class/hwmon/hwmon1/pwm1");
+  process.stdout.write(JSON.stringify(calls));
+})();
+"""
+    pwm = ["/api/manual/pwm", None]
+    assert run_node(program) == [["/api/manual", True], pwm, ["/api/manual", False], pwm]
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")

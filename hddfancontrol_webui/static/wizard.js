@@ -162,11 +162,17 @@ function stepDrives(body) {
 
 async function identify(path) {
   stopIdentify();
+  let manual = false;
   try {
-    if (!state.status.manual) await api("PUT", "/api/manual", { enabled: true });
+    if (!state.status.manual) {
+      await api("PUT", "/api/manual", { enabled: true });
+      manual = true;
+    }
     await api("PUT", "/api/manual/pwm", { path, value: 255 });
   } catch (error) {
     alertBanner(errorText(error));
+    // The page asks for the status all the time, which keeps manual control on: end it here.
+    if (manual) api("PUT", "/api/manual", { enabled: false }).catch(() => {}).finally(pollStatus);
     return;
   }
   wizard.identifying = { path, left: IDENTIFY_SECONDS };
@@ -337,13 +343,23 @@ function stepSpinDown(body) {
 
 // --- summary and save ------------------------------------------------------
 
+// What the answers do not touch stays as it is, unless the server would refuse it with
+// them: a limit of a drive not chosen here, and a target (of the auto mode) over the
+// maximum. The limits move to the name the guided setup gives the drive.
 function wizardDocument() {
   const preset = PRESETS[wizard.preset];
+  const limits = {};
+  for (const [id, own] of Object.entries(state.settings.drive_limits || {})) {
+    const drive = state.hardware.drives.find((d) => d.ids.includes(id));
+    if (drive && wizard.drives.has(wizardDriveId(drive))) limits[wizardDriveId(drive)] = own;
+  }
   return {
     ...state.settings,
     control_mode: "curve",
     drive_temp_min: preset.min,
     drive_temp_max: preset.max,
+    target_temp: Math.min(state.settings.target_temp, preset.max - 5),
+    drive_limits: limits,
     drives: [...wizard.drives],
     monitor_drives: [...wizard.drives],
     pwms: [...wizard.pwms].map((path) => ({ path, start: wizard.measured[path] ? wizard.measured[path].start : SAFE_START, stop: wizard.measured[path] ? wizard.measured[path].stop : SAFE_STOP })),

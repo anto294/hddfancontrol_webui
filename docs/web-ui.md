@@ -110,7 +110,9 @@ name (`ata`) is many drives and has neither; `from_dict` refuses it there too.
 The **guided setup** opens by itself while the settings come from the environment with
 no drive and no fan, until it is closed once (`localStorage` `setupSkipped`). It builds
 a settings document from the answers and saves it through `PUT /api/settings`, like the
-Settings tab.
+Settings tab. The settings it does not ask about stay, except the ones the server would
+refuse with the answers: the limits of drives not chosen, and a target over the maximum,
+which goes 5 °C under it.
 
 Names (`labels.json`) and the bay map (`bays.json`) are saved on their own endpoints and
 never restart fan control.
