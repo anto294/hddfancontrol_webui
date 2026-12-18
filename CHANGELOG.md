@@ -24,6 +24,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   to set a fan speed. The image now has `ipmitool`; `BMC=false` turns it
   off. The hardware support request carries what the web UI knows of the
   BMC: model, firmware, configuration, who drives the fans, every sensor.
+
+## [0.16.0] - 2026-12-18
+
+### Added
+
 - **The other temperature sensors follow their chip.** Like the fans, each sensor
   chosen in **Settings** is now saved with its chip, and found again when the hwmon
   numbers change at a boot (`hwmon3` becomes `hwmon4`). Before, the sensor was only a
@@ -1124,7 +1129,8 @@ First release.
   `RESTORE_FAN_SETTINGS` is on by default: when hddfancontrol stops, the fans
   get their previous settings back instead of running at full speed.
 
-[Unreleased]: https://github.com/anto294/hddfancontrol_webui/compare/v0.15.0...main
+[Unreleased]: https://github.com/anto294/hddfancontrol_webui/compare/v0.16.0...main
+[0.16.0]: https://github.com/anto294/hddfancontrol_webui/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/anto294/hddfancontrol_webui/compare/v0.14.3...v0.15.0
 [0.14.3]: https://github.com/anto294/hddfancontrol_webui/compare/v0.14.2...v0.14.3
 [0.14.2]: https://github.com/anto294/hddfancontrol_webui/compare/v0.14.1...v0.14.2
