@@ -348,6 +348,14 @@ def is_pwm_path(value: str) -> bool:
 
 
 # ---------------------------
+#   is_chip_path
+# ---------------------------
+def is_chip_path(value: str) -> bool:
+    """Whether the value can be kept as the chip of a fan: a path under /sys/devices without '..'."""
+    return is_sys_path(value) and value.startswith(_CHIP_PREFIX)
+
+
+# ---------------------------
 #   is_temp_input
 # ---------------------------
 def is_temp_input(value: str) -> bool:
@@ -410,7 +418,7 @@ def from_dict(data: Any) -> Settings:
             continue
         start = check.integer(item, "start", -1, 0, 255, prefix)
         stop = check.integer(item, "stop", -1, 0, 255, prefix)
-        if chip is not None and (not isinstance(chip, str) or not is_sys_path(chip) or not chip.startswith(_CHIP_PREFIX)):
+        if chip is not None and (not isinstance(chip, str) or not is_chip_path(chip)):
             check.add(prefix + "chip", "invalid_chip")
             chip = None
         followed: list[str] = []

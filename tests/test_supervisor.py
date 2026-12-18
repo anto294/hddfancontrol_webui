@@ -430,6 +430,35 @@ async def test_missing_chip_is_looked_for_again(
     assert supervisor._place_watch is None or supervisor._place_watch.done()
 
 
+async def test_a_chip_the_settings_would_refuse_is_not_recorded(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A chip whose /sys path from_dict refuses is not saved with its fan: settings.json would not load at the next start."""
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "calls.log"))
+    odd = fake_sys / "devices" / "platform" / "odd chip"
+    odd.mkdir()
+    link = fake_sys / "class" / "hwmon" / "hwmon2" / "device"
+    link.unlink()
+    link.symlink_to("../../../devices/platform/odd chip")
+    store = SettingsStore(tmp_path / "config", {})
+    fans = FanController(PwmWriter(fake_sys), lambda: None, lambda text: None)
+    supervisor = Supervisor(
+        store,
+        LogBuffer(echo=False),
+        None,
+        fans,
+        hddfancontrol=make_script("hddfancontrol", FAKE_HDDFANCONTROL),
+        hdidle=make_script("hd-idle", "time.sleep(60)"),
+        hardware=Hardware(fake_dev, fake_sys),
+    )
+    await supervisor.apply(from_dict(CONFIG))
+    # The fan is controlled where it is, like one without a device link, and the file saved can be read back.
+    assert supervisor.missing_pwms == [] and supervisor.settings.pwms[0].chip is None
+    await wait_for(lambda: fans.active and PWM1 in fans.writer.values)
+    assert store.load() == (supervisor.settings, "file") and store.error is None
+    await supervisor.stop()
+
+
 async def test_a_chip_from_the_api_is_checked(
     tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
 ) -> None:

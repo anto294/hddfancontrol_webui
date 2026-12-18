@@ -7,6 +7,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- **A fan chip with an unusual name can no longer make the saved settings
+  unreadable.** The chip of each fan is saved with the settings, and a name with a
+  character the settings do not accept (a space, for example) would have been saved at
+  one start and refused at the next, which then used the environment variables. Such a
+  chip is no longer saved: its fan is controlled at the path it was chosen with. No
+  chip named so is known.
+
 ## [0.15.0] - 2026-12-17
 
 ### Added

@@ -90,6 +90,15 @@ the next start, which fell back to the environment, often with no drive and no f
 file already saved so is read: two fans at one path are accepted when their chips differ,
 and put right at once. `apply` still refuses them. (2026-12-17)
 
+**A chip is recorded only when the settings can be read back with it.** `_placed` keeps
+the chip that `Hardware.chip_of` finds only if `is_chip_path` accepts it, the check
+`from_dict` makes when the file is loaded; otherwise the fan stays at its path, like one
+whose hwmon folder has no `device` link. Why: the chip is the name the kernel gives a
+device, and the settings accept only the characters of `_COMPONENT` in a path. A chip
+named otherwise would be saved at the first start and refused at the second, which
+would fall back to the environment, often with no drive and no fan. No such chip is
+known; the cost of being wrong is a NAS without fan control. (2026-12-18)
+
 **Writing `/config` is never a condition for controlling the fans.** When a fan is found
 at a new hwmon number, saving the corrected settings at start and moving its label are
 logged as errors when they fail, and the start goes on; an apply fails only when the

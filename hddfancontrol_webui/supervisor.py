@@ -47,7 +47,7 @@ from .const import (
 )
 from .fancontrol import NULL_HOLD_INTERVALS, SAFETY_HOT, DriveTemps, FanController, NotManual
 from .hardware import Hardware
-from .settings import SOURCE_FILE, Pwm, Settings, SettingsError, SettingsStore, hddfancontrol_args, hdidle_args
+from .settings import SOURCE_FILE, Pwm, Settings, SettingsError, SettingsStore, hddfancontrol_args, hdidle_args, is_chip_path
 
 _THRESHOLDS = re.compile(r"start/stop thresholds: (\d+)/(\d+)")
 _TEST_FAILED = re.compile(r"test failed: (.*)$")
@@ -595,7 +595,9 @@ class Supervisor:
                 pwms.append(pwm)
                 continue
             chip = pwm.chip or await asyncio.to_thread(self.hardware.chip_of, pwm.path)
-            if chip is None:
+            if chip is None or not is_chip_path(chip):
+                # No chip to find it by, or one from_dict would refuse: saved with it, the whole
+                # settings.json would be unreadable at the next start. The fan stays at its path.
                 pwms.append(pwm)
                 continue
             where = await asyncio.to_thread(self.hardware.locate, pwm.path, chip)
