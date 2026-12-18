@@ -929,12 +929,15 @@ class Supervisor:
             self._refuse_during_test()
             # The chip of a fan is the host's to say: one sent with the settings (the page never
             # sends it) could only hide a fan from control. _placed finds the real one.
-            # The same for an extra sensor, but one that is missing now keeps the chip the host
-            # gave it: without it, it could never be found again.
+            # A fan that is missing now keeps the chip the host gave it: without it, it would be
+            # a fan the host does not know (unknown_pwm), and nothing could be saved until its
+            # chip is back or the fan is taken out, with its values. It stays missing meanwhile.
+            # The same for an extra sensor: without its chip, it could never be found again.
+            fans = {p.path: p.chip for p in self.settings.pwms if p.path in self.missing_pwms}
             kept = {h.path: h.chip for h in self.settings.hwmons if h.path in self.missing_hwmons}
             settings = replace(
                 settings,
-                pwms=tuple(replace(pwm, chip=None) for pwm in settings.pwms),
+                pwms=tuple(replace(pwm, chip=fans.get(pwm.path)) for pwm in settings.pwms),
                 hwmons=tuple(replace(hwmon, chip=kept.get(hwmon.path)) for hwmon in settings.hwmons),
             )
             settings, missing, lost = await self._place(settings)

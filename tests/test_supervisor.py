@@ -710,6 +710,73 @@ async def test_the_chip_of_a_fan_is_recorded_only_from_its_file(
         await supervisor.stop()
 
 
+async def test_a_save_keeps_a_fan_whose_chip_is_missing(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Settings can be saved while the chip of a fan is missing: the fan keeps its chip, and stays missing until it is back.
+
+    The page lists such a fan as not found, still chosen. Taken for a fan
+    the host does not know, it made every save fail until it was taken
+    out, with its values, or its module was loaded.
+    """
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "calls.log"))
+    add_chip(fake_sys, 5, "it87.2624", name="it8688", pwm1="100", pwm1_enable="2")
+    other = "/sys/class/hwmon/hwmon5/pwm1"
+    chip = "/sys/devices/platform/nct6775.656"
+
+    def doc(**extra: Any) -> dict[str, Any]:
+        """What the page sends: the fans by their path, without a chip."""
+        return {
+            **CONFIG,
+            "pwms": [{"path": PWM1, "start": 200, "stop": 75}, {"path": other, "start": 180, "stop": 60}],
+            **extra,
+        }
+
+    store = SettingsStore(tmp_path / "config", {})
+    store.save(from_dict(doc()))
+    fans = FanController(PwmWriter(fake_sys), lambda: None, lambda text: None)
+    supervisor = Supervisor(
+        store,
+        LogBuffer(echo=False),
+        None,
+        fans,
+        hddfancontrol=make_script("hddfancontrol", FAKE_HDDFANCONTROL),
+        hdidle=make_script("hd-idle", "time.sleep(60)"),
+        hardware=Hardware(fake_dev, fake_sys),
+    )
+    try:
+        await supervisor.start()  # records the chips
+        await supervisor.stop()
+        (fake_sys / "class/hwmon/hwmon2").rename(tmp_path / "gone")  # its module is not loaded at this boot
+        await supervisor.start()
+        assert supervisor.missing_pwms == [PWM1]
+        # Another interval, and other values for the missing fan too.
+        changed = doc(interval_s=2)
+        changed["pwms"][0].update(start=210, stop=80)
+        await supervisor.apply(from_dict(changed))
+        assert supervisor.missing_pwms == [PWM1] and supervisor.settings.interval_s == 2
+        assert supervisor.settings.pwms[0] == Pwm(PWM1, 210, 80, chip)
+        assert store.load() == (supervisor.settings, "file")
+        await wait_for(lambda: other in fans.writer.values)
+        assert PWM1 not in fans.writer.values
+        # The chip is still the host's to say, not the client's.
+        changed["pwms"][0]["chip"] = "/sys/devices/platform/it87.552"
+        await supervisor.apply(from_dict(changed))
+        assert supervisor.missing_pwms == [PWM1] and supervisor.settings.pwms[0].chip == chip
+        # A fan the host never had is refused as before, next to the missing one.
+        ghost = {"path": "/sys/class/hwmon/hwmon9/pwm1", "start": 200, "stop": 75}
+        with pytest.raises(SettingsError) as refused:
+            await supervisor.apply(from_dict({**changed, "pwms": [*changed["pwms"], ghost]}))
+        assert refused.value.problems == [{"field": "pwms.2.path", "code": "unknown_pwm", "params": {}}]
+        # The module is loaded: the fan is controlled again, with the values saved meanwhile.
+        (tmp_path / "gone").rename(fake_sys / "class/hwmon/hwmon2")
+        assert await supervisor.recheck_fans()
+        assert supervisor.missing_pwms == [] and supervisor.settings.pwms[0] == Pwm(PWM1, 210, 80, chip)
+        await wait_for(lambda: PWM1 in fans.writer.values)
+    finally:
+        await supervisor.stop()
+
+
 async def test_release_fans_gives_them_back_before_anything_else(
     tmp_path: Path, fake_sys: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
 ) -> None:

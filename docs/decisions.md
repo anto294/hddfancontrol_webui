@@ -139,9 +139,22 @@ output, in the folder of a real chip (`hwmon2/pwm9`), got that chip and was save
 missing fan of it. It was never written, but nothing should be saved that the host
 does not have. (2026-12-18)
 
-**Saving never refuses a missing sensor, and keeps its chip.** A fan that is no PWM
-output of the host is refused by `apply` (`unknown_pwm`); a sensor that is not there is
-saved and stays missing. The chip of a sensor is the host's to say, as for a fan, so
+**A save keeps a fan whose chip is missing.** `apply` gives a fan that is missing at
+that moment the chip the host recorded for it, drops any other chip sent, and saves:
+the fan stays missing, with the values saved, until its chip is back. A fan with no
+chip recorded that is no PWM output is still refused (`unknown_pwm`). Why: since the
+chips sent through the API are dropped (2026-11-20), a missing fan reached the check
+without its chip and was refused as a fan the host never had. Every save failed, for
+whatever setting, until the module of the chip was loaded or the fan was taken out,
+with its start and stop values; the page lists that fan as not found, still chosen, so
+it failed without the user having touched it. That was never meant: the check of
+2026-11-17 let through a fan "whose chip is recorded but gone". The chip kept is the
+host's own, for a fan that is already not controlled, so a client can still hide no fan
+from control. (2026-12-18)
+
+**Saving never refuses a missing sensor, and keeps its chip.** A fan that was never a
+PWM output of the host is refused by `apply` (`unknown_pwm`); a sensor that is not
+there is saved and stays missing. The chip of a sensor is the host's to say, as for a fan, so
 `apply` drops one sent through the API, except for a sensor that is missing now, which
 keeps the one recorded. Why: nothing is ever written to a sensor, so there is nothing
 to protect by refusing, and a refusal would make the user take a sensor out of the

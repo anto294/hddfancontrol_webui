@@ -47,6 +47,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- **The settings can be saved while the chip of a fan is missing.** With a chosen fan
+  whose chip is not found (its module is not loaded, for example), every save was
+  refused with "This PWM output does not exist on the host", whatever was changed,
+  until the chip was back or the fan was taken out of the settings with its values. The
+  fan is now saved as it is, and controlled again when its chip is back.
 - **A fan that does not exist is refused whatever its path points at.** Saving settings
   with a PWM output the host does not have is refused, but one in the folder of a chip
   that is there (`hwmon2/pwm9`, on a chip with fewer outputs) was saved as a fan whose
