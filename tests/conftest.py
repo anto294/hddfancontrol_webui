@@ -5,10 +5,12 @@ from __future__ import annotations
 import os
 import stat
 import sys
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
 import pytest
+
+from hddfancontrol_webui.supervisor import Daemon
 
 ScriptMaker = Callable[[str, str], str]
 
@@ -101,3 +103,28 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in list(os.environ):
         if name.startswith("WEBUI_") or name in ("DRIVES", "PWM", "INTERVAL", "CONTROL_MODE"):
             monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+async def _stop_programs(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]:
+    """Stop the programs a test left running, as one that fails before its own stop does.
+
+    The loop of a test is closed by cancelling every task it still has. Up
+    to Python 3.13, a Daemon cancelled that way while its program is being
+    started never ends: asyncio's own task that connects the pipes of the
+    program is cancelled with it, and the wait for the exit of the program
+    is then never woken. pytest hung there instead of reporting the test
+    that failed. Stopped here, one after the other, no Daemon is left for
+    the loop to cancel.
+    """
+    started: list[Daemon] = []
+    start = Daemon.start
+
+    def tracked(daemon: Daemon, args: list[str]) -> None:
+        started.append(daemon)
+        start(daemon, args)
+
+    monkeypatch.setattr(Daemon, "start", tracked)
+    yield
+    for daemon in started:
+        await daemon.stop()

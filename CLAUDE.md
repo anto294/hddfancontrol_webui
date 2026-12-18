@@ -39,7 +39,7 @@ Web UI and process supervisor for [hddfancontrol](https://github.com/desbma/hddf
 - Format with **black** (line length 127, `pyproject.toml`). CI runs `black . --check`.
 - Types: CI runs `mypy` strict (`setup.cfg`), with Python 3.11 as the target. A `type: ignore` needs a comment that says why.
 - Lint: CI runs flake8 (errors only), and ruff with `E,F,B,ASYNC,S,I` on the package and `E,F,B,ASYNC,I` on the tests; a finding fails the job. Bandit and CodeQL run too. shellcheck checks `packaging/install.sh`, hadolint the Dockerfile, actionlint the workflows.
-- Tests: pytest with `asyncio_mode = auto`; coverage must stay at 95 % or more. Tests use the fake `/sys` and `/dev` trees and fake programs of `tests/conftest.py`; never touch the real fans or drives.
+- Tests: pytest with `asyncio_mode = auto`; coverage must stay at 95 % or more. Tests use the fake `/sys` and `/dev` trees and fake programs of `tests/conftest.py`; never touch the real fans or drives. Its `_stop_programs` stops every `Daemon` a test left running (one that fails before its own stop): up to Python 3.13 the loop of such a test never closes while a program is being started, and pytest would hang instead of reporting the failure.
 - Every function and class gets a docstring, and top-level ones get this banner:
   ```python
   # ---------------------------
