@@ -38,6 +38,8 @@ _HWMON = re.compile(r"^hwmon\d+$")
 _DIGITS = re.compile(r"(\d+)")
 _ATA_PORT = re.compile(r"^ata\d+$")
 _PCI_ADDRESS = re.compile(r"^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-9a-f]$")
+# The end of the chip path of an NVMe drive's sensor: the number of the controller (Hardware.locate).
+_NVME_CONTROLLER = re.compile(r"/nvme/nvme[0-9]+\Z")
 # hwmon drivers whose temperature inputs reach the drive itself: listed, never read.
 _NO_READ_CHIPS = frozenset({"drivetemp"})
 # The hwmon drivers of processors, and the input of each that stands for the
@@ -198,6 +200,15 @@ _REPORT_MODULES = re.compile(r"^(nct|it87|f71|w83|asus|dell|hp|coretemp|k10temp|
 def _natural_key(text: str) -> list[Any]:
     """Sort hwmon2 before hwmon10 and pwm2 before pwm10."""
     return [int(part) if part.isdigit() else part for part in _DIGITS.split(text)]
+
+
+# ---------------------------
+#   _nvme_device
+# ---------------------------
+def _nvme_device(chip: str) -> str | None:
+    """The device an NVMe controller sits on (its chip path without /nvme/nvmeN), or None for any other chip."""
+    device, found = _NVME_CONTROLLER.subn("", chip)
+    return device if found else None
 
 
 # ---------------------------
@@ -411,7 +422,17 @@ class Hardware:
             return None
 
     def locate(self, path: str, chip: str) -> str | None:
-        """Return where the file named like path is now on that chip, or None if the chip is gone."""
+        """Return where the file named like path is now on that chip, or None if the chip is gone.
+
+        The chip of an NVMe drive's sensor is its controller,
+        .../0000:01:00.0/nvme/nvme0, and the kernel numbers the controllers
+        in the order in which the drives answer: with two drives, nvme0 and
+        nvme1 can change places at a boot. So a controller that is not found
+        under its number is looked for under any other, on the same device
+        (the PCI address before it, which stays): it is the one only when
+        nothing else there has that file. No other chip is looked for by
+        anything but its whole path.
+        """
         if self.chip_of(path) == chip and (self._sys / path.removeprefix("/sys/")).exists():
             return path
         name = os.path.basename(path)
@@ -420,10 +441,16 @@ class Hardware:
             folders = sorted((p.name for p in base.iterdir() if _HWMON.match(p.name)), key=_natural_key)
         except OSError:
             return None
-        for folder in folders:
-            candidate = f"/sys/class/hwmon/{folder}/{name}"
-            if self.chip_of(candidate) == chip and (base / folder / name).exists():
+        candidates = [f"/sys/class/hwmon/{folder}/{name}" for folder in folders if (base / folder / name).exists()]
+        chips = {candidate: self.chip_of(candidate) for candidate in candidates}
+        for candidate, owner in chips.items():
+            if owner == chip:
                 return candidate
+        device = _nvme_device(chip)
+        if device is not None:
+            same = [candidate for candidate, owner in chips.items() if owner is not None and _nvme_device(owner) == device]
+            if len(same) == 1:
+                return same[0]
         return None
 
     def exists(self, path: str) -> bool:

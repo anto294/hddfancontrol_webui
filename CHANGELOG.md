@@ -14,7 +14,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   numbers change at a boot (`hwmon3` becomes `hwmon4`). Before, the sensor was only a
   path: after such a boot it could be the temperature of another chip, read with the
   range you had set for the first, and nothing said so. The settings are updated by
-  themselves at the first start.
+  themselves at the first start. The sensor of an NVMe drive stays with its drive also
+  when the kernel numbers the drives the other way round at a boot (`nvme0` and `nvme1`
+  change places).
 - **Alert for a temperature sensor that is not found.** When the chip of a chosen
   sensor is not on the host (its module is not loaded, for example), the page and the
   notifications name it. It is looked for again every minute and after **Scan again**.
