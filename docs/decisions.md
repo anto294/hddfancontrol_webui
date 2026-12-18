@@ -112,6 +112,28 @@ every reader counts those of `Supervisor.sensors`: counted on the settings, the 
 drive of each sample would be taken for the missing sensor, and its hot alert missed.
 (2026-12-18)
 
+**The sensor of an NVMe drive is found by the address of the drive, not by the number
+of its controller.** When the chip recorded is not there, `Hardware.locate` takes
+another NVMe controller on the same device, and only when it is the only one there with
+that input. Why: the chip of such a sensor is the controller,
+`…/0000:01:00.0/nvme/nvme0`, and the kernel numbers the controllers in the order in
+which the drives answer. On a host with two NVMe drives they changed places at 4 boots
+of 128 (its kernel log): found by its whole path, the sensor was missing at those boots
+(an alert, and full speed when it has a range), and choosing it again then made it
+missing at all the others. The PCI address before the controller stays. No other chip is matched by less than its whole path: the number of
+an I2C adapter (`i2c-1`) or of a USB device is the kernel's too, but none was seen to
+change (the same host kept `i2c-1` at all 128 boots), and those chips can drive fans,
+where taking one chip for another is worse than reporting it missing. Such a chip, when
+its number changes, is reported missing until it is chosen again. (2026-12-18)
+
+**The chip of a sensor is recorded only from a file that is there.** A sensor with no
+chip recorded whose file is missing stays without one, and is found at its path when a
+file is there again. Why: the chip is read from the hwmon folder of the path, and that
+folder may be another chip's after a boot that numbered them otherwise (the first start
+after an update from a version that recorded no chip, or sensors set in the
+environment). Recorded then, the wrong chip would be the one looked for from then on,
+and the sensor never found on its own until it was chosen again. (2026-12-18)
+
 **Saving never refuses a missing sensor, and keeps its chip.** A fan that is no PWM
 output of the host is refused by `apply` (`unknown_pwm`); a sensor that is not there is
 saved and stays missing. The chip of a sensor is the host's to say, as for a fan, so

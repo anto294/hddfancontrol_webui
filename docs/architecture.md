@@ -118,7 +118,9 @@ The extra temperature sensors are kept with their chip in the same way
 (`_placed_sensors`, `missing_hwmons`). One that is not on the host is not written to,
 so nothing is refused: hddfancontrol is started without it (`Supervisor._measured`),
 and whatever reads a sample counts the sensors of `Supervisor.sensors`, never those of
-the settings. [Fan control](fan-control.md#extra-sensors) has the rest.
+the settings. The sensor of an NVMe drive is found on its drive whatever number the
+kernel gave the controller (`nvme0`, `nvme1`), which can change at any boot.
+[Fan control](fan-control.md#extra-sensors) has the rest.
 
 ## Start and stop
 

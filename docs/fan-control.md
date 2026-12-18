@@ -147,7 +147,17 @@ A sensor is kept with the `/sys/devices/…` path of its chip (`Hwmon.chip`), li
 `Supervisor._placed_sensors` runs with `_placed` at start, apply and reset: when the
 hwmon number of the chip changed, it corrects the path (`Hardware.locate`) and the
 settings are saved. Its old path may be the input of another chip by then, which
-hddfancontrol would read with this sensor's range.
+hddfancontrol would read with this sensor's range. The chip is recorded only from a
+file that is there: the folder of a missing one may belong to any chip.
+
+The chip of an NVMe drive's sensor is its controller (`…/0000:01:00.0/nvme/nvme0`),
+whose number the kernel gives in the order in which the drives answer: with two drives,
+`nvme0` and `nvme1` can change places at a boot. So `Hardware.locate` also takes a
+controller with another number, on the same device and only when it is the only one
+there with that input; the chip recorded stays as it was. Every other chip is found by
+its whole path only. A chip on an I2C adapter or a USB device has a number of the
+kernel in its path too (`i2c-1`): should it change, the sensor (or the fan) is reported
+missing until it is chosen again.
 
 A sensor is missing when its chip is gone, or when its file is not there and no chip
 is known to find it by (its hwmon folder had no `device` link, or the chip has a name

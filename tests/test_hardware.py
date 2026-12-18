@@ -98,6 +98,49 @@ def test_chip_and_locate(fake_sys: Path, fake_dev: Path) -> None:
     assert Hardware(fake_dev, fake_sys / "missing").locate("/sys/class/hwmon/hwmon2/pwm1", chip) is None
 
 
+def add_nvme(sys_root: Path, number: int, address: str, controller: str) -> str:
+    """Add the hwmon folder of an NVMe controller on this PCI address to the fake /sys; return its chip path."""
+    device = sys_root / "devices" / "pci0000:00" / address / "nvme" / controller
+    device.mkdir(parents=True, exist_ok=True)
+    folder = sys_root / "class" / "hwmon" / f"hwmon{number}"
+    folder.mkdir()
+    (folder / "name").write_text("nvme\n")
+    (folder / "temp1_input").write_text("35000\n")
+    (folder / "device").symlink_to(device)
+    return f"/sys/devices/pci0000:00/{address}/nvme/{controller}"
+
+
+def test_locate_finds_an_nvme_controller_under_another_number(fake_sys: Path, fake_dev: Path) -> None:
+    """The sensor of an NVMe drive is found by the PCI address of the drive: nvme0 and nvme1 change places at a boot.
+
+    Here each hwmon number follows its controller, so the old path of one
+    drive is the input of the other.
+    """
+    hardware = Hardware(fake_dev, fake_sys)
+    first, second = "/sys/class/hwmon/hwmon0/temp1_input", "/sys/class/hwmon/hwmon1/temp1_input"
+    # As saved at a boot where the drive at 01:00.0 was nvme0 (hwmon0), and the one at 05:00.0 nvme1 (hwmon1).
+    one = "/sys/devices/pci0000:00/0000:01:00.0/nvme/nvme0"
+    two = "/sys/devices/pci0000:00/0000:05:00.0/nvme/nvme1"
+    # This boot they answered the other way round.
+    assert add_nvme(fake_sys, 0, "0000:05:00.0", "nvme0") != two
+    assert add_nvme(fake_sys, 1, "0000:01:00.0", "nvme1") != one
+    assert hardware.locate(first, one) == second and hardware.locate(first, two) == first
+    assert hardware.locate(second, one) == second and hardware.locate(second, two) == first
+    # Only that file, and only on that device: a drive that is not there is gone.
+    assert hardware.locate("/sys/class/hwmon/hwmon0/temp3_input", one) is None
+    assert hardware.locate(first, "/sys/devices/pci0000:00/0000:09:00.0/nvme/nvme0") is None
+    # Only the number of the controller is left out, and only at the end of the path.
+    assert hardware.locate(first, "/sys/devices/pci0000:00/0000:01:00.0/nvme/other") is None
+    assert hardware.locate(first, "/sys/devices/pci0000:00/0000:01:00.0/nvme/nvme0/hwmon") is None
+    assert hardware.locate(first, "/sys/devices/pci0000:00/0000:01:00.0") is None
+    # A chip that is no NVMe controller is found by its whole path, as ever.
+    assert hardware.locate("/sys/class/hwmon/hwmon2/temp1_input", "/sys/devices/platform/nct6775.657") is None
+    # Two controllers on one device (never seen): neither is taken for the one saved, but each is found by its own path.
+    twin = add_nvme(fake_sys, 4, "0000:01:00.0", "nvme7")
+    assert hardware.locate(first, one) is None
+    assert hardware.locate(first, twin) == "/sys/class/hwmon/hwmon4/temp1_input"
+
+
 def test_drive_connection(tmp_path: Path) -> None:
     """The bus, the controller driver and the NVMe link come from the place of the drive in sysfs."""
     sys_root = tmp_path / "sys"

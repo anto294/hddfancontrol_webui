@@ -468,13 +468,15 @@ function hddArt() {
   platter.append(svg("circle", { class: "spindle", cx: 28, cy: 30, r: 1.4 }));
   node.append(platter);
   node.append(svg("path", { class: "ramp", d: "M8.2 47.2l4.6-1.6 0.9 6.4-4.9 2.2z" }));
-  node.append(svg("path", { class: "magnet", d: "M43.5 68.5l11.5-9.5v15.5a3 3 0 0 1-3 3h-6.5z" }));
+  node.append(svg("path", { class: "magnet", d: "M43.5 68.5l11.1-9.2v15.2a3 3 0 0 1-3 3h-6.1z" }));
   node.append(svg("path", { class: "flex", d: "M42.5 65.5q-5 5-2 11.5" }));
-  // The arm points from the bearing (46, 62) to the head (18, 38), mid-way over the platter.
+  // The arm points from the bearing (46, 62) to the head (18, 38), mid-way over the platter. It turns about the
+  // bearing, from -25° (parked) to 6° (style.css): no point of the coil is more than 8 from it, so that its
+  // outline stays inside that of the case (x = 54.6) at every angle, and the magnet ends there too.
   const arm = svg("g", { class: "arm" });
   arm.append(
-    svg("path", { class: "coil", d: "M50.2 61.7l4.8 2.1-5.9 6.8-2.8-4.4z" }),
-    svg("path", { class: "coil-gap", d: "M50.3 63.6l2.3 1-2.9 3.3-1.3-2.1z" }),
+    svg("path", { class: "coil", d: "M50.2 61.7l3.6 1.8-5.1 6-2.4-3.3z" }),
+    svg("path", { class: "coil-gap", d: "M50 63.5l1.7 0.9-2.5 2.9-1.1-1.6z" }),
     svg("path", { class: "arm-body", d: "M47.7 60l-29.1-22.7-1.2 1.4 26.9 25.3z" }),
     svg("path", { class: "arm-hole", d: "M34 50.5l-7.6-5.3 6.4 6.7z" }),
     svg("rect", { class: "slider", x: 16.4, y: 37, width: 3.2, height: 2, rx: 0.4, transform: "rotate(40.6 18 38)" }),
