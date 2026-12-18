@@ -103,7 +103,9 @@ control, the mode is `fans_missing` rather than `running`. While the list is not
 empty the supervisor looks again every `PLACE_PERIOD` (60 s) and after each sensor scan
 of the page (`recheck_fans`), and restarts with the fan as soon as its chip is back. The
 chip of a fan is always the host's: `apply` drops one sent with the settings, and
-`_placed` finds the real one with `Hardware.chip_of`. A chip whose path `from_dict`
+`_placed` finds the real one with `Hardware.chip_of`. A fan that is missing at that
+moment keeps the chip recorded for it instead, so the settings can be saved while a
+chip is missing: the fan stays missing, with what was saved, until the chip is back. A chip whose path `from_dict`
 would refuse (`is_chip_path`) is not recorded: that fan stays at its path. The chip is
 read from the hwmon folder of the path, so it is recorded only from a PWM file that is
 there: a path that is no file is an unknown fan (`unknown_pwm` at a save, missing at a
