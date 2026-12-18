@@ -1162,6 +1162,37 @@ async def test_an_nvme_sensor_follows_its_drive(
         await again.stop()
 
 
+async def test_the_chip_of_a_sensor_is_recorded_only_from_its_file(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sensor with no chip recorded whose file is not there does not get the chip that has its folder now.
+
+    Saved before the chips were recorded, and started at a boot where the
+    hwmon numbers changed: the folder is another chip's, without that
+    input. With that chip recorded, the sensor would be looked for on it
+    for good, and never found on its own.
+    """
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "calls.log"))
+    # hwmon5 is the processor at this boot, which has no temp3: the sensor chosen is the board's.
+    add_chip(fake_sys, 5, "k10temp.0", name="k10temp", temp1_input="71000")
+    lost = "/sys/class/hwmon/hwmon5/temp3_input"
+    chosen = [{"path": lost, "temp_min": 40, "temp_max": 80}]
+    supervisor, fans, store = sensor_supervisor(tmp_path, fake_sys, fake_dev, make_script, chosen)
+    try:
+        await supervisor.start()
+        assert supervisor.settings.hwmons == (Hwmon(lost, 40, 80),) and supervisor.missing_hwmons == [lost]
+        assert store.load()[0] == supervisor.settings
+        # The boot after it, the board is hwmon5 again: found at its path, and only now saved with its chip.
+        hwmon = fake_sys / "class" / "hwmon"
+        (hwmon / "hwmon5").rename(hwmon / "hwmon6")
+        add_chip(fake_sys, 5, "it87.2624", name="it8688", temp3_input="45000")
+        assert await supervisor.recheck_fans()
+        assert supervisor.settings.hwmons == (Hwmon(lost, 40, 80, SENSOR_CHIP),) and supervisor.missing_hwmons == []
+        assert store.load()[0] == supervisor.settings
+    finally:
+        await supervisor.stop()
+
+
 async def test_a_restart_never_reads_the_sample_of_the_run_before(
     tmp_path: Path, fake_sys: Path, make_script: ScriptMaker
 ) -> None:

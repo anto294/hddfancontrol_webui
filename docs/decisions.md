@@ -126,6 +126,14 @@ change (the same host kept `i2c-1` at all 128 boots), and those chips can drive 
 where taking one chip for another is worse than reporting it missing. Such a chip, when
 its number changes, is reported missing until it is chosen again. (2026-12-18)
 
+**The chip of a sensor is recorded only from a file that is there.** A sensor with no
+chip recorded whose file is missing stays without one, and is found at its path when a
+file is there again. Why: the chip is read from the hwmon folder of the path, and that
+folder may be another chip's after a boot that numbered them otherwise (the first start
+after an update from a version that recorded no chip, or sensors set in the
+environment). Recorded then, the wrong chip would be the one looked for from then on,
+and the sensor never found on its own until it was chosen again. (2026-12-18)
+
 **Saving never refuses a missing sensor, and keeps its chip.** A fan that is no PWM
 output of the host is refused by `apply` (`unknown_pwm`); a sensor that is not there is
 saved and stays missing. The chip of a sensor is the host's to say, as for a fan, so

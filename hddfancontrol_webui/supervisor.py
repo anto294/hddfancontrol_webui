@@ -618,7 +618,9 @@ class Supervisor:
         is not there and has no chip to find it by, is listed and not
         measured (_measured): hddfancontrol does not start with an input it
         cannot read, and the drives would not be measured either. It gets a
-        path of its own when another input has its old one (_aside).
+        path of its own when another input has its old one (_aside). The
+        chip is recorded only from a file that is there: the folder of one
+        that is not may belong to any chip.
         """
         hardware = self.hardware
         if hardware is None:
@@ -626,13 +628,18 @@ class Supervisor:
         hwmons: list[Hwmon] = []
         gone: list[int] = []
         for hwmon in settings.hwmons:
-            chip = hwmon.chip or await asyncio.to_thread(hardware.chip_of, hwmon.path)
-            if chip is None or not is_chip_path(chip):
-                # No chip to find it by (or one from_dict would refuse): measured where it is, when it is there.
+            chip = hwmon.chip
+            if chip is None:
                 if not await asyncio.to_thread(hardware.exists, hwmon.path):
+                    # Its folder may be another chip's now: that chip is not recorded as this sensor's.
                     gone.append(len(hwmons))
-                hwmons.append(hwmon)
-                continue
+                    hwmons.append(hwmon)
+                    continue
+                chip = await asyncio.to_thread(hardware.chip_of, hwmon.path)
+                if chip is None or not is_chip_path(chip):
+                    # No chip to find it by (or one from_dict would refuse): measured where it is.
+                    hwmons.append(hwmon)
+                    continue
             where = await asyncio.to_thread(hardware.locate, hwmon.path, chip)
             if where is None:
                 gone.append(len(hwmons))

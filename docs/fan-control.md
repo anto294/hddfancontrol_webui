@@ -147,7 +147,8 @@ A sensor is kept with the `/sys/devices/…` path of its chip (`Hwmon.chip`), li
 `Supervisor._placed_sensors` runs with `_placed` at start, apply and reset: when the
 hwmon number of the chip changed, it corrects the path (`Hardware.locate`) and the
 settings are saved. Its old path may be the input of another chip by then, which
-hddfancontrol would read with this sensor's range.
+hddfancontrol would read with this sensor's range. The chip is recorded only from a
+file that is there: the folder of a missing one may belong to any chip.
 
 The chip of an NVMe drive's sensor is its controller (`…/0000:01:00.0/nvme/nvme0`),
 whose number the kernel gives in the order in which the drives answer: with two drives,
