@@ -20,7 +20,7 @@ from hddfancontrol_webui.hardware import Hardware
 from hddfancontrol_webui.labels import Labels
 from hddfancontrol_webui.settings import Hwmon, Pwm, SettingsError, SettingsStore, from_dict
 from hddfancontrol_webui.supervisor import Busy, Daemon, LogBuffer, ReadOnly, Supervisor, _aside
-from hddfancontrol_webui.templog import TempLog
+from hddfancontrol_webui.templog import TempLog, split_sample
 
 PWM1 = "/sys/class/hwmon/hwmon2/pwm1"
 CONFIG = {
@@ -1143,6 +1143,60 @@ async def test_a_restart_never_reads_the_sample_of_the_run_before(
     with log.open("a") as handle:
         handle.write(json.dumps({"time_utc": later, "measures": measures[:1]}) + "\n")
     assert temp_log.latest() == {"time": datetime.fromisoformat(later).isoformat(), "temps": {"sda X": 40.0}}
+    await supervisor.stop()
+
+
+async def test_a_sample_is_counted_as_its_run_was_started(
+    tmp_path: Path, fake_sys: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While new settings stop hddfancontrol, its last sample is still read with the sensors of that run.
+
+    An apply puts the new settings in force, then stops the daemons, and only
+    then are the samples fenced off. Counted on the new settings in between,
+    the processor (72 °C) of the last sample was a drive: a false "drive hot".
+    """
+    log = tmp_path / "templog" / "temps.jsonl"
+    log.parent.mkdir()
+    temp_log = TempLog(log)
+    store = SettingsStore(tmp_path / "config", {})
+    sensor = {"path": "/sys/class/hwmon/hwmon10/temp1_input", "temp_min": 60, "temp_max": 90}
+    doc = {**CONFIG, "drives": ["/dev/sda"], "drive_temp_max": 50}
+    store.save(from_dict({**doc, "hwmons": [sensor]}))
+    fans = FanController(PwmWriter(fake_sys), temp_log.latest, lambda text: None, lambda: {"/dev/sda": "sda"})
+    supervisor = Supervisor(
+        store,
+        LogBuffer(echo=False),
+        log,
+        fans,
+        hddfancontrol=make_script("hddfancontrol", "time.sleep(60)"),
+        hdidle=make_script("hd-idle", "time.sleep(60)"),
+        fence_samples=temp_log.fence,
+    )
+    # Before the first start, the sensors are those of the settings.
+    assert len(supervisor.sensors) == 1
+    await supervisor.start()
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    measures = [{"device": "sda X", "temp_celcius": 40.0}, {"device": "cpu", "temp_celcius": 72.0}]
+    log.write_text(json.dumps({"time_utc": now, "measures": measures}) + "\n")
+
+    def drives() -> dict[str, float | None] | None:
+        latest = temp_log.latest()
+        return None if latest is None else split_sample(latest, len(supervisor.sensors))[0]
+
+    assert drives() == {"sda X": 40.0}
+    seen: list[Any] = []
+    stop = supervisor.hddfancontrol.stop
+
+    async def watched_stop() -> None:
+        seen.append((supervisor.settings.hwmons, drives()))
+        await stop()
+
+    monkeypatch.setattr(supervisor.hddfancontrol, "stop", watched_stop)
+    await supervisor.apply(from_dict(doc))
+    # The settings had no sensor any more, and the sample of the run with one was still read as that run wrote it.
+    assert seen == [((), {"sda X": 40.0})]
+    assert supervisor.sensors == () and drives() is None
+    monkeypatch.undo()
     await supervisor.stop()
 
 

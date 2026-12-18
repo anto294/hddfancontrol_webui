@@ -219,7 +219,7 @@ async def get_status(request: web.Request) -> web.Response:
     report: SensorReport = app[STATE]["sensors"]
     latest = await asyncio.to_thread(app[TEMP_LOG].latest)
     if latest is not None:
-        # Only the settings say which temperatures are drives: the page must not draw a sensor as one.
+        # Only the supervisor knows which temperatures are drives: the page must not draw a sensor as one.
         _, measured = split_sample(latest, len(app[SUPERVISOR].sensors))
         latest = {"time": latest["time"], "temps": latest["temps"], "sensors": measured}
     data.update(

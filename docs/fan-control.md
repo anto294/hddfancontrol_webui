@@ -42,6 +42,12 @@ line, `/metrics` and the page see no sample either. Without the fence, dropping 
 extra sensor made the processor a drive (full speed, a false "drive hot" alert), and
 adding one made the last drive a sensor for up to an interval.
 
+The count changes at the fence, not when the settings do. New settings are in force
+while hddfancontrol is still being stopped, and its last sample is readable until the
+fence: `Supervisor.sensors` is what hddfancontrol was last started with
+(`_start_measuring` sets it right after the fence), so that sample is counted as its
+own run wrote it.
+
 hddfancontrol writes `null` for a sleeping drive and for a probe that failed alike (it
 accepts 4 failed probes in a row, common during a scrub, and exits at the 5th). So
 `DriveTemps` keeps the last temperature of a drive that turns `null` for

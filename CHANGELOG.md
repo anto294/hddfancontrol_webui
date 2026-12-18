@@ -30,6 +30,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- **Taking a temperature sensor out of the settings can no longer raise a false "drive
+  hot" alert.** For the instant between the save and the restart of hddfancontrol, its
+  last reading was read with the new settings, and the sensor taken out counted as a
+  drive: when the alerts were checked right then, a hot processor was reported as a
+  hot drive. Rare, but possible at every such save.
 - **A fan chip with an unusual name can no longer make the saved settings
   unreadable.** The chip of each fan is saved with the settings, and a name with a
   character the settings do not accept (a space, for example) would have been saved at

@@ -154,6 +154,16 @@ counted the old sample as fresh. A few seconds without a sample cost full speed;
 sensor read as a drive costs a false alarm, a drive read as a sensor a missed one.
 (2026-11-20)
 
+**A sample is counted with the sensors of the run that wrote it.** `Supervisor.sensors`
+is what hddfancontrol was last started with, and it changes right after the fence, not
+when new settings come into force. Why: `apply` puts the settings in force, then stops
+the daemons, then starts them, which is when the fence is set. In between, for as long
+as hddfancontrol takes to stop, its last sample was read with the new number of
+sensors: with one sensor fewer, a processor at 70 °C was a drive for the monitor and
+the page, enough for a "drive hot" notification if the alerts were checked just then.
+Rare, since the stop is short, but it is the false alarm the fence was made for.
+(2026-12-18)
+
 **Work that can outlast the gateway's wait runs in the background.** A SMART reading
 asked by the page and a sensor scan answer 202 at once, and the page follows them in the
 status it asks for every few seconds anyway. Why: one drive may take

@@ -451,6 +451,8 @@ class Supervisor:
         self.missing_pwms: list[str] = []
         # Extra sensors that are not on the host now: hddfancontrol is started without them (_measured).
         self.missing_hwmons: list[str] = []
+        # The extra sensors hddfancontrol was last started with (None: not started yet): see sensors.
+        self._started_with: tuple[Hwmon, ...] | None = None
         self._place_period = place_period
         self._place_watch: asyncio.Task[None] | None = None
         self.store = store
@@ -659,7 +661,16 @@ class Supervisor:
 
     @property
     def sensors(self) -> tuple[Hwmon, ...]:
-        """The extra sensors hddfancontrol measures now, in the order of its samples: those of the settings that are on the host."""
+        """The extra sensors hddfancontrol was last started with: the last measures of its samples, in this order.
+
+        Those of the settings that are on the host, but as they were at that
+        start, not as they are now: new settings are in force a moment
+        before hddfancontrol is stopped and the samples of its run are
+        fenced off (_start_measuring), and until then the newest sample is
+        still one of the run before, to be counted as that run was started.
+        """
+        if self._started_with is not None:
+            return self._started_with
         return self._measured(self.settings).hwmons
 
     async def _placed(self, settings: Settings) -> tuple[Settings, list[str]]:
@@ -780,10 +791,13 @@ class Supervisor:
         new run writes, there is no sample, which fan control treats as
         waiting (full speed).
         """
+        # Never with a sensor that is not there: hddfancontrol would exit, and measure no drive.
+        measured = self._measured(settings)
         if self._fence_samples is not None:
             await asyncio.to_thread(self._fence_samples)
-        # Never with a sensor that is not there: hddfancontrol would exit, and measure no drive.
-        self.hddfancontrol.start(hddfancontrol_args(self._measured(settings), self._temp_log(), measure_only=True))
+        # The count of sensors changes with the fence, not before: nothing reads a sample of the run before any more.
+        self._started_with = measured.hwmons
+        self.hddfancontrol.start(hddfancontrol_args(measured, self._temp_log(), measure_only=True))
 
     async def _start_daemons(self) -> None:
         """Start what the settings and the mode ask for. Everything must be stopped."""
