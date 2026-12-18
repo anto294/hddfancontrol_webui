@@ -698,12 +698,16 @@ class Supervisor:
             if self.hardware is None:
                 pwms.append(pwm)
                 continue
-            chip = pwm.chip or await asyncio.to_thread(self.hardware.chip_of, pwm.path)
-            if chip is None or not is_chip_path(chip):
-                # No chip to find it by, or one from_dict would refuse: saved with it, the whole
-                # settings.json would be unreadable at the next start. The fan stays at its path.
-                pwms.append(pwm)
-                continue
+            chip = pwm.chip
+            if chip is None:
+                # The chip is read from the folder of the path: only a file that is there tells whose folder it is.
+                if await asyncio.to_thread(self.hardware.exists, pwm.path):
+                    chip = await asyncio.to_thread(self.hardware.chip_of, pwm.path)
+                if chip is None or not is_chip_path(chip):
+                    # No chip to find it by, or one from_dict would refuse: saved with it, the whole
+                    # settings.json would be unreadable at the next start. The fan stays at its path.
+                    pwms.append(pwm)
+                    continue
             where = await asyncio.to_thread(self.hardware.locate, pwm.path, chip)
             if where is None:
                 gone.append(len(pwms))

@@ -664,6 +664,52 @@ async def test_fans_must_be_pwm_outputs_of_the_host(
     await supervisor.stop()
 
 
+async def test_the_chip_of_a_fan_is_recorded_only_from_its_file(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fan that is no file does not become a fan of the chip that has its folder: apply refuses it like any unknown one.
+
+    The chip is read from the hwmon folder of the path. For a path that is
+    no PWM output, the folder may be any chip's (the hwmon numbers changed
+    at a boot): that chip was recorded as the fan's, which let apply save
+    it as a fan whose chip is merely gone.
+    """
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "calls.log"))
+    store = SettingsStore(tmp_path / "config", {})
+    fans = FanController(PwmWriter(fake_sys), lambda: None, lambda text: None)
+    supervisor = Supervisor(
+        store,
+        LogBuffer(echo=False),
+        None,
+        fans,
+        hddfancontrol=make_script("hddfancontrol", FAKE_HDDFANCONTROL),
+        hdidle=make_script("hd-idle", "time.sleep(60)"),
+        hardware=Hardware(fake_dev, fake_sys),
+    )
+    ghost = "/sys/class/hwmon/hwmon2/pwm9"  # the folder of a real chip, which has no such output
+    doc = {**CONFIG, "pwms": [{"path": PWM1, "start": 200, "stop": 75}, {"path": ghost, "start": 200, "stop": 75}]}
+    with pytest.raises(SettingsError) as refused:
+        await supervisor.apply(from_dict(doc))
+    assert refused.value.problems == [{"field": "pwms.1.path", "code": "unknown_pwm", "params": {}}]
+    assert not store.path.exists()
+    # Already in a saved file: not controlled, and still without a chip, in the file too.
+    store.save(from_dict(doc))
+    supervisor.settings, supervisor.source = store.load()
+    try:
+        await supervisor.start()
+        assert supervisor.missing_pwms == [ghost] and supervisor.settings.pwms[1] == Pwm(ghost, 200, 75)
+        assert store.load()[0].pwms[1].chip is None
+        await wait_for(lambda: PWM1 in fans.writer.values)
+        assert ghost not in fans.writer.values
+        # Once the output is there, it is a fan of that chip like any other.
+        (fake_sys / "class/hwmon/hwmon2/pwm9").write_text("128\n")
+        assert await supervisor.recheck_fans()
+        assert supervisor.missing_pwms == [] and supervisor.settings.pwms[1].chip == "/sys/devices/platform/nct6775.656"
+        await wait_for(lambda: ghost in fans.writer.values)
+    finally:
+        await supervisor.stop()
+
+
 async def test_release_fans_gives_them_back_before_anything_else(
     tmp_path: Path, fake_sys: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
 ) -> None:
