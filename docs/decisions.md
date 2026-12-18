@@ -90,6 +90,47 @@ the next start, which fell back to the environment, often with no drive and no f
 file already saved so is read: two fans at one path are accepted when their chips differ,
 and put right at once. `apply` still refuses them. (2026-12-17)
 
+**The extra sensors are kept with their chip, like the fans.** `Hwmon.chip` is recorded
+at start and at each save, and the input is found again under the new hwmon number.
+Why: a sensor was only a path. After a boot that numbered the chips otherwise, that
+path could be the input of another chip, which hddfancontrol read with the range of
+the sensor that was chosen, a processor at 70 °C against the 40 to 60 °C meant for an
+HBA, with no sign of it anywhere; or it was no file at all, and hddfancontrol, which
+exits when one input cannot be read, measured no drive: full speed and an empty page
+until the sensor was chosen again. (2026-12-18)
+
+**A sensor that is not on the host is left out, and counts as full speed when it has
+a range.** hddfancontrol is started without it, the drives are measured, and curve and
+auto run every fan at full speed while a missing sensor has a range. Why: reading
+whatever is at its old path is the error above, and starting hddfancontrol with it
+measures nothing. Full speed is what the fans did before in that case (the stale
+failsafe), and what a sensor nobody can read may be asking for; now the ceiling and
+the hot alert of the drives keep working, and an alert names the sensor. A sensor
+without a range never moved a fan, so losing it slows nothing down and speeds nothing
+up. The drives and the sensors of a sample are told apart by counting the sensors, so
+every reader counts those of `Supervisor.sensors`: counted on the settings, the last
+drive of each sample would be taken for the missing sensor, and its hot alert missed.
+(2026-12-18)
+
+**Saving never refuses a missing sensor, and keeps its chip.** A fan that is no PWM
+output of the host is refused by `apply` (`unknown_pwm`); a sensor that is not there is
+saved and stays missing. The chip of a sensor is the host's to say, as for a fan, so
+`apply` drops one sent through the API, except for a sensor that is missing now, which
+keeps the one recorded. Why: nothing is ever written to a sensor, so there is nothing
+to protect by refusing, and a refusal would make the user take a sensor out of the
+settings, with its range, before anything else could be saved, for a module that is
+only loaded late. Without its chip the sensor could never be found again: the page
+does not send it, and its path is one that no input has. (2026-12-18)
+
+**A chip is recorded only when the settings can be read back with it.** `_placed` keeps
+the chip that `Hardware.chip_of` finds only if `is_chip_path` accepts it, the check
+`from_dict` makes when the file is loaded; otherwise the fan stays at its path, like one
+whose hwmon folder has no `device` link. Why: the chip is the name the kernel gives a
+device, and the settings accept only the characters of `_COMPONENT` in a path. A chip
+named otherwise would be saved at the first start and refused at the second, which
+would fall back to the environment, often with no drive and no fan. No such chip is
+known; the cost of being wrong is a NAS without fan control. (2026-12-18)
+
 **Writing `/config` is never a condition for controlling the fans.** When a fan is found
 at a new hwmon number, saving the corrected settings at start and moving its label are
 logged as errors when they fail, and the start goes on; an apply fails only when the
@@ -112,6 +153,16 @@ their place in the line, which depends on the settings; and after a restart fan 
 counted the old sample as fresh. A few seconds without a sample cost full speed; a
 sensor read as a drive costs a false alarm, a drive read as a sensor a missed one.
 (2026-11-20)
+
+**A sample is counted with the sensors of the run that wrote it.** `Supervisor.sensors`
+is what hddfancontrol was last started with, and it changes right after the fence, not
+when new settings come into force. Why: `apply` puts the settings in force, then stops
+the daemons, then starts them, which is when the fence is set. In between, for as long
+as hddfancontrol takes to stop, its last sample was read with the new number of
+sensors: with one sensor fewer, a processor at 70 °C was a drive for the monitor and
+the page, enough for a "drive hot" notification if the alerts were checked just then.
+Rare, since the stop is short, but it is the false alarm the fence was made for.
+(2026-12-18)
 
 **Work that can outlast the gateway's wait runs in the background.** A SMART reading
 asked by the page and a sensor scan answer 202 at once, and the page follows them in the

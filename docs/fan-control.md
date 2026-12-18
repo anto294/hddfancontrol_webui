@@ -27,9 +27,12 @@ would pass every comparison with a maximum, so the line ends in the stale failsa
 rather than in a drive left out. In a line hddfancontrol
 writes every drive first, then every extra hwmon input; an interface name such as
 `ata` gives one entry per drive, so the drives are every measure but the
-last `len(hwmons)`. `split_sample` is the only place that tells the two apart, and it
-counts the measures of the line, not their names: a sensor listed twice has one name
-(`parse_line` then keeps the `measures`), and a drive would be taken for the second.
+last ones, as many as the sensors hddfancontrol was started with
+(`Supervisor.sensors`: those of the settings, without the ones that are not on the
+host, see [Extra sensors](#extra-sensors)). `split_sample` is the only place that
+tells the two apart, and it counts the measures of the line, not their names: a sensor
+listed twice has one name (`parse_line` then keeps the `measures`), and a drive would
+be taken for the second.
 
 Since that split depends on the settings a line was written with, the samples of an
 earlier run are never read with new ones: before each start of hddfancontrol the
@@ -38,6 +41,12 @@ comes. Fan control treats that as waiting (full speed), and the alerts, the `[te
 line, `/metrics` and the page see no sample either. Without the fence, dropping an
 extra sensor made the processor a drive (full speed, a false "drive hot" alert), and
 adding one made the last drive a sensor for up to an interval.
+
+The count changes at the fence, not when the settings do. New settings are in force
+while hddfancontrol is still being stopped, and its last sample is readable until the
+fence: `Supervisor.sensors` is what hddfancontrol was last started with
+(`_start_measuring` sets it right after the fence), so that sample is counted as its
+own run wrote it.
 
 hddfancontrol writes `null` for a sleeping drive and for a probe that failed alike (it
 accepts 4 failed probes in a row, common during a scrub, and exits at the 5th). So
@@ -134,6 +143,25 @@ broken; `from_dict` refuses it (`temp_path_colon`). The same input is under
 the range is read from the end, and only when it is numbers, so such a path is
 reported as itself rather than cut into a wrong path and a wrong range.
 
+A sensor is kept with the `/sys/devices/…` path of its chip (`Hwmon.chip`), like a fan.
+`Supervisor._placed_sensors` runs with `_placed` at start, apply and reset: when the
+hwmon number of the chip changed, it corrects the path (`Hardware.locate`) and the
+settings are saved. Its old path may be the input of another chip by then, which
+hddfancontrol would read with this sensor's range.
+
+A sensor is missing when its chip is gone, or when its file is not there and no chip
+is known to find it by (its hwmon folder had no `device` link, or the chip has a name
+`is_chip_path` refuses). It is listed in `missing_hwmons` and left out of the command
+line of hddfancontrol (`_measured`), which exits when it cannot read one input and
+would measure no drive either. When another input has its old path, it is kept under
+a hwmon number that no temperature input has (`_aside`), as a missing fan is. While
+a missing sensor has a range, curve and auto run every fan at full speed
+(`start_control(sensor_lost=True)`): what it would ask for is unknown. One without a
+range moves no fan, so only its line is gone. The supervisor looks for it every
+`PLACE_PERIOD` (60 s) and after a sensor scan (`recheck_fans`), and restarts with it
+when it is back; the alert is `sensors_missing`. Saving the settings meanwhile keeps
+it, with its chip.
+
 ### Manual
 
 A slider per PWM output, for finding out which fan is which. Any output of the host can
@@ -157,6 +185,7 @@ These hold in every mode, whatever the settings. They must never be weakened.
 | An unexpected error in the control or manual loop | Every fan at 255, `error` in the status, the loop goes on |
 | Control ends (stop, apply, exit) | Every output gets its previous mode back |
 | The chip of a chosen fan is missing | Only that fan is left alone (its old path may belong to another chip); the others are controlled and the drives watched |
+| An extra sensor with a range is not on the host | Curve and auto: every fan at 255 until it is back or taken out of the settings; the drives are measured all the same |
 
 The fans are always written before the line that says so is logged, and a log that
 fails is dropped (`FanController._log`): a full or broken stdout must never come

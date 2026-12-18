@@ -24,7 +24,7 @@ from hddfancontrol_webui.monitor import FAN_STALL_SECONDS, FAN_WRITE_SECONDS, SP
 from hddfancontrol_webui.notify import NotifyError, send
 from hddfancontrol_webui.settings import Settings, from_dict
 
-from .test_monitor import DRIVE, make_monitor
+from .test_monitor import DRIVE, RECENT, make_monitor
 
 PWM1 = "/sys/class/hwmon/hwmon2/pwm1"
 # The hot alert of sda (tests/conftest.py), by its stable name.
@@ -263,6 +263,24 @@ def conditions_monitor(tmp_path: Path, fake_sys: Path, fake_dev: Path, **setting
     return monitor
 
 
+def test_the_hot_alert_counts_the_sensors_that_are_measured(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With an extra sensor missing, the last measure of a sample is a drive: the alert counts those of sensors()."""
+    sensor = {"path": "/sys/class/hwmon/hwmon5/temp1_input", "temp_min": 40, "temp_max": 80}
+    monitor = conditions_monitor(tmp_path, fake_sys, fake_dev, drives=[DRIVE, "/dev/sdb"], hwmons=[sensor])
+    monkeypatch.setattr("hddfancontrol_webui.monitor.FRESH_SAMPLE_SECONDS", 10**9)
+    line = {"time_utc": RECENT, "measures": [{"device": "sdb", "temp_celcius": 30.0}, {"device": "sda", "temp_celcius": 55.0}]}
+    monitor.temp_log.path.write_text(json.dumps(line) + "\n")
+    # Counted on the settings, the hot drive is taken for the sensor: no alert.
+    assert HOT not in monitor.conditions({})
+    monitor._sensors = lambda: 0
+    assert monitor.conditions({})[HOT][0] == "drive_hot"
+    summary = monitor.summary()
+    assert summary is not None and "sdb 30°C, sda 55°C" in summary[1]
+    monitor.history.close()
+
+
 def test_conditions_hot_drive_at_the_ceiling(
     tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -494,6 +512,11 @@ def test_conditions_safety_smart_missing(tmp_path: Path, fake_sys: Path, fake_de
     )
     assert "smart:/dev/disk/by-id/ata-Old" not in found  # not monitored
     assert found["fans_missing"] == ("fans_missing", {"fans": "Front fan, pwm3"})
+    # An extra sensor that is not on the host: told, but nothing that needs a hand in the quiet hours.
+    assert "sensors_missing" not in found
+    lost = ["/sys/class/hwmon/hwmon5/temp1_input", "/sys/class/hwmon/hwmon9/temp2_input"]
+    assert monitor.conditions({"missing_hwmons": lost})["sensors_missing"] == ("sensors_missing", {"sensors": ", ".join(lost)})
+    assert "sensors_missing" not in URGENT_KINDS
     # A control loop that failed runs the fans at full speed: that is an alert too.
     assert "safety" in monitor.conditions({"fans": {"error": "boom", "auto": {}}})
     monitor._labels = lambda: {}

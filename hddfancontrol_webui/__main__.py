@@ -172,6 +172,7 @@ def build() -> Core:
         labels=labels.all,
         selftest=selftest,
         settings_ok=lambda: supervisor.store.error is None,
+        sensors=lambda: len(supervisor.sensors),
     )
 
     async def scan() -> SensorReport:

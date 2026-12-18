@@ -18,9 +18,9 @@ from hddfancontrol_webui import supervisor as supervisor_module
 from hddfancontrol_webui.fancontrol import FanController, PwmWriter
 from hddfancontrol_webui.hardware import Hardware
 from hddfancontrol_webui.labels import Labels
-from hddfancontrol_webui.settings import Pwm, SettingsError, SettingsStore, from_dict
+from hddfancontrol_webui.settings import Hwmon, Pwm, SettingsError, SettingsStore, from_dict
 from hddfancontrol_webui.supervisor import Busy, Daemon, LogBuffer, ReadOnly, Supervisor, _aside
-from hddfancontrol_webui.templog import TempLog
+from hddfancontrol_webui.templog import TempLog, split_sample
 
 PWM1 = "/sys/class/hwmon/hwmon2/pwm1"
 CONFIG = {
@@ -430,6 +430,35 @@ async def test_missing_chip_is_looked_for_again(
     assert supervisor._place_watch is None or supervisor._place_watch.done()
 
 
+async def test_a_chip_the_settings_would_refuse_is_not_recorded(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A chip whose /sys path from_dict refuses is not saved with its fan: settings.json would not load at the next start."""
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "calls.log"))
+    odd = fake_sys / "devices" / "platform" / "odd chip"
+    odd.mkdir()
+    link = fake_sys / "class" / "hwmon" / "hwmon2" / "device"
+    link.unlink()
+    link.symlink_to("../../../devices/platform/odd chip")
+    store = SettingsStore(tmp_path / "config", {})
+    fans = FanController(PwmWriter(fake_sys), lambda: None, lambda text: None)
+    supervisor = Supervisor(
+        store,
+        LogBuffer(echo=False),
+        None,
+        fans,
+        hddfancontrol=make_script("hddfancontrol", FAKE_HDDFANCONTROL),
+        hdidle=make_script("hd-idle", "time.sleep(60)"),
+        hardware=Hardware(fake_dev, fake_sys),
+    )
+    await supervisor.apply(from_dict(CONFIG))
+    # The fan is controlled where it is, like one without a device link, and the file saved can be read back.
+    assert supervisor.missing_pwms == [] and supervisor.settings.pwms[0].chip is None
+    await wait_for(lambda: fans.active and PWM1 in fans.writer.values)
+    assert store.load() == (supervisor.settings, "file") and store.error is None
+    await supervisor.stop()
+
+
 async def test_a_chip_from_the_api_is_checked(
     tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -734,6 +763,34 @@ def watched_supervisor(tmp_path: Path, fake_sys: Path, make_script: ScriptMaker,
     )
 
 
+async def test_pwm_test_watch_counts_the_sensors_that_are_measured(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker
+) -> None:
+    """With an extra sensor missing, the last measure of a sample is a drive for the watch of the PWM test too."""
+    sample: dict[str, Any] = {"time": datetime.now(UTC).isoformat(), "temps": {"sdb": 30.0, "sda": 50.0}}
+    ghost = "/sys/class/hwmon/hwmon9/temp1_input"
+    doc = {**CONFIG, "drives": ["/dev/sda"], "drive_temp_max": 50, "target_temp": 40}
+    store = SettingsStore(tmp_path / "config", {})
+    store.save(from_dict({**doc, "hwmons": [{"path": ghost, "temp_min": 40, "temp_max": 80}]}))
+    fans = FanController(PwmWriter(fake_sys), lambda: sample, lambda text: None, lambda: {"/dev/sda": "sda"})
+    supervisor = Supervisor(
+        store,
+        LogBuffer(echo=False),
+        None,
+        fans,
+        hddfancontrol=make_script("hddfancontrol", SLOW_PWM_TEST),
+        hdidle=make_script("hd-idle", "time.sleep(60)"),
+        hardware=Hardware(fake_dev, fake_sys),
+    )
+    await supervisor.start()
+    assert supervisor.missing_hwmons == [ghost]
+    await supervisor.start_pwm_test([PWM1])
+    # Counted on the settings, sda at its maximum would be taken for the sensor, and the test would go on.
+    await wait_for(lambda: not supervisor.test.running, 4)
+    assert supervisor.test.stopped_by == "hot"
+    await supervisor.stop()
+
+
 async def test_pwm_test_stops_when_a_drive_gets_hot(tmp_path: Path, fake_sys: Path, make_script: ScriptMaker) -> None:
     """A drive at its maximum during the test cancels it; the outputs go back and the control starts again."""
     sample: dict[str, Any] = {"time": datetime.now(UTC).isoformat(), "temps": {"sda": 40.0}}
@@ -855,6 +912,199 @@ async def test_a_full_config_never_stops_the_start(
     await supervisor.stop()
 
 
+def add_chip(fake_sys: Path, number: int, device: str, **files: str) -> None:
+    """Add a hwmon chip with these files to the fake /sys, under this hwmon number and this platform device."""
+    folder = fake_sys / "class" / "hwmon" / f"hwmon{number}"
+    folder.mkdir()
+    for name, value in files.items():
+        (folder / name).write_text(value + "\n")
+    (fake_sys / "devices" / "platform" / device).mkdir(exist_ok=True)
+    (folder / "device").symlink_to(f"../../../devices/platform/{device}")
+
+
+def sensor_supervisor(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, hwmons: list[dict[str, Any]], **kwargs: Any
+) -> tuple[Supervisor, FanController, SettingsStore]:
+    """A supervisor whose saved settings have these extra sensors; hddfancontrol records its arguments in FAKE_LOG."""
+    store = SettingsStore(tmp_path / "config", {})
+    store.save(from_dict({**CONFIG, "hwmons": hwmons}))
+    fans = FanController(PwmWriter(fake_sys), lambda: None, lambda text: None)
+    supervisor = Supervisor(
+        store,
+        LogBuffer(echo=False),
+        None,
+        fans,
+        hddfancontrol=make_script("hddfancontrol", FAKE_HDDFANCONTROL),
+        hdidle=make_script("hd-idle", "time.sleep(60)"),
+        hardware=Hardware(fake_dev, fake_sys),
+        **kwargs,
+    )
+    return supervisor, fans, store
+
+
+SENSOR = "/sys/class/hwmon/hwmon5/temp1_input"
+SENSOR_CHIP = "/sys/devices/platform/it87.2624"
+# The acpitz of the fake /sys: its hwmon folder has no device link, so there is no chip to follow it by.
+PLAIN_SENSOR = "/sys/class/hwmon/hwmon10/temp1_input"
+
+
+async def test_an_extra_sensor_follows_its_chip(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sensor is saved with its chip and found again when the hwmon numbers changed at a boot.
+
+    Its old path is then the input of another chip: read with the range of
+    the sensor, it would drive the fans by the wrong temperature.
+    """
+    calls = tmp_path / "calls.log"
+    monkeypatch.setenv("FAKE_LOG", str(calls))
+    add_chip(fake_sys, 5, "it87.2624", name="it8688", temp1_input="45000")
+    chosen = [{"path": SENSOR, "temp_min": 40, "temp_max": 80}, {"path": PLAIN_SENSOR}]
+    supervisor, fans, store = sensor_supervisor(tmp_path, fake_sys, fake_dev, make_script, chosen)
+    await supervisor.start()
+    assert supervisor.settings.hwmons == (Hwmon(SENSOR, 40, 80, SENSOR_CHIP), Hwmon(PLAIN_SENSOR))
+    assert supervisor.missing_hwmons == [] and supervisor.sensors == supervisor.settings.hwmons
+    # Saved with the chip, in a file that loads again.
+    assert store.load() == (supervisor.settings, "file") and store.error is None
+    await wait_for(lambda: f"--hwmons {SENSOR}:40:80 --hwmons {PLAIN_SENSOR} " in read(calls))
+    assert not fans._sensor_lost
+    await supervisor.stop()
+    # The next boot: the chip is hwmon7, and the processor took hwmon5.
+    hwmon = fake_sys / "class" / "hwmon"
+    (hwmon / "hwmon5").rename(hwmon / "hwmon7")
+    add_chip(fake_sys, 5, "k10temp.0", name="k10temp", temp1_input="71000")
+    calls.write_text("")
+    again, fans, store = sensor_supervisor(tmp_path, fake_sys, fake_dev, make_script, [])
+    store.save(supervisor.settings)
+    again.settings, again.source = store.load()
+    await again.start()
+    moved = "/sys/class/hwmon/hwmon7/temp1_input"
+    assert again.settings.hwmons == (Hwmon(moved, 40, 80, SENSOR_CHIP), Hwmon(PLAIN_SENSOR))
+    assert again.missing_hwmons == [] and store.load()[0] == again.settings
+    await wait_for(lambda: f"--hwmons {moved}:40:80 --hwmons {PLAIN_SENSOR} " in read(calls))
+    assert SENSOR not in read(calls) and not fans._sensor_lost
+    assert any(f"{SENSOR} is now {moved}" in entry["text"] for entry in again.logs.since(0))
+    await again.stop()
+
+
+async def test_a_missing_sensor_is_not_measured(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sensor whose chip is gone is left out of every start of hddfancontrol, and found again when the chip is back.
+
+    hddfancontrol exits when it cannot read an input: with it on the command
+    line no drive would be measured either. The sensor had a range, so the
+    fans are asked for full speed meanwhile.
+    """
+    calls = tmp_path / "calls.log"
+    monkeypatch.setenv("FAKE_LOG", str(calls))
+    monkeypatch.setenv("FAKE_SYS", str(fake_sys))
+    add_chip(fake_sys, 5, "it87.2624", name="it8688", temp1_input="45000")
+    chosen = [{"path": SENSOR, "temp_min": 40, "temp_max": 80}, {"path": PLAIN_SENSOR}]
+    supervisor, fans, store = sensor_supervisor(tmp_path, fake_sys, fake_dev, make_script, chosen, place_period=0.05)
+    await supervisor.start()
+    await wait_for(lambda: SENSOR in read(calls))
+    hwmon = fake_sys / "class" / "hwmon"
+    (hwmon / "hwmon5").rename(tmp_path / "gone")
+    for restart in (supervisor.start, partial(supervisor.set_manual, True), partial(supervisor.start_pwm_test, [PWM1])):
+        calls.write_text("")
+        await restart()
+        await wait_for(lambda: "--hwmons" in read(calls))
+        assert SENSOR not in read(calls) and f"--hwmons {PLAIN_SENSOR} " in read(calls)
+        # The settings keep it, with its chip; what reads the samples counts one sensor.
+        assert supervisor.settings.hwmons[0] == Hwmon(SENSOR, 40, 80, SENSOR_CHIP)
+        assert supervisor.missing_hwmons == [SENSOR] == supervisor.status()["missing_hwmons"]
+        assert supervisor.sensors == (Hwmon(PLAIN_SENSOR),)
+    await wait_for(lambda: not supervisor.test.running)
+    await supervisor.set_manual(False)
+    await wait_for(lambda: fans.active and fans.mode == "curve")
+    assert fans._sensor_lost and len(fans._settings.hwmons) == 1
+    assert any(SENSOR in entry["text"] and entry["text"].startswith("ERROR") for entry in supervisor.logs.since(0))
+    # The module of the chip is loaded late, under another number: the watch finds it.
+    calls.write_text("")
+    (tmp_path / "gone").rename(hwmon / "hwmon6")
+    back = "/sys/class/hwmon/hwmon6/temp1_input"
+    await wait_for(lambda: not supervisor.missing_hwmons)
+    assert supervisor.settings.hwmons == (Hwmon(back, 40, 80, SENSOR_CHIP), Hwmon(PLAIN_SENSOR))
+    await wait_for(lambda: f"--hwmons {back}:40:80 --hwmons {PLAIN_SENSOR} " in read(calls))
+    await wait_for(lambda: fans.active)
+    assert not fans._sensor_lost and store.load()[0] == supervisor.settings
+    await supervisor.stop()
+
+
+async def test_a_missing_sensor_never_shares_a_path(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A missing sensor whose old path is another chip's input now is kept under a path of its own.
+
+    The page and the list of missing sensors tell sensors apart by path: the
+    input that is there can then be chosen too, and saving keeps the chip
+    of the missing one, which the page never sends.
+    """
+    calls = tmp_path / "calls.log"
+    monkeypatch.setenv("FAKE_LOG", str(calls))
+    add_chip(fake_sys, 5, "it87.2624", name="it8688", temp1_input="45000")
+    supervisor, fans, store = sensor_supervisor(
+        tmp_path, fake_sys, fake_dev, make_script, [{"path": SENSOR, "temp_min": 40, "temp_max": 80}]
+    )
+    await supervisor.start()
+    await wait_for(lambda: SENSOR in read(calls))
+    hwmon = fake_sys / "class" / "hwmon"
+    (hwmon / "hwmon5").rename(tmp_path / "gone")
+    add_chip(fake_sys, 5, "k10temp.0", name="k10temp", temp1_input="71000")
+    calls.write_text("")
+    await supervisor.start()
+    aside = "/sys/class/hwmon/hwmon11/temp1_input"  # past hwmon10, the highest with a temperature
+    assert supervisor.settings.hwmons == (Hwmon(aside, 40, 80, SENSOR_CHIP),) and supervisor.missing_hwmons == [aside]
+    assert store.load()[0] == supervisor.settings
+    await wait_for(lambda: "daemon" in read(calls))
+    assert "--hwmons" not in read(calls) and fans._sensor_lost
+    # The page sends what it shows: the missing sensor, and the processor now chosen too, with a chip that is not its own.
+    calls.write_text("")
+    sent = [{"path": aside, "temp_min": 40, "temp_max": 80}, {"path": SENSOR, "chip": SENSOR_CHIP}]
+    await supervisor.apply(from_dict({**CONFIG, "hwmons": sent}))
+    assert supervisor.settings.hwmons == (
+        Hwmon(aside, 40, 80, SENSOR_CHIP),
+        Hwmon(SENSOR, chip="/sys/devices/platform/k10temp.0"),
+    )
+    assert supervisor.missing_hwmons == [aside] and supervisor.sensors == supervisor.settings.hwmons[1:]
+    await wait_for(lambda: f"--hwmons {SENSOR} " in read(calls))
+    assert aside not in read(calls)
+    # The chip is back under a third number.
+    (tmp_path / "gone").rename(hwmon / "hwmon6")
+    assert await supervisor.recheck_fans()
+    back = "/sys/class/hwmon/hwmon6/temp1_input"
+    assert [h.path for h in supervisor.settings.hwmons] == [back, SENSOR] and supervisor.missing_hwmons == []
+    assert not await supervisor.recheck_fans()
+    await supervisor.stop()
+
+
+async def test_a_sensor_without_a_chip_that_is_not_there(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sensor with no chip recorded whose file is not there is not measured either, until a file is at its path."""
+    calls = tmp_path / "calls.log"
+    monkeypatch.setenv("FAKE_LOG", str(calls))
+    ghost = "/sys/class/hwmon/hwmon9/temp3_input"
+    # Listed twice: its path is all that is known of it, so neither is ever moved to another one.
+    supervisor, fans, store = sensor_supervisor(tmp_path, fake_sys, fake_dev, make_script, [{"path": ghost}] * 2)
+    await supervisor.start()
+    assert supervisor.settings.hwmons == (Hwmon(ghost),) * 2 and supervisor.missing_hwmons == [ghost] * 2
+    await wait_for(lambda: "daemon" in read(calls))
+    # Without a range it asked the fans for nothing: they are controlled as before.
+    assert "--hwmons" not in read(calls) and not fans._sensor_lost and supervisor.sensors == ()
+    await supervisor.apply(supervisor.settings)  # saving again changes nothing
+    assert supervisor.settings.hwmons == (Hwmon(ghost),) * 2 and supervisor.missing_hwmons == [ghost] * 2
+    calls.write_text("")
+    add_chip(fake_sys, 9, "odd chip", name="odd", temp3_input="30000")
+    assert await supervisor.recheck_fans()
+    # A chip the settings would refuse is not recorded: the sensor stays at its path, and the file loads again.
+    assert supervisor.settings.hwmons == (Hwmon(ghost),) * 2 and supervisor.missing_hwmons == []
+    assert store.load() == (supervisor.settings, "file") and store.error is None
+    await wait_for(lambda: f"--hwmons {ghost} --hwmons {ghost} " in read(calls))
+    await supervisor.stop()
+
+
 async def test_a_restart_never_reads_the_sample_of_the_run_before(
     tmp_path: Path, fake_sys: Path, make_script: ScriptMaker
 ) -> None:
@@ -893,6 +1143,60 @@ async def test_a_restart_never_reads_the_sample_of_the_run_before(
     with log.open("a") as handle:
         handle.write(json.dumps({"time_utc": later, "measures": measures[:1]}) + "\n")
     assert temp_log.latest() == {"time": datetime.fromisoformat(later).isoformat(), "temps": {"sda X": 40.0}}
+    await supervisor.stop()
+
+
+async def test_a_sample_is_counted_as_its_run_was_started(
+    tmp_path: Path, fake_sys: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While new settings stop hddfancontrol, its last sample is still read with the sensors of that run.
+
+    An apply puts the new settings in force, then stops the daemons, and only
+    then are the samples fenced off. Counted on the new settings in between,
+    the processor (72 °C) of the last sample was a drive: a false "drive hot".
+    """
+    log = tmp_path / "templog" / "temps.jsonl"
+    log.parent.mkdir()
+    temp_log = TempLog(log)
+    store = SettingsStore(tmp_path / "config", {})
+    sensor = {"path": "/sys/class/hwmon/hwmon10/temp1_input", "temp_min": 60, "temp_max": 90}
+    doc = {**CONFIG, "drives": ["/dev/sda"], "drive_temp_max": 50}
+    store.save(from_dict({**doc, "hwmons": [sensor]}))
+    fans = FanController(PwmWriter(fake_sys), temp_log.latest, lambda text: None, lambda: {"/dev/sda": "sda"})
+    supervisor = Supervisor(
+        store,
+        LogBuffer(echo=False),
+        log,
+        fans,
+        hddfancontrol=make_script("hddfancontrol", "time.sleep(60)"),
+        hdidle=make_script("hd-idle", "time.sleep(60)"),
+        fence_samples=temp_log.fence,
+    )
+    # Before the first start, the sensors are those of the settings.
+    assert len(supervisor.sensors) == 1
+    await supervisor.start()
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    measures = [{"device": "sda X", "temp_celcius": 40.0}, {"device": "cpu", "temp_celcius": 72.0}]
+    log.write_text(json.dumps({"time_utc": now, "measures": measures}) + "\n")
+
+    def drives() -> dict[str, float | None] | None:
+        latest = temp_log.latest()
+        return None if latest is None else split_sample(latest, len(supervisor.sensors))[0]
+
+    assert drives() == {"sda X": 40.0}
+    seen: list[Any] = []
+    stop = supervisor.hddfancontrol.stop
+
+    async def watched_stop() -> None:
+        seen.append((supervisor.settings.hwmons, drives()))
+        await stop()
+
+    monkeypatch.setattr(supervisor.hddfancontrol, "stop", watched_stop)
+    await supervisor.apply(from_dict(doc))
+    # The settings had no sensor any more, and the sample of the run with one was still read as that run wrote it.
+    assert seen == [((), {"sda X": 40.0})]
+    assert supervisor.sensors == () and drives() is None
+    monkeypatch.undo()
     await supervisor.stop()
 
 

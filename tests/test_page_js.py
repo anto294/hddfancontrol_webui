@@ -175,6 +175,33 @@ globalThis.api = async (method, path, body) => {
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_a_sensor_line_skips_the_missing_sensors() -> None:
+    """The sensors of a sample are those of the settings that are on the host: a missing one gives no name or range to the next."""
+    program = function_source("app.js", "sensorLine") + """
+const el = (tag, attrs, ...children) => ({ ...attrs, children });
+const t = (key) => key;
+const icon = () => null;
+const bar = () => null;
+const fmtTemp = (value) => String(value);
+const hwmons = [
+  { path: "/sys/class/hwmon/hwmon11/temp1_input", temp_min: 20, temp_max: 30 },
+  { path: "/sys/class/hwmon/hwmon2/temp1_input", temp_min: 40, temp_max: 80 },
+];
+const hardware = { hwmons: [{ name: "nct6798", temps: [{ path: "/sys/class/hwmon/hwmon2/temp1_input", label: "SYSTIN" }] }] };
+const out = [];
+for (const missing of [undefined, [], ["/sys/class/hwmon/hwmon11/temp1_input"]]) {
+  globalThis.state = { settings: { hwmons }, hardware, status: { missing_hwmons: missing } };
+  const line = sensorLine(0, "nct6775.656/1", 45);
+  out.push([line.class, line.children[1].children[0].text]);
+}
+process.stdout.write(JSON.stringify(out));
+"""
+    # Read with the range of the missing sensor (20 to 30 °C), 45 °C would show as hot.
+    hot, named = ["meter drive hot", "nct6775.656/1"], ["meter drive mild", "nct6798 · SYSTIN"]
+    assert run_node(program) == [hot, hot, named]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_latest_drives_leaves_the_sensors_out() -> None:
     """The extra sensors of a sample are no drives: not in the list, the hottest or the count."""
     program = function_source("app.js", "latestDrives") + """

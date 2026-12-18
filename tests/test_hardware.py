@@ -43,6 +43,14 @@ def test_hwmons(fake_sys: Path, fake_dev: Path) -> None:
     assert [(t.label, t.celsius) for t in chip.temps] == [("SYSTIN", 41.5), ("temp2", 38.0)]
     assert devices[1].pwms == []
     assert hardware.pwm_paths() == {"/sys/class/hwmon/hwmon2/pwm1", "/sys/class/hwmon/hwmon2/pwm2"}
+    assert hardware.temp_paths() == {
+        "/sys/class/hwmon/hwmon2/temp1_input",
+        "/sys/class/hwmon/hwmon2/temp2_input",
+        "/sys/class/hwmon/hwmon10/temp1_input",
+    }
+    assert hardware.exists("/sys/class/hwmon/hwmon2/temp1_input") and not hardware.exists(
+        "/sys/class/hwmon/hwmon2/temp9_input"
+    )
     snapshot = hardware.snapshot()
     assert snapshot["drives"][1]["name"] == "sda"
     assert snapshot["hwmons"][0]["pwms"][0]["rpm"] == 812
@@ -53,6 +61,7 @@ def test_missing_trees(tmp_path: Path) -> None:
     hardware = Hardware(tmp_path / "dev", tmp_path / "sys")
     assert hardware.drives() == []
     assert hardware.hwmons() == []
+    assert hardware.temp_paths() == set() and not hardware.exists("/sys/class/hwmon/hwmon2/temp1_input")
 
 
 def test_unreadable_values(fake_sys: Path, fake_dev: Path) -> None:

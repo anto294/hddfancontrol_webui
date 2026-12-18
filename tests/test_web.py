@@ -98,7 +98,14 @@ def make_client(aiohttp_client: Any, tmp_path: Path, fake_sys: Path, fake_dev: P
         async def read(device: str) -> dict[str, Any]:
             return {"status": "ok", "model": "M"}
 
-        monitor = Monitor(history, temp_log, hardware, lambda: supervisor.settings, smart_reader or read)
+        monitor = Monitor(
+            history,
+            temp_log,
+            hardware,
+            lambda: supervisor.settings,
+            smart_reader or read,
+            sensors=lambda: len(supervisor.sensors),
+        )
 
         async def scan() -> SensorReport:
             return SensorReport(state="done")
@@ -149,6 +156,31 @@ async def test_status_tells_the_sensors_from_the_drives(make_client: ClientMaker
     client.server.app[TEMP_LOG].path.write_text(json.dumps(line) + "\n")
     latest = (await (await client.get("/api/status")).json())["latest"]
     assert latest["temps"] == dict(measures) and latest["sensors"] == [["coretemp.0/1", 60.0]]
+
+
+async def test_status_leaves_a_missing_sensor_out(make_client: ClientMaker) -> None:
+    """A sensor that is not on the host is in no sample: the last measures are counted without it, in the status and the metrics."""
+    client = await make_client()
+    ghost = "/sys/class/hwmon/hwmon9/temp1_input"
+    there = "/sys/class/hwmon/hwmon2/temp1_input"
+    sensors = [{"path": ghost, "temp_min": 40, "temp_max": 80}, {"path": there, "chip": "/sys/devices/platform/it87.552"}]
+    saved = await client.put("/api/settings", json={"drives": [DRIVE], "hwmons": sensors}, headers=FETCH)
+    assert saved.status == 200
+    # The chip is the host's to say, never the client's; the sensor that is not there has none.
+    kept = (await (await client.get("/api/settings")).json())["settings"]["hwmons"]
+    assert [(h["path"], h["chip"]) for h in kept] == [(ghost, None), (there, "/sys/devices/platform/nct6775.656")]
+    measures = [("sda X", 41.0), ("sdb Y", 39.0), ("nct6775.656/1", 41.5)]
+    line = {"time_utc": "2026-11-16T10:01:00Z", "measures": [{"device": d, "temp_celcius": t} for d, t in measures]}
+    client.server.app[TEMP_LOG].path.write_text(json.dumps(line) + "\n")
+    status = await (await client.get("/api/status")).json()
+    assert status["missing_hwmons"] == [ghost]
+    assert status["latest"]["sensors"] == [["nct6775.656/1", 41.5]]
+    text = await (await client.get("/metrics")).text()
+    assert 'hddfancontrol_drive_temperature_celsius{drive="sdb"' in text and 'drive="nct6775.656/1"' not in text
+    # The monitor counts the same way, for its alerts.
+    client.app[MONITOR].record_once()
+    summary = client.app[MONITOR].summary()
+    assert summary is not None and "sdb 39°C" in summary[1]
 
 
 async def test_status_names_a_newer_release(make_client: ClientMaker) -> None:

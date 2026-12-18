@@ -24,6 +24,38 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   to set a fan speed. The image now has `ipmitool`; `BMC=false` turns it
   off. The hardware support request carries what the web UI knows of the
   BMC: model, firmware, configuration, who drives the fans, every sensor.
+- **The other temperature sensors follow their chip.** Like the fans, each sensor
+  chosen in **Settings** is now saved with its chip, and found again when the hwmon
+  numbers change at a boot (`hwmon3` becomes `hwmon4`). Before, the sensor was only a
+  path: after such a boot it could be the temperature of another chip, read with the
+  range you had set for the first, and nothing said so. The settings are updated by
+  themselves at the first start.
+- **Alert for a temperature sensor that is not found.** When the chip of a chosen
+  sensor is not on the host (its module is not loaded, for example), the page and the
+  notifications name it. It is looked for again every minute and after **Scan again**.
+
+### Changed
+
+- **A temperature sensor that is not found no longer stops the temperatures.**
+  hddfancontrol does not start with a sensor it cannot read, so no drive was measured
+  either: the page showed no temperature and the fans ran at full speed, with only an
+  error of hddfancontrol in the log. It now starts without that sensor. The drives are
+  measured, and the fans run at full speed only while the missing sensor has a range,
+  since nobody knows what it would ask for; a sensor without a range changes nothing.
+
+### Fixed
+
+- **Taking a temperature sensor out of the settings can no longer raise a false "drive
+  hot" alert.** For the instant between the save and the restart of hddfancontrol, its
+  last reading was read with the new settings, and the sensor taken out counted as a
+  drive: when the alerts were checked right then, a hot processor was reported as a
+  hot drive. Rare, but possible at every such save.
+- **A fan chip with an unusual name can no longer make the saved settings
+  unreadable.** The chip of each fan is saved with the settings, and a name with a
+  character the settings do not accept (a space, for example) would have been saved at
+  one start and refused at the next, which then used the environment variables. Such a
+  chip is no longer saved: its fan is controlled at the path it was chosen with. No
+  chip named so is known.
 
 ## [0.15.0] - 2026-12-17
 

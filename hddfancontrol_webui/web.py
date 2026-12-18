@@ -224,8 +224,8 @@ async def get_status(request: web.Request) -> web.Response:
     bmc = app[BMC]
     latest = await asyncio.to_thread(app[TEMP_LOG].latest)
     if latest is not None:
-        # Only the settings say which temperatures are drives: the page must not draw a sensor as one.
-        _, measured = split_sample(latest, len(app[SUPERVISOR].settings.hwmons))
+        # Only the supervisor knows which temperatures are drives: the page must not draw a sensor as one.
+        _, measured = split_sample(latest, len(app[SUPERVISOR].sensors))
         latest = {"time": latest["time"], "temps": latest["temps"], "sensors": measured}
     data.update(
         version=VERSION,
@@ -1015,7 +1015,7 @@ async def get_metrics(request: web.Request) -> web.Response:
     temps: list[tuple[dict[str, Any], float]] = []
     asleep: list[tuple[dict[str, Any], float]] = []
     if latest:
-        for name, value in split_sample(latest, len(supervisor.settings.hwmons))[0].items():
+        for name, value in split_sample(latest, len(supervisor.sensors))[0].items():
             kernel = name.split()[0]
             drive = by_name.get(kernel)
             label = next((labels[i] for i in (drive.ids if drive else []) if i in labels), "")

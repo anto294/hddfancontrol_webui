@@ -153,6 +153,7 @@ now fails is sent as failing, and shows even if the warning was taken note of.
 | `smart_failing`, `smart_warning`, `smart_error` | The SMART verdict, worrying attributes, or SMART that cannot be read |
 | `drive_missing` | A monitored drive gone from `/dev` |
 | `fans_missing` | The chip of a chosen fan is gone (often a kernel update) |
+| `sensors_missing` | An extra temperature sensor of the settings is not on the host (`missing_hwmons`): it is not measured, and while it has a range the fans run at full speed. Not urgent: nothing is left without cooling |
 | `fan_unwritable` | The PWM file of a chosen fan could not be written for `FAN_WRITE_SECONDS` (120 s), with no write that worked: the driver refuses it, or its module was unloaded. The time is counted between failed writes (`unwritable` in the status of the fan controller), so one failed write never raises it |
 | `safety` | A safety rule of the fan controller holds the fans at full speed, or the control loop failed |
 

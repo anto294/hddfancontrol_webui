@@ -57,6 +57,7 @@ KIND_DRIVE_MISSING = "drive_missing"
 KIND_SMART_ERROR = "smart_error"
 KIND_FAN_WEAR = "fan_wear"
 KIND_FAN_UNWRITABLE = "fan_unwritable"
+KIND_SENSORS_MISSING = "sensors_missing"
 KINDS = (
     KIND_DRIVE_HOT,
     KIND_FAN_STALLED,
@@ -68,6 +69,7 @@ KINDS = (
     KIND_SMART_ERROR,
     KIND_FAN_WEAR,
     KIND_FAN_UNWRITABLE,
+    KIND_SENSORS_MISSING,
 )
 
 # Params that change at every sample: they are not part of what was taken note of.

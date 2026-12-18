@@ -107,11 +107,18 @@ control, the mode is `fans_missing` rather than `running`. While the list is not
 empty the supervisor looks again every `PLACE_PERIOD` (60 s) and after each sensor scan
 of the page (`recheck_fans`), and restarts with the fan as soon as its chip is back. The
 chip of a fan is always the host's: `apply` drops one sent with the settings, and
-`_placed` finds the real one with `Hardware.chip_of`. Saving at start and
-moving the label are extras: when `/config` is full or read only, the error is logged
-(`ERROR: …`) and the fans are controlled at their new place anyway. An apply still
-fails with `save_failed` when the settings cannot be saved (that is what was asked),
-but never because of a label.
+`_placed` finds the real one with `Hardware.chip_of`. A chip whose path `from_dict`
+would refuse (`is_chip_path`) is not recorded: that fan stays at its path. Saving at
+start and moving the label are extras: when `/config` is full or read only, the error
+is logged (`ERROR: …`) and the fans are controlled at their new place anyway. An apply
+still fails with `save_failed` when the settings cannot be saved (that is what was
+asked), but never because of a label.
+
+The extra temperature sensors are kept with their chip in the same way
+(`_placed_sensors`, `missing_hwmons`). One that is not on the host is not written to,
+so nothing is refused: hddfancontrol is started without it (`Supervisor._measured`),
+and whatever reads a sample counts the sensors of `Supervisor.sensors`, never those of
+the settings. [Fan control](fan-control.md#extra-sensors) has the rest.
 
 ## Start and stop
 

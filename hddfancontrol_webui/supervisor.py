@@ -22,7 +22,7 @@ import sys
 import threading
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -47,7 +47,17 @@ from .const import (
 )
 from .fancontrol import NULL_HOLD_INTERVALS, SAFETY_HOT, DriveTemps, FanController, NotManual
 from .hardware import Hardware
-from .settings import SOURCE_FILE, Pwm, Settings, SettingsError, SettingsStore, hddfancontrol_args, hdidle_args
+from .settings import (
+    SOURCE_FILE,
+    Hwmon,
+    Pwm,
+    Settings,
+    SettingsError,
+    SettingsStore,
+    hddfancontrol_args,
+    hdidle_args,
+    is_chip_path,
+)
 
 _THRESHOLDS = re.compile(r"start/stop thresholds: (\d+)/(\d+)")
 _TEST_FAILED = re.compile(r"test failed: (.*)$")
@@ -374,11 +384,12 @@ class PwmTestState:
 # ---------------------------
 #   _aside
 # ---------------------------
-def _aside(pwms: list[Pwm], gone: list[int], known: set[str]) -> dict[int, str]:
+def _aside(pwms: Sequence[Pwm | Hwmon], gone: list[int], known: set[str]) -> dict[int, str]:
     """New paths, {index: path}, for the fans whose chip is gone (gone) and whose old path is another fan's now.
 
     They take a hwmon number that nothing has, one per chip, until
-    Hardware.locate finds the chip again by its own path.
+    Hardware.locate finds the chip again by its own path. The extra sensors
+    are set aside the same way (known: the temperature inputs of the host).
     """
     if not gone:
         return {}
@@ -428,8 +439,9 @@ class Supervisor:
         (TempLog.fence) is called before each start of hddfancontrol, so the
         last sample of the run before is never read with new settings. Manual
         control ends by itself after manual_timeout seconds without
-        touch_manual(). While the chip of a fan is missing, it is looked for
-        again every place_period seconds (recheck_fans).
+        touch_manual(). While the chip of a fan or of an extra sensor is
+        missing, it is looked for again every place_period seconds
+        (recheck_fans).
         """
         self.read_only = read_only
         self._fence_samples = fence_samples
@@ -437,6 +449,10 @@ class Supervisor:
         self._on_pwm_moved = on_pwm_moved
         # Chosen fans whose chip is not on the host now: they alone are not controlled.
         self.missing_pwms: list[str] = []
+        # Extra sensors that are not on the host now: hddfancontrol is started without them (_measured).
+        self.missing_hwmons: list[str] = []
+        # The extra sensors hddfancontrol was last started with (None: not started yet): see sensors.
+        self._started_with: tuple[Hwmon, ...] | None = None
         self._place_period = place_period
         self._place_watch: asyncio.Task[None] | None = None
         self.store = store
@@ -507,9 +523,9 @@ class Supervisor:
             if again and self._up:
                 await self._give_back_leftovers()
             else:
-                settings, missing = await self._placed(self.settings)
+                settings, missing, lost = await self._place(self.settings)
                 await self._keep_place(settings)
-                self.settings, self.missing_pwms = settings, missing
+                self.settings, self.missing_pwms, self.missing_hwmons = settings, missing, lost
                 if not self.test.running:
                     await self._stop_daemons()
                     await self._give_back_leftovers()
@@ -527,7 +543,7 @@ class Supervisor:
             self._log("The last run was killed: these fans got their mode back: " + ", ".join(given))
 
     async def _keep_place(self, settings: Settings) -> None:
-        """Save settings whose fans moved, or got their chip recorded, when the settings come from the file.
+        """Save settings whose fans or extra sensors moved, or got their chip recorded, when the settings come from the file.
 
         Only a convenience (the next start finds the chip again): a full or
         read-only /config must never keep the fans from being controlled.
@@ -537,44 +553,125 @@ class Supervisor:
         try:
             await asyncio.to_thread(self.store.save, settings)
         except OSError as err:
-            self._log(f"ERROR: cannot save the settings with the new place of the fans, they are used anyway: {err}")
+            self._log(
+                f"ERROR: cannot save the settings with the new place of the fans and sensors, they are used anyway: {err}"
+            )
 
     async def recheck_fans(self) -> bool:
-        """Look again for the chips of the missing fans; restart when one came back. True when it restarted.
+        """Look again for the chips of the missing fans and extra sensors; restart when something changed. True when it restarted.
 
-        Called every place_period while a fan is missing, and after a sensor
-        scan (which may load the module of its chip). Nothing is done during
-        a PWM test or after release_fans: the next look tries again.
+        Called every place_period while a fan or a sensor is missing, and
+        after a sensor scan (which may load the module of its chip). Nothing
+        is done during a PWM test or after release_fans: the next look tries
+        again.
         """
         async with self._lock:
-            if self.closing or self.read_only or self.test.running or not self.missing_pwms:
+            if self.closing or self.read_only or self.test.running or not (self.missing_pwms or self.missing_hwmons):
                 return False
-            settings, missing = await self._placed(self.settings)
-            if missing == self.missing_pwms and settings == self.settings:
+            settings, missing, lost = await self._place(self.settings)
+            if missing == self.missing_pwms and lost == self.missing_hwmons and settings == self.settings:
                 return False
             await self._keep_place(settings)
-            # _placed keeps the order of the fans: each one is compared with itself, under its new path.
+            # _place keeps the order of the fans and of the sensors: each one is compared with itself, under its new path.
             pairs = list(zip(self.settings.pwms, settings.pwms, strict=True))
             back = [new.path for old, new in pairs if old.path in self.missing_pwms and new.path not in missing]
             gone = [new.path for old, new in pairs if old.path not in self.missing_pwms and new.path in missing]
-            self.settings, self.missing_pwms = settings, missing
+            sensors = list(zip(self.settings.hwmons, settings.hwmons, strict=True))
+            found = [new.path for old, new in sensors if old.path in self.missing_hwmons and new.path not in lost]
+            left = [new.path for old, new in sensors if old.path not in self.missing_hwmons and new.path in lost]
+            self.settings, self.missing_pwms, self.missing_hwmons = settings, missing, lost
             if back:
                 self._log("The chip of these fans came back, they are controlled again: " + ", ".join(back))
             if gone:
                 self._log("WARNING: the chip of these fans is gone too, they are not controlled: " + ", ".join(gone))
+            if found:
+                self._log("The chip of these extra sensors came back, they are measured again: " + ", ".join(found))
+            if left:
+                self._log("WARNING: the chip of these extra sensors is gone too, they are not measured: " + ", ".join(left))
             await self._restart()
             return True
 
     async def _watch_place(self) -> None:
-        """Every place_period, look for the chips of the missing fans (recheck_fans); a failure is logged and the watch goes on."""
+        """Every place_period, look for the missing chips (recheck_fans); a failure is logged and the watch goes on."""
         while not self.closing:
             await asyncio.sleep(self._place_period)
-            if not self.missing_pwms:
+            if not (self.missing_pwms or self.missing_hwmons):
                 continue
             try:
                 await self.recheck_fans()
             except Exception as err:  # the watch must outlive any failure of one look
-                self._log(f"ERROR: cannot look for the missing fan chips: {err!r}")
+                self._log(f"ERROR: cannot look for the missing chips: {err!r}")
+
+    async def _place(self, settings: Settings) -> tuple[Settings, list[str], list[str]]:
+        """Return settings with each fan and extra sensor at its place now, the fans whose chip is gone, and such sensors."""
+        settings, missing = await self._placed(settings)
+        settings, lost = await self._placed_sensors(settings)
+        return settings, missing, lost
+
+    async def _placed_sensors(self, settings: Settings) -> tuple[Settings, list[str]]:
+        """Return settings with each extra sensor at its place now, and the sensors that are not on the host.
+
+        Like a fan, a sensor is kept with the chip that owns its file, and
+        found again when the hwmon number of that chip changed: its old path
+        may be the input of another chip now, which hddfancontrol would read
+        with this sensor's range. A sensor whose chip is gone, or whose file
+        is not there and has no chip to find it by, is listed and not
+        measured (_measured): hddfancontrol does not start with an input it
+        cannot read, and the drives would not be measured either. It gets a
+        path of its own when another input has its old one (_aside).
+        """
+        hardware = self.hardware
+        if hardware is None:
+            return settings, []
+        hwmons: list[Hwmon] = []
+        gone: list[int] = []
+        for hwmon in settings.hwmons:
+            chip = hwmon.chip or await asyncio.to_thread(hardware.chip_of, hwmon.path)
+            if chip is None or not is_chip_path(chip):
+                # No chip to find it by (or one from_dict would refuse): measured where it is, when it is there.
+                if not await asyncio.to_thread(hardware.exists, hwmon.path):
+                    gone.append(len(hwmons))
+                hwmons.append(hwmon)
+                continue
+            where = await asyncio.to_thread(hardware.locate, hwmon.path, chip)
+            if where is None:
+                gone.append(len(hwmons))
+                where = hwmon.path
+            elif where != hwmon.path:
+                self._log(f"The sensor chip moved: {hwmon.path} is now {where}")
+            hwmons.append(replace(hwmon, path=where, chip=chip))
+        # Only a sensor with a chip can leave its path: the path is all that is known of the others.
+        if followed := [index for index in gone if hwmons[index].chip is not None]:
+            known = await asyncio.to_thread(hardware.temp_paths)
+            for index, path in _aside(hwmons, followed, known).items():
+                self._log(f"The chip of {hwmons[index].path} is gone and another sensor has that path: it is kept as {path}")
+                hwmons[index] = replace(hwmons[index], path=path)
+        return replace(settings, hwmons=tuple(hwmons)), [hwmons[index].path for index in gone]
+
+    def _measured(self, settings: Settings) -> Settings:
+        """Return settings with only the extra sensors that are on the host: what hddfancontrol and the fans are started with.
+
+        The drives and the sensors of a sample are told apart by counting
+        the sensors (split_sample): every reader counts those of sensors,
+        never those of the settings.
+        """
+        if not self.missing_hwmons:
+            return settings
+        return replace(settings, hwmons=tuple(h for h in settings.hwmons if h.path not in self.missing_hwmons))
+
+    @property
+    def sensors(self) -> tuple[Hwmon, ...]:
+        """The extra sensors hddfancontrol was last started with: the last measures of its samples, in this order.
+
+        Those of the settings that are on the host, but as they were at that
+        start, not as they are now: new settings are in force a moment
+        before hddfancontrol is stopped and the samples of its run are
+        fenced off (_start_measuring), and until then the newest sample is
+        still one of the run before, to be counted as that run was started.
+        """
+        if self._started_with is not None:
+            return self._started_with
+        return self._measured(self.settings).hwmons
 
     async def _placed(self, settings: Settings) -> tuple[Settings, list[str]]:
         """Return settings with each fan at its place now, and the fans whose chip is gone.
@@ -595,7 +692,9 @@ class Supervisor:
                 pwms.append(pwm)
                 continue
             chip = pwm.chip or await asyncio.to_thread(self.hardware.chip_of, pwm.path)
-            if chip is None:
+            if chip is None or not is_chip_path(chip):
+                # No chip to find it by, or one from_dict would refuse: saved with it, the whole
+                # settings.json would be unreadable at the next start. The fan stays at its path.
                 pwms.append(pwm)
                 continue
             where = await asyncio.to_thread(self.hardware.locate, pwm.path, chip)
@@ -692,9 +791,13 @@ class Supervisor:
         new run writes, there is no sample, which fan control treats as
         waiting (full speed).
         """
+        # Never with a sensor that is not there: hddfancontrol would exit, and measure no drive.
+        measured = self._measured(settings)
         if self._fence_samples is not None:
             await asyncio.to_thread(self._fence_samples)
-        self.hddfancontrol.start(hddfancontrol_args(settings, self._temp_log(), measure_only=True))
+        # The count of sensors changes with the fence, not before: nothing reads a sample of the run before any more.
+        self._started_with = measured.hwmons
+        self.hddfancontrol.start(hddfancontrol_args(measured, self._temp_log(), measure_only=True))
 
     async def _start_daemons(self) -> None:
         """Start what the settings and the mode ask for. Everything must be stopped."""
@@ -711,12 +814,20 @@ class Supervisor:
                 "hddfancontrol and hd-idle do not run and the web UI only shows. Run the container with privileged: true."
             )
             return
-        settings = self.settings
+        # What reads the samples gets the sensors that are in them, not those of the settings.
+        settings = self._measured(self.settings)
         hdidle = hdidle_args(settings)
         if hdidle is None:
             self._log("hd-idle does not run: no drive has a spin down time.")
         else:
             self.hdidle.start(hdidle)
+        if self.missing_hwmons:
+            self._log(
+                "ERROR: these extra sensors are not on the host, so they are not measured: "
+                + ", ".join(self.missing_hwmons)
+                + f". Load the kernel module of their chip (it is looked for every {self._place_period:.0f} s), "
+                "or choose the sensors again in the web UI."
+            )
         if self.manual:
             if settings.drives:
                 await self._start_measuring(settings)
@@ -746,7 +857,11 @@ class Supervisor:
             )
         found = tuple(p for p in settings.pwms if p.path not in self.missing_pwms)
         if found:
-            self.fans.start_control(replace(settings, pwms=found))
+            # What a missing sensor with a range would ask for is unknown: it counts as full speed.
+            ranged = [
+                h for h in self.settings.hwmons if h.path in self.missing_hwmons and None not in (h.temp_min, h.temp_max)
+            ]
+            self.fans.start_control(replace(settings, pwms=found), sensor_lost=bool(ranged))
 
     async def _stop_daemons(self, final: bool = False) -> None:
         """Stop both daemons, then the fan controller, which gives the fans back last (final: the web UI exits)."""
@@ -803,12 +918,19 @@ class Supervisor:
             self._refuse_during_test()
             # The chip of a fan is the host's to say: one sent with the settings (the page never
             # sends it) could only hide a fan from control. _placed finds the real one.
-            settings = replace(settings, pwms=tuple(replace(pwm, chip=None) for pwm in settings.pwms))
-            settings, missing = await self._placed(settings)
+            # The same for an extra sensor, but one that is missing now keeps the chip the host
+            # gave it: without it, it could never be found again.
+            kept = {h.path: h.chip for h in self.settings.hwmons if h.path in self.missing_hwmons}
+            settings = replace(
+                settings,
+                pwms=tuple(replace(pwm, chip=None) for pwm in settings.pwms),
+                hwmons=tuple(replace(hwmon, chip=kept.get(hwmon.path)) for hwmon in settings.hwmons),
+            )
+            settings, missing, lost = await self._place(settings)
             if problems := await self._host_problems(settings):
                 raise SettingsError(problems)
             await asyncio.to_thread(self.store.save, settings)
-            self.settings, self.source, self.missing_pwms = settings, SOURCE_FILE, missing
+            self.settings, self.source, self.missing_pwms, self.missing_hwmons = settings, SOURCE_FILE, missing, lost
             self._log("Settings saved, restarting")
             await self._restart()
 
@@ -838,7 +960,7 @@ class Supervisor:
             self._refuse_during_test()
             await asyncio.to_thread(self.store.reset)
             settings, self.source = await asyncio.to_thread(self.store.load)
-            self.settings, self.missing_pwms = await self._placed(settings)
+            self.settings, self.missing_pwms, self.missing_hwmons = await self._place(settings)
             self._log("Saved settings deleted, using the environment variables")
             await self._restart()
 
@@ -997,7 +1119,7 @@ class Supervisor:
         the checks of manual control. Without drives there is nothing to
         watch: only the time limit of each output holds.
         """
-        settings = self.settings
+        settings = self._measured(self.settings)
         if not settings.drives:
             log("WARNING: no drive is set, so the drive temperatures are not watched during the test")
             return
@@ -1050,6 +1172,7 @@ class Supervisor:
             "mode": self.mode,
             "read_only": self.read_only,
             "missing_pwms": self.missing_pwms,
+            "missing_hwmons": self.missing_hwmons,
             "control_mode": self.settings.control_mode,
             "manual": self.manual,
             "settings_source": self.source,

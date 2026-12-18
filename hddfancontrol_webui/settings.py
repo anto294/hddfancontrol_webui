@@ -66,7 +66,7 @@ _DRIVE_PATH = re.compile(rf"/dev/(?:disk/by-(?:id|path)/{_COMPONENT}|sd[a-z]+|nv
 _TEMP_INPUT = re.compile(r"/temp[0-9]+_input\Z")
 # A temperature of HWMONS (path:min:max), as hddfancontrol reads it: a number, maybe negative or with decimals.
 _NUMBER = re.compile(r"-?[0-9]+(?:\.[0-9]+)?")
-# Where the chips of the fans live (Hardware.chip_of).
+# Where the chips of the fans and of the sensors live (Hardware.chip_of).
 _CHIP_PREFIX = "/sys/devices/"
 _INTERVAL = re.compile(r"\s*([0-9]{1,9})\s*(s|sec|secs|m|min|mins|h|hr|hrs)?\s*")
 _INTERVAL_FACTORS = {"": 1, "s": 1, "sec": 1, "secs": 1, "m": 60, "min": 60, "mins": 60, "h": 3600, "hr": 3600, "hrs": 3600}
@@ -129,6 +129,9 @@ class Hwmon:
     path: str
     temp_min: float | None = None
     temp_max: float | None = None
+    # The /sys/devices path of the chip, to find the input again when the
+    # hwmon number changes at a reboot (Hardware.locate).
+    chip: str | None = None
 
 
 # ---------------------------
@@ -348,6 +351,14 @@ def is_pwm_path(value: str) -> bool:
 
 
 # ---------------------------
+#   is_chip_path
+# ---------------------------
+def is_chip_path(value: str) -> bool:
+    """Whether the value can be kept as the chip of a fan or of a sensor: a path under /sys/devices without '..'."""
+    return is_sys_path(value) and value.startswith(_CHIP_PREFIX)
+
+
+# ---------------------------
 #   is_temp_input
 # ---------------------------
 def is_temp_input(value: str) -> bool:
@@ -410,7 +421,7 @@ def from_dict(data: Any) -> Settings:
             continue
         start = check.integer(item, "start", -1, 0, 255, prefix)
         stop = check.integer(item, "stop", -1, 0, 255, prefix)
-        if chip is not None and (not isinstance(chip, str) or not is_sys_path(chip) or not chip.startswith(_CHIP_PREFIX)):
+        if chip is not None and (not isinstance(chip, str) or not is_chip_path(chip)):
             check.add(prefix + "chip", "invalid_chip")
             chip = None
         followed: list[str] = []
@@ -448,7 +459,11 @@ def from_dict(data: Any) -> Settings:
             check.add(prefix + "temp_max", "range_both")
         elif low is not None and high is not None and low >= high:
             check.add(prefix + "temp_max", "range_order")
-        hwmons.append(Hwmon(path, low, high))
+        chip = item.get("chip")
+        if chip is not None and (not isinstance(chip, str) or not is_chip_path(chip)):
+            check.add(prefix + "chip", "invalid_chip")
+            chip = None
+        hwmons.append(Hwmon(path, low, high, chip))
 
     spin_down_drives: dict[str, int] = {}
     overrides = data.get("spin_down_drives", {})
