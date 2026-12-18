@@ -32,6 +32,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- **A fan that does not exist is refused whatever its path points at.** Saving settings
+  with a PWM output the host does not have is refused, but one in the folder of a chip
+  that is there (`hwmon2/pwm9`, on a chip with fewer outputs) was saved as a fan whose
+  chip is missing. The page never sends such a fan; a program using the API could. It
+  was never written. A fan set in the environment, or saved by a version older than
+  0.2.0, whose file is not there is no longer tied to the chip that has its hwmon
+  number at that boot.
 - **The drawing of a hard drive stays inside its outline.** In the map of the bays, the
   back of the arm that carries the head crossed the right edge of the drive while the
   arm moved, and a part under it covered half of that edge.

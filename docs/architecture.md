@@ -104,7 +104,10 @@ empty the supervisor looks again every `PLACE_PERIOD` (60 s) and after each sens
 of the page (`recheck_fans`), and restarts with the fan as soon as its chip is back. The
 chip of a fan is always the host's: `apply` drops one sent with the settings, and
 `_placed` finds the real one with `Hardware.chip_of`. A chip whose path `from_dict`
-would refuse (`is_chip_path`) is not recorded: that fan stays at its path. Saving at
+would refuse (`is_chip_path`) is not recorded: that fan stays at its path. The chip is
+read from the hwmon folder of the path, so it is recorded only from a PWM file that is
+there: a path that is no file is an unknown fan (`unknown_pwm` at a save, missing at a
+start), whatever chip has its folder. Saving at
 start and moving the label are extras: when `/config` is full or read only, the error
 is logged (`ERROR: …`) and the fans are controlled at their new place anyway. An apply
 still fails with `save_failed` when the settings cannot be saved (that is what was
