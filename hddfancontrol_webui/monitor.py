@@ -21,6 +21,7 @@ from .alerts import (
     KIND_FAN_WEAR,
     KIND_FANS_MISSING,
     KIND_SAFETY,
+    KIND_SENSORS_MISSING,
     KIND_SMART_ERROR,
     KIND_SMART_FAILING,
     KIND_SMART_WARNING,
@@ -127,6 +128,7 @@ class Monitor:
         labels: Callable[[], dict[str, str]] | None = None,
         selftest: SelfTest = start_selftest,
         settings_ok: Callable[[], bool] | None = None,
+        sensors: Callable[[], int] | None = None,
     ) -> None:
         """Read from these sources and write to history; log the temperatures with log.
 
@@ -135,6 +137,8 @@ class Monitor:
         the names given to drives and fans. settings_ok() says whether the
         settings in force are the user's (False: settings.json is broken and
         the environment stands in); tidy() deletes nothing while it is False.
+        sensors() is how many extra sensors a sample ends with
+        (Supervisor.sensors): those of the settings, unless one is missing.
         """
         self.history = history
         self.temp_log = temp_log
@@ -147,6 +151,7 @@ class Monitor:
         self._status = status
         self._labels = labels or dict
         self._settings_ok = settings_ok or (lambda: True)
+        self._sensors = sensors or (lambda: len(self._settings().hwmons))
         # Whether the last tidy() held back its deletions, so that it says so once.
         self._tidy_held = False
         # Chosen fans seen turning (so they have a speed sensor), by _fan_key(), as last saved
@@ -243,7 +248,7 @@ class Monitor:
         key: list[Any] = []
         latest = self.temp_log.latest()
         if latest is not None and settings.drives:
-            by_name, measured = split_sample(latest, len(settings.hwmons))
+            by_name, measured = split_sample(latest, self._sensors())
             drives = [(name.split()[0], temp) for name, temp in by_name.items()]
             key += [(name, None if temp is None else round(temp)) for name, temp in drives]
             text = "controlled: " + ", ".join(
@@ -636,7 +641,7 @@ class Monitor:
             if self._hot_interval != float(settings.interval_s):
                 self._hot_interval = float(settings.interval_s)
                 self._hot_temps = DriveTemps(NULL_HOLD_INTERVALS * self._hot_interval)
-            self._hot_temps.per_drive(latest, len(settings.hwmons))
+            self._hot_temps.per_drive(latest, self._sensors())
             # The drive's own maximum, found as the fan controller finds it (by-id, by-path or /dev/sdX).
             names = self.hardware.kernel_names()
             by_kernel = {names[d]: d for d in settings.drives if d in names}
@@ -687,6 +692,10 @@ class Monitor:
                 KIND_FANS_MISSING,
                 {"fans": ", ".join(self._fan_name(path) for path in status["missing_pwms"])},
             )
+
+        # An extra sensor is not on the host: it is not measured, and with a range the fans run at full speed.
+        if status.get("missing_hwmons"):
+            found["sensors_missing"] = (KIND_SENSORS_MISSING, {"sensors": ", ".join(status["missing_hwmons"])})
 
         fans = status.get("fans", {})
         # Without a drive, or with its chip gone, a fan is not controlled at all: that is told elsewhere.

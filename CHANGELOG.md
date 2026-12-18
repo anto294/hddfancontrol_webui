@@ -7,6 +7,27 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- **The other temperature sensors follow their chip.** Like the fans, each sensor
+  chosen in **Settings** is now saved with its chip, and found again when the hwmon
+  numbers change at a boot (`hwmon3` becomes `hwmon4`). Before, the sensor was only a
+  path: after such a boot it could be the temperature of another chip, read with the
+  range you had set for the first, and nothing said so. The settings are updated by
+  themselves at the first start.
+- **Alert for a temperature sensor that is not found.** When the chip of a chosen
+  sensor is not on the host (its module is not loaded, for example), the page and the
+  notifications name it. It is looked for again every minute and after **Scan again**.
+
+### Changed
+
+- **A temperature sensor that is not found no longer stops the temperatures.**
+  hddfancontrol does not start with a sensor it cannot read, so no drive was measured
+  either: the page showed no temperature and the fans ran at full speed, with only an
+  error of hddfancontrol in the log. It now starts without that sensor. The drives are
+  measured, and the fans run at full speed only while the missing sensor has a range,
+  since nobody knows what it would ask for; a sensor without a range changes nothing.
+
 ### Fixed
 
 - **A fan chip with an unusual name can no longer make the saved settings

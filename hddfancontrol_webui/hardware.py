@@ -426,6 +426,29 @@ class Hardware:
                 return candidate
         return None
 
+    def exists(self, path: str) -> bool:
+        """Whether a /sys file is there. Only looks: nothing is read, and no error is raised."""
+        return os.path.exists(self._sys / path.removeprefix("/sys/"))
+
+    def temp_paths(self) -> set[str]:
+        """Return the paths of every temperature input of the hwmon chips, without reading one.
+
+        Like pwm_paths for the fans, but hwmons() would read each input, and
+        the supervisor only asks where the sensors are.
+        """
+        base = f"{self._sys}/class/hwmon"
+        found: set[str] = set()
+        try:
+            folders = [name for name in os.listdir(base) if _HWMON.match(name)]
+        except OSError:
+            return found
+        for folder in folders:
+            with contextlib.suppress(OSError):
+                found.update(
+                    f"/sys/class/hwmon/{folder}/{name}" for name in os.listdir(f"{base}/{folder}") if _TEMP.match(name)
+                )
+        return found
+
     def kernel_names(self) -> dict[str, str]:
         """Map the stable /dev paths of whole drives (by-id, by-path) and /dev/sdX to their kernel name (sdX).
 

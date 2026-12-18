@@ -555,15 +555,23 @@ class FanController:
         self._temps = DriveTemps(0)
         # Set when hddfancontrol ended: samples up to this time are not trusted.
         self._lost: str | None = None
+        # An extra sensor with a range is not measured (start_control): full speed.
+        self._sensor_lost = False
 
     @property
     def active(self) -> bool:
         """Whether the controller drives the fans."""
         return self._task is not None and not self._task.done()
 
-    def start_control(self, settings: Settings) -> None:
-        """Drive the configured fans in the mode of the settings (curve or auto)."""
+    def start_control(self, settings: Settings, sensor_lost: bool = False) -> None:
+        """Drive the configured fans in the mode of the settings (curve or auto).
+
+        With sensor_lost, an extra sensor with a range is not in the samples
+        (its chip is gone, so the settings given here are without it): what
+        it would ask for is unknown, and it counts as asking for full speed.
+        """
         self._settings = settings
+        self._sensor_lost = sensor_lost
         self.mode = settings.control_mode
         self.error = None
         self._lost = None
@@ -765,6 +773,8 @@ class FanController:
         unranged = [h.path for h in settings.hwmons if h.temp_min is None or h.temp_max is None]
         if unranged:
             self._log(f"WARNING: fan control uses only the sensors with a range; without one: {', '.join(unranged)}")
+        if self._sensor_lost:
+            self._log("WARNING: an extra sensor with a temperature range is missing: fans at full speed until it is back")
         while True:
             try:
                 await self._refresh_names()
@@ -808,7 +818,7 @@ class FanController:
                 self._log("Drive temperatures are back, fan control resumes")
             self.auto.failsafe = False
             temps = self._temps.per_drive(latest, len(settings.hwmons))
-            sensor = _sensor_speed(latest, settings.hwmons)
+            sensor = 1.0 if self._sensor_lost else _sensor_speed(latest, settings.hwmons)
             min_speed = settings.min_fan_speed_prct / 100
             follows, covered = self._followed(settings)
             # Curve mode: what each drive asks for, with the cool-down margin.

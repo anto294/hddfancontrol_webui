@@ -216,6 +216,18 @@ def test_hwmon_ranges() -> None:
     assert from_dict({"hwmons": [{"path": TEMP_A}]}).hwmons == (Hwmon(TEMP_A),)
 
 
+def test_hwmon_chip() -> None:
+    """A sensor keeps the chip it was saved with, checked like a fan's; a file of an older version has none."""
+    chip = "/sys/devices/pci0000:00/0000:00:18.3"
+    kept = from_dict({"hwmons": [{"path": TEMP_A, "temp_min": 40, "temp_max": 80, "chip": chip}, {"path": TEMP_B}]})
+    assert kept.hwmons == (Hwmon(TEMP_A, 40, 80, chip), Hwmon(TEMP_B))
+    assert from_dict(kept.to_dict()) == kept
+    # The chip never reaches the command line of hddfancontrol.
+    assert chip not in " ".join(hddfancontrol_args(kept, None))
+    for bad in ("/sys/class/hwmon/hwmon2", "/sys/devices/../etc", "/sys/devices/platform/odd chip", 7, "/sys/devices/a\n"):
+        assert problems({"hwmons": [{"path": TEMP_A, "chip": bad}]}) == {"hwmons.0.chip": "invalid_chip"}, bad
+
+
 def test_lists_and_documents() -> None:
     """Wrong shapes are refused."""
     assert problems([]) == {"": "invalid_document"}

@@ -392,6 +392,7 @@
   "alert.fan_stalled": "{fan} does not turn: 0 RPM with the PWM at {percent} %. Check the fan and its cable.",
   "alert.fan_wear": "{fan} turns {percent} % slower than it did at first at the same PWM: its bearings may be wearing out. If you replaced it, take note of this.",
   "alert.fan_unwritable": "{fan} cannot be controlled: writing its PWM file fails ({error}). It may stay at its last speed.",
+  "alert.sensors_missing": "These temperature sensors are not found any more, so they are not measured: {sensors}. While one with a temperature range is missing, the fans run at full speed. Load the kernel module of their chip, or choose the sensors again in Settings.",
   "alert.smart_failing": "{drive}: SMART says the drive is failing. Back up its data and replace it.",
   "alert.smart_warning": "{drive}: {problems} (SMART)",
   "alert.safety": "Every fan runs at full speed for safety: no new drive temperature, a drive at its maximum, or an error of the fan control. Open the web UI to see which.",

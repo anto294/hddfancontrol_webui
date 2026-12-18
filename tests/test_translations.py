@@ -6,6 +6,7 @@ import json
 import re
 from pathlib import Path
 
+from hddfancontrol_webui.alerts import KINDS
 from hddfancontrol_webui.settings import NOTIFY_LANGUAGES
 
 STATIC = Path(__file__).parent.parent / "hddfancontrol_webui" / "static"
@@ -46,7 +47,7 @@ def test_keys_used_exist() -> None:
 
 
 def test_codes_of_the_server_are_translated() -> None:
-    """Error codes, modes, states and statuses that the server sends have a text."""
+    """Error codes, modes, states, statuses and kinds of alert that the server sends have a text."""
     en = load("en")
     source = "\n".join(p.read_text() for p in (STATIC.parent).glob("*.py"))
     codes = set(re.findall(r'(?:add\([^,]+, |_json_error\(\d+, |AuthError\(|CronError\()"([a-z_]+)"', source))
@@ -61,6 +62,7 @@ def test_codes_of_the_server_are_translated() -> None:
         "settings": ["source_file", "source_environment", "mode_help_curve", "mode_help_auto"],
     }.items():
         assert {v for v in values if f"{prefix}.{v}" not in en} == set(), prefix
+    assert {kind for kind in KINDS if f"alert.{kind}" not in en} == set()
     warnings = re.findall(
         r'"([a-z_]+)"', (STATIC.parent / "smart.py").read_text().split("WATCHED_ATTRIBUTES = {")[1].split("}")[0]
     )

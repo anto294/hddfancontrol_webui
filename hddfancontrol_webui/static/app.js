@@ -322,7 +322,7 @@ function renderBanners() {
   // Safety and missing fans have their own banners.
   for (const alert of status.alerts.filter((a) => a.kind !== "safety" && a.kind !== "fans_missing")) {
     if (!shown(alert.acknowledged)) continue;
-    box.append(banner(["smart_warning", "smart_error", "fan_wear"].includes(alert.kind) ? "warning" : "error", alertText(alert), el("div", { class: "banner-actions" }, ackButton(alert.key, alert.acknowledged))));
+    box.append(banner(["smart_warning", "smart_error", "fan_wear", "sensors_missing"].includes(alert.kind) ? "warning" : "error", alertText(alert), el("div", { class: "banner-actions" }, ackButton(alert.key, alert.acknowledged))));
   }
   const anyAcked = status.alerts.some((a) => a.acknowledged);
   if (hidden || (state.showAcked && anyAcked)) {
@@ -425,9 +425,11 @@ function latestDrives() {
   return Object.entries(latest.temps).filter(([name]) => !sensors.has(name));
 }
 
-// "coretemp · Package id 0" for an extra sensor, the index-th of the settings; its level is that of its own range.
+// "coretemp · Package id 0" for an extra sensor, the index-th of the sample: the settings list them in that order,
+// but for the ones that are not on the host, which are not measured. Its level is that of its own range.
 function sensorLine(index, name, value) {
-  const hwmon = state.settings ? state.settings.hwmons[index] : undefined;
+  const missing = (state.status && state.status.missing_hwmons) || [];
+  const hwmon = state.settings ? state.settings.hwmons.filter((h) => !missing.includes(h.path))[index] : undefined;
   const input = hwmon ? state.hardware.hwmons.flatMap((device) => device.temps.map((temp) => ({ ...temp, chip: device.name || device.hwmon }))).find((temp) => temp.path === hwmon.path) : undefined;
   const title = input ? `${input.chip} · ${input.label}` : name;
   const label = el("span", { class: "meter-name" }, el("span", { class: "meter-title", text: title, title }), el("small", { class: "muted", text: t("settings.sensor") }));

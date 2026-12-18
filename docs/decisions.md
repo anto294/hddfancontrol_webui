@@ -90,6 +90,38 @@ the next start, which fell back to the environment, often with no drive and no f
 file already saved so is read: two fans at one path are accepted when their chips differ,
 and put right at once. `apply` still refuses them. (2026-12-17)
 
+**The extra sensors are kept with their chip, like the fans.** `Hwmon.chip` is recorded
+at start and at each save, and the input is found again under the new hwmon number.
+Why: a sensor was only a path. After a boot that numbered the chips otherwise, that
+path could be the input of another chip, which hddfancontrol read with the range of
+the sensor that was chosen, a processor at 70 °C against the 40 to 60 °C meant for an
+HBA, with no sign of it anywhere; or it was no file at all, and hddfancontrol, which
+exits when one input cannot be read, measured no drive: full speed and an empty page
+until the sensor was chosen again. (2026-12-18)
+
+**A sensor that is not on the host is left out, and counts as full speed when it has
+a range.** hddfancontrol is started without it, the drives are measured, and curve and
+auto run every fan at full speed while a missing sensor has a range. Why: reading
+whatever is at its old path is the error above, and starting hddfancontrol with it
+measures nothing. Full speed is what the fans did before in that case (the stale
+failsafe), and what a sensor nobody can read may be asking for; now the ceiling and
+the hot alert of the drives keep working, and an alert names the sensor. A sensor
+without a range never moved a fan, so losing it slows nothing down and speeds nothing
+up. The drives and the sensors of a sample are told apart by counting the sensors, so
+every reader counts those of `Supervisor.sensors`: counted on the settings, the last
+drive of each sample would be taken for the missing sensor, and its hot alert missed.
+(2026-12-18)
+
+**Saving never refuses a missing sensor, and keeps its chip.** A fan that is no PWM
+output of the host is refused by `apply` (`unknown_pwm`); a sensor that is not there is
+saved and stays missing. The chip of a sensor is the host's to say, as for a fan, so
+`apply` drops one sent through the API, except for a sensor that is missing now, which
+keeps the one recorded. Why: nothing is ever written to a sensor, so there is nothing
+to protect by refusing, and a refusal would make the user take a sensor out of the
+settings, with its range, before anything else could be saved, for a module that is
+only loaded late. Without its chip the sensor could never be found again: the page
+does not send it, and its path is one that no input has. (2026-12-18)
+
 **A chip is recorded only when the settings can be read back with it.** `_placed` keeps
 the chip that `Hardware.chip_of` finds only if `is_chip_path` accepts it, the check
 `from_dict` makes when the file is loaded; otherwise the fan stays at its path, like one

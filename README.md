@@ -247,7 +247,8 @@ The web UI watches for:
 - a chosen fan that turns 15 % slower than it used to at the same PWM, which is how worn bearings show before the fan stops (the baseline is the first week of the fan's history, taken once that history is two weeks old, so `HISTORY_DAYS` must be 14 or more);
 - drive temperatures that stop coming in, or an error of the fan control itself, which put every fan at full speed;
 - a chosen fan whose PWM value cannot be written for 2 minutes, so it is not controlled (the error is in the alert);
-- a chosen fan whose chip is not found any more (see [Troubleshooting](#troubleshooting)).
+- a chosen fan whose chip is not found any more (see [Troubleshooting](#troubleshooting));
+- another temperature sensor of **Settings** that is not found any more: it is not measured, and if it has a range the fans run at full speed until it is back.
 
 Each alert shows as a banner (**Noted, hide** hides it until it gets worse or comes back) and is logged (`[alerts]` in `docker logs`). When an address is set in **Settings → Notifications** or with `NOTIFY_URL`, the alert and its end are also sent there; **Send a test message** checks the address. The address depends on the format:
 
@@ -373,6 +374,8 @@ The web UI is two Python processes with aiohttp, the core and the gateway, which
 **Still no fan, or a server whose fans belong to its BMC (Dell iDRAC, HPE iLO).** In **Fans → Hardware not supported?**, **Prepare a support request** fills in a [hardware support request](https://github.com/anto294/hddfancontrol_webui/issues/new?template=hardware_support.yml) from the host: you see it all, then open it on GitHub, name the machine and say what you need. Or open the form yourself: it says which commands to run and what to paste. Either way, support can be added for hardware we do not own.
 
 **The hwmon number of the fan chip changed after a reboot or a system update.** Linux numbers hwmon devices in the order they appear, so `hwmon3` can become `hwmon4`, for example after a TrueNAS update loads the modules in another order. The web UI keeps each chosen fan with its chip (`/sys/devices/platform/nct6775.656`, for example): at start it finds the chip under its new number, corrects the settings and the fan's name, and says so in the log. If the chip is not there at all (its module is not loaded, or a new kernel names it differently), those fans alone are not controlled, and never another chip's outputs in their place; a banner and an alert name them. The other fans are controlled and the drives watched meanwhile. The web UI looks for the chip again every minute and after **Scan again**, and controls those fans as soon as it is back: loading the module is enough. Otherwise, choose the fans again in **Settings**.
+
+The other temperature sensors of **Settings** are kept with their chip in the same way, and found under its new number. A sensor whose chip is not there is not measured, and never another chip's temperature in its place; the drives are measured all the same. If that sensor has a range, the fans run at full speed until it is back, since nobody knows what it would ask for: an alert names it. Load the module of its chip, or untick the sensor in **Settings**.
 
 **A drive never sleeps.** Something reads or writes it: a pool scrub, SMART tests, an app. The web UI itself reads temperatures only through hddfancontrol, which leaves sleeping drives alone, and SMART data only with `-n standby`.
 

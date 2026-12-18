@@ -392,6 +392,7 @@
   "alert.fan_stalled": "{fan} 不转：PWM 为 {percent} % 时转速为 0 RPM。请检查风扇及其连线。",
   "alert.fan_wear": "{fan} 在相同 PWM 下比最初慢了 {percent} %：轴承可能已磨损。如果已更换该风扇，请将此告警标记为已知悉。",
   "alert.fan_unwritable": "无法控制 {fan}：写入其 PWM 文件失败（{error}）。该风扇可能停留在最后的转速。",
+  "alert.sensors_missing": "找不到以下温度传感器，因此不再测量：{sensors}。只要缺少设置了温度范围的传感器，风扇就会全速运转。请加载其芯片的内核模块，或在“设置”中重新选择传感器。",
   "alert.smart_failing": "{drive}：SMART 显示该硬盘即将故障。请备份数据并更换硬盘。",
   "alert.smart_warning": "{drive}：{problems}（SMART）",
   "alert.safety": "为安全起见，所有风扇全速运转：没有新的硬盘温度、有硬盘达到最高温度，或风扇控制出错。请打开网页界面查看具体原因。",

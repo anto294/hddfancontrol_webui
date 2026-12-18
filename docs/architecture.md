@@ -110,6 +110,12 @@ is logged (`ERROR: …`) and the fans are controlled at their new place anyway. 
 still fails with `save_failed` when the settings cannot be saved (that is what was
 asked), but never because of a label.
 
+The extra temperature sensors are kept with their chip in the same way
+(`_placed_sensors`, `missing_hwmons`). One that is not on the host is not written to,
+so nothing is refused: hddfancontrol is started without it (`Supervisor._measured`),
+and whatever reads a sample counts the sensors of `Supervisor.sensors`, never those of
+the settings. [Fan control](fan-control.md#extra-sensors) has the rest.
+
 ## Start and stop
 
 Start, in the background so the web UI answers at once (`startup` in `__main__.py`).
