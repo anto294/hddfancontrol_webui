@@ -147,7 +147,7 @@ kernel gave the controller (`nvme0`, `nvme1`), which can change at any boot.
 ## Start and stop
 
 Start, in the background so the web UI answers at once (`startup` in `__main__.py`).
-The checks of step 1 run beside steps 2 to 4, which never wait for them: they open
+The checks of step 2 run beside steps 3 to 5, which never wait for them: they open
 every drive and fan file, and an `open()` that hangs on a dying drive must never keep
 the fans from being controlled. They run in a daemon thread of their own
 (`in_daemon_thread`, so a hung one does not hold the exit either), as `checks_task`,

@@ -86,14 +86,14 @@ iDRAC:
   (80 °C when the BMC gives none), or the BMC reports it as not ok; the web UI takes
   them again 3 °C lower;
 - when the sensors of the BMC cannot be read for 90 seconds, or no processor
-  temperature can be read.
-- on any unexpected error of the web UI's BMC loop, which then goes on.
+  temperature can be read;
+- on any unexpected error in the web UI's BMC loop, which then goes on.
 
 A command interrupted at exit is allowed to finish first, so the iDRAC always gets the
 last word.
 
-Full speed is never given back: the safety rules of the web UI (a drive at its
-maximum, temperatures that stop coming) put the fans of the iDRAC at 100 %, which
+For full speed the fans are not given back: the safety rules of the web UI (a drive at
+its maximum, temperatures that stop coming in) put the fans of the iDRAC at 100 %, which
 cools everything.
 
 What it cannot cover: if the whole container is killed while the fans are in manual
