@@ -2650,8 +2650,7 @@ input.cron,
 
 [dir="rtl"] input.cron,
 [dir="rtl"] .cron-syntax,
-[dir="rtl"] input[type="url"],
-[dir="rtl"] #history-hours {
+[dir="rtl"] input[type="url"] {
   direction: ltr;
   text-align: right;
 }

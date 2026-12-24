@@ -300,8 +300,12 @@ function t(key, params = {}) {
   return text;
 }
 
+// data-i18n is the key of an element's text; data-i18n-label, of the name a screen reader gives it.
 function applyI18n(root) {
   for (const node of root.querySelectorAll("[data-i18n]")) {
     node.textContent = t(node.dataset.i18n);
+  }
+  for (const node of root.querySelectorAll("[data-i18n-label]")) {
+    node.setAttribute("aria-label", t(node.dataset.i18nLabel));
   }
 }

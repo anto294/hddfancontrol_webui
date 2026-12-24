@@ -16,6 +16,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- **Texts that stayed in English in every language are translated:** the periods of the
+  **History** tab ("7 d", "1 y") and, in the details of a drive, the power-on time, the
+  form factor and the last self-test. The reason of a failed self-test keeps smartctl's
+  words. Screen readers name the lists of the **History** and **Logs** tabs in the
+  language of the page.
 - **`install.sh` prints the address with `https://`.** It printed `http://`, though
   HTTPS is on unless `ENABLE_TLS=false`: the page opened with a warning that the
   password would cross the network in clear text.

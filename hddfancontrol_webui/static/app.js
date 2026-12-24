@@ -142,6 +142,12 @@ function fmtBytes(bytes) {
   return ltr(`${value.toFixed(value < 10 ? 1 : 0)} ${units[unit]}`);
 }
 
+// A number with its unit in words, as the language of the page writes it: "7 days", "1 year",
+// "3.5 inches" (unit is one of Intl.NumberFormat's). Not grouped, like every number of the page.
+function fmtUnit(value, unit) {
+  return new Intl.NumberFormat(I18N.locale, { style: "unit", unit, unitDisplay: "long", maximumFractionDigits: 2, useGrouping: false }).format(value);
+}
+
 function fmtTime(value) {
   if (!value) return "–";
   const date = typeof value === "number" ? new Date(value * 1000) : new Date(value);
@@ -725,6 +731,7 @@ function every(ms, fn, hidden = () => false) {
 document.addEventListener("DOMContentLoaded", async () => {
   await loadI18n();
   applyIcons(document);
+  renderWindows();
   for (const button of document.querySelectorAll("[data-tab]")) {
     button.addEventListener("click", () => showTab(button.dataset.tab));
   }

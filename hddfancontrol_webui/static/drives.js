@@ -23,6 +23,32 @@ function smartTitle(device, data) {
   return data.serial ? `${what} · ${data.serial}` : what;
 }
 
+// How a self-test ended, in the language of the page: from passed, or from smartctl's words, shown as they are when unknown.
+function selftestResult(test) {
+  const said = test.result || "";
+  if (test.passed === true) return t("smart.selftest_ok");
+  if (test.passed === false) return t("smart.selftest_failed");
+  if (/^(Aborted|Interrupted)/.test(said)) return t("smart.selftest_aborted");
+  return /in progress/.test(said) ? t("smart.selftest_running") : said;
+}
+
+// "Long · Failed · Completed: read failure · 30960 hours": the kind, the result, smartctl's words for the reason when
+// the test did not pass, and the power-on time it ran at. smartctl calls the kinds "Short offline", "Extended captive"
+// (ATA) or "Short", "Extended" (NVMe); any other is shown as it is.
+function selftestText(test) {
+  const type = test.type || "";
+  const kind = type.startsWith("Short") ? t("smart.selftest_short") : type.startsWith("Extended") ? t("smart.selftest_long") : type;
+  const result = selftestResult(test);
+  const reason = test.passed === true || test.result === result ? "" : test.result;
+  return [kind, result, reason, present(test.hours) ? fmtUnit(test.hours, "hour") : ""].filter(Boolean).join(" · ");
+}
+
+// "3.5 inches" and "< 1.8 inches" of smartctl in the language of the page; other form factors are names ("M.2").
+function formFactorText(name) {
+  const inches = /^(< )?([\d.]+) inch(?:es)?$/.exec(name || "");
+  return inches ? `${inches[1] || ""}${fmtUnit(Number(inches[2]), "inch")}` : name;
+}
+
 function smartCard(device, data) {
   const status = data.status || "error";
   const drive = state.hardware.drives.find((d) => d.ids.includes(device));
@@ -54,8 +80,7 @@ function smartCard(device, data) {
   }
   const test = data.selftest;
   if (test) {
-    const result = test.running ? t("smart.selftest_running") : test.passed === true ? t("smart.selftest_ok") : test.passed === false ? t("smart.selftest_failed") : test.result;
-    fact(t("smart.selftest"), result, test.passed === false ? "hot" : "");
+    fact(t("smart.selftest"), test.running ? t("smart.selftest_running") : selftestResult(test), test.passed === false ? "hot" : "");
   }
   // Failure rate and the chance the drive still works (health.py): statistics, said so on the card.
   if (health && health.band !== null) {
@@ -96,18 +121,18 @@ function smartCard(device, data) {
     ["family", data.family],
     ["connection", connectionText(drive, data)],
     ["rpm", data.rpm ? ltr(`${data.rpm} RPM`) : null],
-    ["form_factor", data.form_factor],
+    ["form_factor", formFactorText(data.form_factor)],
     ["temp_limit", limit === null ? null : fmtTemp(limit)],
     ["temp_lifetime_max", present(data.temp_lifetime_max) ? fmtTemp(data.temp_lifetime_max) : null],
     ["serial", data.serial],
     ["firmware", data.firmware],
-    ["power_on_hours", present(data.power_on_hours) ? `${data.power_on_hours} h (${Math.round(data.power_on_hours / 24)} d)` : null],
+    ["power_on_hours", present(data.power_on_hours) ? `${fmtUnit(data.power_on_hours, "hour")} (${fmtUnit(Math.round(data.power_on_hours / 24), "day")})` : null],
     ["power_cycles", data.power_cycles],
     ["start_stop_count", data.start_stop_count],
     ["load_cycle_count", data.load_cycle_count],
     ...SMART_ERRORS.map((key) => [key, data[key]]),
     ["available_spare", present(data.available_spare) ? ltr(`${data.available_spare} %`) : null],
-    ["selftest_last", test ? [test.type, test.result, present(test.hours) ? ltr(`${test.hours} h`) : ""].filter(Boolean).join(" · ") : null],
+    ["selftest_last", test ? selftestText(test) : null],
     ["unsafe_shutdowns", data.unsafe_shutdowns],
   ];
   for (const [key, value] of fields) {

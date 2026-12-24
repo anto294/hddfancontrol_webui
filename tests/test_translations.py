@@ -36,14 +36,20 @@ def test_languages_match() -> None:
 
 
 def test_keys_used_exist() -> None:
-    """Every data-i18n attribute and every literal t("...") key is translated."""
+    """Every data-i18n and data-i18n-label attribute and every literal t("...") key is translated."""
     en = load("en")
     used: set[str] = set()
     for page in STATIC.glob("*.html"):
-        used |= set(re.findall(r'data-i18n="([^"]+)"', page.read_text()))
+        used |= set(re.findall(r'data-i18n(?:-label)?="([^"]+)"', page.read_text()))
     for script in STATIC.glob("*.js"):
         used |= set(re.findall(r'\bt\("([a-z_]+\.[a-z_.]+)"', script.read_text()))
     assert used - set(en) == set()
+
+
+def test_labels_come_from_the_translations() -> None:
+    """No name for a screen reader is written in the pages: data-i18n-label gives it in every language."""
+    for page in STATIC.glob("*.html"):
+        assert re.findall(r'(?:aria-label|title)="[^"]*"', page.read_text()) == [], page.name
 
 
 def test_codes_of_the_server_are_translated() -> None:

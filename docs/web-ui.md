@@ -81,6 +81,16 @@ server error code or a status lacks a text, or when a language is missing from
 `LANGUAGES` (`i18n.js`), `NOTIFY_LANGUAGES` (`settings.py`) or the notification language
 options of `index.html`. Alerts sent by the server use the same files (`alert.<kind>`).
 
+No text is written in `index.html`, `login.html` or the scripts: `data-i18n` is the key
+of an element's text, `data-i18n-label` that of its name for a screen reader, `t()` gives
+the rest (`https.html`, which can load nothing else, says it in English and Italian). A
+number with its unit in words ("7 days", "3.5 inches") goes through `fmtUnit`, which
+takes the words from the browser. What smartctl says of a self-test or a form factor is
+translated when it is one of its known answers (`selftestText`, `formFactorText`) and
+shown as it is otherwise; next to a failed or interrupted self-test its own words stay,
+since they are what one looks up. The log, the names of drives, chips and attributes and
+the messages of other programs stay in English.
+
 Arabic turns the page right to left (`dir="rtl"`). So the CSS uses logical properties
 (`margin-inline-start`, `text-align: start`), never left or right, and a number with
 its unit goes through `ltr()`, which wraps it in direction isolates so "48.3 °C" does

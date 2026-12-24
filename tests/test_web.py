@@ -461,7 +461,8 @@ async def test_labels_api(make_client: ClientMaker) -> None:
 def test_static_files_need_no_inline_style() -> None:
     """The pages and scripts set no style attribute, which the CSP would block."""
     static = Path(__file__).parent.parent / "hddfancontrol_webui" / "static"
-    pattern = re.compile(r"""\bstyle\s*[:=]|setAttribute\(\s*["']style|<style""")
+    # style: "unit" is an option of Intl.NumberFormat (fmtUnit), not a style of the page.
+    pattern = re.compile(r"""\bstyle\s*[:=](?!\s*"unit")|setAttribute\(\s*["']style|<style""")
     for path in [*static.glob("*.js"), *static.glob("*.html")]:
         assert not pattern.search(path.read_text(encoding="utf-8")), path.name
 

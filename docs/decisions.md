@@ -560,6 +560,12 @@ Russian gets a letter in the language picker, not a flag, as Arabic does: it is 
 in many countries. Each additional language is one more file for every new key, so the list
 stops where few users are left. (2026-11-27)
 
+**Units in words come from the browser.** "7 days", "24 hours" and "3.5 inches" are
+written by `Intl.NumberFormat` (`fmtUnit`), not by keys. Why: a unit needs its plurals
+(Russian and Arabic have several), and every browser that can open the page already has
+them; as keys they would be dozens of texts to keep, and as fixed symbols ("7 d", "1 y")
+they stayed in English everywhere. (2026-12-24)
+
 ## Branches and images
 
 **Features under test live on the `experimental` branch, which is checked like `main`

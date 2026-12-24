@@ -26,6 +26,15 @@ def function_source(script: str, name: str) -> str:
     return match.group(0)
 
 
+def language_source(lang: str) -> str:
+    """The translation function of the page for node, with the texts and the locale of a language."""
+    locales = re.search(r"^const LOCALES = .*$", (STATIC / "i18n.js").read_text(encoding="utf-8"), re.MULTILINE)
+    assert locales is not None
+    texts = (STATIC / "i18n" / f"{lang}.json").read_text(encoding="utf-8")
+    language = f'const I18N = {{ strings: {texts}, locale: LOCALES["{lang}"] || "{lang}" }};'
+    return "\n".join([locales.group(0), language, function_source("i18n.js", "t"), ""])
+
+
 def run_node(program: str) -> Any:
     """What a program for node writes, read as JSON."""
     result = subprocess.run(
@@ -325,3 +334,83 @@ globalThis.api = async (method, path, body) => {
         8,
         ["PUT", "/api/settings", {"interval_s": 30, "revision": 8}],
     ]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+@pytest.mark.parametrize(
+    ("lang", "windows"),
+    [
+        ("en", ["1 hour", "6 hours", "24 hours", "7 days", "30 days", "90 days", "1 year"]),
+        ("it", ["1 ora", "6 ore", "24 ore", "7 giorni", "30 giorni", "90 giorni", "1 anno"]),
+        ("ru", ["1 час", "6 часов", "24 часа", "7 дней", "30 дней", "90 дней", "1 год"]),
+    ],
+)
+def test_the_windows_of_the_charts_are_in_words(lang: str, windows: list[str]) -> None:
+    """The History tab names its windows in the language of the page, with the right plural."""
+    page = (STATIC / "index.html").read_text(encoding="utf-8")
+    select = re.search(r'<select id="history-hours".*?</select>', page, re.DOTALL)
+    assert select is not None
+    options = [{"value": value} for value in re.findall(r'<option value="(\d+)"', select.group(0))]
+    program = language_source(lang) + function_source("app.js", "fmtUnit") + function_source("history.js", "renderWindows")
+    program += f"""
+const options = {json.dumps(options)};
+globalThis.$ = () => ({{ options }});
+renderWindows();
+process.stdout.write(JSON.stringify(options.map((option) => option.textContent)));
+"""
+    assert run_node(program) == windows
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+@pytest.mark.parametrize(
+    ("lang", "tests", "factors"),
+    [
+        (
+            "en",
+            [
+                "Short · Passed · 20960 hours",
+                "Long · Failed · Completed: read failure · 1 hour",
+                "Long · Interrupted · Aborted: Self-test command · 0 hours",
+                "Conveyance offline · Running · Self-test routine in progress",
+                "Unknown status (0x9)",
+                "Failed",
+            ],
+            ["3.5 inches", "< 1.8 inches", "M.2", None],
+        ),
+        (
+            "it",
+            [
+                "Breve · Superato · 20960 ore",
+                "Lungo · Fallito · Completed: read failure · 1 ora",
+                "Lungo · Interrotto · Aborted: Self-test command · 0 ore",
+                "Conveyance offline · In corso · Self-test routine in progress",
+                "Unknown status (0x9)",
+                "Fallito",
+            ],
+            ["3,5 pollici", "< 1,8 pollici", "M.2", None],
+        ),
+    ],
+)
+def test_what_smartctl_says_is_translated(lang: str, tests: list[str], factors: list[str | None]) -> None:
+    """The self-test and the form factor of a drive are in the language of the page; what is not known stays as it is."""
+    names = (
+        ("app.js", "fmtUnit"),
+        ("drives.js", "selftestResult"),
+        ("drives.js", "selftestText"),
+        ("drives.js", "formFactorText"),
+    )
+    program = language_source(lang) + "".join(function_source(script, name) for script, name in names)
+    program += """
+const present = (value) => value !== undefined && value !== null && value !== "";
+const tests = [
+  { type: "Short offline", result: "Completed without error", passed: true, hours: 20960 },
+  { type: "Extended captive", result: "Completed: read failure", passed: false, hours: 1 },
+  { type: "Extended", result: "Aborted: Self-test command", passed: null, hours: 0 },
+  { type: "Conveyance offline", result: "Self-test routine in progress", passed: null, hours: null },
+  { type: "", result: "Unknown status (0x9)", passed: null },
+  { passed: false },
+];
+const factors = ["3.5 inches", "< 1.8 inches", "M.2", undefined];
+process.stdout.write(JSON.stringify([tests.map(selftestText), factors.map(formFactorText)]));
+"""
+    assert run_node(program) == [tests, factors]

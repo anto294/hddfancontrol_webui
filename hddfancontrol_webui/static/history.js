@@ -241,6 +241,16 @@ function drawChart(container, data, series, options) {
   container.append(chart, legend);
 }
 
+// The windows of the charts in the language of the page: "6 hours", "7 days", "1 year".
+function renderWindows() {
+  for (const option of $("history-hours").options) {
+    const hours = Number(option.value);
+    if (hours >= 8760) option.textContent = fmtUnit(hours / 8760, "year");
+    else if (hours > 24) option.textContent = fmtUnit(hours / 24, "day");
+    else option.textContent = fmtUnit(hours, "hour");
+  }
+}
+
 async function loadHistory() {
   const hours = $("history-hours").value;
   // The CSV covers the window chosen.
