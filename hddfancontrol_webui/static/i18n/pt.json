@@ -139,7 +139,7 @@
   "smart.warn.spin_retries": "O disco precisou de novas tentativas para girar.",
   "smart.warn.crc_errors": "Erros CRC da interface: verifique o cabo.",
   "smart.warn.attribute_failed": "Um atributo ficou abaixo do limite.",
-  "smart.failed_past": "Ficou abaixo do limite no passado, não agora: {attributes}. Em geral é a temperatura, ultrapassada uma vez: não é sinal de falha.",
+  "smart.failed_past": "Ficou abaixo do limite no passado, não agora: {attributes}. Em geral é a temperatura, que passou do limite uma vez: não é sinal de falha.",
   "smart.reallocation_events": "Eventos de realocação",
   "smart.spin_retries": "Novas tentativas de giro",
   "smart.trend": "Tendência",

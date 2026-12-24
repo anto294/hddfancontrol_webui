@@ -139,7 +139,7 @@
   "smart.warn.spin_retries": "Das Laufwerk brauchte mehrere Anläufe zum Hochdrehen.",
   "smart.warn.crc_errors": "CRC-Fehler der Schnittstelle: Prüfe das Kabel.",
   "smart.warn.attribute_failed": "Ein Attribut ist unter seine Schwelle gefallen.",
-  "smart.failed_past": "War früher unter der Schwelle, jetzt nicht mehr: {attributes}. Meist die Temperatur, die einmal überschritten wurde: kein Zeichen eines Ausfalls.",
+  "smart.failed_past": "War früher unter der Schwelle, jetzt nicht mehr: {attributes}. Meist ist es die Temperatur, die ihren Grenzwert einmal überschritten hat: kein Zeichen eines Ausfalls.",
   "smart.reallocation_events": "Neuzuweisungsereignisse",
   "smart.spin_retries": "Anlaufwiederholungen",
   "smart.trend": "Entwicklung",

@@ -139,7 +139,7 @@
   "smart.warn.spin_retries": "ドライブの回転開始に再試行が必要でした。",
   "smart.warn.crc_errors": "インターフェースCRCエラー：ケーブルを確認してください。",
   "smart.warn.attribute_failed": "属性がしきい値を下回りました。",
-  "smart.failed_past": "過去にしきい値を下回りましたが、現在は問題ありません：{attributes}。たいていは一度超えた温度で、故障の兆候ではありません。",
+  "smart.failed_past": "過去にしきい値を下回りましたが、現在は問題ありません：{attributes}。たいていは温度が一度上限を超えただけで、故障の兆候ではありません。",
   "smart.reallocation_events": "代替処理イベント",
   "smart.spin_retries": "回転開始の再試行",
   "smart.trend": "推移",

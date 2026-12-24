@@ -443,7 +443,7 @@
   "alert.hidden_one": "تنبيه واحد مخفي بعد الاطلاع عليه.",
   "smart.family": "العائلة",
   "smart.connection": "الاتصال",
-  "smart.rpm": "السرعة",
+  "smart.rpm": "سرعة الدوران",
   "smart.form_factor": "عامل الشكل",
   "smart.temp_limit": "أعلى درجة حرارة موصى بها (من القرص)",
   "smart.temp_lifetime_max": "أعلى درجة حرارة بلغها على الإطلاق",

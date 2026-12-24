@@ -139,7 +139,7 @@
   "smart.warn.spin_retries": "Il disco ha avuto bisogno di più tentativi per avviarsi.",
   "smart.warn.crc_errors": "Errori CRC dell'interfaccia: controlla il cavo.",
   "smart.warn.attribute_failed": "Un attributo è sceso sotto la sua soglia.",
-  "smart.failed_past": "Sceso sotto la soglia in passato, non ora: {attributes}. Di solito è la temperatura, superata una volta: non indica un guasto.",
+  "smart.failed_past": "Sceso sotto la soglia in passato, non ora: {attributes}. Di solito è la temperatura, che una volta ha superato il limite: non indica un guasto.",
   "smart.reallocation_events": "Eventi di riallocazione",
   "smart.spin_retries": "Tentativi di avvio rotazione",
   "smart.trend": "Andamento",

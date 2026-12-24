@@ -139,7 +139,7 @@
   "smart.warn.spin_retries": "Le disque a dû s’y reprendre à plusieurs fois pour démarrer.",
   "smart.warn.crc_errors": "Erreurs CRC d’interface : vérifiez le câble.",
   "smart.warn.attribute_failed": "Un attribut est passé sous son seuil.",
-  "smart.failed_past": "Passé sous le seuil par le passé, mais plus maintenant : {attributes}. En général la température, dépassée une fois : ce n’est pas un signe de panne.",
+  "smart.failed_past": "Passé sous le seuil par le passé, mais plus maintenant : {attributes}. En général, c’est la température, qui a dépassé sa limite une fois : ce n’est pas un signe de panne.",
   "smart.reallocation_events": "Événements de réallocation",
   "smart.spin_retries": "Tentatives de démarrage",
   "smart.trend": "Évolution",
