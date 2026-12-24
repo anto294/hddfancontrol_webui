@@ -1023,6 +1023,27 @@ def test_leftovers_are_given_back_where_their_chip_is(fake_sys: Path, tmp_path: 
     assert json.loads(state.read_text()) == {"boot": "boot-1", "outputs": {}, "chips": {}}
 
 
+def test_writer_leaves_full_speed_when_the_mode_is_refused(
+    fake_sys: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An output whose old mode the chip refuses is not left at its last value, and the mode is tried again later."""
+    chip = fake_sys / "class" / "hwmon" / "hwmon2"
+    writer = PwmWriter(fake_sys, tmp_path / "pwm-state.json", boot(tmp_path, "boot-1"))
+    writer.write(PWM1, 40)
+    (chip / "pwm1_enable").rename(chip / "kept")
+    (chip / "pwm1_enable").mkdir()  # a write fails, whoever runs the tests
+    writer.restore()
+    assert read(fake_sys, "pwm1") == "255" and "left at full speed" in caplog.text
+    (chip / "pwm1").rename(chip / "value")
+    (chip / "pwm1").mkdir()
+    assert writer.restore_leftovers() == [] and "left as it is" in caplog.text
+    (chip / "pwm1").rmdir()
+    (chip / "value").rename(chip / "pwm1")
+    (chip / "pwm1_enable").rmdir()
+    (chip / "kept").rename(chip / "pwm1_enable")
+    assert writer.restore_leftovers() == [PWM1] and read(fake_sys, "pwm1_enable") == "5"
+
+
 def test_writer_reads_a_state_file_without_chips(fake_sys: Path, tmp_path: Path) -> None:
     """The file of 0.16.0 and older names no chip: its outputs are found by path, and get their chip when they are taken."""
     state = tmp_path / "pwm-state.json"

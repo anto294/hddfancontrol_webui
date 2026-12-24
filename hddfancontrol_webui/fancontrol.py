@@ -537,7 +537,10 @@ class PwmWriter:
         """Write the saved mode (or value) of one output, where it is now, and forget it. Return that path.
 
         None when it could not be given back: the error is logged and the
-        entry kept, for the next restore_leftovers.
+        entry kept, for the next restore_leftovers. A chip that is there but
+        refuses the mode gets full speed meanwhile (adt7475 does, when its
+        module was loaded again with the output in manual mode): nobody
+        drives the fan from now on, and its last value may be a low one.
         """
         enable, value = state
         if not is_pwm_path(path):
@@ -556,7 +559,12 @@ class PwmWriter:
             else:
                 self._file(where).write_text(f"{PWM_MAX}\n", encoding="utf-8")
         except OSError as err:
-            _LOGGER.error("Cannot restore %s: %s", where, err)
+            try:
+                self._file(where).write_text(f"{PWM_MAX}\n", encoding="utf-8")
+                left = "at full speed"
+            except OSError:
+                left = "as it is"
+            _LOGGER.error("Cannot restore %s, left %s: %s", where, left, err)
             return None
         self._original.pop(path, None)
         return where

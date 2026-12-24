@@ -15,6 +15,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   fan and left its own at the last speed, without a word, and gave the other chip the
   wrong mode at the end. It now checks the chip at every write, and writes nothing when
   it is not there.
+- **A fan whose chip refuses its old mode is left at full speed.** When control ends,
+  each fan gets the mode it had before. A chip can refuse it (the adt7475 driver does
+  after its module is loaded again), and the fan then stayed at its last speed, however
+  low, with nobody driving it.
 - **A chip that goes away or changes number is found without restarting the
   container.** Only a new start of the container found it; **Restart** did not. The web
   UI now looks for it within a minute, and at every restart, save, manual control and

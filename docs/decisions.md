@@ -242,6 +242,12 @@ the mode of the other. Refusing full speed too is the rule of a missing fan: wri
 the wrong output is worse than writing to none. The check only follows links of `/sys`,
 well under a millisecond, and a fan is written once per interval. (2026-12-24)
 
+**An output whose chip refuses its old mode gets full speed.** Why: `restore()` logged the
+error and left the output in manual mode at its last value, however low, with nobody to
+drive it. A chip can refuse: tried with two chips made by the kernel (`i2c-stub` in a
+VM), the adt7475 driver takes no automatic mode for an output it finds in manual mode
+when it is loaded. The mode is kept and tried again at the next start. (2026-12-24)
+
 **Every start looks for the chips first, and so does the watch when one seems gone.**
 `_start_daemons` calls `_look_again` before it starts anything; and the watch of the
 missing chips (`PLACE_PERIOD`) also looks while a fan cannot be written, or while

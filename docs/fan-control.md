@@ -103,7 +103,9 @@ control.
   mode gets 255: its old value may be one a killed run left, and full speed is the safe
   one. So does an output whose `pwmN_enable` exists but cannot be read: its mode is
   unknown, and its old value alone would leave it in manual mode at the speed of that
-  moment.
+  moment. And so does one whose chip refuses the old mode (adt7475 refuses the automatic
+  one when its module was loaded again with the output in manual mode): nobody would
+  drive it at its last value.
 - At the final stop with `RESTORE_FAN_SETTINGS=false`, the fans stay at full speed
   instead. Every other stop (apply, a mode change) always restores; otherwise the next
   run would save "manual, 255" as the chip's own state and the fans would never go back
