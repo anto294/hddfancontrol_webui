@@ -92,7 +92,9 @@ to a failed or interrupted self-test its own words stay, since they are what one
 Numbers follow the language too. One with its unit in words ("7 days", "3.5 inches") goes
 through `fmtUnit`, which takes the words from the browser; any other that can have
 decimals goes through `fmtNumber`: "48.3" is "48,3" in Italian, never with a thousands
-sign. The messages of the server do the same (`DECIMAL_COMMA` in `alerts.py`).
+sign. The messages of the server do the same (`DECIMAL_COMMA` in `alerts.py`). A count
+follows its noun ("Restarts: {count}"), so that the text is right for one too in every
+language, or the key has a twin for one (`alert.hidden_one`).
 
 Arabic turns the page right to left (`dir="rtl"`). So the CSS uses logical properties
 (`margin-inline-start`, `text-align: start`), never left or right, and a number with

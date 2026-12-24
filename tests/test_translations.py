@@ -46,6 +46,14 @@ def test_keys_used_exist() -> None:
     assert used - set(en) == set()
 
 
+def test_counted_texts_are_right_for_one() -> None:
+    """No English text says "1 drives": the count goes after the noun, or the key has a _one twin; days go through fmtUnit."""
+    en = load("en")
+    wrong = {key for key, text in en.items() if re.search(r"\{(?:count|days)\} \w+s\b", text) and f"{key}_one" not in en}
+    # A host that drives fans has more than one processor; the wear check needs a fixed number of days.
+    assert wrong == {"overview.cpu_count", "settings.history_days_wear"}
+
+
 def test_labels_come_from_the_translations() -> None:
     """No name for a screen reader is written in the pages: data-i18n-label gives it in every language."""
     for page in STATIC.glob("*.html"):

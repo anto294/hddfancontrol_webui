@@ -320,7 +320,7 @@ async function loadTrendOf(device, box) {
   const pick = (keys) => keys.filter((key) => series[key] && series[key].some(([, value]) => value > 0)).map((key) => ({ name: key, points: series[key] }));
   const counters = pick(TREND_COUNTERS);
   const wear = pick(TREND_WEAR);
-  box.replaceChildren(el("p", { class: "muted small", text: t("smart.trend_since", { time: fmtTime(start), count: new Set(times).size }) }));
+  box.replaceChildren(el("p", { class: "muted small", text: t("smart.trend_since", { time: fmtTime(start), days: fmtUnit(new Set(times).size, "day") }) }));
   if (!counters.length) box.append(el("p", { class: "small ok", text: t("smart.trend_clean") }));
   for (const [list, unit] of [[counters, ""], [wear, "%"]]) {
     if (!list.length) continue;

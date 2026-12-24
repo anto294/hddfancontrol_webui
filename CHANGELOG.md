@@ -25,6 +25,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   form factor and the last self-test. The reason of a failed self-test keeps smartctl's
   words. Screen readers name the lists of the **History** and **Logs** tabs in the
   language of the page.
+- **A count of one reads right:** no more "1 restarts", "1 drives with their own limits"
+  or "1 days".
 - **`install.sh` prints the address with `https://`.** It printed `http://`, though
   HTTPS is on unless `ENABLE_TLS=false`: the page opened with a warning that the
   password would cross the network in clear text.

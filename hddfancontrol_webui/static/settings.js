@@ -190,7 +190,7 @@ function renderSettings() {
   $("hwmon-chosen").textContent = chosen.size ? t("settings.hwmons_chosen", { count: chosen.size }) : "";
   const own = Object.keys(settings.drive_limits || {}).length;
   $("limit-chosen").textContent = own ? t("settings.limits_chosen", { count: own }) : "";
-  $("advanced-summary").textContent = t("settings.advanced_summary", { interval: settings.interval_s, days: settings.history_days });
+  $("advanced-summary").textContent = t("settings.advanced_summary", { interval: settings.interval_s, days: fmtUnit(settings.history_days, "day") });
   renderCron();
   state.formRevision = state.settingsRevision;
   state.formDrawn = formFields();
