@@ -57,7 +57,7 @@ function usualStep(points) {
 }
 
 function fmtValue(value, unit) {
-  return `${fmtNumber(value, Number.isInteger(value) ? 0 : 1)}${unit}`;
+  return ltr(`${fmtNumber(value, Number.isInteger(value) ? 0 : 1)}${unit}`);
 }
 
 // A drive of the history: a /dev/disk/by-id path, or (before 0.2.0 and for

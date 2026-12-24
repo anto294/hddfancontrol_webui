@@ -2704,6 +2704,30 @@ input.cron,
   text-align: right;
 }
 
+/* The labels of a chart are placed by its coordinates, which run to the right. */
+[dir="rtl"] .chart svg {
+  direction: ltr;
+}
+
+/* A name has the direction of its own letters (dir="auto"), so that one too long is cut at its end; its place is that of the page. */
+[dir="rtl"] .meter-title,
+[dir="rtl"] .meter-name small,
+[dir="rtl"] .bay strong,
+[dir="rtl"] .bay small {
+  text-align: right;
+}
+
+[dir="rtl"] .brand h1 {
+  direction: ltr;
+}
+
+/* The log and the support request are in English. */
+[dir="rtl"] .log,
+[dir="rtl"] #support-text {
+  direction: ltr;
+  text-align: left;
+}
+
 /* Fans: the hardware support request, shown before it goes to GitHub */
 #support-text {
   height: auto;

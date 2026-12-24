@@ -112,8 +112,9 @@ function $(id) {
   return document.getElementById(id);
 }
 
-// A number with its unit as one left-to-right piece: in a right-to-left page
-// (Arabic) "48.3 °C" would otherwise show as "°C 48.3". Nothing changes elsewhere.
+// A number with its unit, or a path, as one left-to-right piece: in a right-to-left page
+// (Arabic) "48.3 °C" would otherwise show as "°C 48.3", and "/dev/sda" as "dev/sda/".
+// Nothing changes elsewhere.
 function ltr(text) {
   return document.documentElement.dir === "rtl" ? `\u2066${text}\u2069` : text;
 }
@@ -173,7 +174,7 @@ function pwmLabel(path) {
       return `${device.name || device.hwmon} · ${shortPath(path)}`;
     }
   }
-  return path;
+  return ltr(path);
 }
 
 // The name given to a drive, looked up by any of its stable names.
@@ -462,7 +463,7 @@ function sensorTitle(hwmon, name) {
 function sensorLine(index, name, value) {
   const hwmon = sensorSetting(index);
   const title = sensorTitle(hwmon, name);
-  const label = el("span", { class: "meter-name" }, el("span", { class: "meter-title", text: title, title }), el("small", { class: "muted", text: t("settings.sensor") }));
+  const label = el("span", { class: "meter-name" }, el("span", { class: "meter-title", dir: "auto", text: title, title }), el("small", { class: "muted", text: t("settings.sensor") }));
   const low = hwmon && typeof hwmon.temp_min === "number" ? hwmon.temp_min : null;
   const high = hwmon && typeof hwmon.temp_max === "number" ? hwmon.temp_max : null;
   const ranged = value !== null && low !== null && high !== null;
@@ -488,7 +489,7 @@ function renderOverview() {
     const to = high + 5;
     for (const [name, value] of latestDrives()) {
       const title = driveTitle(name);
-      const label = el("span", { class: "meter-name" }, el("span", { class: "meter-title", text: title.name, title: title.name }), el("small", { class: "muted", text: title.sub }));
+      const label = el("span", { class: "meter-name" }, el("span", { class: "meter-title", dir: "auto", text: title.name, title: title.name }), el("small", { class: "muted", dir: "auto", text: title.sub }));
       if (value === null) {
         asleep += 1;
         temps.append(el("div", { class: "meter drive asleep" }, icon("moon"), label, bar(0, "cool"), el("span"), el("span", { class: "meter-value muted", text: t("state.asleep") })));

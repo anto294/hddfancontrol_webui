@@ -3,7 +3,7 @@
 // Translations: flat keys ("tab.overview") in static/i18n/<lang>.json.
 // English is always loaded first, so a missing key in another language
 // falls back to English instead of showing the key.
-const I18N = { strings: {}, lang: "en", locale: "en" };
+const I18N = { strings: {}, lang: "en", locale: "en", rtl: false };
 const LANGUAGES = ["en", "it", "es", "fr", "de", "pt", "ru", "ja", "zh", "hi", "ar"];
 // Each language is named in itself, so anyone finds their own.
 const LANGUAGE_NAMES = { en: "English", it: "Italiano", es: "Español", fr: "Français", de: "Deutsch", pt: "Português (Brasil)", ru: "Русский", ja: "日本語", zh: "中文", hi: "हिन्दी", ar: "العربية" };
@@ -286,16 +286,19 @@ async function loadI18n() {
   I18N.lang = lang;
   I18N.locale = LOCALES[lang] || lang;
   document.documentElement.lang = lang;
-  document.documentElement.dir = RTL_LANGUAGES.includes(lang) ? "rtl" : "ltr";
+  I18N.rtl = RTL_LANGUAGES.includes(lang);
+  document.documentElement.dir = I18N.rtl ? "rtl" : "ltr";
   applyI18n(document);
   setupLanguagePicker();
   setupThemeToggle();
 }
 
+// The text of a key, with its {params}. From right to left each value is isolated (U+2068, U+2069): a path or a model
+// in the sentence keeps its own direction, instead of losing its first slash to the other end.
 function t(key, params = {}) {
   let text = I18N.strings[key] ?? key;
   for (const [name, value] of Object.entries(params)) {
-    text = text.replaceAll(`{${name}}`, String(value));
+    text = text.replaceAll(`{${name}}`, I18N.rtl ? `\u2068${value}\u2069` : String(value));
   }
   return text;
 }

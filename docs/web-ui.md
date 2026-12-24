@@ -101,8 +101,12 @@ language, or the key has a twin for one (`alert.hidden_one`).
 
 Arabic turns the page right to left (`dir="rtl"`). So the CSS uses logical properties
 (`margin-inline-start`, `text-align: start`), never left or right, and a number with
-its unit goes through `ltr()`, which wraps it in direction isolates so "48.3 °C" does
-not become "°C 48.3".
+its unit, or a path, goes through `ltr()`, which wraps it in direction isolates so
+"48.3 °C" does not become "°C 48.3", nor "/dev/sda" "dev/sda/". Inside a sentence `t()`
+isolates each value, and `ar.json` a number with its unit (`\u2066{temp} °C\u2069`,
+written as escapes because the two characters are invisible). A name that can be cut has
+`dir="auto"`, so that it loses its end and not its beginning. The charts, the log and the
+support request stay left to right.
 
 ## Theme
 

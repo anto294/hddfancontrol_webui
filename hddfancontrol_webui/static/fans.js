@@ -55,7 +55,7 @@ function fanLine(pwm) {
       el("strong", { text: shortPath(pwm.path) }),
       el("span", { class: "badge" }),
       labelInput(pwm.path, state.labels[pwm.path]),
-      el("small", { class: "muted", text: pwm.path }),
+      el("small", { class: "muted", text: ltr(pwm.path) }),
     ),
     range,
     el("span", { class: "pct" }),

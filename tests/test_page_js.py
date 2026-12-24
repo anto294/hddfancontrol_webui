@@ -32,7 +32,8 @@ def language_source(lang: str) -> str:
     locales = re.search(r"^const LOCALES = .*$", (STATIC / "i18n.js").read_text(encoding="utf-8"), re.MULTILINE)
     assert locales is not None
     texts = (STATIC / "i18n" / f"{lang}.json").read_text(encoding="utf-8")
-    language = f'const I18N = {{ strings: {texts}, locale: LOCALES["{lang}"] || "{lang}" }};'
+    rtl = "true" if lang == "ar" else "false"
+    language = f'const I18N = {{ strings: {texts}, locale: LOCALES["{lang}"] || "{lang}", rtl: {rtl} }};'
     return "\n".join([locales.group(0), language, function_source("i18n.js", "t"), ""])
 
 
@@ -492,3 +493,11 @@ def test_the_messages_know_the_decimal_sign_of_each_language() -> None:
         if run_node(program + "process.stdout.write(JSON.stringify(fmtNumber(48.5)));") == "48,5":
             comma.add(lang)
     assert comma == DECIMAL_COMMA
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_a_value_keeps_its_direction_in_arabic() -> None:
+    """In a right-to-left text each value is isolated, or a path would show its first slash at the other end."""
+    call = 'process.stdout.write(JSON.stringify(t("check.pwm_not_writable", { path: "/sys/x/pwm1" })));'
+    assert "\u2068/sys/x/pwm1\u2069" in run_node(language_source("ar") + call)
+    assert run_node(language_source("en") + call).startswith("/sys/x/pwm1 cannot be written")

@@ -33,6 +33,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   of other tables. On a phone, too, the text of a bay no longer leaves its tile when there
   are four in a row or more, nor a sleeping drive its card in the languages that need more
   words for "asleep".
+- **Arabic:** the labels of the charts are no longer cut or drawn over the lines, a path
+  keeps its first slash and "48 °C" its order inside a sentence, a name too long for its
+  place loses its end instead of its beginning, and the log reads from left to right.
 - **A temperature sensor has the same name on every tab.** The **History** tab called one
   "coretemp.0/1 · coretemp.0/1" instead of "coretemp · Package id 0", and **Settings**
   called one that is not on the host "· not found".

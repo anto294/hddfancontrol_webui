@@ -139,7 +139,7 @@ function smartCard(device, data) {
     if (present(value)) table.append(row(t(`smart.${key}`), String(value)));
   }
   // The details open in a window of their own (openDetails): the cards stay short.
-  const details = el("div", {}, table, el("p", { class: "muted small", text: device }));
+  const details = el("div", {}, table, el("p", { class: "muted small", text: ltr(device) }));
   if (data.attributes && data.attributes.length) {
     const attrs = el("table", { class: "list attrs" }, headRow("ID", t("smart.attribute"), t("smart.value"), t("smart.worst"), t("smart.thresh"), t("smart.raw")));
     for (const attr of data.attributes) {
@@ -571,8 +571,8 @@ function bayTile(index, id, kind) {
   if (kind !== "none") tile.append(driveArt(kind));
   tile.append(
     el("span", { class: "bay-number muted", text: String(index + 1) }),
-    el("strong", { class: "bay-name" }),
-    el("small", { class: "muted bay-kernel" }),
+    el("strong", { class: "bay-name", dir: "auto" }),
+    el("small", { class: "muted bay-kernel", dir: "auto" }),
     el("span", { class: "bay-temp" }),
   );
   return tile;
