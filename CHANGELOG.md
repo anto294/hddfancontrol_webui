@@ -61,6 +61,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   is over. A test started elsewhere, by TrueNAS for example, is protected from the first
   SMART reading that sees it. The **Drives** tab also says that a test is running on a SAS
   drive, and on a drive that is tested for the first time.
+- **The sensor scan finds the fan chip even when `i2c-dev` cannot be loaded.** In the Docker
+  image, without `/dev/i2c-0` sensors-detect gave up before it looked for the fan chips,
+  which are not on that bus. The web UI then named only the module `i2c-dev`, and the one
+  of the fan chip came out after that was loaded on the host and the scan repeated. Now
+  both are named at the first scan.
 - **A backup finds its fans again on their chip.** An import took each fan, sensor and
   name at the path it had on the day of the export. After a boot that had changed the hwmon
   numbers, or on another machine, that path could be a fan of another chip, which was then

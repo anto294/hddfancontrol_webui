@@ -90,6 +90,9 @@ RUN apk add --no-cache \
 COPY --from=hddfancontrol /out/hddfancontrol /usr/local/bin/
 COPY --from=hdidle /out/hd-idle /usr/local/bin/
 COPY --from=sdparm /out/sdparm /usr/local/bin/
+# Without this folder, a sign of udev, sensors-detect gives up when /dev/i2c-0 is missing (the module i2c-dev could
+# not be loaded), before it looks for the fan chips, which are not on that bus.
+RUN mkdir -p /run/udev
 # The gateway (the part the network reaches) runs as this user, not root.
 RUN addgroup -S -g 10001 hddfancontrol-webui \
  && adduser -S -D -H -u 10001 -G hddfancontrol-webui -h /nonexistent -s /sbin/nologin hddfancontrol-webui

@@ -173,9 +173,11 @@ cancelled at the stop; `checks` in the status is empty until they end.
    `PATH` (`program_missing`). It changes nothing, and a check that breaks is logged,
    never raised. `/sys` read only is left to its own mode and banner, a drive that is
    gone to the `drive_missing` alert. They run once: a fix needs a restart anyway.
-2. The sensor modules (`sensors-detect`), unless `LOAD_SENSOR_MODULES=false`. A failure
-   never keeps the fans from being controlled. A scan always ends as `done`, at start
-   and when the page asks for one again (`POST /api/sensors/scan`): a program that
+2. The sensor modules (`sensors-detect`), unless `LOAD_SENSOR_MODULES=false`. It looks for
+   the fan chips also when `i2c-dev` cannot be loaded, because the image has the folder
+   `/run/udev`: without it, and without `/dev/i2c-0`, sensors-detect gives up at once. A
+   failure never keeps the fans from being controlled. A scan always ends as `done`, at
+   start and when the page asks for one again (`POST /api/sensors/scan`): a program that
    hangs is killed at `RUN_TIMEOUT` (300 s) and reported, and an unexpected error
    lands in `detect_error`, so a later scan is never refused as `busy`. The page's scan
    answers 202 at once and runs in the background (longer than the gateway's
