@@ -7,6 +7,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+
+- The bare metal tarball carries multidict 7.3.0.
+
 ### Fixed
 
 - **A page left open no longer saves a fan or a sensor where it was before.** The page
