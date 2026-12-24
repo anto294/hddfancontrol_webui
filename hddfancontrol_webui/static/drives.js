@@ -116,7 +116,7 @@ function smartCard(device, data) {
     }
   }
 
-  const table = el("table", { class: "list" });
+  const table = el("table", { class: "list labels" });
   const fields = [
     ["family", data.family],
     ["connection", connectionText(drive, data)],
@@ -147,9 +147,10 @@ function smartCard(device, data) {
       // Data saved before failed_now existed: any when_failed counts.
       const now = attr.failed_now ?? Boolean(attr.failed);
       if (attr.failed) line.className = now ? "failed" : "failed-past";
+      line.children[1].className = "code";
       attrs.append(line);
     }
-    details.append(el("h4", { text: t("smart.attributes") }), attrs);
+    details.append(el("h4", { text: t("smart.attributes") }), el("div", { class: "attrs-scroll" }, attrs));
   }
   if (health && health.attributes.length) {
     const risks = el("table", { class: "list attrs" }, headRow("ID", t("smart.attribute"), t("smart.raw"), t("health.ratio_head")));
@@ -158,7 +159,7 @@ function smartCard(device, data) {
       line.lastChild.className = `band-${attr.band}`;
       risks.append(line);
     }
-    details.append(el("h4", { text: t("health.title") }), risks);
+    details.append(el("h4", { text: t("health.title") }), el("div", { class: "attrs-scroll" }, risks));
   }
   if (health && health.band !== null) details.append(el("p", { class: "muted small", text: t(`health.note_${health.life && health.life.basis !== "risk" ? health.life.basis : "risk"}`) }));
   // The trend of the counters, read when the details are opened.

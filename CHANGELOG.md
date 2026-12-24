@@ -25,6 +25,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   form factor and the last self-test. The reason of a failed self-test keeps smartctl's
   words. Screen readers name the lists of the **History** and **Logs** tabs in the
   language of the page.
+- **Words are no longer cut in two.** The last page of the guided setup split
+  "Temperatures" at any width; on a phone, so did the titles of a drive's attributes and
+  of other tables. On a phone, too, the text of a bay no longer leaves its tile when there
+  are four in a row or more, nor a sleeping drive its card in the languages that need more
+  words for "asleep".
 - **A temperature sensor has the same name on every tab.** The **History** tab called one
   "coretemp.0/1 · coretemp.0/1" instead of "coretemp · Package id 0", and **Settings**
   called one that is not on the host "· not found".

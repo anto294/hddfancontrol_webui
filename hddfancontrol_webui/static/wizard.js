@@ -371,7 +371,7 @@ function wizardDocument() {
 function stepSummary(body) {
   const preset = PRESETS[wizard.preset];
   body.append(stepTitle("check", "wizard.summary_title"), el("p", { text: t("wizard.summary_text") }));
-  const table = el("table", { class: "list" });
+  const table = el("table", { class: "list labels" });
   const drives = state.hardware.drives.filter((d) => wizard.drives.has(wizardDriveId(d)));
   table.append(row(t("wizard.summary_drives"), drives.map((d) => driveLabelById(wizardDriveId(d)) || `${d.model} (${d.name})`).join(", ")));
   table.append(row(t("wizard.summary_fans"), [...wizard.pwms].map(pwmLabel).join(", ")));

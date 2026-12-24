@@ -61,6 +61,9 @@ The footer shows the running version and, when `status.update` names a newer rel
   field changed since it was drawn, none in use); otherwise it stays, and its save names
   the revision it was drawn from (`formRevision`), so that the server follows what moved
   since ([architecture](architecture.md#settings)).
+- **Words stay whole.** The label column of a table (`.list.labels`) is as wide as its
+  longest word, in every language; only names that are not ours (drives, fans, paths,
+  smartctl's attributes: `.code`) may break anywhere.
 - **Rates in the page.** The hardware snapshot carries raw counters (I/O sectors, CPU
   ticks) and a monotonic `clock`; `updateRates` turns two snapshots into rates, so the
   server keeps no state per client.
