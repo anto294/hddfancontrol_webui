@@ -35,6 +35,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   texts. The log, the CSV export and `/metrics` keep the point.
 - The bare metal tarball carries multidict 7.3.0.
 
+### Security
+
+- **The password can no longer end up in the address of the login page.** The form was taken
+  over by the page only after its texts had been loaded. Sent in that moment, by Enter or
+  by a password manager on a slow network, it was sent by the browser itself, with the user
+  name and the password in the address: so in the history of the browser, and in the log of
+  a reverse proxy. Now the button works only when the page is ready, and the browser is
+  told never to send a form by itself.
+
 ### Fixed
 
 - **Spin-down works for a drive that a virtual machine or LVM uses whole.** hd-idle 1.21

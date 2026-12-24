@@ -69,6 +69,10 @@ The gateway's middlewares run in this order:
 3. **`security_headers`**: a strict CSP (`script-src 'self'`, `style-src 'self'`, no
    inline code), `frame-ancestors 'none'`, COOP and CORP same-origin, a
    `Permissions-Policy` that turns off devices, and `Server` without a version.
+   `form-action 'none'`: the scripts send every form with `fetch`. A form that the browser
+   sends by itself, before its script has run, would put the password in the address of
+   the login page. For the same reason every form has `method="post"`, and the button of
+   the login is off until the page is ready.
 4. **`https_only`** (`FORCE_HTTPS`): over plain HTTP only `/healthz` and the redirect
    page are served. That page moves the browser to HTTPS from its own `location`, never
    from the `Host` header.

@@ -210,7 +210,7 @@
 
     <!-- Settings -->
     <section id="tab-settings" class="tab" hidden>
-      <form id="settings-form" novalidate>
+      <form id="settings-form" method="post" novalidate>
         <p class="muted" id="settings-source"></p>
 
         <article class="card">
@@ -490,7 +490,7 @@
       <article class="card">
         <h2 data-icon="security" data-i18n="security.title"></h2>
         <p id="security-state"></p>
-        <form id="auth-form" class="fields narrow" novalidate autocomplete="on">
+        <form id="auth-form" class="fields narrow" method="post" novalidate autocomplete="on">
           <label class="field" id="current-field"><span data-i18n="security.current"></span>
             <input type="password" name="current" autocomplete="current-password"></label>
           <label class="field"><span data-i18n="security.username"></span>

@@ -143,9 +143,11 @@ CLIENT_MAX_SIZE = 64 * 1024
 # Headers passed from the client to the core, and back.
 FORWARD_HEADERS = ("Content-Type", "Accept")
 RETURN_HEADERS = ("Content-Type", "Content-Disposition", "Cache-Control")
+# form-action 'none': the scripts send every form with fetch. One that the browser sends by itself, before they run,
+# would put the password of the login page in its address.
 CONTENT_SECURITY_POLICY = (
     "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
-    "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
+    "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'"
 )
 PERMISSIONS_POLICY = (
     "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), "

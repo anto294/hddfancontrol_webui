@@ -54,6 +54,52 @@ def test_the_logs_tab_lists_every_source() -> None:
     assert set(re.findall(r"<option>([^<]+)</option>", listed.group(0))) == sources
 
 
+def test_no_form_can_reach_an_address() -> None:
+    """A form that the browser sends by itself, before the scripts run, never puts what was typed in the address."""
+    pages = {page.name: page.read_text(encoding="utf-8") for page in STATIC.glob("*.html")}
+    forms = [(name, form) for name, text in pages.items() for form in re.findall(r"<form\b[^>]*>", text)]
+    assert len(forms) >= 3 and all(' method="post"' in form for _, form in forms), forms
+    button = re.search(r'<button[^>]*id="login-button"[^>]*>', pages["login.html"])
+    assert button is not None and " disabled" in button.group(0)
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_the_login_form_is_taken_before_anything_waits() -> None:
+    """login.js takes the form at once, and turns its button on only when the page is ready, also when the texts failed."""
+    script = (STATIC / "login.js").read_text(encoding="utf-8")
+    program = (
+        """
+const nodes = {};
+const node = (id) => (nodes[id] = nodes[id] || { id, listeners: [], disabled: id === "login-button", hidden: true, addEventListener(name) { this.listeners.push(name); } });
+let ready;
+globalThis.document = { getElementById: node, addEventListener: (name, run) => { ready = run; } };
+globalThis.location = { protocol: "https:", hostname: "nas" };
+globalThis.fetch = async () => ({ json: async () => ({ enabled: true }) });
+let release;
+globalThis.loadI18n = () => new Promise((done, fail) => { release = { done, fail }; });
+const t = (key) => key;
+"""
+        + script
+        + """
+(async () => {
+  const out = [];
+  const look = () => out.push([node("login").listeners, node("login-button").disabled]);
+  for (const end of ["done", "fail"]) {
+    node("login").listeners = [];
+    node("login-button").disabled = true;
+    const run = ready().catch(() => {});
+    look();
+    release[end]();
+    await run;
+    look();
+  }
+  process.stdout.write(JSON.stringify(out));
+})();
+"""
+    )
+    assert run_node(program) == [[["submit"], True], [["submit"], False]] * 2
+
+
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_every_survives_a_failing_round() -> None:
     """A round of every() that throws is logged and the next round is still scheduled."""
