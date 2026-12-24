@@ -85,6 +85,7 @@
   "fans.safety_error": "ファン制御でエラーが発生しました。ファンは全速のままです。自動制御に戻るには手動制御を終了してください。",
   "fans.output": "出力",
   "fans.speed": "回転数",
+  "unit.rpm": "RPM",
   "fans.configured": "使用中",
   "bays.title": "ベイ",
   "bays.edit": "ベイの配置図",

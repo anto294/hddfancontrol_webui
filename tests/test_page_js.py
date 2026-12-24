@@ -12,7 +12,8 @@ from typing import Any
 import pytest
 
 from hddfancontrol_webui import const
-from hddfancontrol_webui.settings import from_dict
+from hddfancontrol_webui.alerts import DECIMAL_COMMA
+from hddfancontrol_webui.settings import NOTIFY_LANGUAGES, from_dict
 
 STATIC = Path(__file__).parent.parent / "hddfancontrol_webui" / "static"
 NODE = shutil.which("node")
@@ -414,3 +415,55 @@ const factors = ["3.5 inches", "< 1.8 inches", "M.2", undefined];
 process.stdout.write(JSON.stringify([tests.map(selftestText), factors.map(formFactorText)]));
 """
     assert run_node(program) == [tests, factors]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+@pytest.mark.parametrize(
+    ("lang", "shown", "alert"),
+    [
+        (
+            "en",
+            ["48.3 °C", "–", "1249.5", "4.0 TB", "16 TB", "47.5°", "47°", "812 RPM", "61.5 %", "1.4 %", "×28.3"],
+            "sda 4.0 is at 48.5 °C, at or above the maximum of 48 °C.",
+        ),
+        (
+            "it",
+            ["48,3 °C", "–", "1249,5", "4,0 TB", "16 TB", "47,5°", "47°", "812 RPM", "61,5 %", "1,4 %", "×28,3"],
+            "sda 4.0 è a 48,5 °C, alla temperatura massima di 48 °C o oltre.",
+        ),
+        (
+            "de",
+            ["48,3 °C", "–", "1249,5", "4,0 TB", "16 TB", "47,5°", "47°", "812 U/min", "61,5 %", "1,4 %", "×28,3"],
+            None,
+        ),
+    ],
+)
+def test_numbers_are_written_as_the_language_does(lang: str, shown: list[str], alert: str | None) -> None:
+    """Every number of the page has the decimal sign of its language and no thousands sign, those of the alerts too."""
+    names = (
+        *(("app.js", name) for name in ("ltr", "fmtNumber", "fmtTemp", "fmtRpm", "fmtBytes", "alertText")),
+        ("history.js", "fmtValue"),
+        *(("drives.js", name) for name in ("fmtChance", "fmtAfr", "fmtRatio")),
+    )
+    program = language_source(lang) + "".join(function_source(script, name) for script, name in names)
+    program += """
+globalThis.document = { documentElement: { dir: "ltr" } };
+const shown = [fmtTemp(48.25), fmtTemp(null), fmtNumber(1249.5), fmtBytes(4e12), fmtBytes(16e12), fmtValue(47.46, "°"), fmtValue(47, "°")];
+shown.push(fmtRpm(812), fmtChance(0.615), fmtAfr(0.014), fmtRatio(28.3));
+const alert = alertText({ kind: "drive_hot", params: { drive: "sda 4.0", temp: "48.5", max: "48" } });
+process.stdout.write(JSON.stringify([shown, alert]));
+"""
+    numbers, text = run_node(program)
+    assert numbers == shown
+    assert alert is None or text == alert
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_the_messages_know_the_decimal_sign_of_each_language() -> None:
+    """DECIMAL_COMMA (the notifications) holds the languages that the browser writes with a comma (the page)."""
+    comma = set()
+    for lang in NOTIFY_LANGUAGES:
+        program = language_source(lang) + function_source("app.js", "fmtNumber")
+        if run_node(program + "process.stdout.write(JSON.stringify(fmtNumber(48.5)));") == "48,5":
+            comma.add(lang)
+    assert comma == DECIMAL_COMMA

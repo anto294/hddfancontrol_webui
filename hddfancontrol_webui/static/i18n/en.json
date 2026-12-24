@@ -85,6 +85,7 @@
   "fans.safety_error": "Fan control hit an error: the fans stay at full speed. Leave manual control to go back to automatic control.",
   "fans.output": "Output",
   "fans.speed": "Speed",
+  "unit.rpm": "RPM",
   "fans.configured": "in use",
   "bays.title": "Bays",
   "bays.edit": "Bay map",

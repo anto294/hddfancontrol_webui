@@ -85,6 +85,7 @@
   "fans.safety_error": "Bei der Lüftersteuerung ist ein Fehler aufgetreten: Die Lüfter bleiben auf voller Drehzahl. Verlasse die manuelle Steuerung, um zur automatischen zurückzukehren.",
   "fans.output": "Ausgang",
   "fans.speed": "Drehzahl",
+  "unit.rpm": "U/min",
   "fans.configured": "in Verwendung",
   "bays.title": "Einschübe",
   "bays.edit": "Einschubplan",

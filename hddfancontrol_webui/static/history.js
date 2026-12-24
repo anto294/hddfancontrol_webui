@@ -57,7 +57,7 @@ function usualStep(points) {
 }
 
 function fmtValue(value, unit) {
-  return `${Number.isInteger(value) ? value : value.toFixed(1)}${unit}`;
+  return `${fmtNumber(value, Number.isInteger(value) ? 0 : 1)}${unit}`;
 }
 
 // A drive of the history: a /dev/disk/by-id path, or (before 0.2.0 and for
@@ -138,7 +138,7 @@ function drawChart(container, data, series, options) {
   const chart = svg("svg", { viewBox: `0 0 ${width} ${height}`, width, height, role: "img", "aria-label": options.title || "" });
   for (const tick of niceTicks(min, max, 4)) {
     chart.append(svg("line", { x1: pad.left, x2: plotRight, y1: y(tick), y2: y(tick), class: "gridline" }));
-    chart.append(svgText({ x: pad.left - 6, y: y(tick) + 4, class: "axis", "text-anchor": "end" }, `${tick}${unit}`));
+    chart.append(svgText({ x: pad.left - 6, y: y(tick) + 4, class: "axis", "text-anchor": "end" }, `${fmtNumber(tick)}${unit}`));
   }
   const long = data.end - data.start > 2 * 86400;
   const timeText = (ts, withDate) => {

@@ -566,6 +566,13 @@ written by `Intl.NumberFormat` (`fmtUnit`), not by keys. Why: a unit needs its p
 them; as keys they would be dozens of texts to keep, and as fixed symbols ("7 d", "1 y")
 they stayed in English everywhere. (2026-12-24)
 
+**Numbers are written as the language of the page does.** "48,3 °C" in Italian, Spanish,
+French, German, Portuguese and Russian (`fmtNumber`), in the notifications too, and a
+fan's speed in U/min in German and об/мин in Russian (`unit.rpm`). Why: a page translated
+with care that says "48.3 °C" still reads as English. There is no thousands sign, since
+"1.250" is a decimal in half of the languages and a thousand in the others. The log, the
+CSV export, `/metrics` and the API keep the point: programs read them. (2026-12-24)
+
 ## Branches and images
 
 **Features under test live on the `experimental` branch, which is checked like `main`

@@ -12,6 +12,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **The English texts were proofread.** The page sends you to the **Logs** tab by its
   name, the ready-made schedules give the time as 3:00 or 22:00, a few sentences that
   could be read in two ways say what they mean, and the noun is "spin-down" everywhere.
+- **Numbers are written as your language does:** "48,3 °C", with a comma, in Italian,
+  Spanish, French, German, Portuguese and Russian, in the page and in the notifications.
+  The speed of a fan is in U/min in German and in об/мин in Russian, as in their other
+  texts. The log, the CSV export and `/metrics` keep the point.
 - The bare metal tarball carries multidict 7.3.0.
 
 ### Fixed

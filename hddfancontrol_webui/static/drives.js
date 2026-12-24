@@ -70,7 +70,7 @@ function smartCard(device, data) {
   if (present(data.temperature)) fact(t("smart.temperature"), fmtTemp(data.temperature), tempLevel(data.temperature, (state.hardware.drives.find((dr) => dr.ids.includes(device)) || {}).name));
   if (present(data.temp_lifetime_max)) fact(t("smart.temp_lifetime_max_short"), fmtTemp(data.temp_lifetime_max), limit !== null && data.temp_lifetime_max > limit ? "warm" : "");
   if (limit !== null) fact(t("smart.temp_limit_short"), fmtTemp(limit));
-  if (present(data.power_on_hours)) fact(t("smart.power_on_hours"), t("smart.years", { years: (data.power_on_hours / 8766).toFixed(1) }));
+  if (present(data.power_on_hours)) fact(t("smart.power_on_hours"), t("smart.years", { years: fmtNumber(data.power_on_hours / 8766, 1) }));
   if (present(data.percentage_used)) fact(t("smart.percentage_used"), ltr(`${data.percentage_used} %`), data.percentage_used >= 90 ? "hot" : "");
   // A counter above 0 takes the colour of how much it raises the risk (health.py), not always red.
   for (const key of SMART_ERRORS) {
@@ -120,7 +120,7 @@ function smartCard(device, data) {
   const fields = [
     ["family", data.family],
     ["connection", connectionText(drive, data)],
-    ["rpm", data.rpm ? ltr(`${data.rpm} RPM`) : null],
+    ["rpm", data.rpm ? fmtRpm(data.rpm) : null],
     ["form_factor", formFactorText(data.form_factor)],
     ["temp_limit", limit === null ? null : fmtTemp(limit)],
     ["temp_lifetime_max", present(data.temp_lifetime_max) ? fmtTemp(data.temp_lifetime_max) : null],
@@ -247,26 +247,26 @@ const RISK_BANDS = 7;
 
 // "2.5 %": an annual failure rate.
 function fmtAfr(afr) {
-  return ltr(`${(afr * 100).toFixed(afr < 0.1 ? 1 : 0)} %`);
+  return ltr(`${fmtNumber(afr * 100, afr < 0.1 ? 1 : 0)} %`);
 }
 
 // "×3.0": how many times a clean drive's rate.
 function fmtRatio(ratio) {
-  return ltr(`×${ratio.toFixed(1)}`);
+  return ltr(`×${fmtNumber(ratio, 1)}`);
 }
 
 // "98.6 %": a chance, never rounded to a certainty either way.
 function fmtChance(chance) {
   const percent = Math.min(99.9, chance * 100);
   if (percent < 1) return ltr("< 1 %");
-  return ltr(`${percent.toFixed(percent >= 10 ? 1 : 0)} %`);
+  return ltr(`${fmtNumber(percent, percent >= 10 ? 1 : 0)} %`);
 }
 
 // "1.4 % a year · like an average drive", or what the drive itself says when it has no counters.
 function riskText(data, health) {
   if (data.status === "failing") return t("health.replace_soon");
   if (health.afr === null) return t(health.band >= WARNING_BAND ? "health.nvme_warn" : "health.nvme_ok");
-  const versus = health.times < 1.5 ? t("health.like_average") : t("health.times_average", { times: health.times.toFixed(1) });
+  const versus = health.times < 1.5 ? t("health.like_average") : t("health.times_average", { times: fmtNumber(health.times, 1) });
   return `${t("health.afr", { afr: fmtAfr(health.afr) })} · ${versus}`;
 }
 
@@ -292,8 +292,8 @@ function lifeText(life) {
   }
   const [low, high] = life.years;
   if (high === 0) return t("health.worn_out");
-  if (low === high) return t("health.years_about", { years: low.toFixed(1) });
-  return t("health.years_range", { low: low.toFixed(1), high: high.toFixed(1) });
+  if (low === high) return t("health.years_about", { years: fmtNumber(low, 1) });
+  return t("health.years_range", { low: fmtNumber(low, 1), high: fmtNumber(high, 1) });
 }
 
 // Counters that should stay at 0, and the wear of an SSD, kept day by day (TREND_KEYS of smart.py).
@@ -388,7 +388,7 @@ async function changeDrive(action, device) {
 }
 
 function archivedRow(device, data) {
-  const what = [shortModel(data.model), data.capacity_bytes ? fmtBytes(data.capacity_bytes) : "", present(data.power_on_hours) ? t("smart.years", { years: (data.power_on_hours / 8766).toFixed(1) }) : ""];
+  const what = [shortModel(data.model), data.capacity_bytes ? fmtBytes(data.capacity_bytes) : "", present(data.power_on_hours) ? t("smart.years", { years: fmtNumber(data.power_on_hours / 8766, 1) }) : ""];
   const notes = [t("drive.archived_on", { time: fmtTime(data.archived) })];
   if (data.present) notes.push(t("drive.archived_back"));
   return el(

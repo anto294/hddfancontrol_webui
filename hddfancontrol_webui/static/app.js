@@ -118,8 +118,15 @@ function ltr(text) {
   return document.documentElement.dir === "rtl" ? `\u2066${text}\u2069` : text;
 }
 
+// A number as the language of the page writes it: "48.3" in English, "48,3" in Italian. digits is how many decimals
+// it always has; without it, the ones it has. Not grouped: "1.250" would read as a decimal in half of the languages.
+function fmtNumber(value, digits) {
+  const decimals = digits === undefined ? { maximumFractionDigits: 6 } : { minimumFractionDigits: digits, maximumFractionDigits: digits };
+  return new Intl.NumberFormat(I18N.locale, { ...decimals, useGrouping: false }).format(value);
+}
+
 function fmtTemp(value) {
-  return value === null || value === undefined ? "–" : ltr(`${Number(value).toFixed(1)} °C`);
+  return value === null || value === undefined ? "–" : ltr(`${fmtNumber(Number(value), 1)} °C`);
 }
 
 function fmtPct(pwm) {
@@ -127,7 +134,7 @@ function fmtPct(pwm) {
 }
 
 function fmtRpm(rpm) {
-  return rpm === null || rpm === undefined ? "–" : ltr(`${rpm} RPM`);
+  return rpm === null || rpm === undefined ? "–" : ltr(`${rpm} ${t("unit.rpm")}`);
 }
 
 function fmtBytes(bytes) {
@@ -139,11 +146,11 @@ function fmtBytes(bytes) {
     value /= 1000;
     unit += 1;
   }
-  return ltr(`${value.toFixed(value < 10 ? 1 : 0)} ${units[unit]}`);
+  return ltr(`${fmtNumber(value, value < 10 ? 1 : 0)} ${units[unit]}`);
 }
 
 // A number with its unit in words, as the language of the page writes it: "7 days", "1 year",
-// "3.5 inches" (unit is one of Intl.NumberFormat's). Not grouped, like every number of the page.
+// "3.5 inches" (unit is one of Intl.NumberFormat's). Not grouped, like fmtNumber.
 function fmtUnit(value, unit) {
   return new Intl.NumberFormat(I18N.locale, { style: "unit", unit, unitDisplay: "long", maximumFractionDigits: 2, useGrouping: false }).format(value);
 }
@@ -405,9 +412,10 @@ function setStat(id, value, level = "") {
   node.className = `stat ${level}`.trim();
 }
 
-// The text of an alert; SMART warning codes become sentences.
+// The text of an alert; SMART warning codes become sentences, and the temperatures are written like the others.
 function alertText(alert) {
   const params = { ...alert.params };
+  for (const name of ["temp", "max"]) if (name in params) params[name] = fmtNumber(Number(params[name]));
   if (Array.isArray(params.warnings)) params.problems = params.warnings.map((code) => t(`smart.warn.${code}`)).join(" ");
   return t(`alert.${alert.kind}`, params);
 }
@@ -561,7 +569,7 @@ function renderOverview() {
       host.append(row(t("overview.cpu_usage"), el("span", { class: "cpu-usage" }, bar(usage, usage < 0.5 ? "cool" : usage < 0.85 ? "warm" : "hot"), ltr(`${Math.round(usage * 100)} %`))));
     }
     if (cpu.load.length === 3) {
-      const text = cpu.load.map((value) => value.toFixed(2)).join(" · ") + (cpu.count ? ` (${t("overview.cpu_count", { count: cpu.count })})` : "");
+      const text = cpu.load.map((value) => fmtNumber(value, 2)).join(" · ") + (cpu.count ? ` (${t("overview.cpu_count", { count: cpu.count })})` : "");
       host.append(row(t("overview.cpu_load"), text));
     }
     if (cpu.temp !== null) host.append(row(t("overview.cpu_temp"), el("span", { title: cpu.temp_path, text: fmtTemp(cpu.temp) })));
@@ -574,7 +582,7 @@ function trendMark(kernel) {
   const delta = state.trend.get(kernel);
   if (delta === undefined || Math.abs(delta) < TREND_MIN_DELTA) return el("span", { class: "trend" });
   const up = delta > 0;
-  const text = t(up ? "overview.trend_up" : "overview.trend_down", { delta: Math.abs(delta).toFixed(1), minutes: TREND_SECONDS / 60 });
+  const text = t(up ? "overview.trend_up" : "overview.trend_down", { delta: fmtNumber(Math.abs(delta), 1), minutes: TREND_SECONDS / 60 });
   return el("span", { class: `trend ${up ? "up" : "down"}`, title: text, "aria-label": text }, icon(up ? "trend_up" : "trend_down"));
 }
 

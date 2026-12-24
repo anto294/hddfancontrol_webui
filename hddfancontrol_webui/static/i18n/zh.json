@@ -85,6 +85,7 @@
   "fans.safety_error": "风扇控制出错：风扇保持全速。退出手动控制即可恢复自动控制。",
   "fans.output": "输出",
   "fans.speed": "转速",
+  "unit.rpm": "RPM",
   "fans.configured": "使用中",
   "bays.title": "盘位",
   "bays.edit": "盘位图",

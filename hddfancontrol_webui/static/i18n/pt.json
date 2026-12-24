@@ -85,6 +85,7 @@
   "fans.safety_error": "O controle das ventoinhas encontrou um erro: as ventoinhas ficam no máximo. Saia do controle manual para voltar ao controle automático.",
   "fans.output": "Saída",
   "fans.speed": "Velocidade",
+  "unit.rpm": "RPM",
   "fans.configured": "em uso",
   "bays.title": "Baias",
   "bays.edit": "Mapa das baias",

@@ -85,6 +85,7 @@
   "fans.safety_error": "Il controllo delle ventole ha avuto un errore: le ventole restano al massimo. Esci dal controllo manuale per tornare al controllo automatico.",
   "fans.output": "Uscita",
   "fans.speed": "Velocità",
+  "unit.rpm": "RPM",
   "fans.configured": "comandata",
   "bays.title": "Alloggiamenti",
   "bays.edit": "Mappa degli alloggiamenti",

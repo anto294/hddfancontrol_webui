@@ -85,6 +85,7 @@
   "fans.safety_error": "Le pilotage des ventilateurs a rencontré une erreur : les ventilateurs restent à plein régime. Quittez le contrôle manuel pour revenir au contrôle automatique.",
   "fans.output": "Sortie",
   "fans.speed": "Vitesse",
+  "unit.rpm": "RPM",
   "fans.configured": "en service",
   "bays.title": "Baies",
   "bays.edit": "Plan des baies",

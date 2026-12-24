@@ -85,6 +85,7 @@
   "fans.safety_error": "El control de los ventiladores sufrió un error: siguen a máxima velocidad. Sal del control manual para volver al control automático.",
   "fans.output": "Salida",
   "fans.speed": "Velocidad",
+  "unit.rpm": "RPM",
   "fans.configured": "en uso",
   "bays.title": "Bahías",
   "bays.edit": "Mapa de bahías",
