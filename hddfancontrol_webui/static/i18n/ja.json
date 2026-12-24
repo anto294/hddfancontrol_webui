@@ -581,7 +581,7 @@
   "ipmi.fans_rpm": "平均回転数",
   "ipmi.drives_group": "ファンはファングループのドライブにも連動し、高い方の要求が優先されます。",
   "ipmi.drives_none": "ファンはプロセッサにだけ連動しています。ドライブにも連動させるには、ファングループに追加してください。",
-  "ipmi.drives_open": "設定を開く",
+  "ipmi.drives_open": "「設定」を開く",
   "ipmi.sensor": "センサー",
   "ipmi.value": "値",
   "ipmi.limit": "上限",
