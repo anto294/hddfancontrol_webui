@@ -310,6 +310,18 @@ too. Urgent like a missing chip, since the fan is just as little controlled, and
 after 120 s of failures: a single failed write is repaired by the next step, and must
 not wake anybody. (2026-12-17)
 
+**hd-idle ships with a change that counts all the I/O of a drive.** `packaging/hd-idle.patch`,
+applied and tested at each build of the image, so in the tarball too. Why: 1.21, the latest
+stable release (October 2023), does not see that a drive with partitions is in use when a
+virtual machine has it whole, a common setup on Proxmox VE, nor when the I/O goes to an LVM
+volume that is not the first one of the drive: it stopped such a drive once, even while it
+was read, and never again after it woke up (hd-idle's issue 131). 1.22, a pre-release since
+January 2026, solves only the first case. The counters of the drive itself solve both, but
+from Linux 5.5 to 5.17 they also move with SMART commands, and a measured drive would never
+sleep: on those kernels nothing changes. Checked on Linux 6.12 and 7.3 with fake SCSI
+drives (`scsi_debug`) in eight layouts, with partitions, LVM, thin volumes and LUKS. To
+drop when a release of hd-idle has it. (2026-12-24)
+
 **A fan chip without a driver is a note in the Fans tab, shown only when nothing reads
 the chip.** Why: a motherboard with two fan chips showed three outputs at 0 RPM and no
 reason, while the BIOS showed every fan (issue 21); the scan had seen the other chip and

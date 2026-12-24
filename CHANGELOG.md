@@ -37,6 +37,14 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- **Spin-down works for a drive that a virtual machine or LVM uses whole.** hd-idle 1.21
+  looks only at the partitions of a drive, or at the first volume on it. A drive with
+  partitions passed whole to a virtual machine (on Proxmox VE for example), or a whole
+  drive with more than one LVM volume, seemed idle: it was spun down once, even while it
+  was being read, and never again after it woke up. The hd-idle of the image and of the
+  bare metal tarball now counts all the I/O of the drive. With Linux 5.5 to 5.17 nothing
+  changes: those kernels count SMART readings as I/O, and a monitored drive would never
+  sleep.
 - **Texts that stayed in English in every language are translated:** the periods of the
   **History** tab ("7 d", "1 y") and, in the details of a drive, the power-on time, the
   form factor and the last self-test. The reason of a failed self-test keeps smartctl's
