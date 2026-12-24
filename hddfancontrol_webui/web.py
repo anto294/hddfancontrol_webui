@@ -52,7 +52,7 @@ from .httputil import read_json as _read_json
 from .labels import LabelError, Labels
 from .monitor import Monitor
 from .notify import NOTIFY_FORBIDDEN, NotifyError
-from .sensors import SensorReport, scan_sensor_modules
+from .sensors import SensorReport, scan_sensor_modules, without_driver
 from .settings import SettingsError, from_dict, is_drive_path, restore_notify_url
 from .supervisor import Busy, ReadOnly, SettingsBroken, Supervisor
 from .templog import TempLog, split_sample
@@ -237,10 +237,24 @@ async def get_status(request: web.Request) -> web.Response:
 
 
 # ---------------------------
+#   _hardware_snapshot
+# ---------------------------
+def _hardware_snapshot(app: web.Application) -> dict[str, Any]:
+    """The snapshot of the host, and no_driver: the fan chips of the last scan that no driver reads now. Blocking.
+
+    Looked at again each time and not only at the scan: the module may have been loaded since.
+    """
+    hardware = app[HARDWARE]
+    report: SensorReport = app[STATE]["sensors"]
+    chips = without_driver(report.chips, hardware.hwmon_chips)
+    return {**hardware.snapshot(), "no_driver": [chip.title for chip in chips]}
+
+
+# ---------------------------
 #   get_hardware
 # ---------------------------
 async def get_hardware(request: web.Request) -> web.Response:
-    """Drives and hwmon devices of the host.
+    """Drives, hwmon devices and fan chips without a driver of the host.
 
     Requests that arrive while a snapshot is being read wait for that one
     instead of starting their own: no cache, the next request after it reads
@@ -250,7 +264,7 @@ async def get_hardware(request: web.Request) -> web.Response:
     state = request.app[STATE]
     task: asyncio.Task[dict[str, Any]] | None = state.get("hardware_task")
     if task is None or task.done():
-        task = asyncio.create_task(asyncio.to_thread(request.app[HARDWARE].snapshot))
+        task = asyncio.create_task(asyncio.to_thread(_hardware_snapshot, request.app))
         task.add_done_callback(_snapshot_done)
         state["hardware_task"] = task
     return web.json_response(await asyncio.shield(task))
@@ -595,13 +609,16 @@ async def get_support(request: web.Request) -> web.Response:
     """What a hardware support request needs, for the issue form the page opens on GitHub.
 
     The fields are named as the form's (hardware_support.yml): system, host
-    (the same lines as the form's shell block) and logs. Nothing leaves the
-    host here: the page shows it all, and the user decides to send it. The
-    log lines lose their addresses and the serial numbers in the by-id
-    names of the drives, as the form promises.
+    (the chips of the sensor scan, then the same lines as the form's shell
+    block) and logs. The chips come first because the page cuts the host part
+    from its end when the link gets too long. Nothing leaves the host here:
+    the page shows it all, and the user decides to send it. The log lines
+    lose their addresses and the serial numbers in the by-id names of the
+    drives, as the form promises.
     """
     app = request.app
-    host = await asyncio.to_thread(app[HARDWARE].report)
+    report: SensorReport = app[STATE]["sensors"]
+    host = f"== sensors-detect\n{report.describe_chips()}\n{await asyncio.to_thread(app[HARDWARE].report)}"
     names = await asyncio.to_thread(app[HARDWARE].kernel_names)
     runs_in = "Docker image" if any(mark.exists() for mark in CONTAINER_MARKS) else "bare metal"
     lines = [line for line in app[SUPERVISOR].logs.since(0) if line["source"] in SUPPORT_SOURCES]

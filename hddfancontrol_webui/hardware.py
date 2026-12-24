@@ -397,6 +397,26 @@ class Hardware:
                 )
         return device
 
+    def hwmon_chips(self) -> list[tuple[str, str]]:
+        """Every hwmon chip as its name and the name of its device: ("it8792", "it87.2656"), "" for a chip without one.
+
+        The device of a Super I/O chip ends with its address (2656 is 0xa60),
+        which tells it from the other chips of the board.
+        """
+        base = f"{self._sys}/class/hwmon"
+        try:
+            names = [name for name in os.listdir(base) if _HWMON.match(name)]
+        except OSError:
+            return []
+        chips = []
+        for name in names:
+            try:
+                device = os.path.basename(os.readlink(f"{base}/{name}/device"))
+            except OSError:
+                device = ""
+            chips.append((_read(f"{base}/{name}/name") or "", device))
+        return chips
+
     def read_only(self) -> bool:
         """Whether /sys is mounted read only, as in a container that is not privileged.
 

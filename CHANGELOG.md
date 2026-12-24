@@ -7,6 +7,16 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- **The Fans tab names a fan chip that the kernel has no driver for.** Some motherboards
+  have two fan chips, and Linux may know only one: the web UI then showed a few outputs at
+  0 RPM, or none, and never said why, while the BIOS showed every fan. Now a note in the
+  **Fans** tab and a line in the log name the chip that the sensor scan found, such as the
+  ITE IT8686E with Linux 6.18. The note goes away by itself once a driver reads the chip,
+  with a newer kernel for example. The hardware support request lists the chips of the
+  scan too.
+
 ### Changed
 
 - **The English texts were proofread.** The page sends you to the **Logs** tab by its

@@ -310,6 +310,20 @@ too. Urgent like a missing chip, since the fan is just as little controlled, and
 after 120 s of failures: a single failed write is repaired by the next step, and must
 not wake anybody. (2026-12-17)
 
+**A fan chip without a driver is a note in the Fans tab, shown only when nothing reads
+the chip.** Why: a motherboard with two fan chips showed three outputs at 0 RPM and no
+reason, while the BIOS showed every fan (issue 21); the scan had seen the other chip and
+dropped it. It is a note and not a banner because whoever reads it cannot fix it: the
+driver comes with the kernel. sensors-detect alone cannot tell, since its table is fixed
+and says `to-be-written` also when a newer kernel, or a driver from elsewhere, reads the
+chip. So a chip counts only when no hwmon device is at its address. A chip newer than the
+table comes with an ID and no address: an ITE one is looked for by its hwmon name, which
+follows the ID (`it8688`, with `it87952` for 0x8695), and the IT8883 (0x8883), a bridge
+without sensors, is left out. Of the other families nothing is said, because the kernel
+may read a chip that sensors-detect does not know (the Nuvoton NCT6799D): only the
+support request has them. A chip of the SMBus, told by a few registers, and the interface
+of a BMC (`IPMI BMC KCS`, also `to-be-written`) are never named. (2026-12-24)
+
 ## Data
 
 **History and SMART summaries in SQLite.** Why: one file, no server, queries that

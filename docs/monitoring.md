@@ -235,8 +235,12 @@ button in the "No PWM output" banner):
   (only the DMI fields named in `_REPORT_DMI`, never a `*_serial` or `product_uuid`),
   the kernel, every hwmon chip with its `pwm`, `fan` and `temp` files, the usual sensor
   modules, the drives (name, bus, model) and whether `/dev/ipmi0` is there.
-- `GET /api/support` adds the system (Docker image or bare metal, version, kernel) and
-  the last `SUPPORT_LOG_LINES` (30) log lines of `SUPPORT_SOURCES` (sensors,
+- `GET /api/support` puts before them the chips of the last sensor scan
+  (`== sensors-detect`: every Super I/O chip with its address and the driver
+  sensors-detect names, the unknown ones by their ID, or why there are none), which the
+  shell block of the form does not have. They come first because a long link is cut from
+  the end of the host part. It adds the system (Docker image or bare metal, version,
+  kernel) and the last `SUPPORT_LOG_LINES` (30) log lines of `SUPPORT_SOURCES` (sensors,
   hddfancontrol, fan-control, webui; never the gateway's or the audit's, which name
   users and addresses). Addresses are masked anyway (`mask_addresses`), and so are the
   `/dev/disk/by-id` names of the drives, which hold their serial numbers (the

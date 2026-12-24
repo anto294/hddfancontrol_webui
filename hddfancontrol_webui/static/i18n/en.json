@@ -80,6 +80,7 @@
   "fans.how": "How it works",
   "fans.others": "Other outputs ({count})",
   "fans.others_hint": "Not chosen in Settings, without a name and not turning: usually empty connectors. Give one a name to keep it in the list above.",
+  "fans.no_driver": "This motherboard has a fan chip, {chip}, that this kernel has no driver for: the fans on its connectors do not show here and cannot be controlled. The BIOS keeps running them.",
   "fans.safety": "A drive reached the maximum temperature: the fans stay at full speed. Leave manual control to go back to automatic control.",
   "fans.safety_stale": "No recent drive temperature: the fans stay at full speed. Leave manual control to go back to automatic control.",
   "fans.safety_error": "Fan control hit an error: the fans stay at full speed. Leave manual control to go back to automatic control.",

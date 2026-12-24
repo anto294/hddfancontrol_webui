@@ -80,6 +80,7 @@
   "fans.how": "Cómo funciona",
   "fans.others": "Otras salidas ({count})",
   "fans.others_hint": "No elegidas en Ajustes, sin nombre y paradas: suelen ser conectores vacíos. Ponle nombre a una para mantenerla en la lista de arriba.",
+  "fans.no_driver": "Esta placa base tiene un chip de ventiladores, {chip}, para el que este kernel no incluye controlador: los ventiladores conectados a él no aparecen aquí ni se pueden controlar. La BIOS sigue encargándose de ellos.",
   "fans.safety": "Un disco llegó a la temperatura máxima: los ventiladores siguen a máxima velocidad. Sal del control manual para volver al control automático.",
   "fans.safety_stale": "No hay temperaturas recientes de los discos: los ventiladores siguen a máxima velocidad. Sal del control manual para volver al control automático.",
   "fans.safety_error": "Error en el control de los ventiladores: siguen a máxima velocidad. Sal del control manual para volver al control automático.",

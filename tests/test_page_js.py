@@ -213,6 +213,49 @@ process.stdout.write(JSON.stringify(out));
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_the_fans_tab_names_a_chip_without_driver() -> None:
+    """One note for each fan chip that no driver reads, drawn again only when the chips change."""
+    program = language_source("en") + function_source("fans.js", "renderNoDriver") + """
+let drawn = 0;
+const box = { children: [], replaceChildren(...notes) { drawn += 1; this.children = notes; } };
+const $ = () => box;
+const el = (tag, attrs) => ({ textContent: attrs.text });
+const out = [];
+for (const no_driver of [undefined, [], ["ITE IT8686E"], ["ITE IT8686E"], ["ITE IT8686E", "ITE (ID 0x8695)"], []]) {
+  globalThis.state = { hardware: { no_driver } };
+  renderNoDriver();
+  out.push([drawn, box.children.map((note) => note.textContent)]);
+}
+process.stdout.write(JSON.stringify(out));
+"""
+    shown = run_node(program)
+    assert [drawn for drawn, _ in shown] == [0, 0, 1, 1, 2, 3]
+    assert [len(notes) for _, notes in shown] == [0, 0, 1, 1, 2, 0]
+    assert "a fan chip, ITE IT8686E, that this kernel has no driver for" in shown[2][1][0]
+    assert "ITE (ID 0x8695)" in shown[4][1][1]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_a_support_link_too_long_keeps_the_chips() -> None:
+    """The link drops the oldest log lines, then the end of the host part: the chips of the scan, at its start, stay."""
+    limit = re.search(r"^const SUPPORT_MAX_URL = \d+;$", (STATIC / "fans.js").read_text(encoding="utf-8"), re.MULTILINE)
+    assert limit is not None
+    program = f'const SUPPORT_FORM = "https://github.com/x/issues/new";\n{limit.group(0)}\n'
+    program += function_source("fans.js", "supportUrl") + "\n" + function_source("fans.js", "fitSupport") + """
+const chips = "== sensors-detect\\nITE IT8686E at 0xa40: driver to-be-written\\n";
+const host = `${chips}== board\\n${"hwmon2 drivetemp: temp1_input\\n".repeat(400)}`;
+const logs = Array.from({ length: 30 }, (_, i) => `[webui] line ${i} ${"x".repeat(250)}`).join("\\n");
+const out = [host.slice(0, 900), host].map((text) => {
+  const { fitted, cut } = fitSupport({ system: "Docker image", host: text, logs });
+  return [cut, supportUrl(fitted).length <= SUPPORT_MAX_URL, fitted.host.startsWith(chips), fitted.host === text, fitted.logs.includes("line 29"), fitted.logs.includes("line 0 ")];
+});
+process.stdout.write(JSON.stringify(out));
+"""
+    # A long log alone, then a long host part too: there the whole log goes first.
+    assert run_node(program) == [[True, True, True, True, True, False], [True, True, True, False, False, False]]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_the_history_names_a_series_once() -> None:
     """A sensor of the history has the name of the overview; one that is no longer measured, or a drive without a model, its own once."""
     names = ("shortModel", "driveLabelById", "driveTitle", "sensorSetting", "sensorTitle")

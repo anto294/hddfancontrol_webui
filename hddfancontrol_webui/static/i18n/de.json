@@ -80,6 +80,7 @@
   "fans.how": "So funktioniert es",
   "fans.others": "Weitere Ausgänge ({count})",
   "fans.others_hint": "Nicht in den Einstellungen gewählt, ohne Namen und ohne Drehzahl: meist unbelegte Anschlüsse. Gib einem einen Namen, damit er in der Liste oben bleibt.",
+  "fans.no_driver": "Dieses Mainboard hat einen Lüfterchip, {chip}, für den dieser Kernel keinen Treiber hat: Die Lüfter an seinen Anschlüssen erscheinen hier nicht und lassen sich nicht steuern. Um sie kümmert sich weiterhin das BIOS.",
   "fans.safety": "Ein Laufwerk hat die Höchsttemperatur erreicht: Die Lüfter bleiben auf voller Drehzahl. Verlasse die manuelle Steuerung, um zur automatischen zurückzukehren.",
   "fans.safety_stale": "Keine aktuelle Laufwerkstemperatur: Die Lüfter bleiben auf voller Drehzahl. Verlasse die manuelle Steuerung, um zur automatischen zurückzukehren.",
   "fans.safety_error": "Fehler in der Lüftersteuerung: Die Lüfter bleiben auf voller Drehzahl. Verlasse die manuelle Steuerung, um zur automatischen zurückzukehren.",

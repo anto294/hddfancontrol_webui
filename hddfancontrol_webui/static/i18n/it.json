@@ -80,6 +80,7 @@
   "fans.how": "Come funziona",
   "fans.others": "Altre uscite ({count})",
   "fans.others_hint": "Non scelte in Impostazioni, senza nome e ferme: di solito connettori vuoti. Dai un nome a un'uscita per tenerla nell'elenco qui sopra.",
+  "fans.no_driver": "Questa scheda madre ha un chip delle ventole, {chip}, per il quale questo kernel non ha un driver: le ventole collegate ai suoi connettori non compaiono qui e non si possono comandare. Continua a gestirle il BIOS.",
   "fans.safety": "Un disco ha raggiunto la temperatura massima: le ventole restano al massimo. Esci dal controllo manuale per tornare al controllo automatico.",
   "fans.safety_stale": "Nessuna temperatura recente dei dischi: le ventole restano al massimo. Esci dal controllo manuale per tornare al controllo automatico.",
   "fans.safety_error": "Errore nel controllo delle ventole: restano tutte al massimo. Esci dal controllo manuale per tornare al controllo automatico.",

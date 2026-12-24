@@ -78,7 +78,17 @@ function placeLines(container, lines) {
   });
 }
 
+// The fan chips of the motherboard that no driver of this kernel reads: why their fans are not in the list below.
+// Drawn only when it changes, so that the name of a chip can be selected and copied between two rounds.
+function renderNoDriver() {
+  const box = $("fan-no-driver");
+  const notes = (state.hardware.no_driver || []).map((chip) => t("fans.no_driver", { chip }));
+  if (notes.join("\n") === [...box.children].map((note) => note.textContent).join("\n")) return;
+  box.replaceChildren(...notes.map((text) => el("p", { class: "small", text })));
+}
+
 function renderFans() {
+  renderNoDriver();
   const list = $("fan-list");
   const manual = state.status ? state.status.manual : false;
   const configured = new Set((state.settings ? state.settings.pwms : []).map((pwm) => pwm.path));

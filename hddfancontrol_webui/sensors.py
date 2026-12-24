@@ -5,6 +5,10 @@ The upstream script ran each line with sh. Here only the module names are
 taken from it, a module that is already loaded is left alone, and modprobe
 runs without a shell for the others.
 
+The same output names the chips of the board, also those that no driver of
+this kernel reads (without_driver): their fans are nowhere in /sys, and the
+Fans tab says why.
+
 On TrueNAS SCALE, the main target, modprobe from inside the container often
 fails: the module must then be loaded on the host, with an Init/Shutdown
 Script. The result of every module is kept, and the web UI shows a warning
@@ -16,15 +20,38 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import re
-from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from collections.abc import Callable, Iterable
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from .const import MODPROBE_BIN, SENSORS_DETECT_BIN
+from .hardware import Hardware
 
 _MODULE = re.compile(r"modprobe\s+([A-Za-z0-9_-]+)\s*")  # with fullmatch: the whole line
+# The chips, with fullmatch on each stripped line of sensors-detect 3.6.2. The probe of the Super I/O chips
+# comes first: the family that answers, then a chip that is not in its table, maybe with a likely address.
+_FAMILY = re.compile(r"Trying family `([^']+)'\.\.\.\s+Yes")
+_UNKNOWN = re.compile(r"Found unknown (?:non-standard )?chip with ID 0x([0-9a-f]+)")
+_GUESS = re.compile(r"\(logical device [0-9A-F]+ has address 0x([0-9a-f]+), could be sensors\)")
+# Then the summary: each driver with its chips, those of the ISA bus with their address.
+_DRIVER = re.compile(r"Driver `([^']+)'.*:")
+_ISA = re.compile(r"(?:\* )?ISA bus, address 0x([0-9a-f]+)")
+_CHIP = re.compile(r"(?:\* )?Chip `(.+)' \(confidence: \d+\)")
+# What a chip is, after its name: "ITE IT8686E Super IO Sensors", "Nuvoton NCT6681D/NCT6682D eSIO".
+_KIND = re.compile(r" (?:Super IO|eSIO)\b.*\Z")
+# The device of a Super I/O chip: the driver and the address, in decimal ("it87.2624", "nct6775.656").
+_DEVICE = re.compile(r"[A-Za-z][\w-]*\.(\d+)")
+
+# The driver sensors-detect gives to a chip it knows none for. Its table does not change with the kernel.
+NO_DRIVER = "to-be-written"
+FAMILY_ITE = "ITE"
+# The hwmon name of an ITE chip is "it" and its ID ("it8688" for 0x8688). Of those sensors-detect does not know,
+# only the IT87952E has another.
+_ITE_NAMES = {0x8695: "it87952"}
+# ITE chips without sensors: the IT8883 is a bridge between two buses, on some boards at the second Super I/O address.
+_ITE_WITHOUT_SENSORS = frozenset({0x8883})
 
 STATUS_ALREADY_LOADED = "already_loaded"
 STATUS_LOADED = "loaded"
@@ -48,6 +75,31 @@ class ModuleResult:
 
 
 # ---------------------------
+#   DetectedChip
+# ---------------------------
+@dataclass(frozen=True)
+class DetectedChip:
+    """A chip that sensors-detect found at an ISA address, or one that is not in its table: then only its ID and family."""
+
+    name: str = ""
+    driver: str = ""
+    address: int | None = None
+    chip_id: int | None = None
+    family: str = ""
+
+    @property
+    def title(self) -> str:
+        """The chip by the name one looks it up with: "ITE IT8686E", or "ITE (ID 0x8688)" without one."""
+        return _KIND.sub("", self.name) if self.chip_id is None else f"{self.family} (ID 0x{self.chip_id:02x})"
+
+    def __str__(self) -> str:
+        """The chip as the hardware support request gives it: all that sensors-detect says of it."""
+        if self.chip_id is None:
+            return f"{self.title} at 0x{self.address or 0:x}: driver {self.driver}"
+        return f"{self.title}: unknown chip" + (f", maybe at 0x{self.address:x}" if self.address is not None else "")
+
+
+# ---------------------------
 #   SensorReport
 # ---------------------------
 @dataclass
@@ -57,6 +109,7 @@ class SensorReport:
     state: str = "not_run"
     detect_error: str = ""
     modules: list[ModuleResult] = field(default_factory=list)
+    chips: list[DetectedChip] = field(default_factory=list)
     finished_at: str | None = None
 
     @property
@@ -69,6 +122,14 @@ class SensorReport:
         data = asdict(self)
         data["failed"] = self.failed
         return data
+
+    def describe_chips(self) -> str:
+        """The chips of the board for the hardware support request, a line each, or why there are none."""
+        if self.state != "done":
+            return self.state.replace("_", " ")
+        if self.detect_error:
+            return f"failed: {self.detect_error}"
+        return "\n".join(map(str, self.chips)) or "no chip found"
 
 
 # ---------------------------
@@ -88,6 +149,75 @@ def chip_modules(output: str) -> list[str]:
         elif inside and (match := _MODULE.fullmatch(line)) and match.group(1) not in modules:
             modules.append(match.group(1))
     return modules
+
+
+# ---------------------------
+#   detected_chips
+# ---------------------------
+def detected_chips(output: str) -> list[DetectedChip]:
+    """The chips of the board that sensors-detect names: those it found at an ISA address, and those it does not know.
+
+    A chip of the SMBus is left out: it is told by a few registers, with less
+    certainty, while a Super I/O chip gives its ID. A processor has no address.
+    """
+    chips: list[DetectedChip] = []
+    family = driver = ""
+    address: int | None = None
+    for line in map(str.strip, output.splitlines()):
+        if match := _FAMILY.fullmatch(line):
+            family = match.group(1)
+        elif match := _UNKNOWN.fullmatch(line):
+            chips.append(DetectedChip(chip_id=int(match.group(1), 16), family=family))
+        elif match := _GUESS.fullmatch(line):
+            if chips and chips[-1].chip_id is not None:
+                chips[-1] = replace(chips[-1], address=int(match.group(1), 16))
+        elif match := _DRIVER.fullmatch(line):
+            driver, address = match.group(1), None
+        elif match := _ISA.fullmatch(line):
+            address = int(match.group(1), 16)
+        elif match := _CHIP.fullmatch(line):
+            if driver and address is not None:
+                chips.append(DetectedChip(name=match.group(1), driver=driver, address=address))
+            address = None
+    return list(dict.fromkeys(chips))
+
+
+# ---------------------------
+#   without_driver
+# ---------------------------
+def without_driver(chips: Iterable[DetectedChip], hwmon_chips: Callable[[], list[tuple[str, str]]]) -> list[DetectedChip]:
+    """The fan chips among these that no driver of this kernel reads.
+
+    sensors-detect says "to-be-written" whatever the kernel: a newer one, or a
+    driver from elsewhere, may read the chip all the same. So a chip counts
+    only when nothing in hwmon (hwmon_chips: Hardware.hwmon_chips, asked only
+    when there is a chip in doubt) stands for it: no device at its address,
+    or, for a chip sensors-detect does not know, no hwmon name with its ID.
+    The latter only for ITE, whose names follow the ID: the kernel reads other
+    families whose newer chips sensors-detect does not know, such as the
+    Nuvoton NCT6799D. "IPMI BMC KCS" is the way to a server's BMC, not a chip.
+    """
+    doubtful = [
+        chip
+        for chip in chips
+        if (chip.driver == NO_DRIVER and not chip.name.startswith("IPMI "))
+        or (chip.chip_id is not None and chip.family == FAMILY_ITE and chip.chip_id not in _ITE_WITHOUT_SENSORS)
+    ]
+    if not doubtful:
+        return []
+    names, addresses = set(), set()
+    for name, device in hwmon_chips():
+        names.add(name)
+        if match := _DEVICE.fullmatch(device):
+            addresses.add(int(match.group(1)))
+
+    def driven(chip: DetectedChip) -> bool:
+        # The drivers leave out the lowest three bits of the address, sensors-detect does not.
+        if chip.address is not None and chip.address & ~7 in addresses:
+            return True
+        return chip.chip_id is not None and _ITE_NAMES.get(chip.chip_id, f"it{chip.chip_id:04x}") in names
+
+    return [chip for chip in doubtful if not driven(chip)]
 
 
 # ---------------------------
@@ -176,6 +306,13 @@ async def scan_sensor_modules(
         log(f"sensors-detect (exit code {code}) found no chip driver to load")
     for module in modules:
         report.modules.append(await _ensure(module, log, modprobe, sys_root))
+    report.chips = detected_chips(output)
+    # After the modules: one of them may read a chip that sensors-detect knows no driver for.
+    hardware = Hardware(sys_root=sys_root)
+    for chip in await asyncio.to_thread(without_driver, report.chips, hardware.hwmon_chips):
+        log(
+            f"This kernel has no driver for the fan chip {chip.title}: the fans on its connectors cannot be seen or controlled"
+        )
     report.state = "done"
     report.finished_at = datetime.now(UTC).isoformat()
     return report

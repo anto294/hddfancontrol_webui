@@ -24,7 +24,7 @@ from hddfancontrol_webui.history import History
 from hddfancontrol_webui.labels import Labels
 from hddfancontrol_webui.monitor import Monitor
 from hddfancontrol_webui.notify import NotifyError
-from hddfancontrol_webui.sensors import SensorReport
+from hddfancontrol_webui.sensors import DetectedChip, SensorReport
 from hddfancontrol_webui.settings import NOTIFY_MASK, Hwmon, SettingsStore
 from hddfancontrol_webui.supervisor import LogBuffer, SettingsBroken, Supervisor
 from hddfancontrol_webui.templog import TempLog
@@ -362,6 +362,24 @@ async def test_read_endpoints(make_client: ClientMaker) -> None:
     scan = await client.post("/api/sensors/scan", headers=FETCH)
     assert scan.status == 202 and (await scan.json())["state"] == "running"
     assert (await settled(client))["sensors"]["state"] == "done"
+
+
+async def test_hardware_names_the_fan_chips_without_a_driver(make_client: ClientMaker, fake_sys: Path) -> None:
+    """The snapshot names the chips of the scan that nothing in hwmon reads, until a driver reads them."""
+    client = await make_client()
+    assert (await (await client.get("/api/hardware")).json())["no_driver"] == []
+    chips = [
+        DetectedChip("ITE IT8686E Super IO Sensors", "to-be-written", 0xA40),
+        DetectedChip("Nuvoton NCT6798D Super IO Sensors", "nct6775", 0x290),
+    ]
+    client.app[STATE]["sensors"] = SensorReport(state="done", chips=chips)
+    assert (await (await client.get("/api/hardware")).json())["no_driver"] == ["ITE IT8686E"]
+    # Its module is loaded by hand: no new scan is needed.
+    folder = fake_sys / "class" / "hwmon" / "hwmon3"
+    folder.mkdir()
+    (folder / "name").write_text("it8686\n")
+    (folder / "device").symlink_to("../../../devices/platform/it87.2624")
+    assert (await (await client.get("/api/hardware")).json())["no_driver"] == []
 
 
 async def test_no_sensor_scan_when_loading_modules_is_off(make_client: ClientMaker) -> None:
@@ -760,7 +778,17 @@ async def test_support(make_client: ClientMaker) -> None:
     logs.add("webui", "Listening on 10.0.0.5 and fe80::1")
     data = await (await client.get("/api/support")).json()
     assert data["system"].startswith(("Docker image", "bare metal")) and "kernel" in data["system"]
-    assert data["host"].startswith("== board")
+    # The chips of the scan first, where a link that is too long is not cut, then the report of the form.
+    assert data["host"] == f"== sensors-detect\nnot run\n{client.app[HARDWARE].report()}"
+    chips = [
+        DetectedChip("ITE IT8686E Super IO Sensors", "to-be-written", 0xA40),
+        DetectedChip(chip_id=0xD802, family="Nuvoton"),
+    ]
+    client.app[STATE]["sensors"] = SensorReport(state="done", chips=chips)
+    host = (await (await client.get("/api/support")).json())["host"]
+    assert host.startswith(
+        "== sensors-detect\nITE IT8686E at 0xa40: driver to-be-written\nNuvoton (ID 0xd802): unknown chip\n== board\n"
+    )
     assert "[sensors] Loaded nct6775" in data["logs"] and "gateway" not in data["logs"]
     assert "[webui] Listening on <address> and <address>" in data["logs"]
 

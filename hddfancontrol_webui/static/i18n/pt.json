@@ -80,6 +80,7 @@
   "fans.how": "Como funciona",
   "fans.others": "Outras saídas ({count})",
   "fans.others_hint": "Não escolhidas em Configurações, sem nome e paradas: geralmente conectores vazios. Dê um nome a uma delas para mantê-la na lista acima.",
+  "fans.no_driver": "Esta placa-mãe tem um chip de ventoinhas, {chip}, para o qual este kernel não tem driver: as ventoinhas ligadas aos conectores dele não aparecem aqui e não podem ser controladas. O BIOS continua cuidando delas.",
   "fans.safety": "Um disco atingiu a temperatura máxima: as ventoinhas ficam no máximo. Saia do controle manual para voltar ao controle automático.",
   "fans.safety_stale": "Nenhuma temperatura recente dos discos: as ventoinhas ficam no máximo. Saia do controle manual para voltar ao controle automático.",
   "fans.safety_error": "Erro no controle das ventoinhas: elas ficam no máximo. Saia do controle manual para voltar ao controle automático.",

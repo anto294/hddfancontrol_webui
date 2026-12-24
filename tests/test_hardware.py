@@ -272,6 +272,12 @@ def test_report(fake_sys: Path, fake_dev: Path, tmp_path: Path) -> None:
     assert "== hwmon\n== modules\nnone of the usual ones" in report and report.endswith("/dev/ipmi0")
 
 
+def test_hwmon_chips(fake_sys: Path, fake_dev: Path, tmp_path: Path) -> None:
+    """Every chip with the name of its device, which holds the address of a Super I/O chip; "" without a device."""
+    assert sorted(Hardware(fake_dev, fake_sys).hwmon_chips()) == [("acpitz", ""), ("nct6798", "nct6775.656")]
+    assert Hardware(fake_dev, tmp_path / "nothing").hwmon_chips() == []
+
+
 def test_read_rules(tmp_path: Path) -> None:
     """_read strips spaces, turns \\r\\n and \\r into \\n, replaces bad UTF-8, reads big files whole; None when it cannot."""
     sample = tmp_path / "sample"

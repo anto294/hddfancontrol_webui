@@ -5,7 +5,7 @@
 
 const state = {
   status: null,
-  hardware: { drives: [], hwmons: [] },
+  hardware: { drives: [], hwmons: [], no_driver: [] },
   settings: null,
   settingsSource: "",
   // How many changes the settings had seen when they were read: the status tells of newer ones (followSettings).
