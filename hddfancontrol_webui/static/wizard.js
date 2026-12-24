@@ -385,9 +385,7 @@ function stepSummary(body) {
 async function saveWizard(result) {
   result.textContent = "";
   try {
-    const data = await api("PUT", "/api/settings", wizardDocument());
-    state.settings = data.settings;
-    state.settingsSource = data.source;
+    takeSettings(await api("PUT", "/api/settings", { ...wizardDocument(), revision: state.settingsRevision }));
   } catch (error) {
     const problems = error.data && error.data.problems ? error.data.problems.map((p) => `${p.field}: ${t(`error.${p.code}`, p.params || {})}`) : [];
     result.textContent = [errorText(error), ...problems].join(" ");

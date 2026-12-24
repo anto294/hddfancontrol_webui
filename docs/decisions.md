@@ -152,11 +152,35 @@ it failed without the user having touched it. That was never meant: the check of
 host's own, for a fan that is already not controlled, so a client can still hide no fan
 from control. (2026-12-18)
 
+**Every fan and sensor in force keeps its chip at a save, not only a missing one.**
+`apply` gives each path of the settings in force the chip recorded for it, then looks
+for that chip. Why: a chip that had gone, or changed its hwmon number, since the last
+look was forgotten by the next save, whatever was changed. The fan became the output of
+the chip that had its path by then, or was refused (`unknown_pwm`); the sensor was saved
+without its chip, so it was never found again. During the first sensor scan after a boot
+the paths in force are still those of the last boot, and a save then could take another
+chip's output. (2026-12-24)
+
+**A save names the settings it was made from, and their paths are followed.** The
+settings have a revision; the page sends back the one its form was drawn from, and
+`apply` translates the paths of the fans and sensors that moved since (`_renamed`).
+Why: the page read the settings only when it was loaded. Opened while a chip was
+missing, it kept the path of that moment; the chip came back (a click on **Scan again**
+is enough) under another number, and the next save sent the old path. The sensor was
+saved there, missing for good, with the fans at full speed for its range; the fan made
+the save fail until the page was loaded again. The page now reads the settings again
+when they change, but between its last look and a click there is always a moment, and a
+form with something typed in it is not drawn again: only the server, under the lock that
+moves the fans, can tell what an old path stands for. Rejected: a chip sent by the page
+for each fan, since the chip is the host's to say (2026-11-20); and refusing a save made
+from older settings, which would throw away what was typed for a change the user did not
+make. (2026-12-24)
+
 **Saving never refuses a missing sensor, and keeps its chip.** A fan that was never a
 PWM output of the host is refused by `apply` (`unknown_pwm`); a sensor that is not
 there is saved and stays missing. The chip of a sensor is the host's to say, as for a fan, so
-`apply` drops one sent through the API, except for a sensor that is missing now, which
-keeps the one recorded. Why: nothing is ever written to a sensor, so there is nothing
+`apply` drops one sent through the API; a sensor of the settings in force keeps the one
+recorded. Why: nothing is ever written to a sensor, so there is nothing
 to protect by refusing, and a refusal would make the user take a sensor out of the
 settings, with its range, before anything else could be saved, for a module that is
 only loaded late. Without its chip the sensor could never be found again: the page

@@ -219,6 +219,35 @@ async def test_settings_api(make_client: ClientMaker) -> None:
     assert (await reset.json())["source"] == "environment"
 
 
+async def test_settings_follow_the_fans_that_moved(make_client: ClientMaker, fake_sys: Path) -> None:
+    """The settings carry their revision; sent back with it, their fans are saved where the chip is now, whatever the page knew."""
+    client = await make_client()
+    hwmon = fake_sys / "class" / "hwmon"
+    first = await (await client.get("/api/settings")).json()
+    fan = {"path": PWM1, "start": 200, "stop": 75}
+    saved = await (await client.put("/api/settings", json={"drives": [DRIVE], "pwms": [fan]}, headers=FETCH)).json()
+    status = await (await client.get("/api/status")).json()
+    assert saved["revision"] == status["settings_revision"] == first["revision"] + 1
+    # The chip changes number twice, and is found by a restart each time.
+    for before, after in ((2, 7), (7, 8)):
+        (hwmon / f"hwmon{before}").rename(hwmon / f"hwmon{after}")
+        assert (await client.post("/api/restart", headers=FETCH)).status == 200
+    moved = "/sys/class/hwmon/hwmon8/pwm1"
+    now = await (await client.get("/api/settings")).json()
+    assert now["settings"]["pwms"][0]["path"] == moved and now["revision"] == saved["revision"] + 2
+    # A page that still has the first settings: without their revision, its fan is no fan of the host.
+    document = {"drives": [DRIVE], "pwms": [fan], "interval_s": 7}
+    for revision in ({}, {"revision": None}, {"revision": True}, {"revision": "1"}, {"revision": now["revision"]}):
+        refused = await client.put("/api/settings", json={**document, **revision}, headers=FETCH)
+        assert refused.status == 400 and (await refused.json())["problems"][0]["code"] == "unknown_pwm"
+    answer = await client.put("/api/settings", json={**document, "revision": saved["revision"]}, headers=FETCH)
+    assert answer.status == 200
+    last = await answer.json()
+    assert last["settings"]["pwms"][0]["path"] == moved and last["settings"]["interval_s"] == 7
+    reset = await (await client.delete("/api/settings", headers=FETCH)).json()
+    assert reset["revision"] == last["revision"] + 1
+
+
 @pytest.mark.parametrize("page", ["/api/status", "/metrics"])
 async def test_a_restart_between_two_reads_makes_no_sensor_a_drive(
     make_client: ClientMaker, monkeypatch: pytest.MonkeyPatch, page: str

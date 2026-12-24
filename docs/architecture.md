@@ -108,9 +108,10 @@ be written, or hddfancontrol, which exits when it cannot read an extra sensor, d
 stay up), the supervisor looks again every `PLACE_PERIOD` (60 s) and after each sensor
 scan of the page (`recheck_fans`), and restarts when something changed. The
 chip of a fan is always the host's: `apply` drops one sent with the settings, and
-`_placed` finds the real one with `Hardware.chip_of`. A fan that is missing at that
-moment keeps the chip recorded for it instead, so the settings can be saved while a
-chip is missing: the fan stays missing, with what was saved, until the chip is back. A chip whose path `from_dict`
+`_placed` finds the real one with `Hardware.chip_of`. A fan of the settings in force
+keeps the chip recorded for it instead: it is followed if the chip changed number, and
+if the chip is gone the settings can be saved all the same, with the fan missing, and
+what was saved for it, until the chip is back. A chip whose path `from_dict`
 would refuse (`is_chip_path`) is not recorded: that fan stays at its path. The chip is
 read from the hwmon folder of the path, so it is recorded only from a PWM file that is
 there: a path that is no file is an unknown fan (`unknown_pwm` at a save, missing at a
@@ -119,6 +120,17 @@ start and moving the label are extras: when `/config` is full or read only, the 
 is logged (`ERROR: …`) and the fans are controlled at their new place anyway. An apply
 still fails with `save_failed` when the settings cannot be saved (that is what was
 asked), but never because of a label.
+
+A page may have read the settings long before it saves them, and a chip that comes back
+or goes meanwhile changes the path of its fans and sensors. So the settings have a
+revision (`Supervisor.revision`), which counts the changes of what is in force. It comes
+with every answer that holds the settings and is in the status (`settings_revision`), so
+a page knows when to read them again; and a save names the revision its document was
+made from (`revision`, next to the settings). `apply` then follows the paths of that
+revision through the moves made since (`_moved`, the last `MOVES_KEPT`, 100;
+`_renamed`), under the lock that the moves are made under. A document without a revision
+(a program, a backup) is taken as it is: a path of the settings in force is that fan or
+sensor, any other one is what the host has there.
 
 The extra temperature sensors are kept with their chip in the same way
 (`_placed_sensors`, `missing_hwmons`). One that is not on the host is not written to,

@@ -192,6 +192,20 @@ function renderSettings() {
   $("limit-chosen").textContent = own ? t("settings.limits_chosen", { count: own }) : "";
   $("advanced-summary").textContent = t("settings.advanced_summary", { interval: settings.interval_s, days: settings.history_days });
   renderCron();
+  state.formRevision = state.settingsRevision;
+  state.formDrawn = formFields();
+}
+
+// Everything that can be typed or ticked in the form, as one text to compare.
+function formFields() {
+  return JSON.stringify([...$("settings-form").querySelectorAll("input, select")].map((field) => (field.type === "checkbox" ? field.checked : field.value)));
+}
+
+// Whether drawing the form again would lose something: a change not saved, or a field in use.
+function settingsTouched() {
+  if (state.formRevision === null) return false; // never drawn
+  const active = document.activeElement;
+  return Boolean(active && active.matches("#settings-form input, #settings-form select")) || formFields() !== state.formDrawn;
 }
 
 // The drives that control the fans as the form now stands, as {key, kernel, id, name}:
@@ -388,10 +402,38 @@ function openFoldsWithErrors() {
   }
 }
 
-async function loadSettings() {
-  const data = await api("GET", "/api/settings");
+// What GET, PUT and DELETE /api/settings answer: the settings in force, where they come from and their revision.
+function takeSettings(data) {
   state.settings = data.settings;
   state.settingsSource = data.source;
+  state.settingsRevision = data.revision;
+}
+
+async function loadSettings() {
+  takeSettings(await api("GET", "/api/settings"));
+}
+
+// Called at every status. The settings in force changed on the server since the page read them: a fan or
+// a sensor was found under another hwmon number, or another page saved. They are read again, with the
+// names, which follow their fans, and the hardware, which draws the tab shown. An open form is drawn
+// again only when nothing in it would be lost; else it keeps the paths of its revision, which its save
+// names, and the server follows the fans and sensors that moved since.
+async function followSettings() {
+  if (state.followingSettings) return;
+  if (state.status.settings_revision !== state.settingsRevision) {
+    state.followingSettings = true;
+    try {
+      const [settings, labels] = await Promise.all([api("GET", "/api/settings"), api("GET", "/api/labels")]);
+      takeSettings(settings);
+      state.labels = labels;
+      await pollHardware();
+    } catch {
+      return; // the next status tries again
+    } finally {
+      state.followingSettings = false;
+    }
+  }
+  if (state.tab === "settings" && state.formRevision !== state.settingsRevision && !settingsTouched()) renderSettings();
 }
 
 async function saveSettings(event) {
@@ -400,9 +442,7 @@ async function saveSettings(event) {
   result.textContent = "";
   showProblems([]);
   try {
-    const data = await api("PUT", "/api/settings", collectSettings());
-    state.settings = data.settings;
-    state.settingsSource = data.source;
+    takeSettings(await api("PUT", "/api/settings", { ...collectSettings(), revision: state.formRevision }));
     renderSettings();
     result.textContent = t("settings.saved");
     result.className = "small ok";
@@ -437,9 +477,7 @@ async function resetSettings() {
   disarmReset();
   const result = $("save-result");
   try {
-    const data = await api("DELETE", "/api/settings");
-    state.settings = data.settings;
-    state.settingsSource = data.source;
+    takeSettings(await api("DELETE", "/api/settings"));
     renderSettings();
     showProblems([]); // the errors of an earlier save belong to values that are gone
     result.textContent = t("settings.reset_done");
@@ -520,9 +558,7 @@ async function importSettings(file) {
   }
   try {
     // The server checks the settings as if they were typed in the form.
-    const data = await api("PUT", "/api/settings", doc.settings);
-    state.settings = data.settings;
-    state.settingsSource = data.source;
+    takeSettings(await api("PUT", "/api/settings", doc.settings));
     for (const [key, label] of Object.entries(doc.labels || {})) {
       if (typeof label === "string") state.labels = await api("PUT", "/api/labels", { key, label });
     }

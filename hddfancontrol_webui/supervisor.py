@@ -83,6 +83,8 @@ PWM_TEST_MAX_S = 600.0
 PWM_TEST_STALE_MIN_S = 120.0
 # test.stopped_by when the watch itself failed (the others are the safety reasons of fancontrol: hot, stale).
 PWM_TEST_STOPPED_ERROR = "error"
+# How many changes of the paths of fans and sensors are remembered (Supervisor._renamed), the newest.
+MOVES_KEPT = 100
 
 
 # ---------------------------
@@ -411,6 +413,25 @@ def _aside(pwms: Sequence[Pwm | Hwmon], gone: list[int], known: set[str]) -> dic
 
 
 # ---------------------------
+#   _moves
+# ---------------------------
+def _moves(before: Settings, after: Settings) -> dict[str, str]:
+    """{old path: new path} of the fans and extra sensors that Supervisor._place moved (it keeps their order).
+
+    A path that stood for two fans (a file of 0.14.3), found at two places,
+    is left out: it does not say which one it was.
+    """
+
+    def paths(settings: Settings) -> list[str]:
+        return [*(pwm.path for pwm in settings.pwms), *(hwmon.path for hwmon in settings.hwmons)]
+
+    found: dict[str, set[str]] = {}
+    for old, new in zip(paths(before), paths(after), strict=True):
+        found.setdefault(old, set()).add(new)
+    return {old: new for old, places in found.items() if len(places) == 1 for new in places if new != old}
+
+
+# ---------------------------
 #   Supervisor
 # ---------------------------
 class Supervisor:
@@ -461,7 +482,11 @@ class Supervisor:
         self.logs = logs
         self.temp_log = temp_log
         self.fans = fans
-        self.settings, self.source = store.load()
+        self._settings, self.source = store.load()
+        # Counts the changes of the settings in force, for whoever holds a copy of them (the pages).
+        self.revision = 0
+        # The fans and sensors that changed path, as (revision that did it, {old: new}): see _renamed.
+        self._moved: deque[tuple[int, dict[str, str]]] = deque(maxlen=MOVES_KEPT)
         self.hddfancontrol = Daemon(SOURCE_HDDFANCONTROL, hddfancontrol, logs, on_exit=self._measuring_lost)
         self.hdidle = Daemon(SOURCE_HDIDLE, hdidle, logs)
         self.manual = False
@@ -477,6 +502,18 @@ class Supervisor:
         self._start_failed = False
         # Set by release_fans at SIGTERM: nothing starts or changes any more.
         self.closing = False
+
+    @property
+    def settings(self) -> Settings:
+        """The settings in force."""
+        return self._settings
+
+    @settings.setter
+    def settings(self, settings: Settings) -> None:
+        """Put settings in force; a change of them counts in revision."""
+        if settings != self._settings:
+            self.revision += 1
+        self._settings = settings
 
     @property
     def mode(self) -> str:
@@ -527,7 +564,7 @@ class Supervisor:
             else:
                 settings, missing, lost = await self._place(self.settings)
                 await self._keep_place(settings)
-                self.settings, self.missing_pwms, self.missing_hwmons = settings, missing, lost
+                self._put_in_force(self.settings, settings, missing, lost)
                 if not self.test.running:
                     await self._stop_daemons()
                     await self._give_back_leftovers()
@@ -605,7 +642,7 @@ class Supervisor:
         sensors = list(zip(self.settings.hwmons, settings.hwmons, strict=True))
         found = [new.path for old, new in sensors if old.path in self.missing_hwmons and new.path not in lost]
         left = [new.path for old, new in sensors if old.path not in self.missing_hwmons and new.path in lost]
-        self.settings, self.missing_pwms, self.missing_hwmons = settings, missing, lost
+        self._put_in_force(self.settings, settings, missing, lost)
         if back:
             self._log("The chip of these fans came back, they are controlled again: " + ", ".join(back))
         if gone:
@@ -615,6 +652,29 @@ class Supervisor:
         if left:
             self._log("WARNING: the chip of these extra sensors is gone, they are not measured: " + ", ".join(left))
         return True
+
+    def _put_in_force(self, before: Settings, settings: Settings, missing: list[str], lost: list[str]) -> None:
+        """Put in force settings as _place returned them, given before, and remember the paths it changed (_renamed)."""
+        self.settings, self.missing_pwms, self.missing_hwmons = settings, missing, lost
+        if moves := _moves(before, settings):
+            self._moved.append((self.revision, moves))
+
+    def _renamed(self, settings: Settings, revision: int | None) -> Settings:
+        """Return settings made from those of an earlier revision with the paths that its fans and extra sensors have now.
+
+        A page fills its form from the settings it read. A chip that comes
+        back, or goes, meanwhile changes the path of its fans and sensors:
+        the old one is no fan any more, or one of another chip. Without a
+        revision (a program, a backup), the paths are taken as they are.
+        """
+        for when, moves in self._moved:
+            if revision is not None and when > revision:
+                settings = replace(
+                    settings,
+                    pwms=tuple(replace(pwm, path=moves.get(pwm.path, pwm.path)) for pwm in settings.pwms),
+                    hwmons=tuple(replace(hwmon, path=moves.get(hwmon.path, hwmon.path)) for hwmon in settings.hwmons),
+                )
+        return settings
 
     async def _watch_place(self) -> None:
         """Every place_period, look for the chips that may be elsewhere (recheck_fans); a failure is logged and the watch goes on."""
@@ -960,28 +1020,36 @@ class Supervisor:
             self._refuse_during_test()
             await self._restart()
 
-    async def apply(self, settings: Settings) -> None:
-        """Save new settings and restart with them."""
+    async def apply(self, settings: Settings, revision: int | None = None) -> None:
+        """Save new settings and restart with them.
+
+        revision is that of the settings they were made from, when it is
+        known (the page sends it): their paths are then followed to where
+        the fans and sensors are now.
+        """
         async with self._lock:
             self._refuse_during_test()
+            settings = self._renamed(settings, revision)
             # The chip of a fan is the host's to say: one sent with the settings (the page never
             # sends it) could only hide a fan from control. _placed finds the real one.
-            # A fan that is missing now keeps the chip the host gave it: without it, it would be
-            # a fan the host does not know (unknown_pwm), and nothing could be saved until its
-            # chip is back or the fan is taken out, with its values. It stays missing meanwhile.
+            # A fan of the settings in force keeps the chip the host gave it, whatever is at its path
+            # now: a chip that is gone leaves it missing, and one that changed number is followed.
+            # Without its chip, a missing fan would be one the host does not know (unknown_pwm), and
+            # nothing could be saved until the chip is back or the fan is taken out, with its values.
             # The same for an extra sensor: without its chip, it could never be found again.
-            fans = {p.path: p.chip for p in self.settings.pwms if p.path in self.missing_pwms}
-            kept = {h.path: h.chip for h in self.settings.hwmons if h.path in self.missing_hwmons}
-            settings = replace(
+            fans = {pwm.path: pwm.chip for pwm in self.settings.pwms}
+            sensors = {hwmon.path: hwmon.chip for hwmon in self.settings.hwmons}
+            sent = replace(
                 settings,
                 pwms=tuple(replace(pwm, chip=fans.get(pwm.path)) for pwm in settings.pwms),
-                hwmons=tuple(replace(hwmon, chip=kept.get(hwmon.path)) for hwmon in settings.hwmons),
+                hwmons=tuple(replace(hwmon, chip=sensors.get(hwmon.path)) for hwmon in settings.hwmons),
             )
-            settings, missing, lost = await self._place(settings)
+            settings, missing, lost = await self._place(sent)
             if problems := await self._host_problems(settings):
                 raise SettingsError(problems)
             await asyncio.to_thread(self.store.save, settings)
-            self.settings, self.source, self.missing_pwms, self.missing_hwmons = settings, SOURCE_FILE, missing, lost
+            self.source = SOURCE_FILE
+            self._put_in_force(sent, settings, missing, lost)
             self._log("Settings saved, restarting")
             await self._restart()
 
@@ -1011,7 +1079,7 @@ class Supervisor:
             self._refuse_during_test()
             await asyncio.to_thread(self.store.reset)
             settings, self.source = await asyncio.to_thread(self.store.load)
-            self.settings, self.missing_pwms, self.missing_hwmons = await self._place(settings)
+            self._put_in_force(settings, *await self._place(settings))
             self._log("Saved settings deleted, using the environment variables")
             await self._restart()
 
@@ -1228,6 +1296,7 @@ class Supervisor:
             "control_mode": self.settings.control_mode,
             "manual": self.manual,
             "settings_source": self.source,
+            "settings_revision": self.revision,
             "settings_error": None if self.store.error is None else self.store.error.problems,
             "daemons": {
                 SOURCE_HDDFANCONTROL: self.hddfancontrol.status(),

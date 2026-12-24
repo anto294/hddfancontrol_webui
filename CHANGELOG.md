@@ -9,6 +9,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- **A page left open no longer saves a fan or a sensor where it was before.** The page
+  read the settings only when it was loaded. Opened while the chip of a fan or of a
+  temperature sensor was missing (its module not loaded yet, for example), it kept the
+  old place when the chip came back under another hwmon number, and the next save,
+  whatever was changed, sent that place back. The sensor was then missing for good, with
+  the fans at full speed if it had a range; the fan made the save fail until the page
+  was loaded again. The page now follows the settings by itself, and a save made from
+  an older page finds the fans and sensors where they are now. What you are typing in
+  **Settings** stays.
 - **A fan is never taken for the output of another chip while the web UI runs.** When a
   chip lost its hwmon number to another one (a module loaded again, a USB fan controller
   plugged in again), the web UI went on writing the old place: it drove the other chip's
