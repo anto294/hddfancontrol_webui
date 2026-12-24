@@ -108,6 +108,6 @@ else
         "" | 1 | true | yes | on) scheme=https ;;
         *) scheme=http ;;
     esac
-    say "Installed and started: $scheme://$(hostname):${port:-28462}"
+    say "Installed and started: $scheme://$(uname -n):${port:-28462}"
 fi
 say "Settings: $ETC/env   Data: $DATA   Logs: journalctl -u hddfancontrol-webui"
