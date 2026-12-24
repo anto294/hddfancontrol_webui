@@ -360,7 +360,7 @@ def test_a_restart_of_fan_control_does_not_end_the_hot_alert(
     assert monitor.alerts is not None
     monitor.temp_log.fence()
     assert HOT not in monitor.conditions({}, now=0.0)  # nothing was hot before: nothing is held
-    monitor.temp_log._fence = None
+    monitor.temp_log._fence, monitor.temp_log._key = (0, 0), None
     kind, params = monitor.conditions({}, now=0.0)[HOT]
     monitor.alerts.active[HOT] = {"kind": kind, "params": params, "since": 0}
     monitor.alerts.active["safety"] = {"kind": "safety", "params": {}, "since": 0}

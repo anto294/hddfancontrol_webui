@@ -127,6 +127,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   each fan gets the mode it had before. A chip can refuse it (the adt7475 driver does
   after its module is loaded again), and the fan then stayed at its last speed, however
   low, with nobody driving it.
+- **A wrong clock no longer keeps the fans at full speed.** When the clock was set back, or
+  was behind after a boot (an empty battery on the motherboard and no network), the new
+  temperatures looked older than the last ones and were ignored, until the clock caught
+  up.
 - **A chip that goes away or changes number is found without restarting the
   container.** Only a new start of the container found it; **Restart** did not. The web
   UI now looks for it within a minute, and at every restart, save, manual control and

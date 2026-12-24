@@ -98,8 +98,8 @@ class TempLog:
         self.path = path
         self._key: tuple[int, int] | None = None
         self._latest: dict[str, Any] | None = None
-        # Samples up to this time belong to an earlier run of hddfancontrol (fence).
-        self._fence: datetime | None = None
+        # The inode and the size the file had at the last fence(): what comes before belongs to an earlier run.
+        self._fence: tuple[int, int] = (0, 0)
         # The web server and the fan controller read from different threads.
         self._lock = threading.Lock()
 
@@ -112,10 +112,7 @@ class TempLog:
         last fence() is no sample.
         """
         with self._lock:
-            sample = self._newest()
-            if sample is not None and self._fence is not None and datetime.fromisoformat(sample["time"]) <= self._fence:
-                return None
-            return sample
+            return self._newest()
 
     def fence(self) -> None:
         """hddfancontrol starts again: the samples written so far are not read any more.
@@ -123,11 +120,20 @@ class TempLog:
         Which values of a sample are drives and which are sensors depends
         on the settings it was written with, so a sample of the run before
         must never be read with new ones; it would also count as fresh.
+
+        By their place in the file, which hddfancontrol only appends to, and
+        not by their time: with a clock set back, or behind after a boot (no
+        battery, no network), the new samples are older than the last one of
+        the run before, and all of them would be taken for old.
         """
         with self._lock:
-            sample = self._newest()
-            if sample is not None:
-                self._fence = datetime.fromisoformat(sample["time"])
+            self._latest = None
+            try:
+                info = self.path.stat()
+            except OSError:  # no file yet
+                self._key, self._fence = None, (0, 0)
+                return
+            self._key, self._fence = (info.st_mtime_ns, info.st_size), (info.st_ino, info.st_size)
 
     def _newest(self) -> dict[str, Any] | None:
         """The newest sample of the file, read again only when it changed. The lock is held."""
@@ -139,16 +145,21 @@ class TempLog:
         if key == self._key or info.st_size == 0:
             return self._latest
         self._key = key
-        sample = self._read_last(info.st_size)
+        inode, begin = self._fence
+        if info.st_ino != inode or info.st_size < begin:
+            # Another file since the fence: at the first sample of a day, hddfancontrol compresses the old one.
+            begin = 0
+            self._fence = (info.st_ino, begin)
+        sample = self._read_last(info.st_size, begin)
         if sample is not None:
             self._latest = sample
         return self._latest
 
-    def _read_last(self, size: int) -> dict[str, Any] | None:
-        """Read the last complete line of the file."""
+    def _read_last(self, size: int, begin: int) -> dict[str, Any] | None:
+        """Read the last complete line of the file, from begin on."""
         try:
             with self.path.open("rb") as handle:
-                handle.seek(max(0, size - TAIL_BYTES), os.SEEK_SET)
+                handle.seek(max(begin, size - TAIL_BYTES), os.SEEK_SET)
                 tail = handle.read(TAIL_BYTES)
         except OSError as err:
             _LOGGER.warning("Cannot read %s: %s", self.path, err)

@@ -36,11 +36,14 @@ be taken for the second.
 
 Since that split depends on the settings a line was written with, the samples of an
 earlier run are never read with new ones: before each start of hddfancontrol the
-supervisor calls `TempLog.fence`, and `latest()` gives nothing until a newer sample
+supervisor calls `TempLog.fence`, and `latest()` gives nothing until another sample
 comes. Fan control treats that as waiting (full speed), and the alerts, the `[temps]`
 line, `/metrics` and the page see no sample either. Without the fence, dropping an
 extra sensor made the processor a drive (full speed, a false "drive hot" alert), and
-adding one made the last drive a sensor for up to an interval.
+adding one made the last drive a sensor for up to an interval. The fence is a place in
+the file, never a time: hddfancontrol only appends to it (at the first sample of a day it
+compresses the file and starts another), while by a clock that was set back, or is behind
+after a boot, every new sample is older than the last one of the run before.
 
 The count changes at the fence, not when the settings do. New settings are in force
 while hddfancontrol is still being stopped, and its last sample is readable until the
@@ -60,7 +63,7 @@ last `average` samples of each drive (the `--average` of hddfancontrol has no ef
 since hddfancontrol drives no fan).
 
 When hddfancontrol stops (it crashed, or it is being restarted), the `on_exit` hook of
-its `Daemon` tells the fan controller (`measuring_lost`): full speed until a newer
+its `Daemon` tells the fan controller (`measuring_lost`): full speed until another
 sample arrives. In manual control too: `_manual_step` takes it as stale temperatures
 (`safety_reason` "stale"), so every fan goes to full speed at once instead of after the
 stale limit, and stays there until manual control ends, like any safety of manual

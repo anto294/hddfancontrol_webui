@@ -632,7 +632,7 @@ class FanController:
         # step, or a value could land just after the fans went to full speed.
         self._manual_lock = threading.Lock()
         self._temps = DriveTemps(0)
-        # Set when hddfancontrol ended: samples up to this time are not trusted.
+        # Set when hddfancontrol ended: the time of its last sample, which is not trusted until another one comes.
         self._lost: str | None = None
         # An extra sensor with a range is not measured (start_control): full speed.
         self._sensor_lost = False
@@ -843,7 +843,7 @@ class FanController:
         stale_after = max(3 * interval, 120.0)
         min_speed = settings.min_fan_speed_prct / 100
         controllers = {p.path: PiController(settings.target_temp, settings.drive_temp_max, min_speed) for p in settings.pwms}
-        started = datetime.now(UTC)
+        started = time.monotonic()
         self._temps = DriveTemps(NULL_HOLD_INTERVALS * interval, settings.average)
         # Curve mode: the temperature each drive last asked for (it must cool CURVE_COOLDOWN to ask for less).
         asked: dict[str, float] = {}
@@ -880,14 +880,13 @@ class FanController:
         asked: dict[str, float],
         interval: float,
         stale_after: float,
-        started: datetime,
+        started: float,
     ) -> None:
-        """Read the temperatures once and set the speed of each fan."""
-        now = datetime.now(UTC)
+        """Read the temperatures once and set the speed of each fan. started is on the monotonic clock."""
         latest = self._latest()
-        age = _age_seconds(latest, now)
-        waiting = (now - started).total_seconds() < stale_after
-        if self._lost is not None and latest and latest["time"] > self._lost:
+        age = _age_seconds(latest, datetime.now(UTC))
+        waiting = time.monotonic() - started < stale_after
+        if self._lost is not None and latest and latest["time"] != self._lost:
             self._lost = None
         lost = self._lost is not None
         if lost or _is_stale(age, stale_after):
@@ -952,7 +951,7 @@ class FanController:
         chosen.
         """
         stale_after = max(3 * float(settings.interval_s), 120.0)
-        started = datetime.now(UTC)
+        started = time.monotonic()
         self._temps = DriveTemps(NULL_HOLD_INTERVALS * float(settings.interval_s))
         while True:
             try:
@@ -967,17 +966,17 @@ class FanController:
             await asyncio.sleep(settings.interval_s)
 
     def drive_danger(
-        self, settings: Settings, temps_state: DriveTemps, started: datetime, stale_after: float
+        self, settings: Settings, temps_state: DriveTemps, started: float, stale_after: float
     ) -> tuple[str | None, float | None]:
         """Check the drives once: (SAFETY_HOT, hottest), (SAFETY_STALE, None) or (None, None).
 
         SAFETY_HOT when a drive is at its maximum; SAFETY_STALE when drives
         are set and no sample is newer than stale_after (counted from
-        started). Blocking (reads the temperature log). Used by manual control and by
-        the watch of the PWM test; temps_state keeps a sleeping drive's last
-        temperature between calls.
+        started, on the monotonic clock: one that is set back must not make
+        the wait longer). Blocking (reads the temperature log). Used by
+        manual control and by the watch of the PWM test; temps_state keeps a
+        sleeping drive's last temperature between calls.
         """
-        now = datetime.now(UTC)
         latest = self._latest()
         temps_state.per_drive(latest, len(settings.hwmons))
         names = self._kernel_names()
@@ -990,25 +989,25 @@ class FanController:
         ]
         if hot:
             return SAFETY_HOT, max(hot)
-        age = _age_seconds(latest, now)
-        waiting = (now - started).total_seconds() < stale_after
+        age = _age_seconds(latest, datetime.now(UTC))
+        waiting = time.monotonic() - started < stale_after
         if settings.drives and not waiting and _is_stale(age, stale_after):
             return SAFETY_STALE, None
         return None, None
 
     async def watch_drives(
-        self, settings: Settings, temps_state: DriveTemps, started: datetime, stale_after: float
+        self, settings: Settings, temps_state: DriveTemps, started: float, stale_after: float
     ) -> tuple[str | None, float | None]:
         """drive_danger, with the drive names refreshed first; the blocking part runs in a thread."""
         await self._refresh_names()
         return await asyncio.to_thread(self.drive_danger, settings, temps_state, started, stale_after)
 
-    def _manual_step(self, settings: Settings, stale_after: float, started: datetime) -> None:
+    def _manual_step(self, settings: Settings, stale_after: float, started: float) -> None:
         """Check the drives once; a drive at its maximum, old temperatures or a stopped hddfancontrol put every fan at full speed."""
         lost = self._lost
         if lost is not None:
             latest = self._latest()
-            if latest and latest["time"] > lost:
+            if latest and latest["time"] != lost:
                 self._lost = lost = None
         reason: str | None
         hottest: float | None

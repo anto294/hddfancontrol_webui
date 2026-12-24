@@ -1295,7 +1295,7 @@ class Supervisor:
             return
         interval = float(settings.interval_s)
         temps = DriveTemps(NULL_HOLD_INTERVALS * interval)
-        started = datetime.now(UTC)
+        started = time.monotonic()
         stale_after = max(3 * interval, PWM_TEST_STALE_MIN_S)
         while True:
             await asyncio.sleep(interval)

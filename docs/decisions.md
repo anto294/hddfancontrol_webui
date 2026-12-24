@@ -222,12 +222,17 @@ never stops fans that Restart or a save got going since: it could fail again, an
 them without control. (2026-12-17)
 
 **The temperature samples of an earlier run of hddfancontrol are fenced off.** Before
-each start of hddfancontrol, `TempLog.fence` records the time of the newest sample, and
-nothing reads a sample that old again. Why: drives and extra sensors are told apart by
+each start of hddfancontrol, `TempLog.fence` records where the file ends, and nothing
+reads what comes before again. Why: drives and extra sensors are told apart by
 their place in the line, which depends on the settings; and after a restart fan control
 counted the old sample as fresh. A few seconds without a sample cost full speed; a
 sensor read as a drive costs a false alarm, a drive read as a sensor a missed one.
-(2026-11-20)
+(2026-11-20) The fence used to be the time of the newest sample. With a clock set back,
+or behind after a boot (an empty battery on the motherboard, no network), every new
+sample was older than that and was hidden, and the fans ran at full speed until the clock
+caught up, for good without a network. For the same reason a hddfancontrol that ended is
+back when its last sample is another one, not a newer one, and the time given to the first
+sample is measured on the monotonic clock. (2026-12-25)
 
 **A sample is counted with the sensors of the run that wrote it.** `Supervisor.sensors`
 is what hddfancontrol was last started with, and it changes right after the fence, not

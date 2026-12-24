@@ -291,31 +291,30 @@ async def test_auto_mode_failsafe(fake_sys: Path, fast: None, monkeypatch: pytes
     """Without recent temperatures, full speed; when they come back, control resumes."""
     current: dict[str, Any] = {"value": sample({"sda": 30.0}, age=3600)}
     lines: list[str] = []
-    monkeypatch.setattr(fancontrol, "datetime", _Later)
+    monkeypatch.setattr(fancontrol, "time", _Later())
     fans = FanController(PwmWriter(fake_sys), lambda: current["value"], lines.append)
     fans.start_control(SETTINGS)
     await asyncio.sleep(0.1)
     assert fans.auto.failsafe and fans.auto.speed == 1.0
     assert read(fake_sys, "pwm1") == "255"
-    current["value"] = {"time": _Later.now(UTC).isoformat(), "temps": {"sda": 30.0, "coretemp.0/1": 60.0}}
+    current["value"] = sample({"sda": 30.0, "coretemp.0/1": 60.0})
     await asyncio.sleep(0.1)
     assert not fans.auto.failsafe
     assert any("full speed" in line for line in lines) and any("resumes" in line for line in lines)
     await fans.stop()
 
 
-class _Later(datetime):
-    """A clock that runs one hour ahead after the controller starts, to end the grace period."""
+class _Later:
+    """The clock of fancontrol, one hour ahead once the controller has started, to end the grace period."""
 
-    calls = 0
+    def __init__(self) -> None:
+        """Start on time."""
+        self.calls = 0
 
-    @classmethod
-    def now(cls, tz: Any = None) -> _Later:  # type: ignore[override]  # matches datetime.now
-        """Return the real time, plus one hour from the second call on."""
-        cls.calls += 1
-        real = datetime.now(tz)
-        shifted = real + timedelta(hours=1) if cls.calls > 1 else real
-        return cls.fromtimestamp(shifted.timestamp(), tz)
+    def monotonic(self) -> float:
+        """The real clock at the first call (the start), plus one hour from the second on."""
+        self.calls += 1
+        return time.monotonic() + (3600 if self.calls > 1 else 0)
 
 
 async def test_manual_control(fake_sys: Path, fast: None) -> None:
@@ -341,8 +340,7 @@ async def test_manual_control(fake_sys: Path, fast: None) -> None:
 
 async def test_manual_control_without_recent_temperatures(fake_sys: Path, fast: None, monkeypatch: pytest.MonkeyPatch) -> None:
     """With drives set, temperatures that stop coming in put the fans at full speed; without drives, nothing does."""
-    monkeypatch.setattr(fancontrol, "datetime", _Later)
-    _Later.calls = 0
+    monkeypatch.setattr(fancontrol, "time", _Later())
     old = sample({"sda A": 30.0, "coretemp.0/1": 50.0}, age=3600)
     lines: list[str] = []
     fans = FanController(PwmWriter(fake_sys), lambda: old, lines.append)
@@ -355,7 +353,7 @@ async def test_manual_control_without_recent_temperatures(fake_sys: Path, fast: 
     await fans.stop()
     assert fans.status()["safety_reason"] is None
 
-    _Later.calls = 0
+    monkeypatch.setattr(fancontrol, "time", _Later())
     no_drives = from_dict({"pwms": [{"path": PWM1, "start": 200, "stop": 75}], "interval_s": 1})
     fans = FanController(PwmWriter(fake_sys), lambda: None, lines.append)
     fans.start_manual(no_drives)
@@ -369,7 +367,7 @@ def test_manual_step_after_hddfancontrol_ended(fake_sys: Path) -> None:
     """A stopped hddfancontrol counts as stale in manual control, unless a newer sample came meanwhile."""
     current: dict[str, Any] = {"value": sample({"sda": 30.0, "coretemp.0/1": 50.0})}
     fans = FanController(PwmWriter(fake_sys), lambda: current["value"], lambda text: None)
-    started = datetime.now(UTC)
+    started = time.monotonic()
     fans.measuring_lost()
     current["value"] = sample({"sda": 30.0, "coretemp.0/1": 50.0}, age=-60)  # newer: measuring again
     fans._manual_step(SETTINGS, 3600, started)
@@ -380,12 +378,46 @@ def test_manual_step_after_hddfancontrol_ended(fake_sys: Path) -> None:
     assert read(fake_sys, "pwm1") == "255"
 
 
+def test_a_sample_after_the_clock_went_back_counts(fake_sys: Path) -> None:
+    """hddfancontrol ended and measures again: its new sample counts, though an hour older by a clock that was set back."""
+    current: dict[str, Any] = {"value": sample({"sda": 30.0, "coretemp.0/1": 50.0}, age=-3600)}
+    fans = FanController(PwmWriter(fake_sys), lambda: current["value"], lambda text: None)
+    fans.measuring_lost()
+    current["value"] = sample({"sda": 30.0, "coretemp.0/1": 50.0})
+    fans._manual_step(SETTINGS, 3600, time.monotonic())
+    assert not fans.safety and fans._lost is None
+    # The same for the fans in curve or auto mode.
+    current["value"] = sample({"sda": 30.0, "coretemp.0/1": 50.0}, age=-3600)
+    fans.measuring_lost()
+    current["value"] = sample({"sda": 30.0, "coretemp.0/1": 50.0})
+    controllers = {PWM1: PiController(40, 50, 0.2)}
+    fans._control_step(SETTINGS, controllers, {}, 1, 120, time.monotonic())
+    assert fans._lost is None and not fans.auto.failsafe and fans.auto.hottest == 30.0
+
+
+def test_stale_temperatures_are_told_whatever_the_clock_does(fake_sys: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The time given to the first sample is measured on a steady clock: one set back an hour does not add an hour to it."""
+
+    class Back(datetime):
+        """The clock of the host, an hour back since the start."""
+
+        @classmethod
+        def now(cls, tz: Any = None) -> Back:  # type: ignore[override]  # matches datetime.now
+            """The real time less one hour."""
+            return cls.fromtimestamp(datetime.now(tz).timestamp() - 3600, tz)
+
+    fans = FanController(PwmWriter(fake_sys), lambda: None, lambda text: None)
+    monkeypatch.setattr(fancontrol, "datetime", Back)
+    assert fans.drive_danger(SETTINGS, DriveTemps(60), time.monotonic(), 120) == (None, None)
+    assert fans.drive_danger(SETTINGS, DriveTemps(60), time.monotonic() - 121, 120) == ("stale", None)
+
+
 def test_drive_danger_checks_the_last_reading(fake_sys: Path) -> None:
     """A drive is at its maximum on its last reading, never on an average that lags behind."""
     current: dict[str, Any] = {}
     fans = FanController(PwmWriter(fake_sys), lambda: current["value"], lambda text: None)
     temps = DriveTemps(60, average=3)
-    started = datetime.now(UTC)
+    started = time.monotonic()
     for age, temp in ((20, 40.0), (10, 40.0), (0, 52.0)):  # averages 40, 40, then 44: under 50
         current["value"] = sample({"sda": temp, "coretemp.0/1": 50.0}, age=age)
         reason, hottest = fans.drive_danger(SETTINGS, temps, started, 3600)
@@ -411,7 +443,7 @@ async def test_auto_mode_survives_an_error(fake_sys: Path, fast: None) -> None:
 
 def test_manual_full_speed_is_written_again_after_a_failure(fake_sys: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A fan whose write fails when a drive gets hot is tried again at every step, not left at the user's value."""
-    started = datetime.now(UTC)
+    started = time.monotonic()
     hot = sample({"sda": 70.0, "coretemp.0/1": 50.0})
     lines: list[str] = []
     writer = PwmWriter(fake_sys)
