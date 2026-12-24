@@ -46,6 +46,16 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- **The sensor scan can no longer block the second fan chip of a Gigabyte motherboard.**
+  Many of them have two fan chips, and `sensors-detect`, which the Docker image ran at
+  every start, can block the second one. On the recent motherboards no driver finds that
+  chip any more, and even the BIOS may not be able to set it up, until the power is cut.
+  The web UI now loads the driver `it87` there, which since Linux 6.10 finds the chips
+  without disturbing them, also some that `sensors-detect` does not know (the IT87952E),
+  and runs `sensors-detect` only when the driver finds none. **If fans are missing on a
+  Gigabyte motherboard, often those of SYS_FAN4 to SYS_FAN6, shut the machine down, unplug
+  it for a minute and start it again.** On bare metal do not run `sensors-detect` by hand
+  there either: the README says what to do instead.
 - **Spin-down works for a drive that a virtual machine or LVM uses whole.** hd-idle 1.21
   looks only at the partitions of a drive, or at the first volume on it. A drive with
   partitions passed whole to a virtual machine (on Proxmox VE for example), or a whole

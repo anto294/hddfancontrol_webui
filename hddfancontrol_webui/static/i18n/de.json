@@ -42,7 +42,7 @@
   "daemon.restarting": "Startet neu",
   "daemon.failed": "Startet nicht",
   "state.asleep": "im Standby",
-  "banner.scanning": "Suche nach Sensorchips (sensors-detect): Das kann eine Minute dauern …",
+  "banner.scanning": "Suche nach Sensorchips: Das kann eine Minute dauern …",
   "banner.module_failed": "Das Kernelmodul {module} lässt sich nicht laden: {error}",
   "banner.truenas_hint": "Lade es unter TrueNAS SCALE auf dem Host: System → Erweiterte Einstellungen → Start-/Shutdown-Skripte → Hinzufügen, Typ „Befehl“, Befehl „modprobe {module}“, Wann „Nach der Initialisierung“ (Post Init). Führe den Befehl einmal in der TrueNAS-Shell aus (oder starte neu) und klicke dann auf Erneut suchen.",
   "banner.no_pwm": "Kein PWM-Ausgang gefunden. Wahrscheinlich ist das Kernelmodul des Lüfterchips nicht geladen.",

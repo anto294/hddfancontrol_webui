@@ -272,6 +272,14 @@ def test_report(fake_sys: Path, fake_dev: Path, tmp_path: Path) -> None:
     assert "== hwmon\n== modules\nnone of the usual ones" in report and report.endswith("/dev/ipmi0")
 
 
+def test_board_vendor(fake_sys: Path, fake_dev: Path) -> None:
+    """The maker of the motherboard from its DMI data, or nothing."""
+    assert Hardware(fake_dev, fake_sys).board_vendor() == ""
+    (fake_sys / "class" / "dmi" / "id").mkdir(parents=True)
+    (fake_sys / "class" / "dmi" / "id" / "board_vendor").write_text("Gigabyte Technology Co., Ltd.\n")
+    assert Hardware(fake_dev, fake_sys).board_vendor() == "Gigabyte Technology Co., Ltd."
+
+
 def test_hwmon_chips(fake_sys: Path, fake_dev: Path, tmp_path: Path) -> None:
     """Every chip with the name of its device, which holds the address of a Super I/O chip; "" without a device."""
     assert sorted(Hardware(fake_dev, fake_sys).hwmon_chips()) == [("acpitz", ""), ("nct6798", "nct6775.656")]

@@ -42,7 +42,7 @@
   "daemon.restarting": "Reiniciando",
   "daemon.failed": "No arranca",
   "state.asleep": "en reposo",
-  "banner.scanning": "Buscando los chips de sensores (sensors-detect); puede tardar un minuto…",
+  "banner.scanning": "Buscando los chips de sensores; puede tardar un minuto…",
   "banner.module_failed": "No se puede cargar el módulo del kernel {module}: {error}",
   "banner.truenas_hint": "En TrueNAS SCALE, cárgalo en el host: Sistema → Ajustes avanzados → Scripts de inicio/apagado → Añadir, Tipo «Comando», Comando «modprobe {module}», Cuándo «Post Init». Ejecuta el comando una vez en la shell de TrueNAS (o reinicia) y luego pulsa Buscar de nuevo.",
   "banner.no_pwm": "No se encontró ninguna salida PWM. Probablemente no está cargado el módulo del kernel del chip de los ventiladores.",

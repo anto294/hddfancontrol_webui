@@ -42,7 +42,7 @@
   "daemon.restarting": "جارٍ إعادة التشغيل",
   "daemon.failed": "تعذّر التشغيل",
   "state.asleep": "في وضع السكون",
-  "banner.scanning": "جارٍ البحث عن شرائح المستشعرات (sensors-detect)، وقد يستغرق ذلك دقيقة…",
+  "banner.scanning": "جارٍ البحث عن شرائح المستشعرات، وقد يستغرق ذلك دقيقة…",
   "banner.module_failed": "تعذّر تحميل وحدة النواة {module}: {error}",
   "banner.truenas_hint": "على TrueNAS SCALE، حمّلها على المضيف: \u2066System → Advanced Settings → Init/Shutdown Scripts → Add\u2069، واختر \u2066Type «Command»\u2069 و\u2066Command «modprobe {module}»\u2069 و\u2066When «Post Init»\u2069. شغّل الأمر مرة واحدة في سطر أوامر TrueNAS (Shell) أو أعد تشغيل الجهاز، ثم اضغط «إعادة الفحص».",
   "banner.no_pwm": "لم يُعثر على أي مخرج PWM. على الأرجح أن وحدة النواة الخاصة بشريحة المراوح غير محمّلة.",

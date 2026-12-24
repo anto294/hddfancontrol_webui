@@ -42,7 +42,7 @@
   "daemon.restarting": "Redémarrage",
   "daemon.failed": "Ne démarre pas",
   "state.asleep": "en veille",
-  "banner.scanning": "Recherche des puces de capteurs (sensors-detect) : cela peut prendre une minute…",
+  "banner.scanning": "Recherche des puces de capteurs : cela peut prendre une minute…",
   "banner.module_failed": "Impossible de charger le module du noyau {module} : {error}",
   "banner.truenas_hint": "Sur TrueNAS SCALE, chargez-le sur l’hôte : Système → Paramètres avancés → Scripts Init/Arrêt → Ajouter, Type « Commande », Commande « modprobe {module} », Quand « Initialisation postérieure » (Post Init). Exécutez la commande une fois dans le shell de TrueNAS (ou redémarrez), puis cliquez sur Relancer la recherche.",
   "banner.no_pwm": "Aucune sortie PWM trouvée. Le module du noyau de la puce des ventilateurs n’est probablement pas chargé.",

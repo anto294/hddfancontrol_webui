@@ -42,7 +42,7 @@
   "daemon.restarting": "正在重启",
   "daemon.failed": "无法启动",
   "state.asleep": "休眠",
-  "banner.scanning": "正在查找传感器芯片（sensors-detect），可能需要一分钟左右…",
+  "banner.scanning": "正在查找传感器芯片，可能需要一分钟左右…",
   "banner.module_failed": "无法加载内核模块 {module}：{error}",
   "banner.truenas_hint": "在 TrueNAS SCALE 上，请在主机上加载它：系统 → 高级设置 → 开机/关机脚本 → 添加，“类型”选“命令”，“命令”填“modprobe {module}”，“什么时候”选“初始化后期”（Post Init）。然后在 TrueNAS 的命令行中运行一次该命令（或重启），再点击“重新扫描”。",
   "banner.no_pwm": "未找到任何 PWM 输出，可能是风扇芯片的内核模块没有加载。",

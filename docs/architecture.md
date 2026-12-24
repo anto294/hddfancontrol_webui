@@ -173,16 +173,20 @@ cancelled at the stop; `checks` in the status is empty until they end.
    `PATH` (`program_missing`). It changes nothing, and a check that breaks is logged,
    never raised. `/sys` read only is left to its own mode and banner, a drive that is
    gone to the `drive_missing` alert. They run once: a fix needs a restart anyway.
-2. The sensor modules (`sensors-detect`), unless `LOAD_SENSOR_MODULES=false`. It looks for
-   the fan chips also when `i2c-dev` cannot be loaded, because the image has the folder
-   `/run/udev`: without it, and without `/dev/i2c-0`, sensors-detect gives up at once. A
-   failure never keeps the fans from being controlled. A scan always ends as `done`, at
-   start and when the page asks for one again (`POST /api/sensors/scan`): a program that
-   hangs is killed at `RUN_TIMEOUT` (300 s) and reported, and an unexpected error
-   lands in `detect_error`, so a later scan is never refused as `busy`. The page's scan
-   answers 202 at once and runs in the background (longer than the gateway's
-   `CORE_TIMEOUT_S`); the page follows `sensors.state` in the status and reads the
-   hardware again when it is `done`. The same output names the chips of the board
+2. The sensor modules (`scan_sensor_modules`), unless `LOAD_SENSOR_MODULES=false`:
+   `sensors-detect --auto` names the drivers of the chips, and the missing ones are loaded.
+   On a Gigabyte motherboard it can block the second fan chip, so the driver `it87` is
+   loaded first (`_found_by_it87`), and sensors-detect runs only when the driver finds no
+   chip it knows. Whatever the maker, it does not run once such a second chip is in hwmon.
+   `skipped` in the report says why it was not run. sensors-detect gives up at once when
+   `/dev/i2c-0` is missing (`i2c-dev` cannot be loaded) and nothing tells of udev, so the
+   image has the folder `/run/udev`. A failure never keeps the fans from being controlled.
+   A scan always ends as `done`, at start and when the page asks for one again
+   (`POST /api/sensors/scan`): a program that hangs is killed at `RUN_TIMEOUT` (300 s) and
+   reported, and an unexpected error lands in `detect_error`, so a later scan is never
+   refused as `busy`. The page's scan answers 202 at once and runs in the background (longer
+   than the gateway's `CORE_TIMEOUT_S`); the page follows `sensors.state` in the status and
+   reads the hardware again when it is `done`. The same output names the chips of the board
    (`detected_chips`): the Super I/O chips with their address and the driver
    sensors-detect knows, and those newer than its table by their ID alone.
    `without_driver` tells which of them no driver of this kernel reads, by what is in

@@ -348,6 +348,70 @@ may read a chip that sensors-detect does not know (the Nuvoton NCT6799D): only t
 support request has them. A chip of the SMBus, told by a few registers, and the interface
 of a BMC (`IPMI BMC KCS`, also `to-be-written`) are never named. (2026-12-24)
 
+**On a Gigabyte motherboard the driver `it87` looks for the fan chips, not sensors-detect.**
+Is it safe to run `sensors-detect --auto` at every start there? No. Many of these
+motherboards have a second Super I/O chip at 0x4e (IT8790E, IT8792E or IT8795E, IT87952E),
+which the BIOS leaves in configuration mode. sensors-detect takes it out of that mode,
+before and after its probe (`exit_superio`; the development version does too). The reasons:
+
+- The kernel driver avoids that on purpose for these chips (`FEAT_NOCONF`; commits
+  [4119693bd260](https://github.com/torvalds/linux/commit/4119693bd260),
+  [ff9dedd2da87](https://github.com/torvalds/linux/commit/ff9dedd2da87) and
+  [e58095cfc556](https://github.com/torvalds/linux/commit/e58095cfc556)): it can hang the
+  system or cut off the chip, and make the accesses to the first chip fail.
+- It happens. On the recent motherboards the chip is behind a bridge (IT8883), which answers
+  in its place when somebody opens the configuration mode again: then no driver finds the
+  chip, and its fans are gone. On an X670E AORUS MASTER the chip answered before a run of
+  sensors-detect, and no longer after it (issue
+  [15](https://github.com/frankcrawford/it87/issues/15) of `it87`, the driver outside the
+  kernel). The state can outlive a reboot, and then the BIOS cannot set the chip up either,
+  until the power is cut
+  ([it87 100](https://github.com/frankcrawford/it87/pull/100)). The developers of the
+  driver, the author of those commits among them, call it a known issue and tell people not
+  to run sensors-detect ([it87 51](https://github.com/frankcrawford/it87/issues/51),
+  [60](https://github.com/frankcrawford/it87/issues/60),
+  [64](https://github.com/frankcrawford/it87/issues/64),
+  [93](https://github.com/frankcrawford/it87/issues/93) and
+  [149](https://github.com/frankcrawford/it87/issues/149)).
+- One run is enough, and the worst moment is the first start after a boot. On a B650E AORUS
+  MASTER a program that was already reading the chip went on
+  ([LibreHardwareMonitor 2659](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/pull/2659));
+  it is the driver loaded afterwards that does not find it, and since Linux 6.10 it does not
+  put the chip back in its mode.
+
+So on the motherboards of "Gigabyte Technology Co., Ltd." the scan loads `it87` first: their
+fan chips are ITE's, and since Linux 6.10 that driver reads the ID without changing the
+mode. When it has a chip in hwmon, sensors-detect has nothing to add: its table even lacks
+chips that the driver reads, such as the IT87952E. When the module cannot be loaded, a banner
+asks to load it on the host, and nothing is probed. When the driver finds no chip it knows,
+there is no second chip left to block, since it knows all three: sensors-detect runs, and
+names the chip without a driver. When only the second chip has a driver (issue 21), the note
+of the Fans tab says that there is another, without its model. What is given up is that model,
+and the sensors of the SMBus that sensors-detect could also name.
+
+An older kernel gains less: up to Linux 6.9 the driver itself opens the configuration mode
+before it reads the ID, which hides a chip behind the bridge
+([it87 11](https://github.com/frankcrawford/it87/issues/11)), and up to 6.2 it also takes the
+second chips of the older motherboards out of it.
+
+For any other maker sensors-detect runs as before, but not once a second chip is in hwmon:
+every report of these chips that names the maker is of a Gigabyte motherboard, and so is
+every one that LibreHardwareMonitor lists with them, each next to a first chip. The same
+bridge is on an AAEON ([it87 117](https://github.com/frankcrawford/it87/issues/117)), and on
+some ASUS according to the driver's developers
+([it87 153](https://github.com/frankcrawford/it87/pull/153)); nothing is known of a fan chip
+behind it there, so nothing was done for them.
+
+Rejected: leaving it as it was; running it once and remembering the result for the
+motherboard and the kernel, since the first run does the harm already, and the driver tells
+at every start which chips it reads; skipping it only when a second chip is in hwmon, since
+the harm is done before the driver is loaded; reading the ID of the first chip ourselves, or
+shipping a changed sensors-detect, since code that writes to the ports as root would have to
+be tried on such a motherboard, and we have none. For the same reason the choice was checked
+only by running the real sensors-detect 3.6.2 in front of a model of the two chips, made
+from those reports: after it the driver no longer finds a chip behind the bridge, and
+without it the driver always does. (2026-12-24)
+
 ## Data
 
 **History and SMART summaries in SQLite.** Why: one file, no server, queries that

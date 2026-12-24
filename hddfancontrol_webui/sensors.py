@@ -9,6 +9,10 @@ The same output names the chips of the board, also those that no driver of
 this kernel reads (without_driver): their fans are nowhere in /sys, and the
 Fans tab says why.
 
+On a Gigabyte motherboard sensors-detect can block the second fan chip until
+the power is cut, so the kernel driver of those chips looks for them first,
+and sensors-detect runs only when it finds none (_found_by_it87).
+
 On some systems, TrueNAS SCALE first of all, modprobe from inside the
 container often fails: the module must then be loaded on the host, there with
 an Init/Shutdown Script. The result of every module is kept, and the web UI
@@ -19,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field, replace
@@ -53,6 +58,14 @@ FAMILY_ITE = "ITE"
 _ITE_NAMES = {0x8695: "it87952"}
 # ITE chips without sensors: the IT8883 is a bridge between two buses, on some boards at the second Super I/O address.
 _ITE_WITHOUT_SENSORS = frozenset({0x8883})
+
+# The maker of the motherboards whose second Super I/O chip sensors-detect can block (docs/decisions.md).
+GIGABYTE = "Gigabyte Technology Co., Ltd."
+# Those chips by hwmon name: the ones the driver it87 marks with FEAT_NOCONF, always the second of such a motherboard.
+SECOND_CHIPS = frozenset({"it8790", "it8792", "it87952"})
+MODULE_IT87 = "it87"
+# In the error of modprobe when a driver has looked and found no chip it knows.
+NO_DEVICE = "No such device"
 
 STATUS_ALREADY_LOADED = "already_loaded"
 STATUS_LOADED = "loaded"
@@ -94,10 +107,16 @@ class DetectedChip:
         return _KIND.sub("", self.name) if self.chip_id is None else f"{self.family} (ID 0x{self.chip_id:02x})"
 
     def __str__(self) -> str:
-        """The chip as the hardware support request gives it: all that sensors-detect says of it."""
-        if self.chip_id is None:
-            return f"{self.title} at 0x{self.address or 0:x}: driver {self.driver}"
-        return f"{self.title}: unknown chip" + (f", maybe at 0x{self.address:x}" if self.address is not None else "")
+        """The chip as the hardware support request gives it: all that is known of it."""
+        if self.chip_id is not None:
+            return f"{self.title}: unknown chip" + (f", maybe at 0x{self.address:x}" if self.address is not None else "")
+        if self.address is None:
+            return f"{self.title}: there is one that no driver reads"  # FIRST_CHIP
+        return f"{self.title} at 0x{self.address:x}: driver {self.driver}"
+
+
+# The first chip of a Gigabyte motherboard of which only the second has a driver: without sensors-detect its model is not known.
+FIRST_CHIP = DetectedChip("ITE Super I/O", NO_DRIVER)
 
 
 # ---------------------------
@@ -111,6 +130,8 @@ class SensorReport:
     detect_error: str = ""
     modules: list[ModuleResult] = field(default_factory=list)
     chips: list[DetectedChip] = field(default_factory=list)
+    # Why sensors-detect was not run, "" when it was.
+    skipped: str = ""
     finished_at: str | None = None
 
     @property
@@ -130,7 +151,8 @@ class SensorReport:
             return self.state.replace("_", " ")
         if self.detect_error:
             return f"failed: {self.detect_error}"
-        return "\n".join(map(str, self.chips)) or "no chip found"
+        skipped = [f"not run: {self.skipped}"] if self.skipped else []
+        return "\n".join([*skipped, *map(str, self.chips)]) or "no chip found"
 
 
 # ---------------------------
@@ -205,6 +227,7 @@ def without_driver(chips: Iterable[DetectedChip], hwmon_chips: Callable[[], list
     The latter only for ITE, whose names follow the ID: the kernel reads other
     families whose newer chips sensors-detect does not know, such as the
     Nuvoton NCT6799D. "IPMI BMC KCS" is the way to a server's BMC, not a chip.
+    FIRST_CHIP is read when hwmon has any ITE chip that is not a second one.
     """
     doubtful = [
         chip
@@ -222,6 +245,8 @@ def without_driver(chips: Iterable[DetectedChip], hwmon_chips: Callable[[], list
         # The drivers leave out the lowest three bits of the address, sensors-detect does not.
         if chip.address is not None and chip.address & ~7 in addresses:
             return True
+        if chip == FIRST_CHIP:
+            return bool(names - SECOND_CHIPS)
         return chip.chip_id is not None and _ITE_NAMES.get(chip.chip_id, f"it{chip.chip_id:04x}") in names
 
     return [chip for chip in doubtful if not driven(chip)]
@@ -242,12 +267,14 @@ def is_loaded(module: str, sys_root: Path = Path("/sys")) -> bool:
 #   _run
 # ---------------------------
 async def _run(*argv: str, limit_s: float = RUN_TIMEOUT) -> tuple[int, str]:
-    """Run a program and return its exit code and output.
+    """Run a program and return its exit code and output, in English (what it says is read here).
 
     A program that does not finish in time is killed and raises TimeoutError,
     an OSError like a program that cannot start.
     """
-    proc = await asyncio.create_subprocess_exec(*argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+    proc = await asyncio.create_subprocess_exec(
+        *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env={**os.environ, "LC_ALL": "C"}
+    )
     try:
         output, _ = await asyncio.wait_for(proc.communicate(), limit_s)
     except TimeoutError:
@@ -260,27 +287,112 @@ async def _run(*argv: str, limit_s: float = RUN_TIMEOUT) -> tuple[int, str]:
 
 
 # ---------------------------
-#   _ensure
+#   _load
 # ---------------------------
-async def _ensure(module: str, log: Log, modprobe: str, sys_root: Path) -> ModuleResult:
+async def _load(module: str, modprobe: str, sys_root: Path) -> ModuleResult:
     """Load a module unless the kernel has it already.
 
     The name comes after "--": _MODULE lets a name start with "-", and
     modprobe must never read one as an option.
     """
     if is_loaded(module, sys_root):
-        log(f"Module {module} is already loaded")
         return ModuleResult(module, STATUS_ALREADY_LOADED)
     try:
         code, output = await _run(modprobe, "--", module)
     except OSError as err:
         code, output = -1, str(err)
     if code == 0:
-        log(f"Loaded module {module}")
         return ModuleResult(module, STATUS_LOADED)
-    error = output or f"exit code {code}"
-    log(f"WARNING: cannot load module {module}: {error}. Load it on the host (see the web UI or the README).")
-    return ModuleResult(module, STATUS_FAILED, error)
+    return ModuleResult(module, STATUS_FAILED, output or f"exit code {code}")
+
+
+# ---------------------------
+#   _tell
+# ---------------------------
+def _tell(result: ModuleResult, log: Log) -> ModuleResult:
+    """Log what happened to a module, and return it."""
+    if result.status == STATUS_ALREADY_LOADED:
+        log(f"Module {result.module} is already loaded")
+    elif result.status == STATUS_LOADED:
+        log(f"Loaded module {result.module}")
+    else:
+        log(
+            f"WARNING: cannot load module {result.module}: {result.error}. "
+            "Load it on the host (see the web UI or the README)."
+        )
+    return result
+
+
+# ---------------------------
+#   _found_by_it87
+# ---------------------------
+async def _found_by_it87(report: SensorReport, log: Log, modprobe: str, sys_root: Path) -> bool:
+    """Where sensors-detect could block a fan chip, look with the driver it87 instead; whether sensors-detect is not needed.
+
+    The second Super I/O chip of a Gigabyte motherboard, SECOND_CHIPS, is left
+    in configuration mode by the BIOS and must stay so. sensors-detect takes
+    it out, and on the recent ones, where the chip is behind a bridge
+    (IT8883), a driver loaded later does not find it any more, sometimes
+    until the power is cut. The driver it87, which is the one of all their
+    fan chips, reads the ID first and leaves such a chip as it is (Linux 6.10
+    and later). So it is loaded before anything else:
+    - when hwmon then has a chip of it, sensors-detect has nothing to add;
+    - when it cannot be loaded, nothing is known, and sensors-detect waits;
+    - when it finds no chip it knows, there is no second chip left to block:
+      sensors-detect runs, and tells which chip has no driver.
+    The motherboard of any maker is left alone once a second chip is in hwmon.
+    """
+    hardware = Hardware(sys_root=sys_root)
+    gigabyte = await asyncio.to_thread(hardware.board_vendor) == GIGABYTE
+    found = _ite_chips(await asyncio.to_thread(hardware.hwmon_chips))
+    if not gigabyte and not found & SECOND_CHIPS:
+        return False
+    result = ModuleResult(MODULE_IT87, STATUS_ALREADY_LOADED)
+    if not found:
+        log("sensors-detect can block a fan chip of a Gigabyte motherboard: the driver it87 looks for the chips first")
+        result = await _load(MODULE_IT87, modprobe, sys_root)
+        found = _ite_chips(await asyncio.to_thread(hardware.hwmon_chips))
+        if not found and (result.status != STATUS_FAILED or NO_DEVICE in result.error):
+            log("The driver it87 finds no chip it knows")
+            return False
+    report.modules.append(_tell(result, log))
+    if found:
+        report.skipped = f"the driver it87 reads {', '.join(sorted(found))}, and sensors-detect could block a chip"
+    else:
+        report.skipped = "the driver it87 has to look first, since sensors-detect could block a chip of this motherboard"
+    log(f"sensors-detect is not run: {report.skipped}")
+    if gigabyte and found and found <= SECOND_CHIPS:
+        report.chips = [FIRST_CHIP]
+    return True
+
+
+# ---------------------------
+#   _ensure
+# ---------------------------
+async def _ensure(module: str, log: Log, modprobe: str, sys_root: Path) -> ModuleResult:
+    """Load a module unless the kernel has it already, and log what happened."""
+    return _tell(await _load(module, modprobe, sys_root), log)
+
+
+# ---------------------------
+#   _detect
+# ---------------------------
+async def _detect(report: SensorReport, log: Log, sensors_detect: str, modprobe: str, sys_root: Path) -> None:
+    """Run sensors-detect, load the modules it names and keep the chips it found. It needs i2c-dev to look at the SMBus."""
+    report.modules.append(await _ensure("i2c-dev", log, modprobe, sys_root))
+    log("Running sensors-detect --auto: this can take a minute")
+    try:
+        code, output = await _run(sensors_detect, "--auto")
+    except OSError as err:
+        log(f"Cannot run sensors-detect: {err}")
+        report.detect_error = str(err)
+        return
+    modules = chip_modules(output)
+    if not modules:
+        log(f"sensors-detect (exit code {code}) found no chip driver to load")
+    for module in modules:
+        report.modules.append(await _ensure(module, log, modprobe, sys_root))
+    report.chips = detected_chips(output)
 
 
 # ---------------------------
@@ -292,28 +404,14 @@ async def scan_sensor_modules(
     modprobe: str = MODPROBE_BIN,
     sys_root: Path = Path("/sys"),
 ) -> SensorReport:
-    """Find the chip drivers with sensors-detect and load those that are missing.
+    """Find the chip drivers and load those that are missing: with sensors-detect, unless _found_by_it87 is enough.
 
-    i2c-dev is needed by sensors-detect to look at the SMBus. Nothing here
-    stops the container: a module that cannot be loaded is only reported.
+    Nothing here stops the container: a module that cannot be loaded is only
+    reported.
     """
     report = SensorReport(state="running")
-    report.modules.append(await _ensure("i2c-dev", log, modprobe, sys_root))
-    log("Running sensors-detect --auto: this can take a minute")
-    try:
-        code, output = await _run(sensors_detect, "--auto")
-    except OSError as err:
-        log(f"Cannot run sensors-detect: {err}")
-        report.detect_error = str(err)
-        report.state = "done"
-        report.finished_at = datetime.now(UTC).isoformat()
-        return report
-    modules = chip_modules(output)
-    if not modules:
-        log(f"sensors-detect (exit code {code}) found no chip driver to load")
-    for module in modules:
-        report.modules.append(await _ensure(module, log, modprobe, sys_root))
-    report.chips = detected_chips(output)
+    if not await _found_by_it87(report, log, modprobe, sys_root):
+        await _detect(report, log, sensors_detect, modprobe, sys_root)
     # After the modules: one of them may read a chip that sensors-detect knows no driver for.
     hardware = Hardware(sys_root=sys_root)
     for chip in await asyncio.to_thread(without_driver, report.chips, hardware.hwmon_chips):

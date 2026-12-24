@@ -397,6 +397,10 @@ class Hardware:
                 )
         return device
 
+    def board_vendor(self) -> str:
+        """The maker of the motherboard, as its DMI data have it; "" without one."""
+        return _read(self._sys / "class" / "dmi" / "id" / "board_vendor") or ""
+
     def hwmon_chips(self) -> list[tuple[str, str]]:
         """Every hwmon chip as its name and the name of its device: ("it8792", "it87.2656"), "" for a chip without one.
 

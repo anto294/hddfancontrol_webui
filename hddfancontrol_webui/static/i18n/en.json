@@ -42,7 +42,7 @@
   "daemon.restarting": "Starting again",
   "daemon.failed": "Cannot start",
   "state.asleep": "asleep",
-  "banner.scanning": "Looking for the sensor chips (sensors-detect): this can take a minute…",
+  "banner.scanning": "Looking for the sensor chips: this can take a minute…",
   "banner.module_failed": "Cannot load the kernel module {module}: {error}",
   "banner.truenas_hint": "On TrueNAS SCALE, load it on the host: System → Advanced Settings → Init/Shutdown Scripts → Add, Type “Command”, Command “modprobe {module}”, When “Post Init”. Run the command once in the TrueNAS shell (or reboot), then press Scan again.",
   "banner.no_pwm": "No PWM output was found. The kernel module of the fan chip is probably not loaded.",

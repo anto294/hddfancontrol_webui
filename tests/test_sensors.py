@@ -9,6 +9,8 @@ from conftest import ScriptMaker
 
 from hddfancontrol_webui import sensors
 from hddfancontrol_webui.sensors import (
+    FIRST_CHIP,
+    GIGABYTE,
     STATUS_ALREADY_LOADED,
     STATUS_FAILED,
     STATUS_LOADED,
@@ -246,6 +248,140 @@ async def test_scan_looks_at_the_chips_after_loading_the_modules(fake_sys: Path,
     assert ("it8686", "it87.2624") in sensors.Hardware(sys_root=fake_sys).hwmon_chips()
     assert report.chips == [IT8686E, IT8792E]
     assert not any("no driver" in line for line in lines)
+
+
+# ---------------------------
+#   Motherboard
+# ---------------------------
+class Motherboard:
+    """A host whose modprobe loads it87, which then reads these chips, and whose sensors-detect counts its runs."""
+
+    def __init__(self, sys_root: Path, make_script: ScriptMaker, vendor: str, chips: dict[str, int], error: str = "") -> None:
+        """chips are those it87 finds, as {hwmon name: address}; error is what modprobe says instead of loading it."""
+        dmi = sys_root / "class" / "dmi" / "id"
+        dmi.mkdir(parents=True)
+        (dmi / "board_vendor").write_text(vendor + "\n")
+        self.sys_root = sys_root
+        self.calls = sys_root.parent / "calls"
+        self.lines: list[str] = []
+        note = f"open({str(self.calls)!r}, 'a').write"
+        self.detect = make_script("sensors-detect", f"{note}('sensors-detect\\n')\nprint({X470_OUTPUT!r})")
+        body = f"{note}(sys.argv[-1] + '\\n')\n"
+        if error:
+            body += f"print({error!r}, file=sys.stderr); sys.exit(1)\n"
+        for number, (name, address) in enumerate(chips.items(), start=20):
+            folder, device = sys_root / "class" / "hwmon" / f"hwmon{number}", f"it87.{address}"
+            body += f"os.makedirs({str(folder)!r}, exist_ok=True); open({str(folder / 'name')!r}, 'w').write({name!r})\n"
+            body += (
+                f"os.path.lexists({str(folder / 'device')!r}) or os.symlink({'../' + device!r}, {str(folder / 'device')!r})\n"
+            )
+        self.modprobe = make_script("modprobe", body + f"os.makedirs({str(sys_root / 'module' / 'it87')!r}, exist_ok=True)")
+
+    async def scan(self) -> SensorReport:
+        """Scan as the web UI does, at a start or when the page asks."""
+        return await scan_sensor_modules(self.lines.append, self.detect, self.modprobe, self.sys_root)
+
+    def ran(self) -> list[str]:
+        """The programs that ran: sensors-detect, and modprobe by the module it was given."""
+        return self.calls.read_text().split() if self.calls.exists() else []
+
+    def notes(self, report: SensorReport) -> list[str]:
+        """What the Fans tab names."""
+        return [chip.title for chip in without_driver(report.chips, sensors.Hardware(sys_root=self.sys_root).hwmon_chips)]
+
+
+@pytest.mark.parametrize(
+    ("chips", "notes"),
+    [
+        ({"it8689": 0xA40, "it87952": 0xA60}, []),
+        ({"it8689_90080909": 0xA40, "it87952_a008090a": 0xA60}, []),
+        ({"it8628": 0xA30}, []),
+        # Issue 21: the first chip, whose model only sensors-detect could tell.
+        ({"it8792": 0xA60}, ["ITE Super I/O"]),
+        ({"it87952_a008090a": 0xA60}, ["ITE Super I/O"]),
+    ],
+)
+async def test_a_gigabyte_motherboard_is_left_to_its_driver(
+    fake_sys: Path, make_script: ScriptMaker, chips: dict[str, int], notes: list[str]
+) -> None:
+    """sensors-detect never runs when it87 reads a chip: not at the first start, nor after it, nor when the page asks."""
+    board = Motherboard(fake_sys, make_script, GIGABYTE, chips)
+    first = await board.scan()
+    assert board.ran() == ["it87"]
+    assert [(m.module, m.status) for m in first.modules] == [("it87", STATUS_LOADED)] and first.state == "done"
+    assert board.notes(first) == notes
+    assert sum("no driver for the fan chip" in line for line in board.lines) == len(notes)
+    assert any(line.startswith("sensors-detect is not run: the driver it87 reads") for line in board.lines)
+    again = await board.scan()
+    assert board.ran() == ["it87"]  # it is there already: not even modprobe runs
+    assert [(m.module, m.status) for m in again.modules] == [("it87", STATUS_ALREADY_LOADED)]
+    assert board.notes(again) == notes and again.describe_chips().startswith("not run: the driver it87 reads")
+
+
+async def test_the_first_chip_gets_its_driver(fake_sys: Path, make_script: ScriptMaker) -> None:
+    """The note about a chip without a name goes when the driver reads a chip that is not a second one."""
+    board = Motherboard(fake_sys, make_script, GIGABYTE, {"it8792": 0xA60})
+    report = await board.scan()
+    assert report.chips == [FIRST_CHIP]
+    assert report.describe_chips().splitlines()[1:] == ["ITE Super I/O: there is one that no driver reads"]
+    folder = fake_sys / "class" / "hwmon" / "hwmon30"
+    folder.mkdir()
+    (folder / "name").write_text("it8686\n")
+    assert board.notes(report) == []
+
+
+async def test_a_gigabyte_motherboard_whose_chip_has_no_driver(fake_sys: Path, make_script: ScriptMaker) -> None:
+    """it87 looks and finds nothing it knows, so there is no second chip to block: sensors-detect names the one that is there."""
+    error = "modprobe: ERROR: could not insert 'it87': No such device"
+    board = Motherboard(fake_sys, make_script, GIGABYTE, {}, error)
+    report = await board.scan()
+    assert board.ran()[:2] == ["it87", "sensors-detect"] and report.skipped == ""
+    assert report.chips == [IT8686E, IT8792E] and board.notes(report) == ["ITE IT8686E"]
+    # Nobody is told to load on the host a module that has no chip there, but for one that sensors-detect names.
+    assert not any(
+        "cannot load module it87" in line
+        for line in board.lines[: board.lines.index("The driver it87 finds no chip it knows")]
+    )
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "modprobe: FATAL: Module it87 not found in directory /lib/modules/6.18.67-production+truenas",
+        "modprobe: ERROR: could not insert 'it87': Device or resource busy",
+        "modprobe: ERROR: could not insert 'it87': Operation not permitted",
+    ],
+)
+async def test_a_gigabyte_motherboard_whose_driver_cannot_look(fake_sys: Path, make_script: ScriptMaker, error: str) -> None:
+    """Nothing is known of its chips: the web UI says that the module has to be loaded, and sensors-detect does not run."""
+    board = Motherboard(fake_sys, make_script, GIGABYTE, {}, error)
+    report = await board.scan()
+    assert board.ran() == ["it87"] and report.failed == ["it87"] and report.modules[0].error == error
+    assert report.chips == [] and report.describe_chips().startswith("not run: the driver it87 has to look first")
+    # Loaded on the host, then Scan again.
+    (fake_sys / "module" / "it87").mkdir()
+    folder = fake_sys / "class" / "hwmon" / "hwmon30"
+    folder.mkdir()
+    (folder / "name").write_text("it8628\n")
+    report = await board.scan()
+    assert board.ran() == ["it87"] and report.failed == []
+
+
+async def test_other_motherboards_are_scanned_as_before(fake_sys: Path, make_script: ScriptMaker) -> None:
+    """sensors-detect runs at every start, and it87 is loaded only when it says so; but never once a second chip is in hwmon."""
+    board = Motherboard(fake_sys, make_script, "ASUSTeK COMPUTER INC.", {"it8792": 0xA60})
+    report = await board.scan()
+    assert board.ran() == ["sensors-detect", "it87"] and report.skipped == "" and report.chips == [IT8686E, IT8792E]
+    report = await board.scan()
+    assert board.ran() == ["sensors-detect", "it87"] and report.skipped
+    # On such a motherboard it may be the only one: nothing is said of another.
+    assert report.chips == [] and [(m.module, m.status) for m in report.modules] == [("it87", STATUS_ALREADY_LOADED)]
+
+
+async def test_programs_speak_english(make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch) -> None:
+    """What modprobe says is read ("No such device"): never in the language of the host."""
+    monkeypatch.setenv("LC_ALL", "it_IT.UTF-8")
+    assert await sensors._run(make_script("say", "print(os.environ['LC_ALL'], len(os.environ) > 2)")) == (0, "C True")
 
 
 def test_is_loaded(fake_sys: Path) -> None:

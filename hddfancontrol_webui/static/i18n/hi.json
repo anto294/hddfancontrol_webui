@@ -42,7 +42,7 @@
   "daemon.restarting": "फिर से शुरू हो रहा है",
   "daemon.failed": "शुरू नहीं हो पा रहा",
   "state.asleep": "स्टैंडबाय में",
-  "banner.scanning": "सेंसर चिप खोजी जा रही हैं (sensors-detect): इसमें एक मिनट लग सकता है…",
+  "banner.scanning": "सेंसर चिप खोजी जा रही हैं: इसमें एक मिनट लग सकता है…",
   "banner.module_failed": "कर्नेल मॉड्यूल {module} लोड नहीं हो सका: {error}",
   "banner.truenas_hint": "TrueNAS SCALE पर इसे होस्ट पर लोड करें: System → Advanced Settings → Init/Shutdown Scripts → Add, Type “Command”, Command “modprobe {module}”, When “Post Init”। यह कमांड एक बार TrueNAS शेल में चलाएँ (या रीबूट करें), फिर “फिर से स्कैन करें” दबाएँ।",
   "banner.no_pwm": "कोई PWM आउटपुट नहीं मिला। शायद फ़ैन चिप का कर्नेल मॉड्यूल लोड नहीं है।",
