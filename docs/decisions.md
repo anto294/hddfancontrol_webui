@@ -176,6 +176,17 @@ for each fan, since the chip is the host's to say (2026-11-20); and refusing a s
 from older settings, which would throw away what was typed for a change the user did not
 make. (2026-12-24)
 
+**An imported backup is looked for on the chips it was made with.** A backup has its own
+endpoint, `/api/backup`, and there the chip saved with each fan and sensor says whose path
+it was; the names of the fans follow them. Why: the page sent a backup as a normal save,
+which drops the chips and takes each path as it is now. After a boot that had changed the
+hwmon numbers, or on another machine, a fan of the backup became the output of the chip
+that had its number by then, driven with the start and stop values of the first, and
+nothing said so. The rule that the chip is the host's to say (2026-11-20) stays for a
+save, whose paths are of today. A fan whose chip is not there is missing, with its banner
+and its alert, rather than refused: the rest of the backup is worth having, and the module
+of the chip may only have to be loaded. (2026-12-24)
+
 **Saving never refuses a missing sensor, and keeps its chip.** A fan that was never a
 PWM output of the host is refused by `apply` (`unknown_pwm`); a sensor that is not
 there is saved and stays missing. The chip of a sensor is the host's to say, as for a fan, so
@@ -310,6 +321,97 @@ too. Urgent like a missing chip, since the fan is just as little controlled, and
 after 120 s of failures: a single failed write is repaired by the next step, and must
 not wake anybody. (2026-12-17)
 
+**hd-idle ships with a change that counts all the I/O of a drive.** `packaging/hd-idle.patch`,
+applied and tested at each build of the image, so in the tarball too. Why: 1.21, the latest
+stable release (October 2023), does not see that a drive with partitions is in use when a
+virtual machine has it whole, a common setup on Proxmox VE, nor when the I/O goes to an LVM
+volume that is not the first one of the drive: it stopped such a drive once, even while it
+was read, and never again after it woke up (hd-idle's issue 131). 1.22, a pre-release since
+January 2026, solves only the first case. The counters of the drive itself solve both, but
+from Linux 5.5 to 5.17 they also move with SMART commands, and a measured drive would never
+sleep: on those kernels nothing changes. Checked on Linux 6.12 and 7.3 with fake SCSI
+drives (`scsi_debug`) in eight layouts, with partitions, LVM, thin volumes and LUKS. To
+drop when a release of hd-idle has it. (2026-12-24)
+
+**A fan chip without a driver is a note in the Fans tab, shown only when nothing reads
+the chip.** Why: a motherboard with two fan chips showed three outputs at 0 RPM and no
+reason, while the BIOS showed every fan (issue 21); the scan had seen the other chip and
+dropped it. It is a note and not a banner because whoever reads it cannot fix it: the
+driver comes with the kernel. sensors-detect alone cannot tell, since its table is fixed
+and says `to-be-written` also when a newer kernel, or a driver from elsewhere, reads the
+chip. So a chip counts only when no hwmon device is at its address. A chip newer than the
+table comes with an ID and no address: an ITE one is looked for by its hwmon name, which
+follows the ID (`it8688`, with `it87952` for 0x8695; the driver from outside the kernel adds
+the model of the motherboard, `it8689_90080909`), and the IT8883 (0x8883), a bridge
+without sensors, is left out. Of the other families nothing is said, because the kernel
+may read a chip that sensors-detect does not know (the Nuvoton NCT6799D): only the
+support request has them. A chip of the SMBus, told by a few registers, and the interface
+of a BMC (`IPMI BMC KCS`, also `to-be-written`) are never named. (2026-12-24)
+
+**On a Gigabyte motherboard the driver `it87` looks for the fan chips, not sensors-detect.**
+Is it safe to run `sensors-detect --auto` at every start there? No. Many of these
+motherboards have a second Super I/O chip at 0x4e (IT8790E, IT8792E or IT8795E, IT87952E),
+which the BIOS leaves in configuration mode. sensors-detect takes it out of that mode,
+before and after its probe (`exit_superio`; the development version does too). The reasons:
+
+- The kernel driver avoids that on purpose for these chips (`FEAT_NOCONF`; commits
+  [4119693bd260](https://github.com/torvalds/linux/commit/4119693bd260),
+  [ff9dedd2da87](https://github.com/torvalds/linux/commit/ff9dedd2da87) and
+  [e58095cfc556](https://github.com/torvalds/linux/commit/e58095cfc556)): it can hang the
+  system or cut off the chip, and make the accesses to the first chip fail.
+- It happens. On the recent motherboards the chip is behind a bridge (IT8883), which answers
+  in its place when somebody opens the configuration mode again: then no driver finds the
+  chip, and its fans are gone. On an X670E AORUS MASTER the chip answered before a run of
+  sensors-detect, and no longer after it (issue
+  [15](https://github.com/frankcrawford/it87/issues/15) of `it87`, the driver outside the
+  kernel). The state can outlive a reboot, and then the BIOS cannot set the chip up either,
+  until the power is cut
+  ([it87 100](https://github.com/frankcrawford/it87/pull/100)). The developers of the
+  driver, the author of those commits among them, call it a known issue and tell people not
+  to run sensors-detect ([it87 51](https://github.com/frankcrawford/it87/issues/51),
+  [60](https://github.com/frankcrawford/it87/issues/60),
+  [64](https://github.com/frankcrawford/it87/issues/64),
+  [93](https://github.com/frankcrawford/it87/issues/93) and
+  [149](https://github.com/frankcrawford/it87/issues/149)).
+- One run is enough, and the worst moment is the first start after a boot. On a B650E AORUS
+  MASTER a program that was already reading the chip went on
+  ([LibreHardwareMonitor 2659](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/pull/2659));
+  it is the driver loaded afterwards that does not find it, and since Linux 6.10 it does not
+  put the chip back in its mode.
+
+So on the motherboards of "Gigabyte Technology Co., Ltd." the scan loads `it87` first: their
+fan chips are ITE's, and since Linux 6.10 that driver reads the ID without changing the
+mode. When it has a chip in hwmon, sensors-detect has nothing to add: its table even lacks
+chips that the driver reads, such as the IT87952E. When the module cannot be loaded, a banner
+asks to load it on the host, and nothing is probed. When the driver finds no chip it knows,
+there is no second chip left to block, since it knows all three: sensors-detect runs, and
+names the chip without a driver. When only the second chip has a driver (issue 21), the note
+of the Fans tab says that there is another, without its model. What is given up is that model,
+and the sensors of the SMBus that sensors-detect could also name.
+
+An older kernel gains less: up to Linux 6.9 the driver itself opens the configuration mode
+before it reads the ID, which hides a chip behind the bridge
+([it87 11](https://github.com/frankcrawford/it87/issues/11)), and up to 6.2 it also takes the
+second chips of the older motherboards out of it.
+
+For any other maker sensors-detect runs as before, but not once a second chip is in hwmon:
+every report of these chips that names the maker is of a Gigabyte motherboard, and so is
+every one that LibreHardwareMonitor lists with them, each next to a first chip. The same
+bridge is on an AAEON ([it87 117](https://github.com/frankcrawford/it87/issues/117)), and on
+some ASUS according to the driver's developers
+([it87 153](https://github.com/frankcrawford/it87/pull/153)); nothing is known of a fan chip
+behind it there, so nothing was done for them.
+
+Rejected: leaving it as it was; running it once and remembering the result for the
+motherboard and the kernel, since the first run does the harm already, and the driver tells
+at every start which chips it reads; skipping it only when a second chip is in hwmon, since
+the harm is done before the driver is loaded; reading the ID of the first chip ourselves, or
+shipping a changed sensors-detect, since code that writes to the ports as root would have to
+be tried on such a motherboard, and we have none. For the same reason the choice was checked
+only by running the real sensors-detect 3.6.2 in front of a model of the two chips, made
+from those reports: after it the driver no longer finds a chip behind the bridge, and
+without it the driver always does. (2026-12-24)
+
 ## Data
 
 **History and SMART summaries in SQLite.** Why: one file, no server, queries that
@@ -322,6 +424,15 @@ hour. (2026-11-16)
 
 **SMART with `-n standby`.** Why: reading SMART must never be the reason a drive spins
 up. A sleeping drive keeps its previous data. (2026-11-16)
+
+**A drive that runs a self-test is not spun down.** Why: a long test takes hours and does
+no I/O that hd-idle could see, so with the default spin-down time (600 s) the drive was
+stopped a few minutes into it, which interrupts the test (hd-idle's issue 126). hd-idle
+takes its drives when it starts, so it is started again without the drive, and with it
+when the test is over; hddfancontrol and the fans go on. The state of the test comes from
+the drive, read every 5 minutes, and not from an estimate of its length: a test waits for
+other I/O, and one of a 30 TB drive takes more than a day. After three days it does not
+count any more, because some old drives say forever that a test is running. (2026-12-24)
 
 **The temperature of a drivetemp chip is listed, never read.** `hwmons()` lists the
 inputs of a `drivetemp` chip (`_NO_READ_CHIPS`) with their path and label, and no

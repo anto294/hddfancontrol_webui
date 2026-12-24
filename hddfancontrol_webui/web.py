@@ -32,6 +32,7 @@ from typing import Any
 from aiohttp import web
 
 from .aio import cancel_and_wait
+from .backup import BackupError, make_backup, place_labels, read_backup
 from .bays import BayError, Bays
 from .bmc import Bmc, BmcConfigError
 from .const import (
@@ -54,8 +55,8 @@ from .httputil import read_json as _read_json
 from .labels import LabelError, Labels
 from .monitor import Monitor
 from .notify import NOTIFY_FORBIDDEN, NotifyError
-from .sensors import SensorReport, scan_sensor_modules
-from .settings import SettingsError, from_dict, is_drive_path, restore_notify_url
+from .sensors import SensorReport, scan_sensor_modules, without_driver
+from .settings import Settings, SettingsError, from_dict, is_drive_path, restore_notify_url
 from .supervisor import Busy, ReadOnly, SettingsBroken, Supervisor
 from .templog import TempLog, split_sample
 
@@ -243,10 +244,24 @@ async def get_status(request: web.Request) -> web.Response:
 
 
 # ---------------------------
+#   _hardware_snapshot
+# ---------------------------
+def _hardware_snapshot(app: web.Application) -> dict[str, Any]:
+    """The snapshot of the host, and no_driver: the fan chips of the last scan that no driver reads now. Blocking.
+
+    Looked at again each time and not only at the scan: the module may have been loaded since.
+    """
+    hardware = app[HARDWARE]
+    report: SensorReport = app[STATE]["sensors"]
+    chips = without_driver(report.chips, hardware.hwmon_chips)
+    return {**hardware.snapshot(), "no_driver": [chip.title for chip in chips]}
+
+
+# ---------------------------
 #   get_hardware
 # ---------------------------
 async def get_hardware(request: web.Request) -> web.Response:
-    """Drives and hwmon devices of the host.
+    """Drives, hwmon devices and fan chips without a driver of the host.
 
     Requests that arrive while a snapshot is being read wait for that one
     instead of starting their own: no cache, the next request after it reads
@@ -256,7 +271,7 @@ async def get_hardware(request: web.Request) -> web.Response:
     state = request.app[STATE]
     task: asyncio.Task[dict[str, Any]] | None = state.get("hardware_task")
     if task is None or task.done():
-        task = asyncio.create_task(asyncio.to_thread(request.app[HARDWARE].snapshot))
+        task = asyncio.create_task(asyncio.to_thread(_hardware_snapshot, request.app))
         task.add_done_callback(_snapshot_done)
         state["hardware_task"] = task
     return web.json_response(await asyncio.shield(task))
@@ -601,14 +616,17 @@ async def get_support(request: web.Request) -> web.Response:
     """What a hardware support request needs, for the issue form the page opens on GitHub.
 
     The fields are named as the form's (hardware_support.yml): system, host
-    (the same lines as the form's shell block), bmc (what the web UI knows of
-    the BMC, experimental) and logs. Nothing leaves the host here: the page
-    shows it all, and the user decides to send it. The log lines lose their
-    addresses and the serial numbers in the by-id names of the drives, as
-    the form promises.
+    (the chips of the sensor scan, then the same lines as the form's shell
+    block), bmc (what the web UI knows of the BMC, experimental) and logs.
+    The chips come first because the page cuts the host part from its end
+    when the link gets too long. Nothing leaves the host here: the page shows
+    it all, and the user decides to send it. The log lines lose their
+    addresses and the serial numbers in the by-id names of the drives, as the
+    form promises.
     """
     app = request.app
-    host = await asyncio.to_thread(app[HARDWARE].report)
+    report: SensorReport = app[STATE]["sensors"]
+    host = f"== sensors-detect\n{report.describe_chips()}\n{await asyncio.to_thread(app[HARDWARE].report)}"
     names = await asyncio.to_thread(app[HARDWARE].kernel_names)
     runs_in = "Docker image" if any(mark.exists() for mark in CONTAINER_MARKS) else "bare metal"
     lines = [line for line in app[SUPERVISOR].logs.since(0) if line["source"] in SUPPORT_SOURCES]
@@ -720,10 +738,10 @@ async def get_cron(request: web.Request) -> web.Response:
 # ---------------------------
 #   _settings_answer
 # ---------------------------
-def _settings_answer(supervisor: Supervisor) -> web.Response:
+def _settings_answer(supervisor: Supervisor, **more: Any) -> web.Response:
     """The settings in force, with notify_url masked (its token never leaves the core), where they come from and their revision."""
     return web.json_response(
-        {"settings": supervisor.settings.masked_dict(), "source": supervisor.source, "revision": supervisor.revision}
+        {"settings": supervisor.settings.masked_dict(), "source": supervisor.source, "revision": supervisor.revision, **more}
     )
 
 
@@ -755,8 +773,17 @@ async def put_settings(request: web.Request) -> web.Response:
     revision = data.get("revision")  # a dict: from_dict takes nothing else
     if isinstance(revision, bool) or not isinstance(revision, int):
         revision = None
+    applied = await _apply(request.app, settings, revision=revision)
+    return applied if isinstance(applied, web.Response) else _settings_answer(supervisor)
+
+
+# ---------------------------
+#   _apply
+# ---------------------------
+async def _apply(app: web.Application, settings: Settings, **how: Any) -> Settings | web.Response:
+    """Supervisor.apply(settings, **how): the settings as they were saved, or the answer that says why they were not."""
     try:
-        await supervisor.apply(settings, revision)
+        applied = await app[SUPERVISOR].apply(settings, **how)
     except SettingsError as err:  # a fan that is no PWM output of the host
         return _json_error(400, "invalid_settings", err.problems)
     except Busy:
@@ -764,8 +791,48 @@ async def put_settings(request: web.Request) -> web.Response:
     except OSError as err:
         _LOGGER.error("Cannot save the settings: %s", err)
         return _json_error(500, "save_failed")
-    await _unarchive_monitored(request.app)
-    return _settings_answer(supervisor)
+    await _unarchive_monitored(app)
+    return applied
+
+
+# ---------------------------
+#   get_backup
+# ---------------------------
+async def get_backup(request: web.Request) -> web.Response:
+    """The settings and the names of drives and fans in one document, to keep in a file (backup.py)."""
+    app = request.app
+    return web.json_response(await asyncio.to_thread(make_backup, app[SUPERVISOR].settings, app[LABELS].all(), app[HARDWARE]))
+
+
+# ---------------------------
+#   post_backup
+# ---------------------------
+async def post_backup(request: web.Request) -> web.Response:
+    """Check a backup, whole, then apply it: the settings, with each fan and sensor where its chip is now, and the names.
+
+    The answer is that of the settings, with every name (labels).
+    """
+    app = request.app
+    supervisor = app[SUPERVISOR]
+    try:
+        backup = read_backup(await _read_json(request), supervisor.settings)
+        app[LABELS].check(backup.labels)
+    except BackupError:
+        return _json_error(400, "backup_invalid")
+    except SettingsError as err:
+        return _json_error(400, "invalid_settings", err.problems)
+    except LabelError as err:
+        return _json_error(400, err.code)
+    applied = await _apply(app, backup.settings, backup=True)
+    if isinstance(applied, web.Response):
+        return applied
+    try:
+        placed = await asyncio.to_thread(place_labels, backup, applied, app[HARDWARE])
+        labels = await asyncio.to_thread(app[LABELS].update, placed)
+    except OSError as err:
+        _LOGGER.error("Cannot save the labels: %s", err)
+        return _json_error(500, "save_failed")
+    return _settings_answer(supervisor, labels=labels)
 
 
 # ---------------------------
@@ -1179,6 +1246,8 @@ def create_app(
     router.add_get("/api/settings", get_settings)
     router.add_put("/api/settings", put_settings)
     router.add_delete("/api/settings", delete_settings)
+    router.add_get("/api/backup", get_backup)
+    router.add_post("/api/backup", post_backup)
     router.add_post("/api/restart", post_restart)
     router.add_post("/api/notify/test", post_notify_test)
     router.add_put("/api/alerts/ack", put_alert_ack)

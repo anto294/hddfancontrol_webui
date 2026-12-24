@@ -1,0 +1,106 @@
+Count all the I/O of a disk.
+
+A change to hd-idle 1.21 (GPL-3.0-or-later, https://github.com/adelolmo/hd-idle),
+made by the hddfancontrol_webui project on 2026-12-24 and applied by its Dockerfile.
+
+hd-idle 1.21 tells whether a disk is in use from the counters of its partitions,
+or of the first device mapper volume on it. It does not see the I/O of a disk with
+partitions that is used whole (a raw disk of a virtual machine), nor that of any
+other volume: it stops the disk once, even while it is read, and never again after
+it wakes up (https://github.com/adelolmo/hd-idle/issues/131). The counters of the
+disk itself have all of it, but from Linux 5.5 to 5.17 they count the SMART commands
+too: there nothing changes.
+
+diff --git a/diskstats/disks_test.go b/diskstats/disks_test.go
+new file mode 100644
+index 0000000..bb18764
+--- /dev/null
++++ b/diskstats/disks_test.go
+@@ -0,0 +1,42 @@
++package diskstats
++
++import (
++	"reflect"
++	"strings"
++	"testing"
++)
++
++func TestDiskCountersAreIO(t *testing.T) {
++	for release, want := range map[string]bool{
++		"4.19.0-27-amd64":            true,
++		"5.4.0-216-generic":          true,
++		"5.5.0":                      false,
++		"5.10.0-32-amd64":            false,
++		"5.15.0-91-generic\n":        false,
++		"5.17.15":                    false,
++		"5.18.0":                     true,
++		"6.1.106-Unraid":             true,
++		"6.18.67-production+truenas": true,
++		"7.3.9-arch1-1\n":            true,
++		"":                           false,
++		"unknown":                    false,
++	} {
++		if got := diskCountersAreIO(release); got != want {
++			t.Errorf("%q: got %v, want %v", release, got, want)
++		}
++	}
++}
++
++func TestReadDisks(t *testing.T) {
++	// A virtual machine reads sda whole: only the counters of the disk move, not those of sda1.
++	stats := `   8       0 sda 1168703 87706 1338564161 13531770 377958 771 17055456 1634986 0 6220291 16288700
++   8       1 sda1 24 0 592 2 0 0 0 0 0 2 2
++ 253       4 dm-4 25371 0 206376 195492 1330 0 10640 657392 0 19480 852884
++   7       1 loop1 0 0 0 0 0 0 0 0 0 0 0
++ 259       0 nvme0n1 100 0 800 1 100 0 800 1 0 1 2
++`
++	want := []ReadWriteStats{{Name: "sda", Type: Disk, Reads: 1338564161, Writes: 17055456}}
++	if got := readDisks(strings.NewReader(stats)); !reflect.DeepEqual(got, want) {
++		t.Errorf("got %v, want %v", got, want)
++	}
++}
+diff --git a/diskstats/snapshot.go b/diskstats/snapshot.go
+index 3c9af3b..a46a71c 100644
+--- a/diskstats/snapshot.go
++++ b/diskstats/snapshot.go
+@@ -107,9 +107,40 @@ func Snapshot() []ReadWriteStats {
+ 	}
+ 	defer f.Close()
+ 
++	if release, err := os.ReadFile("/proc/sys/kernel/osrelease"); err == nil && diskCountersAreIO(string(release)) {
++		return readDisks(f)
++	}
+ 	return readSnapshot(f, getDiskHolder)
+ }
+ 
++// diskCountersAreIO tells whether the counters of a disk move only with real I/O on this Linux release.
++//
++// They have the I/O of its partitions, of all that is stacked on it (LUKS, LVM, RAID) and of whoever uses it whole,
++// such as a virtual machine. From 5.5 to 5.17 they count the SMART commands too, which must not keep a disk awake:
++// only there the partitions, or the first holder, stand for the disk (readSnapshot).
++func diskCountersAreIO(release string) bool {
++	var major, minor int
++	if n, _ := fmt.Sscanf(release, "%d.%d", &major, &minor); n != 2 {
++		return false
++	}
++	return major != 5 || minor < 5 || minor > 17
++}
++
++// readDisks returns the counters of the disks alone.
++func readDisks(r io.Reader) []ReadWriteStats {
++	var snapshot []ReadWriteStats
++	scanner := bufio.NewScanner(r)
++	for scanner.Scan() {
++		if stats, err := statsForDisk(scanner.Text()); err == nil && stats.Type == Disk {
++			snapshot = append(snapshot, *stats)
++		}
++	}
++	if err := scanner.Err(); err != nil {
++		log.Fatal(err)
++	}
++	return snapshot
++}
++
+ func readSnapshot(r io.Reader, holderGetter diskHolderGetterFunc) []ReadWriteStats {
+ 	diskStatsMap := make(map[string]ReadWriteStats)
+ 	partitionStatsMap := make(map[string]ReadWriteStats)

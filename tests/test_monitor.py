@@ -327,6 +327,162 @@ def test_summary(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     monitor.history.close()
 
 
+async def test_a_drive_under_a_self_test_is_kept_awake(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """From the start of its test, read again every SELFTEST_POLL, until a reading finds the test over: that one is kept."""
+    other = "/dev/disk/by-id/nvme-Samsung_980_S64"
+    settings = from_dict({"drives": [DRIVE], "monitor_drives": [DRIVE, other], "selftest_long": "0 3 18 * *"})
+    answers: dict[str, dict[str, Any]] = {DRIVE: {"status": "ok", "testing": True}, other: {"status": "ok", "testing": False}}
+    reads: list[str] = []
+    told: list[set[str]] = []
+
+    async def reader(device: str) -> dict[str, Any]:
+        reads.append(device)
+        return dict(answers[device])
+
+    async def selftest(device: str, kind: str) -> dict[str, Any]:
+        return {"status": "started" if device == DRIVE else "error", "messages": ["unsupported"]}
+
+    async def keep_awake(drives: frozenset[str]) -> None:
+        told.append(set(drives))
+
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, settings, reader)
+    monitor._selftest, monitor._keep_awake = selftest, keep_awake
+    began = time.mktime((2026, 11, 18, 3, 0, 0, 0, 0, -1))
+    assert await monitor.run_selftests(began) == [(DRIVE, "long")]
+    assert told == [{DRIVE}] and reads == []
+    await monitor.follow_selftests(began + monitor_module.SELFTEST_POLL - 1)
+    assert reads == [] and told[-1] == {DRIVE}
+    # Longer than LONG_TEST_GUARD: a drive of 30 TB needs a day and a half.
+    for hours in (1, 20, 30):
+        await monitor.follow_selftests(began + hours * 3600)
+        assert reads == [DRIVE] and told[-1] == {DRIVE}
+        reads.clear()
+    answers[DRIVE] = {"status": "ok", "testing": False, "selftest": {"passed": True, "running": False}}
+    await monitor.follow_selftests(began + 31 * 3600)
+    assert reads == [DRIVE] and told[-1] == set()
+    assert monitor.smart()[DRIVE]["selftest"]["passed"] is True
+    # Nothing is read any more.
+    await monitor.follow_selftests(began + 40 * 3600)
+    assert reads == [DRIVE] and told[-1] == set()
+    monitor.history.close()
+
+
+async def test_a_self_test_started_elsewhere_is_seen_by_a_reading(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """TrueNAS may start one: any reading that sees it keeps the drive awake. A drive asleep, or not monitored, runs none."""
+    settings = from_dict({"drives": [DRIVE], "monitor_drives": [DRIVE]})
+    answer: dict[str, Any] = {"status": "ok", "testing": True}
+    told: list[set[str]] = []
+
+    async def reader(device: str) -> dict[str, Any]:
+        return dict(answer)
+
+    async def keep_awake(drives: frozenset[str]) -> None:
+        told.append(set(drives))
+
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, settings, reader)
+    monitor._keep_awake = keep_awake
+    await monitor.refresh_smart()
+    assert told == [{DRIVE}]
+    answer = {"status": "standby"}
+    await monitor.refresh_smart()
+    assert told[-1] == set()
+    assert monitor.smart()[DRIVE]["asleep"] is True and monitor.smart()[DRIVE]["testing"] is False
+    # Not monitored any more: nobody reads it.
+    answer = {"status": "ok", "testing": True}
+    await monitor.refresh_smart()
+    assert told[-1] == {DRIVE}
+    settings = from_dict({"drives": [DRIVE], "monitor_drives": []})
+    monitor._settings = lambda: settings
+    await monitor.follow_selftests()
+    assert told[-1] == set()
+    monitor.history.close()
+
+
+async def test_a_drive_that_always_reports_a_test_sleeps_again(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """Some old drives say forever that a test is running: after SELFTEST_MAX they are spun down, and read as the others."""
+    settings = from_dict({"drives": [DRIVE], "monitor_drives": [DRIVE]})
+    testing = True
+    reads: list[str] = []
+    told: list[set[str]] = []
+
+    async def reader(device: str) -> dict[str, Any]:
+        reads.append(device)
+        return {"status": "ok", "testing": testing}
+
+    async def keep_awake(drives: frozenset[str]) -> None:
+        told.append(set(drives))
+
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, settings, reader)
+    monitor._keep_awake = keep_awake
+    began = 1_700_000_000.0
+    await monitor._read_drives([DRIVE], began)
+    await monitor.follow_selftests(began + monitor_module.SELFTEST_MAX - 1)
+    assert told[-1] == {DRIVE} and len(reads) == 2
+    late = began + monitor_module.SELFTEST_MAX
+    await monitor.follow_selftests(late)
+    await monitor.follow_selftests(late + 86400)
+    assert told[-1] == set() and len(reads) == 2
+    await monitor._read_drives([DRIVE], late + 86400)  # a reading of smart_schedule, which says the same
+    assert told[-1] == set()
+    # The next one says that no test runs: a new test counts again.
+    testing = False
+    await monitor._read_drives([DRIVE], late + 2 * 86400)
+    testing = True
+    await monitor._read_drives([DRIVE], late + 3 * 86400)
+    assert told[-1] == {DRIVE}
+    monitor.history.close()
+
+
+async def test_a_drive_under_test_that_cannot_be_read(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """A reading that fails says nothing: the drive is kept awake for a day at most. An error alone is no test."""
+    settings = from_dict({"drives": [DRIVE], "monitor_drives": [DRIVE]})
+
+    async def reader(device: str) -> dict[str, Any]:
+        return {"status": "error", "messages": ["timeout"]}
+
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, settings, reader)
+    await monitor.refresh_smart()
+    assert monitor._under_test == {}
+    monitor._under_test[DRIVE] = (1000.0, 1000.0)
+    await monitor.follow_selftests(1000.0 + 23 * 3600)
+    assert DRIVE in monitor._under_test
+    await monitor.follow_selftests(1000.0 + 25 * 3600)
+    assert monitor._under_test == {}
+    monitor.history.close()
+
+
+async def test_a_self_test_outlives_a_restart_of_the_web_ui(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first round of the SMART loop looks at a drive whose long test began less than a day ago, whatever the schedule."""
+    settings = from_dict({"drives": [DRIVE], "monitor_drives": [DRIVE], "smart_schedule": ""})
+    told: list[set[str]] = []
+
+    async def reader(device: str) -> dict[str, Any]:
+        return {"status": "ok", "testing": True}
+
+    async def keep_awake(drives: frozenset[str]) -> None:
+        told.append(set(drives))
+
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, settings, reader)
+    monitor._keep_awake = keep_awake
+    monitor.history.set_meta(f"selftest_long_started_{DRIVE}", str(time.time() - 2 * 86400))
+    await monitor._recall_selftests()
+    assert monitor._under_test == {}  # two days ago: over by now, or seen by the next reading
+    monitor.history.set_meta(f"selftest_long_started_{DRIVE}", str(time.time() - 3600))
+    monkeypatch.setattr(monitor_module, "SMART_CHECK_PERIOD", 0.01)
+    task = asyncio.create_task(monitor._smart_loop())
+    for _ in range(200):
+        if told:
+            break
+        await asyncio.sleep(0.02)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert told[0] == {DRIVE}
+    monitor.history.close()
+
+
 async def test_summary_is_sent_once(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     """A due summary goes to the alerts once, and is recorded."""
     sent: list[str] = []

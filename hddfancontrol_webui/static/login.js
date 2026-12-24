@@ -37,12 +37,11 @@ function warnPlainHttp() {
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
-  await loadI18n();
-  warnPlainHttp();
   const form = document.getElementById("login");
   const error = document.getElementById("login-error");
-  const setup = await setupNeeded();
-  if (setup) showSetup(form);
+  const button = document.getElementById("login-button");
+  let setup = false;
+  // Before anything that waits for the network: a form without this listener is sent by the browser itself.
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     error.textContent = "";
@@ -50,7 +49,6 @@ document.addEventListener("DOMContentLoaded", async () => {
       error.textContent = t("error.password_mismatch");
       return;
     }
-    const button = form.querySelector("button");
     button.disabled = true;
     const body = setup
       ? { code: form.code.value, username: form.username.value, password: form.password.value }
@@ -73,4 +71,12 @@ document.addEventListener("DOMContentLoaded", async () => {
       button.disabled = false;
     }
   });
+  try {
+    await loadI18n();
+    warnPlainHttp();
+    setup = await setupNeeded();
+    if (setup) showSetup(form);
+  } finally {
+    button.disabled = false;
+  }
 });

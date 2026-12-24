@@ -22,8 +22,8 @@ supplementary groups, umask 077, stdin from `/dev/null` and a session of its own
 can never reach a terminal the core was started from), a filtered environment (`privsep.GATEWAY_ENV`: no `NOTIFY_URL`, for example),
 `HOME=/nonexistent`, no `PYTHONPATH` and `python -I`, the package root passed as an
 argument. The notification address does not reach it through the API either: every
-answer that holds the settings (`GET`, `PUT` and `DELETE /api/settings`, so the backup
-too) masks the user and password, the query values (the Gotify token), the fragment and
+answer that holds the settings (`GET`, `PUT` and `DELETE /api/settings`, `/api/backup`)
+masks the user and password, the query values (the Gotify token), the fragment and
 the ntfy topic with `NOTIFY_MASK` (`settings.mask_notify_url`), and the whole path of
 a JSON webhook (Slack and Discord keep their token there); scheme, host, port and the
 other paths stay visible. The masked value sent back keeps the address in
@@ -69,6 +69,10 @@ The gateway's middlewares run in this order:
 3. **`security_headers`**: a strict CSP (`script-src 'self'`, `style-src 'self'`, no
    inline code), `frame-ancestors 'none'`, COOP and CORP same-origin, a
    `Permissions-Policy` that turns off devices, and `Server` without a version.
+   `form-action 'none'`: the scripts send every form with `fetch`. A form that the browser
+   sends by itself, before its script has run, would put the password in the address of
+   the login page. For the same reason every form has `method="post"`, and the button of
+   the login is off until the page is ready.
 4. **`https_only`** (`FORCE_HTTPS`): over plain HTTP only `/healthz` and the redirect
    page are served. That page moves the browser to HTTPS from its own `location`, never
    from the `Host` header.
@@ -161,7 +165,8 @@ tests cover the gateway in isolation (it imports nothing that needs root) and th
 hddfancontrol, hd-idle and sdparm are pinned in the Dockerfile (a commit for the first
 two, a SHA-256 for sdparm). `upstream.yml` opens an issue every week when one of them
 has a newer release: from GitHub for the first two, from Debian's sources for sdparm,
-whose source the Dockerfile takes from Debian's pool.
+whose source the Dockerfile takes from Debian's pool. hd-idle has one change of this
+project, `packaging/hd-idle.patch` ([fan-control.md](fan-control.md#spin-down)).
 
 The bare metal tarball holds a wheel that `install.sh` runs as root, so the release
 workflow (`release.yml`) builds it only from tools pinned with their hashes:

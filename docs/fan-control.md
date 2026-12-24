@@ -246,7 +246,18 @@ Each output is cut at `PWM_TEST_MAX_S` (600 s). Other changes answer `Busy` duri
 hd-idle gets `-i 0` (it watches every disk of the system, so its default must be
 "never") and one `-a <drive> -i <seconds> -c ata|scsi` per chosen drive with a
 spin-down time; a drive with 0 never spins down. Drives given as an interface name are no
-files, and hd-idle cannot use them.
+files, and hd-idle cannot use them. While a drive runs a SMART self-test, hd-idle runs
+without it (`Supervisor.keep_awake`, [monitoring.md](monitoring.md)).
+
+hd-idle tells whether a drive is in use from the counters of `/proc/diskstats`. The one in
+the image and in the bare metal tarball is 1.21 with one change
+([`packaging/hd-idle.patch`](../packaging/hd-idle.patch), applied by the Dockerfile): it
+reads the counters of the drive itself, which have all its I/O. 1.21 reads those of its
+partitions, or of the first device mapper volume on it, and so misses a drive with
+partitions that a virtual machine uses whole and any other LVM volume on a whole drive: it
+spins the drive down once, even while it is read, and never again after it wakes up. From
+Linux 5.5 to 5.17 the counters of a drive move with SMART commands too, and a drive that is
+measured would never sleep: there the changed program does what 1.21 does.
 
 ## Server fans through a BMC
 

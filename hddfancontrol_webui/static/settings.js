@@ -100,7 +100,7 @@ function renderSettings() {
   renderModeHelp();
   renderHistoryHint();
 
-  // Drives: one row per drive found, with the name to use and its own spin down time.
+  // Drives: one row per drive found, with the name to use and its own spin-down time.
   const drives = $("drive-list");
   drives.replaceChildren(
     headRow(t("settings.drive_controls"), t("settings.drive_monitor"), t("settings.drive"), t("labels.label"), t("settings.drive_name"), t("settings.spin_down_own")),
@@ -524,13 +524,10 @@ async function testNotify() {
   }
 }
 
-// A backup is one JSON file with the saved settings and the names.
-const BACKUP_KIND = "hddfancontrol-webui-backup";
-
+// A backup is one JSON file with the saved settings and the names. The server writes and reads it (backup.py): only it
+// knows on which chip each fan was, and where that chip is now.
 async function exportSettings() {
-  const data = await api("GET", "/api/settings");
-  const labels = await api("GET", "/api/labels");
-  const doc = { kind: BACKUP_KIND, version: 1, exported: new Date().toISOString(), settings: data.settings, labels };
+  const doc = await api("GET", "/api/backup");
   const blob = new Blob([JSON.stringify(doc, null, 2)], { type: "application/json" });
   const link = el("a", { href: URL.createObjectURL(blob), download: `hddfancontrol-settings-${new Date().toISOString().slice(0, 10)}.json` });
   document.body.append(link);
@@ -549,20 +546,11 @@ async function importSettings(file) {
     result.textContent = t("error.backup_invalid");
     return;
   }
-  if (!doc || doc.kind !== BACKUP_KIND || !doc.settings || typeof doc.settings !== "object") {
-    result.textContent = t("error.backup_invalid");
-    return;
-  }
-  // A backup holds notify_url masked, like every answer of the server: the address in force is kept.
-  if (typeof doc.settings.notify_url === "string" && doc.settings.notify_url.includes(NOTIFY_MASK) && state.settings) {
-    doc.settings.notify_url = state.settings.notify_url;
-  }
   try {
     // The server checks the settings as if they were typed in the form.
-    takeSettings(await api("PUT", "/api/settings", doc.settings));
-    for (const [key, label] of Object.entries(doc.labels || {})) {
-      if (typeof label === "string") state.labels = await api("PUT", "/api/labels", { key, label });
-    }
+    const applied = await api("POST", "/api/backup", doc);
+    takeSettings(applied);
+    state.labels = applied.labels;
   } catch (error) {
     if (error.data && error.data.problems) showProblems(error.data.problems);
     result.textContent = errorText(error);

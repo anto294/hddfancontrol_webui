@@ -54,6 +54,52 @@ def test_the_logs_tab_lists_every_source() -> None:
     assert set(re.findall(r"<option>([^<]+)</option>", listed.group(0))) == sources
 
 
+def test_no_form_can_reach_an_address() -> None:
+    """A form that the browser sends by itself, before the scripts run, never puts what was typed in the address."""
+    pages = {page.name: page.read_text(encoding="utf-8") for page in STATIC.glob("*.html")}
+    forms = [(name, form) for name, text in pages.items() for form in re.findall(r"<form\b[^>]*>", text)]
+    assert len(forms) >= 3 and all(' method="post"' in form for _, form in forms), forms
+    button = re.search(r'<button[^>]*id="login-button"[^>]*>', pages["login.html"])
+    assert button is not None and " disabled" in button.group(0)
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_the_login_form_is_taken_before_anything_waits() -> None:
+    """login.js takes the form at once, and turns its button on only when the page is ready, also when the texts failed."""
+    script = (STATIC / "login.js").read_text(encoding="utf-8")
+    program = (
+        """
+const nodes = {};
+const node = (id) => (nodes[id] = nodes[id] || { id, listeners: [], disabled: id === "login-button", hidden: true, addEventListener(name) { this.listeners.push(name); } });
+let ready;
+globalThis.document = { getElementById: node, addEventListener: (name, run) => { ready = run; } };
+globalThis.location = { protocol: "https:", hostname: "nas" };
+globalThis.fetch = async () => ({ json: async () => ({ enabled: true }) });
+let release;
+globalThis.loadI18n = () => new Promise((done, fail) => { release = { done, fail }; });
+const t = (key) => key;
+"""
+        + script
+        + """
+(async () => {
+  const out = [];
+  const look = () => out.push([node("login").listeners, node("login-button").disabled]);
+  for (const end of ["done", "fail"]) {
+    node("login").listeners = [];
+    node("login-button").disabled = true;
+    const run = ready().catch(() => {});
+    look();
+    release[end]();
+    await run;
+    look();
+  }
+  process.stdout.write(JSON.stringify(out));
+})();
+"""
+    )
+    assert run_node(program) == [[["submit"], True], [["submit"], False]] * 2
+
+
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_every_survives_a_failing_round() -> None:
     """A round of every() that throws is logged and the next round is still scheduled."""
@@ -211,6 +257,90 @@ process.stdout.write(JSON.stringify(out));
     # Read with the range of the missing sensor (20 to 30 °C), 45 °C would show as hot.
     hot, named = ["meter drive hot", "nct6775.656/1"], ["meter drive mild", "nct6798 · SYSTIN"]
     assert run_node(program) == [hot, hot, named]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_the_fans_tab_names_a_chip_without_driver() -> None:
+    """One note for each fan chip that no driver reads, drawn again only when the chips change."""
+    program = language_source("en") + function_source("fans.js", "renderNoDriver") + """
+let drawn = 0;
+const box = { children: [], replaceChildren(...notes) { drawn += 1; this.children = notes; } };
+const $ = () => box;
+const el = (tag, attrs) => ({ textContent: attrs.text });
+const out = [];
+for (const no_driver of [undefined, [], ["ITE IT8686E"], ["ITE IT8686E"], ["ITE IT8686E", "ITE (ID 0x8695)"], []]) {
+  globalThis.state = { hardware: { no_driver } };
+  renderNoDriver();
+  out.push([drawn, box.children.map((note) => note.textContent)]);
+}
+process.stdout.write(JSON.stringify(out));
+"""
+    shown = run_node(program)
+    assert [drawn for drawn, _ in shown] == [0, 0, 1, 1, 2, 3]
+    assert [len(notes) for _, notes in shown] == [0, 0, 1, 1, 2, 0]
+    assert "a fan chip, ITE IT8686E, that this kernel has no driver for" in shown[2][1][0]
+    assert "ITE (ID 0x8695)" in shown[4][1][1]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_a_support_link_too_long_keeps_the_chips() -> None:
+    """The link drops the oldest log lines, then the end of the host part: the chips of the scan, at its start, stay."""
+    limit = re.search(r"^const SUPPORT_MAX_URL = \d+;$", (STATIC / "fans.js").read_text(encoding="utf-8"), re.MULTILINE)
+    assert limit is not None
+    program = f'const SUPPORT_FORM = "https://github.com/x/issues/new";\n{limit.group(0)}\n'
+    program += function_source("fans.js", "supportUrl") + "\n" + function_source("fans.js", "fitSupport") + """
+const chips = "== sensors-detect\\nITE IT8686E at 0xa40: driver to-be-written\\n";
+const host = `${chips}== board\\n${"hwmon2 drivetemp: temp1_input\\n".repeat(400)}`;
+const logs = Array.from({ length: 30 }, (_, i) => `[webui] line ${i} ${"x".repeat(250)}`).join("\\n");
+const out = [host.slice(0, 900), host].map((text) => {
+  const { fitted, cut } = fitSupport({ system: "Docker image", host: text, logs });
+  return [cut, supportUrl(fitted).length <= SUPPORT_MAX_URL, fitted.host.startsWith(chips), fitted.host === text, fitted.logs.includes("line 29"), fitted.logs.includes("line 0 ")];
+});
+process.stdout.write(JSON.stringify(out));
+"""
+    # A long log alone, then a long host part too: there the whole log goes first.
+    assert run_node(program) == [[True, True, True, True, True, False], [True, True, True, False, False, False]]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_an_import_is_the_server_s_work() -> None:
+    """The page sends the file as it is to POST /api/backup, and takes the settings and the names that it answers."""
+    program = "".join(function_source("settings.js", name) for name in ("takeSettings", "importSettings")) + """
+const nodes = {};
+const $ = (id) => (nodes[id] = nodes[id] || {});
+const t = (key) => key;
+const errorText = (error) => `error.${error.code}`;
+const problems = [];
+const showProblems = (list) => problems.push(list);
+const renderSettings = () => {};
+const pollStatus = () => {};
+const calls = [];
+let refuse = false;
+const api = async (method, path, body) => {
+  calls.push([method, path, body]);
+  if (refuse) throw { code: "invalid_settings", data: { problems: ["p"] } };
+  return { settings: { drives: ["b"] }, source: "file", revision: 7, labels: { b: "Parity" } };
+};
+globalThis.state = { settings: { drives: ["a"] }, labels: { a: "Old" } };
+const file = (text) => ({ text: async () => text });
+(async () => {
+  const out = [];
+  const step = async (text) => {
+    await importSettings(file(text));
+    out.push([nodes["backup-result"].textContent, state.settings.drives, state.settingsRevision ?? null, state.labels]);
+  };
+  await step("{");
+  await step('{"kind": "k", "settings": {}}');
+  refuse = true;
+  await step('{"kind": "k"}');
+  process.stdout.write(JSON.stringify([out, calls, problems]));
+})();
+"""
+    out, calls, problems = run_node(program)
+    old, new = [["a"], None, {"a": "Old"}], [["b"], 7, {"b": "Parity"}]
+    assert out == [["error.backup_invalid", *old], ["settings.imported", *new], ["error.invalid_settings", *new]]
+    assert calls == [["POST", "/api/backup", {"kind": "k", "settings": {}}], ["POST", "/api/backup", {"kind": "k"}]]
+    assert problems == [[], ["p"]]
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")

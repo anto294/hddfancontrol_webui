@@ -237,11 +237,13 @@ def test_lists_and_documents() -> None:
 
 
 def test_spin_down_per_drive() -> None:
-    """A drive's own spin down time wins; 0 keeps it spinning; unknown drives are refused."""
+    """A drive's own spin-down time wins; 0 keeps it spinning; unknown drives are refused."""
     settings = from_dict({"drives": [DRIVE, DRIVE2, "nvme"], "spin_down_drives": {DRIVE2: 0}, "spin_down_time_s": 900})
     assert settings.spin_down_of(DRIVE) == 900
     assert settings.spin_down_of(DRIVE2) == 0
     assert hdidle_args(settings) == ["-i", "0", "-a", DRIVE, "-i", "900", "-c", "ata"]
+    assert hdidle_args(settings, {"/dev/sdz"}) == hdidle_args(settings)
+    assert hdidle_args(settings, {DRIVE}) is None  # left alone for now, and no other drive to watch
     assert problems({"drives": [DRIVE], "spin_down_drives": {DRIVE2: 10}}) == {f"spin_down_drives.{DRIVE2}": "unknown_drive"}
     assert problems({"drives": [DRIVE], "spin_down_drives": {DRIVE: -1}}) == {f"spin_down_drives.{DRIVE}": "out_of_range"}
 

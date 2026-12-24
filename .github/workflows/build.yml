@@ -46,6 +46,12 @@ jobs:
           docker run --rm --entrypoint sdparm hddfancontrol_webui:ci --version
           docker run --rm --entrypoint sh hddfancontrol_webui:ci -c 'hd-idle -h; test -x /usr/local/bin/hd-idle'
 
+      - name: Check that the sensor scan does not need /dev/i2c-0
+        # The container has none, as on a host whose module i2c-dev cannot be loaded.
+        run: |
+          docker run --rm --entrypoint sh hddfancontrol_webui:ci \
+            -c 'test ! -e /dev/i2c-0 && sensors-detect --auto 2>&1' | grep -F 'scan for Super I/O sensors'
+
       - name: Start the web UI
         run: |
           docker run -d --name webui --read-only --tmpfs /tmp -v "$RUNNER_TEMP/config:/config" \

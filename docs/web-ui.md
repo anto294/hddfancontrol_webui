@@ -123,7 +123,7 @@ for `data-theme="dark"`.
 | Tab | What |
 | --- | --- |
 | Overview | The Control card in three groups (fan control: state, mode, the speeds given; services: the programs and **Restart**; host: CPU), drives with bars and trends, the extra sensors after them (`latest.sensors` of the status names them: only the settings tell them from drives, and they count in no figure about the drives), fans, the bay map with animated drives (spinning platters, a head and a LED driven by real I/O; moving electrons for SSDs), the BMC state |
-| Fans | Every PWM output, its speed, RPM and name; manual control; the hardware support request |
+| Fans | Every PWM output, its speed, RPM and name; a note for each fan chip that no driver of this kernel reads (`no_driver` of `GET /api/hardware`); manual control; the hardware support request |
 | Drives | SMART per drive, self-tests; a drive that is gone can be archived or deleted, and the archived ones restored |
 | History | Charts of temperatures, PWM and RPM, CSV export; a series has the name of its drive, fan or sensor on the overview (`seriesDriveName`, `pwmLabel`) |
 | Settings | Everything of `settings.json`, folded sections, a cron composer for each schedule, backup |
@@ -134,7 +134,8 @@ for `data-theme="dark"`.
 
 The notification address comes masked (`•••` for its token, password, ntfy topic or the path of a JSON webhook):
 the field shows it so, with a note, and sends it back unchanged to keep it; a click
-selects it all, so typing replaces it. A backup holds it masked too, and importing one
+selects it all, so typing replaces it. A backup (`/api/backup`, written and read by the
+server, see [architecture.md](architecture.md)) holds it masked too, and importing one
 keeps the address in force.
 
 The fan groups and the limits per drive list the drives ticked in the drive table and the

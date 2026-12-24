@@ -25,6 +25,18 @@ def test_set_and_remove(tmp_path: Path) -> None:
     assert json.loads((tmp_path / "labels.json").read_text()) == {DRIVE: "Disco parità"}
 
 
+def test_several_at_once_or_none(tmp_path: Path) -> None:
+    """update() stores every label or, when one is refused, none; check() only looks."""
+    labels = Labels(tmp_path)
+    labels.set(DRIVE, "Old")
+    assert labels.update({DRIVE: "Parity", PWM: "Front"}) == {DRIVE: "Parity", PWM: "Front"}
+    for call in (labels.update, labels.check):
+        with pytest.raises(LabelError, match="invalid_label_key"):
+            call({DRIVE: "", "/etc/passwd": "x"})
+    labels.check({DRIVE: "New"})
+    assert Labels(tmp_path).all() == {DRIVE: "Parity", PWM: "Front"}
+
+
 @pytest.mark.parametrize(
     ("key", "label", "code"),
     [

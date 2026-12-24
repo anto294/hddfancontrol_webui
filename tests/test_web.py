@@ -26,7 +26,7 @@ from hddfancontrol_webui.history import History
 from hddfancontrol_webui.labels import Labels
 from hddfancontrol_webui.monitor import Monitor
 from hddfancontrol_webui.notify import NotifyError
-from hddfancontrol_webui.sensors import SensorReport
+from hddfancontrol_webui.sensors import DetectedChip, SensorReport
 from hddfancontrol_webui.settings import NOTIFY_MASK, Hwmon, SettingsStore
 from hddfancontrol_webui.supervisor import LogBuffer, SettingsBroken, Supervisor
 from hddfancontrol_webui.templog import TempLog
@@ -366,6 +366,143 @@ async def test_read_endpoints(make_client: ClientMaker) -> None:
     scan = await client.post("/api/sensors/scan", headers=FETCH)
     assert scan.status == 202 and (await scan.json())["state"] == "running"
     assert (await settled(client))["sensors"]["state"] == "done"
+
+
+async def test_hardware_names_the_fan_chips_without_a_driver(make_client: ClientMaker, fake_sys: Path) -> None:
+    """The snapshot names the chips of the scan that nothing in hwmon reads, until a driver reads them."""
+    client = await make_client()
+    assert (await (await client.get("/api/hardware")).json())["no_driver"] == []
+    chips = [
+        DetectedChip("ITE IT8686E Super IO Sensors", "to-be-written", 0xA40),
+        DetectedChip("Nuvoton NCT6798D Super IO Sensors", "nct6775", 0x290),
+    ]
+    client.app[STATE]["sensors"] = SensorReport(state="done", chips=chips)
+    assert (await (await client.get("/api/hardware")).json())["no_driver"] == ["ITE IT8686E"]
+    # Its module is loaded by hand: no new scan is needed.
+    folder = fake_sys / "class" / "hwmon" / "hwmon3"
+    folder.mkdir()
+    (folder / "name").write_text("it8686\n")
+    (folder / "device").symlink_to("../../../devices/platform/it87.2624")
+    assert (await (await client.get("/api/hardware")).json())["no_driver"] == []
+
+
+async def test_a_backup_finds_each_fan_on_its_chip(make_client: ClientMaker, fake_sys: Path) -> None:
+    """Imported after two chips changed places: fans, sensor and names go where their chip is, and the host's names stay."""
+    client = await make_client()
+    supervisor, labels = client.app[SUPERVISOR], client.app[LABELS]
+    supervisor._on_pwm_moved = labels.move
+    hwmon = fake_sys / "class" / "hwmon"
+    (hwmon / "hwmon5").mkdir()
+    for name, value in {"name": "it8688", "pwm1": "100", "pwm1_enable": "2", "temp1_input": "45000"}.items():
+        (hwmon / "hwmon5" / name).write_text(value + "\n")
+    (fake_sys / "devices/platform/it87.2624").mkdir()
+    (hwmon / "hwmon5" / "device").symlink_to("../../../devices/platform/it87.2624")
+    other = "/sys/class/hwmon/hwmon5"
+    saved = {
+        "drives": [DRIVE],
+        "pwms": [{"path": PWM1, "start": 200, "stop": 75}, {"path": f"{other}/pwm1", "start": 180, "stop": 60}],
+        "hwmons": [{"path": f"{other}/temp1_input", "temp_min": 40, "temp_max": 80}],
+    }
+    assert (await client.put("/api/settings", json=saved, headers=FETCH)).status == 200
+    rear = PWM1.replace("pwm1", "pwm2")
+    for key, label in {PWM1: "Front", rear: "Rear", f"{other}/pwm1": "HBA", DRIVE: "Parity"}.items():
+        assert (await client.put("/api/labels", json={"key": key, "label": label}, headers=FETCH)).status == 200
+    backup = await (await client.get("/api/backup")).json()
+    assert backup["chips"] == {
+        "/sys/class/hwmon/hwmon2": "/sys/devices/platform/nct6775.656",
+        other: "/sys/devices/platform/it87.2624",
+    }
+
+    # Another day: nothing is set, and the two chips have each other's number.
+    assert (await client.delete("/api/settings", headers=FETCH)).status == 200
+    for key in (PWM1, rear, f"{other}/pwm1", DRIVE):
+        await client.put("/api/labels", json={"key": key, "label": ""}, headers=FETCH)
+    await client.put("/api/labels", json={"key": "/dev/disk/by-id/nvme-Samsung_980_S64", "label": "System"}, headers=FETCH)
+    (hwmon / "hwmon2").rename(hwmon / "x")
+    (hwmon / "hwmon5").rename(hwmon / "hwmon2")
+    (hwmon / "x").rename(hwmon / "hwmon5")
+    revision = supervisor.revision
+    response = await client.post("/api/backup", json=backup, headers=FETCH)
+    assert response.status == 200
+    answer = await response.json()
+    assert [(pwm["path"], pwm["start"]) for pwm in answer["settings"]["pwms"]] == [(f"{other}/pwm1", 200), (PWM1, 180)]
+    assert [hwmon["path"] for hwmon in answer["settings"]["hwmons"]] == ["/sys/class/hwmon/hwmon2/temp1_input"]
+    assert answer["labels"] == {
+        "/dev/disk/by-id/nvme-Samsung_980_S64": "System",
+        f"{other}/pwm1": "Front",
+        f"{other}/pwm2": "Rear",
+        PWM1: "HBA",
+        DRIVE: "Parity",
+    }
+    assert labels.all() == answer["labels"] and answer["source"] == "file" and answer["revision"] == supervisor.revision
+    assert supervisor.missing_pwms == supervisor.missing_hwmons == []
+    # A form drawn before the import has the paths of this host: none of them is followed as if its chip had moved.
+    assert supervisor._renamed(supervisor.settings, revision) == supervisor.settings
+
+
+async def test_an_import_leaves_no_name_behind(make_client: ClientMaker, fake_sys: Path) -> None:
+    """The chip changed number while the web UI runs, and nobody has looked since: its name moves before the import."""
+    client = await make_client()
+    supervisor, labels = client.app[SUPERVISOR], client.app[LABELS]
+    supervisor._on_pwm_moved = labels.move
+    fan = {"path": PWM1, "start": 200, "stop": 75}
+    assert (await client.put("/api/settings", json={"drives": [DRIVE], "pwms": [fan]}, headers=FETCH)).status == 200
+    await client.put("/api/labels", json={"key": PWM1, "label": "Front"}, headers=FETCH)
+    backup = await (await client.get("/api/backup")).json()
+    (fake_sys / "class/hwmon/hwmon2").rename(fake_sys / "class/hwmon/hwmon7")
+    answer = await (await client.post("/api/backup", json=backup, headers=FETCH)).json()
+    assert answer["labels"] == labels.all() == {"/sys/class/hwmon/hwmon7/pwm1": "Front"}
+    assert answer["settings"]["pwms"][0]["path"] == "/sys/class/hwmon/hwmon7/pwm1"
+
+
+async def test_a_backup_never_takes_the_fan_of_another_chip(make_client: ClientMaker, fake_sys: Path) -> None:
+    """The chip of the backup is not on this host: the fan is missing, and what is at its path is not touched."""
+    client = await make_client()
+    chip = "/sys/devices/platform/it87.2624"
+    settings = {
+        "drives": [DRIVE],
+        "pwms": [{"path": PWM1, "start": 200, "stop": 75, "chip": chip}],
+        "hwmons": [{"path": "/sys/class/hwmon/hwmon2/temp1_input", "chip": chip}],
+    }
+    backup = {"kind": "hddfancontrol-webui-backup", "version": 1, "settings": settings, "labels": {PWM1: "Front"}}
+    response = await client.post("/api/backup", json=backup, headers=FETCH)
+    assert response.status == 200
+    answer = await response.json()
+    aside = answer["settings"]["pwms"][0]["path"]
+    assert aside != PWM1 and answer["labels"] == {aside: "Front"}
+    status = await (await client.get("/api/status")).json()
+    assert status["missing_pwms"] == [aside] and status["mode"] == "fans_missing" and len(status["missing_hwmons"]) == 1
+    assert (fake_sys / "class/hwmon/hwmon2/pwm1_enable").read_text() == "5\n"
+    # The same document as a normal save: the chip is the host's to say, as before.
+    assert (await client.put("/api/settings", json=settings, headers=FETCH)).status == 200
+    assert client.app[SUPERVISOR].settings.pwms[0].chip == "/sys/devices/platform/nct6775.656"
+
+
+async def test_a_wrong_backup_changes_nothing(make_client: ClientMaker, monkeypatch: pytest.MonkeyPatch) -> None:
+    """It is checked whole before anything is applied; a busy web UI and a disk that is full are told as for a save."""
+    client = await make_client()
+    before = client.app[SUPERVISOR].settings
+    good = {"kind": "hddfancontrol-webui-backup", "settings": {"drives": [DRIVE]}, "labels": {DRIVE: "Parity"}}
+    for change, error in (
+        ({"kind": "x"}, "backup_invalid"),
+        ({"settings": None}, "backup_invalid"),
+        ({"settings": {"drives": ["/etc/passwd"]}}, "invalid_settings"),
+        ({"labels": {"/etc/passwd": "x"}}, "invalid_label_key"),
+        ({"labels": {DRIVE: "x" * 41}}, "invalid_label"),
+    ):
+        response = await client.post("/api/backup", json={**good, **change}, headers=FETCH)
+        assert response.status == 400 and (await response.json())["error"] == error
+    assert client.app[SUPERVISOR].settings is before and client.app[LABELS].all() == {}
+    client.app[SUPERVISOR].test.running = True
+    assert (await client.post("/api/backup", json=good, headers=FETCH)).status == 409
+    client.app[SUPERVISOR].test.running = False
+
+    def full(*args: Any) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(client.app[LABELS], "update", full)
+    response = await client.post("/api/backup", json=good, headers=FETCH)
+    assert response.status == 500 and (await response.json())["error"] == "save_failed"
 
 
 async def test_no_sensor_scan_when_loading_modules_is_off(make_client: ClientMaker) -> None:
@@ -804,7 +941,17 @@ async def test_support(make_client: ClientMaker) -> None:
     logs.add("webui", "Listening on 10.0.0.5 and fe80::1")
     data = await (await client.get("/api/support")).json()
     assert data["system"].startswith(("Docker image", "bare metal")) and "kernel" in data["system"]
-    assert data["host"].startswith("== board")
+    # The chips of the scan first, where a link that is too long is not cut, then the report of the form.
+    assert data["host"] == f"== sensors-detect\nnot run\n{client.app[HARDWARE].report()}"
+    chips = [
+        DetectedChip("ITE IT8686E Super IO Sensors", "to-be-written", 0xA40),
+        DetectedChip(chip_id=0xD802, family="Nuvoton"),
+    ]
+    client.app[STATE]["sensors"] = SensorReport(state="done", chips=chips)
+    host = (await (await client.get("/api/support")).json())["host"]
+    assert host.startswith(
+        "== sensors-detect\nITE IT8686E at 0xa40: driver to-be-written\nNuvoton (ID 0xd802): unknown chip\n== board\n"
+    )
     assert "[sensors] Loaded nct6775" in data["logs"] and "gateway" not in data["logs"]
     assert "[webui] Listening on <address> and <address>" in data["logs"]
     assert data["bmc"] == ""  # no BMC on this host

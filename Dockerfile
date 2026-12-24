@@ -31,7 +31,8 @@ RUN target="$(rustc -vV | sed -n 's/^host: //p')" \
  && cargo build --release --locked --target "${target}" \
  && install -D "target/${target}/release/hddfancontrol" /out/hddfancontrol
 
-# --- hd-idle, cross-compiled: Go needs no emulation for other architectures
+# --- hd-idle, cross-compiled: Go needs no emulation for other architectures.
+# With one change, which counts all the I/O of a disk (docs/fan-control.md, Spin-down).
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine3.25@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS hdidle
 ARG HDIDLE_VERSION
 ARG HDIDLE_COMMIT
@@ -39,9 +40,12 @@ ARG TARGETOS
 ARG TARGETARCH
 ARG TARGETVARIANT
 RUN apk add --no-cache git
+COPY packaging/hd-idle.patch /
 WORKDIR /src
 RUN git clone --depth 1 --branch "${HDIDLE_VERSION}" https://github.com/adelolmo/hd-idle.git . \
  && test "$(git rev-parse HEAD)" = "${HDIDLE_COMMIT}" \
+ && git apply /hd-idle.patch \
+ && CGO_ENABLED=0 go test ./diskstats \
  && CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" GOARM="${TARGETVARIANT#v}" \
     go build -trimpath -ldflags="-s -w" -o /out/hd-idle .
 
@@ -87,6 +91,9 @@ RUN apk add --no-cache \
 COPY --from=hddfancontrol /out/hddfancontrol /usr/local/bin/
 COPY --from=hdidle /out/hd-idle /usr/local/bin/
 COPY --from=sdparm /out/sdparm /usr/local/bin/
+# Without this folder, a sign of udev, sensors-detect gives up when /dev/i2c-0 is missing (the module i2c-dev could
+# not be loaded), before it looks for the fan chips, which are not on that bus.
+RUN mkdir -p /run/udev
 # The gateway (the part the network reaches) runs as this user, not root.
 RUN addgroup -S -g 10001 hddfancontrol-webui \
  && adduser -S -D -H -u 10001 -G hddfancontrol-webui -h /nonexistent -s /sbin/nologin hddfancontrol-webui

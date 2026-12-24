@@ -78,9 +78,11 @@ function smartCard(device, data) {
     const attr = health ? health.attributes.find((a) => a.key === key) : null;
     fact(t(`smart.${key}`), String(data[key]), `band-${attr ? attr.band : WARNING_BAND}`);
   }
+  // testing is there also while the log is empty (the first test of a drive) and for SAS drives, whose log is not shown.
   const test = data.selftest;
-  if (test) {
-    fact(t("smart.selftest"), test.running ? t("smart.selftest_running") : selftestResult(test), test.passed === false ? "hot" : "");
+  if (test || data.testing) {
+    const running = data.testing ?? test.running;
+    fact(t("smart.selftest"), running ? t("smart.selftest_running") : selftestResult(test), test && test.passed === false ? "hot" : "");
   }
   // Failure rate and the chance the drive still works (health.py): statistics, said so on the card.
   if (health && health.band !== null) {

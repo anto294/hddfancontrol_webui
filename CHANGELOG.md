@@ -24,6 +24,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   to set a fan speed. The image now has `ipmitool`; `BMC=false` turns it
   off. The hardware support request carries what the web UI knows of the
   BMC: model, firmware, configuration, who drives the fans, every sensor.
+- **The Fans tab names a fan chip that the kernel has no driver for.** Some motherboards
+  have two fan chips, and Linux may know only one: the web UI then showed a few outputs at
+  0 RPM, or none, and never said why, while the BIOS showed every fan. Now a note in the
+  **Fans** tab and a line in the log name the chip that the sensor scan found, such as the
+  ITE IT8686E with Linux 6.18. The note goes away by itself once a driver reads the chip,
+  with a newer kernel for example. The hardware support request lists the chips of the
+  scan too.
 
 ### Changed
 
@@ -43,8 +50,53 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   texts. The log, the CSV export and `/metrics` keep the point.
 - The bare metal tarball carries multidict 7.3.0.
 
+### Security
+
+- **The password can no longer end up in the address of the login page.** The form was taken
+  over by the page only after its texts had been loaded. Sent in that moment, by Enter or
+  by a password manager on a slow network, it was sent by the browser itself, with the user
+  name and the password in the address: so in the history of the browser, and in the log of
+  a reverse proxy. Now the button works only when the page is ready, and the browser is
+  told never to send a form by itself.
+
 ### Fixed
 
+- **The sensor scan can no longer block the second fan chip of a Gigabyte motherboard.**
+  Many of them have two fan chips, and `sensors-detect`, which the Docker image ran at
+  every start, can block the second one. On the recent motherboards no driver finds that
+  chip any more, and even the BIOS may not be able to set it up, until the power is cut.
+  The web UI now loads the driver `it87` there, which since Linux 6.10 finds the chips
+  without disturbing them, also some that `sensors-detect` does not know (the IT87952E),
+  and runs `sensors-detect` only when the driver finds none. **If fans are missing on a
+  Gigabyte motherboard, often those of SYS_FAN4 to SYS_FAN6, shut the machine down, unplug
+  it for a minute and start it again.** On bare metal do not run `sensors-detect` by hand
+  there either: the README says what to do instead.
+- **Spin-down works for a drive that a virtual machine or LVM uses whole.** hd-idle 1.21
+  looks only at the partitions of a drive, or at the first volume on it. A drive with
+  partitions passed whole to a virtual machine (on Proxmox VE for example), or a whole
+  drive with more than one LVM volume, seemed idle: it was spun down once, even while it
+  was being read, and never again after it woke up. The hd-idle of the image and of the
+  bare metal tarball now counts all the I/O of the drive. With Linux 5.5 to 5.17 nothing
+  changes: those kernels count SMART readings as I/O, and a monitored drive would never
+  sleep.
+- **Spin-down no longer interrupts a SMART self-test.** A self-test does no I/O that
+  hd-idle can see, so a drive with a spin-down time (10 minutes by default) could be
+  stopped in the middle of its test. Now a drive is left alone while its test runs, and
+  its SMART data is read every 5 minutes meanwhile, so the result shows as soon as the test
+  is over. A test started elsewhere, by TrueNAS for example, is protected from the first
+  SMART reading that sees it. The **Drives** tab also says that a test is running on a SAS
+  drive, and on a drive that is tested for the first time.
+- **The sensor scan finds the fan chip even when `i2c-dev` cannot be loaded.** In the Docker
+  image, without `/dev/i2c-0` sensors-detect gave up before it looked for the fan chips,
+  which are not on that bus. The web UI then named only the module `i2c-dev`, and the one
+  of the fan chip came out after that was loaded on the host and the scan repeated. Now
+  both are named at the first scan.
+- **A backup finds its fans again on their chip.** An import took each fan, sensor and
+  name at the path it had on the day of the export. After a boot that had changed the hwmon
+  numbers, or on another machine, that path could be a fan of another chip, which was then
+  driven with the values of the first. Now each one is looked for on the chip that the
+  backup names, and a fan whose chip is not there is shown as missing and left alone.
+  Backups made by earlier versions work too.
 - **Texts that stayed in English in every language are translated:** the periods of the
   **History** tab ("7 d", "1 y") and, in the details of a drive, the power-on time, the
   form factor and the last self-test. The reason of a failed self-test keeps smartctl's

@@ -262,6 +262,7 @@ async def test_headers(make_gateway: GatewayMaker) -> None:
         response = await gw.client.get(path, allow_redirects=False)
         headers = response.headers
         assert "frame-ancestors 'none'" in headers["Content-Security-Policy"], path
+        assert "form-action 'none'" in headers["Content-Security-Policy"], path
         assert headers["X-Content-Type-Options"] == "nosniff" and headers["Cross-Origin-Opener-Policy"] == "same-origin"
         assert "camera=()" in headers["Permissions-Policy"] and headers["Server"] == "hddfancontrol-webui"
 

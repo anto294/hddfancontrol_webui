@@ -59,6 +59,7 @@ and every value that reaches a command line has been checked by `settings.from_d
 | `cron.py` | The cron expressions of every schedule |
 | `bmc.py` | EXPERIMENTAL: the iDRAC or iLO of a server |
 | `labels.py`, `bays.py` | Names of drives and fans, the bay map |
+| `backup.py` | The settings and the names in one document, exported and imported (`/api/backup`) |
 | `updates.py` | Once a day, the latest release on GitHub, for the footer of the page (`CHECK_UPDATES`) |
 | `privsep.py`, `tls.py`, `auth.py` | The gateway's user and folders, TLS, credentials |
 
@@ -111,8 +112,8 @@ empty, or a chip may have gone or changed number since the start (`_astray`: a f
 be written, or hddfancontrol, which exits when it cannot read an extra sensor, does not
 stay up), the supervisor looks again every `PLACE_PERIOD` (60 s) and after each sensor
 scan of the page (`recheck_fans`), and restarts when something changed. The
-chip of a fan is always the host's: `apply` drops one sent with the settings, and
-`_placed` finds the real one with `Hardware.chip_of`. A fan of the settings in force
+chip of a fan is always the host's: `apply` drops one sent with the settings (but for
+that of a backup, below), and `_placed` finds the real one with `Hardware.chip_of`. A fan of the settings in force
 keeps the chip recorded for it instead: it is followed if the chip changed number, and
 if the chip is gone the settings can be saved all the same, with the fan missing, and
 what was saved for it, until the chip is back. A chip whose path `from_dict`
@@ -133,8 +134,18 @@ a page knows when to read them again; and a save names the revision its document
 made from (`revision`, next to the settings). `apply` then follows the paths of that
 revision through the moves made since (`_moved`, the last `MOVES_KEPT`, 100;
 `_renamed`), under the lock that the moves are made under. A document without a revision
-(a program, a backup) is taken as it is: a path of the settings in force is that fan or
-sensor, any other one is what the host has there.
+(a program) is taken as it is: a path of the settings in force is that fan or sensor,
+any other one is what the host has there.
+
+A backup is of another day, or of another host, so its paths say nothing by themselves.
+`GET /api/backup` writes the chip of each fan and sensor next to it, and that of every
+named fan (`chips`); `POST /api/backup` applies the settings with `apply(backup=True)`,
+the only case in which a chip that comes from outside counts. Each fan and sensor is then
+looked for on its chip, as at a start: found under another number, or missing, never
+another chip's output. The names are placed after them (`place_labels`). The fans in
+force are looked for first, so that their names follow a chip that has just changed
+number; the moves of the backup's paths move none of the names this host has, and no
+form of a page that was drawn before the import follows them.
 
 The extra temperature sensors are kept with their chip in the same way
 (`_placed_sensors`, `missing_hwmons`). One that is not on the host is not written to,
@@ -167,14 +178,27 @@ cancelled at the stop; `checks` in the status is empty until they end.
    `PATH` (`program_missing`). It changes nothing, and a check that breaks is logged,
    never raised. `/sys` read only is left to its own mode and banner, a drive that is
    gone to the `drive_missing` alert. They run once: a fix needs a restart anyway.
-3. The sensor modules (`sensors-detect`), unless `LOAD_SENSOR_MODULES=false`. A failure
-   never keeps the fans from being controlled. A scan always ends as `done`, at start
-   and when the page asks for one again (`POST /api/sensors/scan`): a program that
-   hangs is killed at `RUN_TIMEOUT` (300 s) and reported, and an unexpected error
-   lands in `detect_error`, so a later scan is never refused as `busy`. The page's scan
-   answers 202 at once and runs in the background (longer than the gateway's
-   `CORE_TIMEOUT_S`); the page follows `sensors.state` in the status and reads the
-   hardware again when it is `done`.
+3. The sensor modules (`scan_sensor_modules`), unless `LOAD_SENSOR_MODULES=false`:
+   `sensors-detect --auto` names the drivers of the chips, and the missing ones are loaded.
+   On a Gigabyte motherboard it can block the second fan chip, so the driver `it87` is
+   loaded first (`_found_by_it87`), and sensors-detect runs only when the driver finds no
+   chip it knows. Whatever the maker, it does not run once such a second chip is in hwmon.
+   `skipped` in the report says why it was not run. sensors-detect gives up at once when
+   `/dev/i2c-0` is missing (`i2c-dev` cannot be loaded) and nothing tells of udev, so the
+   image has the folder `/run/udev`. A failure never keeps the fans from being controlled.
+   A scan always ends as `done`, at start and when the page asks for one again
+   (`POST /api/sensors/scan`): a program that hangs is killed at `RUN_TIMEOUT` (300 s) and
+   reported, and an unexpected error lands in `detect_error`, so a later scan is never
+   refused as `busy`. The page's scan answers 202 at once and runs in the background (longer
+   than the gateway's `CORE_TIMEOUT_S`); the page follows `sensors.state` in the status and
+   reads the hardware again when it is `done`. The same output names the chips of the board
+   (`detected_chips`): the Super I/O chips with their address and the driver
+   sensors-detect knows, and those newer than its table by their ID alone.
+   `without_driver` tells which of them no driver of this kernel reads, by what is in
+   hwmon now: a chip whose driver is `to-be-written` when no hwmon device is at its
+   address (`it87.2624` is 0xa40), an unknown ITE chip when no hwmon chip has the name of
+   its ID (`it8688`). The scan logs them once; `GET /api/hardware` gives them as
+   `no_driver`, looked at again for every snapshot, for the note of the Fans tab.
 4. `Supervisor.start`: hddfancontrol, hd-idle, the fan controller. The page answers since
    before step 3, so a save, a restart or manual control may have started them already:
    it stops what runs first. During a PWM test it starts nothing, the end of the test

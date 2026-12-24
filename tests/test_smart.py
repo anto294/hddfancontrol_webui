@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 from conftest import ScriptMaker
@@ -223,6 +224,29 @@ def test_selftest_log() -> None:
     nvme["nvme_self_test_log"]["table"][0]["self_test_result"]["value"] = 7
     assert summarize(nvme, 0)["selftest"]["passed"] is False
     assert "selftest" not in summarize({"smart_status": {"passed": True}}, 0)
+
+
+def test_a_self_test_under_way() -> None:
+    """Told for ATA (also the first test of a drive, with no log yet), SAS and NVMe drives, as smartctl 7.5 says it."""
+    passed = {"smart_status": {"passed": True}}
+    ata: dict[str, Any] = {**passed, "ata_smart_self_test_log": {"standard": {"revision": 1, "count": 0}}}
+    ata["ata_smart_data"] = {"self_test": {"status": {"value": 0, "string": "completed without error", "passed": True}}}
+    assert summarize(ata, 0)["testing"] is False
+    ata["ata_smart_data"]["self_test"]["status"] = {"value": 249, "string": "in progress", "remaining_percent": 90}
+    summary = summarize(ata, 0)
+    assert summary["testing"] is True and "selftest" not in summary
+    done = {"code": {"value": 1}, "result": {"value": 0, "string": "Completed"}, "power_on_time": {"hours": 5}}
+    running = {
+        "code": {"value": 2},
+        "result": {"value": 15, "string": "Self test in progress ..."},
+        "self_test_in_progress": True,
+    }
+    assert summarize({**passed, "scsi_self_test_0": done}, 0)["testing"] is False
+    assert summarize({**passed, "scsi_self_test_0": running, "scsi_self_test_1": done}, 0)["testing"] is True
+    for operation, testing in ((0, False), (1, True), (2, True)):
+        nvme = {**passed, "nvme_self_test_log": {"current_self_test_operation": {"value": operation}}}
+        assert summarize(nvme, 0)["testing"] is testing
+    assert "testing" not in summarize({"smartctl": {"messages": [{"string": "Device is in STANDBY mode"}]}}, 2)
 
 
 async def test_start_selftest(make_script: ScriptMaker) -> None:

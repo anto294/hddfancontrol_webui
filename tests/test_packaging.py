@@ -120,6 +120,18 @@ def test_the_user_is_removed_only_with_its_files() -> None:
     assert "userdel" not in keep
 
 
+def test_the_patch_of_hd_idle_reaches_the_build() -> None:
+    """The Dockerfile applies the change to hd-idle and runs its tests; .dockerignore, which leaves all out, lets it in."""
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    stage = dockerfile.split(" AS hdidle\n")[1].split("\nFROM ")[0]
+    assert "COPY packaging/hd-idle.patch /\n" in stage
+    assert stage.index("git rev-parse HEAD") < stage.index("git apply /hd-idle.patch") < stage.index("go test ./diskstats")
+    assert stage.index("go test ./diskstats") < stage.index("go build")
+    assert "!packaging/hd-idle.patch" in (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+    patch = (ROOT / "packaging" / "hd-idle.patch").read_text(encoding="utf-8")
+    assert "diskstats/snapshot.go" in patch and "diskstats/disks_test.go" in patch
+
+
 def test_upstream_watches_every_pinned_program() -> None:
     """upstream.yml checks hddfancontrol, hd-idle and sdparm, the three programs the Dockerfile pins by hand."""
     workflow = (ROOT / ".github" / "workflows" / "upstream.yml").read_text(encoding="utf-8")
