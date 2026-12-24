@@ -168,9 +168,9 @@ function renderSettings() {
   const hwmons = $("hwmon-list");
   hwmons.replaceChildren(headRow(t("settings.use"), t("settings.sensor"), t("settings.now"), t("settings.temp_min"), t("settings.temp_max")));
   const chosen = new Map(settings.hwmons.map((h) => [h.path, h]));
-  const inputs = state.hardware.hwmons.flatMap((device) => device.temps.map((temp) => ({ ...temp, chip: device.name || device.hwmon })));
+  const inputs = state.hardware.hwmons.flatMap((device) => device.temps.map((temp) => ({ ...temp, name: `${device.name || device.hwmon} · ${temp.label}` })));
   for (const path of chosen.keys()) {
-    if (!inputs.some((i) => i.path === path)) inputs.push({ path, label: t("settings.not_found"), chip: "", celsius: null });
+    if (!inputs.some((i) => i.path === path)) inputs.push({ path, name: `${path} (${t("settings.not_found")})`, celsius: null });
   }
   for (const input of inputs) {
     const hwmon = chosen.get(input.path);
@@ -179,7 +179,7 @@ function renderSettings() {
         "tr",
         { "data-path": input.path },
         el("td", {}, el("input", { type: "checkbox", name: "hwmon_use", checked: Boolean(hwmon), "aria-label": input.path })),
-        el("td", {}, el("strong", { text: `${input.chip} · ${input.label}` }), el("br"), el("small", { class: "muted", text: input.path })),
+        el("td", {}, el("strong", { text: input.name }), el("br"), el("small", { class: "muted", text: input.path })),
         el("td", { text: fmtTemp(input.celsius) }),
         el("td", {}, numberInput("hwmon_min", hwmon ? hwmon.temp_min : "", { step: 0.5, min: 0, max: 120 })),
         el("td", {}, numberInput("hwmon_max", hwmon ? hwmon.temp_max : "", { step: 0.5, min: 0, max: 120 })),

@@ -61,11 +61,16 @@ function fmtValue(value, unit) {
 }
 
 // A drive of the history: a /dev/disk/by-id path, or (before 0.2.0 and for
-// drives the host does not list) the "sda MODEL" name of hddfancontrol.
+// drives the host does not list) the "sda MODEL" name of hddfancontrol; or an
+// extra sensor ("coretemp.0/1"), called as on the overview while it is measured.
 function seriesDriveName(name) {
   if (!name.startsWith("/dev/")) {
-    const title = driveTitle(name);
-    return `${title.name} · ${name.split(" ")[0]}`;
+    const sensors = (state.status && state.status.latest && state.status.latest.sensors) || [];
+    const index = sensors.findIndex(([sensor]) => sensor === name);
+    if (index >= 0) return sensorTitle(sensorSetting(index), name);
+    const title = driveTitle(name).name;
+    const kernel = name.split(" ")[0];
+    return title === kernel ? title : `${title} · ${kernel}`;
   }
   const drive = state.hardware.drives.find((d) => d.ids.includes(name));
   const label = driveLabelById(name);

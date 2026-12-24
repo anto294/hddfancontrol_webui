@@ -114,7 +114,7 @@ for `data-theme="dark"`.
 | Overview | The Control card in three groups (fan control: state, mode, the speeds given; services: the programs and **Restart**; host: CPU), drives with bars and trends, the extra sensors after them (`latest.sensors` of the status names them: only the settings tell them from drives, and they count in no figure about the drives), fans, the bay map with animated drives (spinning platters, a head and a LED driven by real I/O; moving electrons for SSDs) |
 | Fans | Every PWM output, its speed, RPM and name; manual control; the hardware support request |
 | Drives | SMART per drive, self-tests; a drive that is gone can be archived or deleted, and the archived ones restored |
-| History | Charts of temperatures, PWM and RPM, CSV export |
+| History | Charts of temperatures, PWM and RPM, CSV export; a series has the name of its drive, fan or sensor on the overview (`seriesDriveName`, `pwmLabel`) |
 | Settings | Everything of `settings.json`, folded sections, a cron composer for each schedule, backup |
 | PWM test | Start and stop values of the fans |
 | Security | Credentials |

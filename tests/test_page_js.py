@@ -186,7 +186,8 @@ globalThis.api = async (method, path, body) => {
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_a_sensor_line_skips_the_missing_sensors() -> None:
     """The sensors of a sample are those of the settings that are on the host: a missing one gives no name or range to the next."""
-    program = function_source("app.js", "sensorLine") + """
+    program = "".join(function_source("app.js", name) for name in ("sensorSetting", "sensorTitle", "sensorLine"))
+    program += """
 const el = (tag, attrs, ...children) => ({ ...attrs, children });
 const t = (key) => key;
 const icon = () => null;
@@ -208,6 +209,30 @@ process.stdout.write(JSON.stringify(out));
     # Read with the range of the missing sensor (20 to 30 °C), 45 °C would show as hot.
     hot, named = ["meter drive hot", "nct6775.656/1"], ["meter drive mild", "nct6798 · SYSTIN"]
     assert run_node(program) == [hot, hot, named]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_the_history_names_a_series_once() -> None:
+    """A sensor of the history has the name of the overview; one that is no longer measured, or a drive without a model, its own once."""
+    names = ("shortModel", "driveLabelById", "driveTitle", "sensorSetting", "sensorTitle")
+    program = (
+        "".join(function_source("app.js", name) for name in names) + function_source("history.js", "seriesDriveName") + """
+const fmtBytes = () => "4 TB";
+const missing = "/sys/class/hwmon/hwmon9/temp1_input";
+const measured = "/sys/class/hwmon/hwmon2/temp1_input";
+globalThis.state = {
+  labels: {},
+  settings: { hwmons: [{ path: missing }, { path: measured }] },
+  hardware: { drives: [], hwmons: [{ name: "nct6798", temps: [{ path: measured, label: "SYSTIN" }] }] },
+  status: { missing_hwmons: [missing], latest: { sensors: [["nct6775.656/1", 45]] } },
+};
+const names = ["nct6775.656/1", "it87.2624/1", "sdz", "sdy WDC WD40EFRX"].map(seriesDriveName);
+state.status = null;
+names.push(seriesDriveName("nct6775.656/1"));
+process.stdout.write(JSON.stringify(names));
+"""
+    )
+    assert run_node(program) == ["nct6798 · SYSTIN", "it87.2624/1", "sdz", "WD40EFRX · sdy", "nct6775.656/1"]
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")

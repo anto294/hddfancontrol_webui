@@ -445,13 +445,23 @@ function latestDrives() {
   return Object.entries(latest.temps).filter(([name]) => !sensors.has(name));
 }
 
-// "coretemp · Package id 0" for an extra sensor, the index-th of the sample: the settings list them in that order,
-// but for the ones that are not on the host, which are not measured. Its level is that of its own range.
-function sensorLine(index, name, value) {
+// The index-th extra sensor of a sample, in the settings: they list them in that order, but for the ones that are
+// not on the host, which are not measured.
+function sensorSetting(index) {
   const missing = (state.status && state.status.missing_hwmons) || [];
-  const hwmon = state.settings ? state.settings.hwmons.filter((h) => !missing.includes(h.path))[index] : undefined;
+  return state.settings ? state.settings.hwmons.filter((h) => !missing.includes(h.path))[index] : undefined;
+}
+
+// "coretemp · Package id 0" for a sensor of the settings, instead of the "coretemp.0/1" (name) of hddfancontrol's log.
+function sensorTitle(hwmon, name) {
   const input = hwmon ? state.hardware.hwmons.flatMap((device) => device.temps.map((temp) => ({ ...temp, chip: device.name || device.hwmon }))).find((temp) => temp.path === hwmon.path) : undefined;
-  const title = input ? `${input.chip} · ${input.label}` : name;
+  return input ? `${input.chip} · ${input.label}` : name;
+}
+
+// The line of the index-th extra sensor of the sample. Its level is that of its own range.
+function sensorLine(index, name, value) {
+  const hwmon = sensorSetting(index);
+  const title = sensorTitle(hwmon, name);
   const label = el("span", { class: "meter-name" }, el("span", { class: "meter-title", text: title, title }), el("small", { class: "muted", text: t("settings.sensor") }));
   const low = hwmon && typeof hwmon.temp_min === "number" ? hwmon.temp_min : null;
   const high = hwmon && typeof hwmon.temp_max === "number" ? hwmon.temp_max : null;

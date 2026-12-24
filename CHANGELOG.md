@@ -25,6 +25,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   form factor and the last self-test. The reason of a failed self-test keeps smartctl's
   words. Screen readers name the lists of the **History** and **Logs** tabs in the
   language of the page.
+- **A temperature sensor has the same name on every tab.** The **History** tab called one
+  "coretemp.0/1 · coretemp.0/1" instead of "coretemp · Package id 0", and **Settings**
+  called one that is not on the host "· not found".
 - **A count of one reads right:** no more "1 restarts", "1 drives with their own limits"
   or "1 days".
 - **`install.sh` prints the address with `https://`.** It printed `http://`, though
