@@ -219,8 +219,8 @@ These hold in every mode, whatever the settings. They must never be weakened.
 | --- | --- |
 | A drive at its maximum (its last reading, never the average) | Its fans at 255; in manual control, every fan |
 | A drive at `DRIVE_CEILING` 65 °C (`NVME_CEILING` 80 °C for NVMe), whatever its maximum | The same; the hot alert uses the same ceiling |
-| No sample newer than `max(3 × interval, 120 s)` | Every fan at 255 (manual control: only when drives are chosen) |
-| hddfancontrol stops | Full speed until a newer sample; in manual control, every fan at 255 until it ends |
+| No sample newer than `max(3 × interval, 120 s)`, by its own time (one more than `FUTURE_TOLERANCE_S`, 60 s, ahead is no sample either) and by how long it has been the newest | Every fan at 255 (manual control: only when drives are chosen) |
+| hddfancontrol stops | Full speed until another sample; in manual control, every fan at 255 until it ends |
 | An unexpected error in the control or manual loop | Every fan at 255, `error` in the status, the loop goes on |
 | Control ends (stop, apply, exit) | Every output gets its previous mode back, later if its chip is gone at that moment |
 | The chip of a chosen fan is missing, also while the web UI runs | Only that fan is left alone (its old path may belong to another chip); the others are controlled and the drives watched |

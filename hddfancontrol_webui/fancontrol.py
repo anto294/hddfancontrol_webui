@@ -688,6 +688,8 @@ class FanController:
         self._temps = DriveTemps(0)
         # Set when hddfancontrol ended: the time of its last sample, which is not trusted until another one comes.
         self._lost: str | None = None
+        # The time of the newest sample, and when it was first seen here (monotonic): see _stale.
+        self._newest: tuple[str, float] = ("", 0.0)
         # An extra sensor with a range is not measured (start_control): full speed.
         self._sensor_lost = False
 
@@ -857,6 +859,20 @@ class FanController:
             self._log(f"ERROR: fan control failed, every fan goes to full speed: {text}")
             _LOGGER.error("Fan control failed", exc_info=err)
 
+    def _stale(self, latest: dict[str, Any] | None, stale_after: float) -> bool:
+        """Whether the newest sample is too old to trust, or there is none: by its own time, and by when it was first seen here.
+
+        Its own time tells how old a sample already was at the start, but
+        not alone: one taken just before the clock was set back is in the
+        future, and would look fresh when the clock reaches it again.
+        """
+        if latest is None:
+            return True
+        now = time.monotonic()
+        if latest["time"] != self._newest[0]:
+            self._newest = (latest["time"], now)
+        return now - self._newest[1] > stale_after or _is_stale(_age_seconds(latest, datetime.now(UTC)), stale_after)
+
     async def _refresh_names(self) -> None:
         """Read again the kernel name of every /dev path of a drive, every NAMES_REFRESH_S, in a thread (it reads /dev)."""
         if time.monotonic() - self._names_at >= NAMES_REFRESH_S:
@@ -955,12 +971,11 @@ class FanController:
     ) -> None:
         """Read the temperatures once and set the speed of each fan. started is on the monotonic clock."""
         latest = self._latest()
-        age = _age_seconds(latest, datetime.now(UTC))
         waiting = time.monotonic() - started < stale_after
         if self._lost is not None and latest and latest["time"] != self._lost:
             self._lost = None
         lost = self._lost is not None
-        if lost or _is_stale(age, stale_after):
+        if lost or self._stale(latest, stale_after):
             failsafe = lost or not waiting
             # The fans first, the log after: nothing may come between a failsafe and full speed.
             for pwm in settings.pwms:
@@ -1060,9 +1075,9 @@ class FanController:
         ]
         if hot:
             return SAFETY_HOT, max(hot)
-        age = _age_seconds(latest, datetime.now(UTC))
+        stale = self._stale(latest, stale_after)
         waiting = time.monotonic() - started < stale_after
-        if settings.drives and not waiting and _is_stale(age, stale_after):
+        if settings.drives and not waiting and stale:
             return SAFETY_STALE, None
         return None, None
 

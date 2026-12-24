@@ -232,7 +232,9 @@ or behind after a boot (an empty battery on the motherboard, no network), every 
 sample was older than that and was hidden, and the fans ran at full speed until the clock
 caught up, for good without a network. For the same reason a hddfancontrol that ended is
 back when its last sample is another one, not a newer one, and the time given to the first
-sample is measured on the monotonic clock. (2026-12-25)
+sample is measured on the monotonic clock. The age of a sample is measured on both clocks:
+one taken just before the clock went back is in the future, thus stale, but was fresh again
+when the clock reached it, with a hddfancontrol that had hung meanwhile. (2026-12-25)
 
 **A sample is counted with the sensors of the run that wrote it.** `Supervisor.sensors`
 is what hddfancontrol was last started with, and it changes right after the fence, not

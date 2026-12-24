@@ -1287,6 +1287,41 @@ async def test_the_ceiling_wins_over_the_settings_in_every_mode(fake_sys: Path, 
     await fans.stop()
 
 
+def test_a_sample_is_not_fresh_again_when_the_clock_reaches_it(monkeypatch: pytest.MonkeyPatch, fake_sys: Path) -> None:
+    """Taken just before the clock went back five minutes, then hddfancontrol hangs: old for good, whatever the clock says."""
+    clock = {"wall": 0.0, "steady": 1000.0}
+
+    class Host(datetime):
+        """The clock of the host."""
+
+        @classmethod
+        def now(cls, tz: Any = None) -> Host:  # type: ignore[override]  # matches datetime.now
+            """The time of the test."""
+            return cls.fromtimestamp(1_800_000_000 + clock["wall"], tz)
+
+    class Steady:
+        """The monotonic clock."""
+
+        @staticmethod
+        def monotonic() -> float:
+            """The time of the test."""
+            return clock["steady"]
+
+    monkeypatch.setattr(fancontrol, "datetime", Host)
+    monkeypatch.setattr(fancontrol, "time", Steady)
+    fans = FanController(PwmWriter(fake_sys), lambda: None, lambda text: None)
+    taken = {"time": Host.now(UTC).isoformat(), "temps": {"sda": 30.0}}
+    assert not fans._stale(taken, 120) and fans._stale(None, 120)
+    clock["wall"] -= 300
+    assert fans._stale(taken, 120)
+    for _ in range(12):
+        clock["wall"] += 30
+        clock["steady"] += 30
+        assert fans._stale(taken, 120)
+    # A new one counts at once.
+    assert not fans._stale({"time": Host.now(UTC).isoformat(), "temps": {"sda": 30.0}}, 120)
+
+
 async def test_a_sample_from_the_future_is_stale(fake_sys: Path, fast: None) -> None:
     """A sample timed more than a minute ahead (a clock that jumped back) never counts as fresh: full speed."""
     future = sample({"sda": 30.0}, age=-3600)
