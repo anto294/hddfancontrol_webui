@@ -54,6 +54,12 @@ def test_counted_texts_are_right_for_one() -> None:
     assert wrong == {"overview.cpu_count", "settings.history_days_wear"}
 
 
+def test_french_typography() -> None:
+    """Every French text has the curved apostrophe, and a no-break space inside the quotes and before : ; ? and !."""
+    for key, text in load("fr").items():
+        assert not re.search(r"\w'\w| [:;?!»](?:\s|$)|« ", text), key
+
+
 def test_labels_come_from_the_translations() -> None:
     """No name for a screen reader is written in the pages: data-i18n-label gives it in every language."""
     for page in STATIC.glob("*.html"):
