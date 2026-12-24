@@ -1306,6 +1306,104 @@ async def test_the_chip_of_a_sensor_is_recorded_only_from_its_file(
         await supervisor.stop()
 
 
+@pytest.mark.parametrize("how", ["restart", "manual", "pwm_test", "watch"])
+async def test_every_start_looks_for_the_chips(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """The chip of a fan that changes number while the web UI runs is found by the next start, or by the watch as its writes fail.
+
+    Its old path is another chip's output by then: taken by path, that one
+    would be driven in its place, and get the mode of the first at the end.
+    """
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "calls.log"))
+    hwmon = fake_sys / "class" / "hwmon"
+    period = 0.05 if how == "watch" else 3600
+    supervisor, fans, store = sensor_supervisor(tmp_path, fake_sys, fake_dev, make_script, [], place_period=period)
+    await supervisor.start()
+    try:
+        await wait_for(lambda: PWM1 in fans.writer.values)
+        (hwmon / "hwmon2").rename(hwmon / "hwmon7")
+        add_chip(fake_sys, 2, "other.1", name="other", pwm1="30", pwm1_enable="2")
+        moved = "/sys/class/hwmon/hwmon7/pwm1"
+        if how == "restart":
+            await supervisor.restart()
+        elif how == "manual":
+            await supervisor.set_manual(True)
+            assert supervisor.settings.pwms[0].path == moved
+            await supervisor.set_manual(False)
+        elif how == "pwm_test":
+            await supervisor.start_pwm_test([moved])
+            assert supervisor.settings.pwms[0].path == moved
+            await wait_for(lambda: not supervisor.test.running)
+        await wait_for(lambda: supervisor.settings.pwms[0].path == moved and fans.active and moved in fans.writer.values)
+        assert store.load()[0] == supervisor.settings and supervisor.missing_pwms == []
+        assert PWM1 not in fans.writer.values and not fans.unwritable
+    finally:
+        await supervisor.stop()
+    assert read(hwmon / "hwmon2/pwm1") == "30\n" and read(hwmon / "hwmon2/pwm1_enable") == "2\n"
+    assert read(hwmon / "hwmon7/pwm1_enable") == "5\n"
+
+
+async def test_a_chip_that_goes_away_while_running_is_missing_until_it_is_back(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fan controller unplugged while the web UI runs is told missing, and controlled again wherever it comes back."""
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "calls.log"))
+    hwmon = fake_sys / "class" / "hwmon"
+    supervisor, fans, _store = sensor_supervisor(tmp_path, fake_sys, fake_dev, make_script, [], place_period=0.05)
+    await supervisor.start()
+    try:
+        await wait_for(lambda: PWM1 in fans.writer.values)
+        (hwmon / "hwmon2").rename(tmp_path / "gone")
+        # Listed first, then left alone by the restart that follows.
+        await wait_for(lambda: supervisor.missing_pwms == [PWM1] and supervisor.mode == "fans_missing")
+        (tmp_path / "gone").rename(hwmon / "hwmon7")
+        back = "/sys/class/hwmon/hwmon7/pwm1"
+        await wait_for(lambda: not supervisor.missing_pwms and back in fans.writer.values)
+    finally:
+        await supervisor.stop()
+    # The mode it had before the web UI first took it, not the manual one found when it came back.
+    assert read(hwmon / "hwmon7/pwm1_enable") == "5\n"
+
+
+async def test_a_sensor_that_goes_away_while_running_is_left_out(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """hddfancontrol exits when it cannot read a sensor any more: the watch looks for the chip, and measures the drives without it."""
+    calls = tmp_path / "calls.log"
+    monkeypatch.setenv("FAKE_LOG", str(calls))
+    monkeypatch.setenv("FAKE_SYS", str(fake_sys))
+    add_chip(fake_sys, 5, "it87.2624", name="it8688", temp1_input="45000")
+    chosen = [{"path": SENSOR, "temp_min": 40, "temp_max": 80}]
+    supervisor, fans, _store = sensor_supervisor(tmp_path, fake_sys, fake_dev, make_script, chosen, place_period=0.05)
+    supervisor.hddfancontrol.binary = make_script(
+        "hddfancontrol-reads",
+        """
+with open(os.environ["FAKE_LOG"], "a") as handle:
+    handle.write(" ".join(sys.argv[1:]) + "\\n")
+while "--hwmons" in sys.argv:
+    path = sys.argv[sys.argv.index("--hwmons") + 1].split(":")[0]
+    open(os.environ["FAKE_SYS"] + path.removeprefix("/sys")).close()
+    time.sleep(0.05)
+time.sleep(60)
+""",
+    )
+    await supervisor.start()
+    hwmon = fake_sys / "class" / "hwmon"
+    try:
+        await wait_for(lambda: f"--hwmons {SENSOR}:40:80" in read(calls))
+        calls.write_text("")
+        (hwmon / "hwmon5").rename(tmp_path / "gone")
+        await wait_for(lambda: supervisor.missing_hwmons == [SENSOR] and "daemon" in read(calls))
+        await wait_for(lambda: fans.active and supervisor.hddfancontrol.state == "running")
+        assert "--hwmons" not in read(calls) and fans._sensor_lost and supervisor.sensors == ()
+        (tmp_path / "gone").rename(hwmon / "hwmon7")
+        await wait_for(lambda: "--hwmons /sys/class/hwmon/hwmon7/temp1_input:40:80" in read(calls))
+        assert supervisor.missing_hwmons == []
+    finally:
+        await supervisor.stop()
+
+
 async def test_a_restart_never_reads_the_sample_of_the_run_before(
     tmp_path: Path, fake_sys: Path, make_script: ScriptMaker
 ) -> None:
@@ -1550,7 +1648,7 @@ async def test_recheck_says_which_fans_came_back_and_which_are_gone(
     assert await supervisor.recheck_fans()
     assert supervisor.missing_pwms == [PWM1, pwm_b]
     assert not any("came back" in text for text in lines())
-    assert any(text.endswith("gone too, they are not controlled: " + PWM1) for text in lines())
+    assert any(text.endswith("is gone, they are not controlled: " + PWM1) for text in lines())
 
     (tmp_path / "gone_a").rename(fake_sys / "class/hwmon/hwmon3")
     assert await supervisor.recheck_fans()

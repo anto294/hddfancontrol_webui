@@ -230,6 +230,31 @@ could act, until a restart. That happens after a reboot when a module is loaded 
 Writing the missing fan's old path is still never done: it may belong to another chip.
 (2026-11-20)
 
+**An output is written only on its chip, checked at every write.** `PwmWriter` keeps the
+chip each output was taken on and writes nothing, not even full speed, when the path is
+not there any more; the first write checks the chip of the settings. The saved mode goes
+back to the chip it was read from, wherever it is. Why: the hwmon numbers can change
+while the web UI runs (a module loaded again, a USB fan controller plugged in again),
+and a fan was only a path once control had started. The loop then went on writing the
+output of whichever chip had the number, maybe a pump or the processor's fan, while the
+fan of the drives stayed at its last speed, and nothing said so; at the end that chip got
+the mode of the other. Refusing full speed too is the rule of a missing fan: writing to
+the wrong output is worse than writing to none. The check only follows links of `/sys`,
+well under a millisecond, and a fan is written once per interval. (2026-12-24)
+
+**Every start looks for the chips first, and so does the watch when one seems gone.**
+`_start_daemons` calls `_look_again` before it starts anything; and the watch of the
+missing chips (`PLACE_PERIOD`) also looks while a fan cannot be written, or while
+hddfancontrol, which exits when it cannot read an extra sensor (`probe_hwmon_temps` in
+its `main.rs`), does not stay up. Why: only the start of the web UI, a save and the
+watch of a missing chip did. **Restart**, manual control and the end of a PWM test took
+the outputs at the paths of the last look: after a change of number while running,
+another chip's; during the first sensor scan, those of the last boot. And a chip that
+changed number while running was found again only at a new start of the container; a
+sensor that went away left the drives without a temperature, and the fans at full speed,
+until then. Now a chip is found within a minute, and one that goes away is told missing.
+(2026-12-24)
+
 **Read only when `/sys` is read only.** Nothing starts, and a red banner says so. Why:
 an unprivileged container cannot write the fans; pretending it controls them would be
 dangerous. (2026-11-16)

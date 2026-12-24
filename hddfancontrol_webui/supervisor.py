@@ -71,6 +71,8 @@ MODE_MANUAL = "manual"
 MODE_READ_ONLY = "read_only"
 # The chips of every chosen fan are gone: hddfancontrol may measure, but no fan is driven.
 MODE_FANS_MISSING = "fans_missing"
+# A program that ended by itself, until it is started again (Daemon.state).
+STATE_RESTARTING = "restarting"
 
 
 # Lines waiting for stdout at most; more are dropped from stdout (never from the buffer).
@@ -325,7 +327,7 @@ class Daemon:
                     await asyncio.shield(_terminate(proc))
                     self.pid = None
                 log(f"Exited with code {self.last_exit}")
-                self.state = "restarting"
+                self.state = STATE_RESTARTING
             if self._on_exit is not None:
                 await self._hook(self._on_exit)
             if time.monotonic() - began >= RESTART_RESET_AFTER:
@@ -440,8 +442,8 @@ class Supervisor:
         last sample of the run before is never read with new settings. Manual
         control ends by itself after manual_timeout seconds without
         touch_manual(). While the chip of a fan or of an extra sensor is
-        missing, it is looked for again every place_period seconds
-        (recheck_fans).
+        missing, or may have gone since the start, it is looked for again
+        every place_period seconds (recheck_fans).
         """
         self.read_only = read_only
         self._fence_samples = fence_samples
@@ -540,7 +542,10 @@ class Supervisor:
             return
         given = await asyncio.to_thread(self.fans.writer.restore_leftovers)
         if given:
-            self._log("The last run was killed: these fans got their mode back: " + ", ".join(given))
+            self._log(
+                "These fans were still in manual mode (the last run was killed, or their chip was gone for a while) "
+                "and got their mode back: " + ", ".join(given)
+            )
 
     async def _keep_place(self, settings: Settings) -> None:
         """Save settings whose fans or extra sensors moved, or got their chip recorded, when the settings come from the file.
@@ -557,45 +562,65 @@ class Supervisor:
                 f"ERROR: cannot save the settings with the new place of the fans and sensors, they are used anyway: {err}"
             )
 
-    async def recheck_fans(self) -> bool:
-        """Look again for the chips of the missing fans and extra sensors; restart when something changed. True when it restarted.
+    @property
+    def _astray(self) -> bool:
+        """Whether a chip may not be where the settings say: a fan or a sensor is missing, or one went since the start.
 
-        Called every place_period while a fan or a sensor is missing, and
-        after a sensor scan (which may load the module of its chip). Nothing
-        is done during a PWM test or after release_fans: the next look tries
-        again.
+        A fan then cannot be written, and hddfancontrol, which exits when it
+        cannot read an extra sensor, does not stay up.
+        """
+        unread = bool(self.sensors) and self.hddfancontrol.state == STATE_RESTARTING
+        return bool(self.missing_pwms or self.missing_hwmons or self.fans.unwritable) or unread
+
+    async def recheck_fans(self) -> bool:
+        """Look again for the chips of the fans and extra sensors; restart when something changed. True when it restarted.
+
+        Called every place_period while a chip may be elsewhere (_astray),
+        and after a sensor scan (which may load the module of a chip).
+        Nothing is done during a PWM test or after release_fans: the next
+        look tries again.
         """
         async with self._lock:
-            if self.closing or self.read_only or self.test.running or not (self.missing_pwms or self.missing_hwmons):
+            if self.closing or self.read_only or self.test.running or not self._astray:
                 return False
-            settings, missing, lost = await self._place(self.settings)
-            if missing == self.missing_pwms and lost == self.missing_hwmons and settings == self.settings:
+            if not await self._look_again():
                 return False
-            await self._keep_place(settings)
-            # _place keeps the order of the fans and of the sensors: each one is compared with itself, under its new path.
-            pairs = list(zip(self.settings.pwms, settings.pwms, strict=True))
-            back = [new.path for old, new in pairs if old.path in self.missing_pwms and new.path not in missing]
-            gone = [new.path for old, new in pairs if old.path not in self.missing_pwms and new.path in missing]
-            sensors = list(zip(self.settings.hwmons, settings.hwmons, strict=True))
-            found = [new.path for old, new in sensors if old.path in self.missing_hwmons and new.path not in lost]
-            left = [new.path for old, new in sensors if old.path not in self.missing_hwmons and new.path in lost]
-            self.settings, self.missing_pwms, self.missing_hwmons = settings, missing, lost
-            if back:
-                self._log("The chip of these fans came back, they are controlled again: " + ", ".join(back))
-            if gone:
-                self._log("WARNING: the chip of these fans is gone too, they are not controlled: " + ", ".join(gone))
-            if found:
-                self._log("The chip of these extra sensors came back, they are measured again: " + ", ".join(found))
-            if left:
-                self._log("WARNING: the chip of these extra sensors is gone too, they are not measured: " + ", ".join(left))
             await self._restart()
             return True
 
+    async def _look_again(self) -> bool:
+        """Put in force where the chips of the fans and extra sensors are now, and say what changed. True when something did.
+
+        The lock is held, and a start follows: what runs meanwhile goes on
+        with the paths it was started with.
+        """
+        settings, missing, lost = await self._place(self.settings)
+        if missing == self.missing_pwms and lost == self.missing_hwmons and settings == self.settings:
+            return False
+        await self._keep_place(settings)
+        # _place keeps the order of the fans and of the sensors: each one is compared with itself, under its new path.
+        pairs = list(zip(self.settings.pwms, settings.pwms, strict=True))
+        back = [new.path for old, new in pairs if old.path in self.missing_pwms and new.path not in missing]
+        gone = [new.path for old, new in pairs if old.path not in self.missing_pwms and new.path in missing]
+        sensors = list(zip(self.settings.hwmons, settings.hwmons, strict=True))
+        found = [new.path for old, new in sensors if old.path in self.missing_hwmons and new.path not in lost]
+        left = [new.path for old, new in sensors if old.path not in self.missing_hwmons and new.path in lost]
+        self.settings, self.missing_pwms, self.missing_hwmons = settings, missing, lost
+        if back:
+            self._log("The chip of these fans came back, they are controlled again: " + ", ".join(back))
+        if gone:
+            self._log("WARNING: the chip of these fans is gone, they are not controlled: " + ", ".join(gone))
+        if found:
+            self._log("The chip of these extra sensors came back, they are measured again: " + ", ".join(found))
+        if left:
+            self._log("WARNING: the chip of these extra sensors is gone, they are not measured: " + ", ".join(left))
+        return True
+
     async def _watch_place(self) -> None:
-        """Every place_period, look for the missing chips (recheck_fans); a failure is logged and the watch goes on."""
+        """Every place_period, look for the chips that may be elsewhere (recheck_fans); a failure is logged and the watch goes on."""
         while not self.closing:
             await asyncio.sleep(self._place_period)
-            if not (self.missing_pwms or self.missing_hwmons):
+            if not self._astray:
                 continue
             try:
                 await self.recheck_fans()
@@ -816,9 +841,16 @@ class Supervisor:
         self.hddfancontrol.start(hddfancontrol_args(measured, self._temp_log(), measure_only=True))
 
     async def _start_daemons(self) -> None:
-        """Start what the settings and the mode ask for. Everything must be stopped."""
+        """Start what the settings and the mode ask for, once the chips were looked for. Everything must be stopped.
+
+        The look is here, for every start: the fan controller takes the
+        outputs at the paths it is given, and since the last look (or before
+        the first, during the first sensor scan) one may have become an
+        output of another chip.
+        """
         if self.closing:
             return
+        await self._look_again()
         await self._start_wanted()
         self._up = True
 
@@ -1044,6 +1076,7 @@ class Supervisor:
         async with self._lock:
             self._refuse_during_test()
             await self._stop_daemons()
+            await self._look_again()
             # hddfancontrol keeps measuring (it never writes a fan this way), so the test can be watched.
             if self.settings.drives:
                 await self._start_measuring(self.settings)

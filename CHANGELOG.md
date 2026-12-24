@@ -9,6 +9,22 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- **A fan is never taken for the output of another chip while the web UI runs.** When a
+  chip lost its hwmon number to another one (a module loaded again, a USB fan controller
+  plugged in again), the web UI went on writing the old place: it drove the other chip's
+  fan and left its own at the last speed, without a word, and gave the other chip the
+  wrong mode at the end. It now checks the chip at every write, and writes nothing when
+  it is not there.
+- **A chip that goes away or changes number is found without restarting the
+  container.** Only a new start of the container found it; **Restart** did not. The web
+  UI now looks for it within a minute, and at every restart, save, manual control and
+  PWM test. A fan whose chip is gone is then reported missing, not as a fan that cannot
+  be written, and controlled again when it is back.
+- **A temperature sensor that goes away no longer stops the temperatures.** When the
+  chip of a chosen sensor disappeared while the web UI was running, hddfancontrol
+  stopped at every try, so no drive was measured and the fans stayed at full speed until
+  the settings were saved or the container was started again. The drives are now measured
+  without it within a minute, as at a start.
 - **A restart can no longer make a processor a hot drive, not even for an instant.**
   0.16.0 closed most of that gap; if hddfancontrol restarted with one sensor fewer
   exactly while its last reading was being read, a sensor could still count as a drive.
