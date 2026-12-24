@@ -349,6 +349,15 @@ hour. (2026-11-16)
 **SMART with `-n standby`.** Why: reading SMART must never be the reason a drive spins
 up. A sleeping drive keeps its previous data. (2026-11-16)
 
+**A drive that runs a self-test is not spun down.** Why: a long test takes hours and does
+no I/O that hd-idle could see, so with the default spin-down time (600 s) the drive was
+stopped a few minutes into it, which interrupts the test (hd-idle's issue 126). hd-idle
+takes its drives when it starts, so it is started again without the drive, and with it
+when the test is over; hddfancontrol and the fans go on. The state of the test comes from
+the drive, read every 5 minutes, and not from an estimate of its length: a test waits for
+other I/O, and one of a 30 TB drive takes more than a day. After three days it does not
+count any more, because some old drives say forever that a test is running. (2026-12-24)
+
 **The temperature of a drivetemp chip is listed, never read.** `hwmons()` lists the
 inputs of a `drivetemp` chip (`_NO_READ_CHIPS`) with their path and label, and no
 value. Why: the kernel answers each read of its `temp*_input` with a SMART command to

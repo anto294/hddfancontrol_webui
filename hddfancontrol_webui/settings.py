@@ -16,7 +16,7 @@ import json
 import logging
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -788,16 +788,16 @@ def hddfancontrol_args(settings: Settings, temp_log: Path | None, measure_only: 
 # ---------------------------
 #   hdidle_args
 # ---------------------------
-def hdidle_args(settings: Settings) -> list[str] | None:
+def hdidle_args(settings: Settings, awake: Collection[str] = ()) -> list[str] | None:
     """Build the arguments of hd-idle, or None when it must not run.
 
     hd-idle watches every disk of the system with its default idle time, so
-    the default is set to 0 and only the chosen drives get a spin down time,
-    their own or the common one. A drive with 0 never spins down. Drives
-    given as an interface name ('ata') are not files, and hd-idle cannot use
-    them.
+    the default is set to 0 and only the chosen drives get a spin-down time,
+    their own or the common one. A drive with 0 never spins down, nor does
+    one of awake for now. Drives given as an interface name ('ata') are not
+    files, and hd-idle cannot use them.
     """
-    drives = [(d, settings.spin_down_of(d)) for d in settings.drives if d.startswith("/")]
+    drives = [(d, settings.spin_down_of(d)) for d in settings.drives if d.startswith("/") and d not in awake]
     drives = [(d, seconds) for d, seconds in drives if seconds > 0]
     if not drives:
         return None

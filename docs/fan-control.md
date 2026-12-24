@@ -246,7 +246,8 @@ Each output is cut at `PWM_TEST_MAX_S` (600 s). Other changes answer `Busy` duri
 hd-idle gets `-i 0` (it watches every disk of the system, so its default must be
 "never") and one `-a <drive> -i <seconds> -c ata|scsi` per chosen drive with a
 spin-down time; a drive with 0 never spins down. Drives given as an interface name are no
-files, and hd-idle cannot use them.
+files, and hd-idle cannot use them. While a drive runs a SMART self-test, hd-idle runs
+without it (`Supervisor.keep_awake`, [monitoring.md](monitoring.md)).
 
 hd-idle tells whether a drive is in use from the counters of `/proc/diskstats`. The one in
 the image and in the bare metal tarball is 1.21 with one change

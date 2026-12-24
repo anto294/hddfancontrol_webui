@@ -107,6 +107,17 @@ keeps the times in `meta` so a restart does not run them twice. A due test is tr
 started late still runs it. No test starts on a drive whose long test began less than a
 day ago (`LONG_TEST_GUARD`), since it would abort it.
 
+A drive under test is not spun down: hd-idle sees no I/O of the test, and would stop the
+drive after its idle time and so interrupt it. The monitor knows the drives under test
+(`_under_test`): those whose test it started, those that any SMART reading finds with
+`testing` (a test started by TrueNAS), and, after a start of the web UI, those whose long
+test began within `LONG_TEST_GUARD`, until a reading says otherwise. It reads each of them
+again every `SELFTEST_POLL` (5 min) until the test is over (`follow_selftests`); that last
+reading has the result, so the page shows it at once. A reading that fails says nothing,
+for up to `LONG_TEST_GUARD`. A test that still runs after `SELFTEST_MAX` (3 days) does not
+count any more: some old drives say forever that one is running. `Supervisor.keep_awake`
+takes the list and starts hd-idle again without those drives, and nothing else.
+
 **Drives that are gone.** A monitored drive no longer in `/dev` shows on its card as gone
 (`GET /api/smart` marks it `missing`, by the same rule as the `drive_missing` alert:
 without any drive listed, `/dev` is not readable and says nothing). The card offers:

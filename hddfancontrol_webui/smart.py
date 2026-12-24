@@ -97,6 +97,20 @@ def _ata_test_result(value: int) -> int:
 
 
 # ---------------------------
+#   _testing
+# ---------------------------
+def _testing(data: dict[str, Any]) -> bool:
+    """Whether the drive runs a self-test now: ATA (its first one too, while the log is empty), SCSI or NVMe."""
+    ata = data.get("ata_smart_data", {}).get("self_test", {}).get("status", {})
+    nvme = data.get("nvme_self_test_log") or {}
+    return (
+        "remaining_percent" in ata
+        or data.get("scsi_self_test_0", {}).get("self_test_in_progress") is True
+        or bool(nvme.get("current_self_test_operation", {}).get("value"))
+    )
+
+
+# ---------------------------
 #   _selftest
 # ---------------------------
 # Results of an ATA self-test that mean the drive failed it; NVMe the same.
@@ -107,7 +121,6 @@ NVME_TEST_FAILED = (5, 6, 7)
 def _selftest(data: dict[str, Any]) -> dict[str, Any] | None:
     """The newest self-test of the drive: type, result, whether it passed (None: unknown), hours, and whether one runs."""
     ata = data.get("ata_smart_self_test_log", {}).get("standard", {}).get("table") or []
-    running_ata = data.get("ata_smart_data", {}).get("self_test", {}).get("status", {})
     if ata:
         entry = ata[0]
         status = entry.get("status", {})
@@ -120,7 +133,7 @@ def _selftest(data: dict[str, Any]) -> dict[str, Any] | None:
             "result": status.get("string", ""),
             "passed": passed,
             "hours": entry.get("lifetime_hours"),
-            "running": "remaining_percent" in running_ata,
+            "running": _testing(data),
         }
     nvme = data.get("nvme_self_test_log") or {}
     table = nvme.get("table") or []
@@ -134,7 +147,7 @@ def _selftest(data: dict[str, Any]) -> dict[str, Any] | None:
             # 0 passed, a failure code failed; aborted (1-4, 8, 9) says nothing.
             "passed": False if value in NVME_TEST_FAILED else True if value == 0 else None,
             "hours": entry.get("power_on_hours"),
-            "running": bool(nvme.get("current_self_test_operation", {}).get("value")),
+            "running": _testing(data),
         }
     return None
 
@@ -159,6 +172,7 @@ def summarize(data: dict[str, Any], exit_code: int) -> dict[str, Any]:
         "temperature": data.get("temperature", {}).get("current"),
         "power_on_hours": data.get("power_on_time", {}).get("hours"),
         "power_cycles": data.get("power_cycle_count"),
+        "testing": _testing(data),
         "warnings": [],
         "attributes": [],
         "failed_past": [],

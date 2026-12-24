@@ -45,6 +45,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   bare metal tarball now counts all the I/O of the drive. With Linux 5.5 to 5.17 nothing
   changes: those kernels count SMART readings as I/O, and a monitored drive would never
   sleep.
+- **Spin-down no longer interrupts a SMART self-test.** A self-test does no I/O that
+  hd-idle can see, so a drive with a spin-down time (10 minutes by default) could be
+  stopped in the middle of its test. Now a drive is left alone while its test runs, and
+  its SMART data is read every 5 minutes meanwhile, so the result shows as soon as the test
+  is over. A test started elsewhere, by TrueNAS for example, is protected from the first
+  SMART reading that sees it. The **Drives** tab also says that a test is running on a SAS
+  drive, and on a drive that is tested for the first time.
 - **Texts that stayed in English in every language are translated:** the periods of the
   **History** tab ("7 d", "1 y") and, in the details of a drive, the power-on time, the
   form factor and the last self-test. The reason of a failed self-test keeps smartctl's

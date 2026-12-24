@@ -144,6 +144,59 @@ async def test_curve_mode(setup: tuple[Supervisor, Path]) -> None:
     assert supervisor.hddfancontrol.pid is None
 
 
+async def test_hd_idle_leaves_a_drive_under_test_alone(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker
+) -> None:
+    """While a self-test runs on a drive, hd-idle runs without it, whatever its name; nothing else is restarted."""
+    sda, same = "/dev/disk/by-id/ata-ST4000VN006-3CW104_ZW627CWW", "/dev/disk/by-id/wwn-0x5000c500e0000001"
+    other = "/dev/disk/by-id/nvme-Samsung_980_S64"
+    store = SettingsStore(tmp_path / "config", {})
+    store.save(from_dict({**CONFIG, "drives": [sda, other], "spin_down_time_s": 600}))
+    logs = LogBuffer(echo=False)
+    fans = FanController(PwmWriter(fake_sys), lambda: None, lambda _: None)
+    supervisor = Supervisor(
+        store,
+        logs,
+        None,
+        fans,
+        hddfancontrol=make_script("hddfancontrol", FAKE_HDDFANCONTROL),
+        hdidle=make_script("hd-idle", "time.sleep(60)"),
+        hardware=Hardware(fake_dev, fake_sys),
+    )
+
+    def lines() -> list[str]:
+        return [line["text"] for line in logs.since(0) if "self-test" in line["text"]]
+
+    await supervisor.keep_awake([same])  # before the start: it is taken there
+    await supervisor.start()
+    await wait_for(lambda: supervisor.hddfancontrol.pid and supervisor.hdidle.pid)
+    assert supervisor.hdidle.args == ["-i", "0", "-a", other, "-i", "600", "-c", "ata"]
+    measuring, idle = supervisor.hddfancontrol.pid, supervisor.hdidle.pid
+    await supervisor.keep_awake([same])
+    assert supervisor.hdidle.pid == idle
+    # Every drive is under test: nothing is left to hd-idle, also after a restart.
+    await supervisor.keep_awake([same, other])
+    assert not supervisor.hdidle.active
+    await supervisor.restart()
+    assert not supervisor.hdidle.active and lines()[-1] == "hd-idle does not run until the SMART self-tests are over."
+    await wait_for(lambda: supervisor.hddfancontrol.pid and supervisor.hddfancontrol.pid != measuring)
+    measuring = supervisor.hddfancontrol.pid
+    await supervisor.keep_awake([])
+    await wait_for(lambda: supervisor.hdidle.pid)
+    assert supervisor.hdidle.args == ["-i", "0", "-a", sda, "-i", "600", "-c", "ata", "-a", other, "-i", "600", "-c", "ata"]
+    assert supervisor.hddfancontrol.pid == measuring and supervisor.fans.active
+    assert lines()[-1] == "The SMART self-tests are over, the drives are spun down again when idle"
+    # A drive that is never spun down changes nothing.
+    await supervisor.apply(from_dict({**CONFIG, "drives": [sda, other], "spin_down_drives": {sda: 0}}))
+    await wait_for(lambda: supervisor.hdidle.pid)
+    idle, said = supervisor.hdidle.pid, len(lines())
+    await supervisor.keep_awake([same])
+    assert supervisor.hdidle.pid == idle and len(lines()) == said
+    await supervisor.stop()
+    await supervisor.keep_awake([])
+    assert not supervisor.hdidle.active
+
+
 async def test_auto_mode_and_apply(setup: tuple[Supervisor, Path]) -> None:
     """Auto mode runs hddfancontrol as a probe and the controller drives the fans."""
     supervisor, calls = setup

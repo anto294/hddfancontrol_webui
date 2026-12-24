@@ -8,7 +8,7 @@ import logging
 import os
 import sqlite3
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import datetime
 from typing import Any
 
@@ -72,6 +72,11 @@ MAX_SUMMARY_DAYS = 31
 SELFTEST_GRACE = 3 * 3600
 # No test starts on a drive whose long test started less than this ago: it would abort it.
 LONG_TEST_GUARD = 86400
+# A drive under a self-test is read again after this long, until the test is over.
+SELFTEST_POLL = 300.0
+# A test that still runs this long after it was first seen does not keep its drive awake any more: a long one takes
+# about a day and a half on a drive of 30 TB, and some old drives say forever that one is running.
+SELFTEST_MAX = 3 * 86400
 
 # Fan wear: the RPM of a chosen fan at the same PWM, over the last WEAR_WINDOW,
 # against a baseline of the first WEAR_WINDOW of that fan's own history,
@@ -99,6 +104,7 @@ _LOGGER = logging.getLogger(__name__)
 
 SmartReader = Callable[[str], Awaitable[dict[str, Any]]]
 SelfTest = Callable[[str, str], Awaitable[dict[str, Any]]]
+KeepAwake = Callable[[frozenset[str]], Awaitable[None]]
 
 
 # ---------------------------
@@ -129,6 +135,7 @@ class Monitor:
         selftest: SelfTest = start_selftest,
         settings_ok: Callable[[], bool] | None = None,
         sensors: Callable[[], int] | None = None,
+        keep_awake: KeepAwake | None = None,
     ) -> None:
         """Read from these sources and write to history; log the temperatures with log.
 
@@ -140,6 +147,8 @@ class Monitor:
         sensors() is how many extra sensors a sample ends with
         (Supervisor.sensors): those of the settings, unless one is missing.
         It is asked before a sample is read, never after (Supervisor.sensors says why).
+        keep_awake(drives) is told which drives run a self-test, and so must
+        not be spun down (Supervisor.keep_awake).
         """
         self.history = history
         self.temp_log = temp_log
@@ -153,6 +162,9 @@ class Monitor:
         self._labels = labels or dict
         self._settings_ok = settings_ok or (lambda: True)
         self._sensors = sensors or (lambda: len(self._settings().hwmons))
+        self._keep_awake = keep_awake
+        # The drives that run a self-test, with when it was first seen and when the drive was last read.
+        self._under_test: dict[str, tuple[float, float]] = {}
         # Whether the last tidy() held back its deletions, so that it says so once.
         self._tidy_held = False
         # Chosen fans seen turning (so they have a speed sensor), by _fan_key(), as last saved
@@ -777,20 +789,69 @@ class Monitor:
     async def refresh_smart(self) -> dict[str, dict[str, Any]]:
         """Read the monitored drives now. A sleeping drive keeps its previous data, marked as asleep."""
         async with self._smart_lock:
-            devices = self._settings().monitor_drives
-            previous = await asyncio.to_thread(self.history.smart)
-            for device in devices:
-                data = await self._smart_reader(device)
-                if data.get("status") == STATUS_STANDBY and device in previous:
-                    old = dict(previous[device])
-                    old.pop("time", None)
-                    old["asleep"] = True
-                    await asyncio.to_thread(self.history.save_smart, device, old, previous[device]["time"])
-                    continue
-                await asyncio.to_thread(self.history.save_smart, device, data)
-                if data.get("status") not in (STATUS_STANDBY, STATUS_ERROR):
-                    await asyncio.to_thread(self.history.record_smart, device, trend_values(data))
+            await self._read_drives(self._settings().monitor_drives, time.time())
             return await asyncio.to_thread(self.smart)
+
+    async def _read_drives(self, devices: Iterable[str], now: float) -> None:
+        """Read the SMART data of these drives and keep it, and note which run a self-test. _smart_lock is held."""
+        previous = await asyncio.to_thread(self.history.smart)
+        for device in devices:
+            data = await self._smart_reader(device)
+            self._note_test(device, data, now)
+            if data.get("status") == STATUS_STANDBY and device in previous:
+                old = dict(previous[device])
+                old.pop("time", None)
+                old.update(asleep=True, testing=False)
+                await asyncio.to_thread(self.history.save_smart, device, old, previous[device]["time"])
+                continue
+            await asyncio.to_thread(self.history.save_smart, device, data)
+            if data.get("status") not in (STATUS_STANDBY, STATUS_ERROR):
+                await asyncio.to_thread(self.history.record_smart, device, trend_values(data))
+        await self._tell_tests(now)
+
+    def _note_test(self, device: str, data: dict[str, Any], now: float) -> None:
+        """Whether the drive runs a self-test, from a reading of it: one that failed says nothing, for up to LONG_TEST_GUARD."""
+        since = self._under_test.get(device, (now, now))[0]
+        unknown = data.get("status") == STATUS_ERROR and device in self._under_test and now - since < LONG_TEST_GUARD
+        if data.get("testing") or unknown:
+            self._under_test[device] = (since, now)
+        else:
+            self._under_test.pop(device, None)
+
+    async def _tell_tests(self, now: float) -> None:
+        """Say which drives run a self-test, but for one that has run for SELFTEST_MAX; the same ones again change nothing."""
+        if self._keep_awake is not None:
+            await self._keep_awake(frozenset(d for d, (since, _) in self._under_test.items() if now - since < SELFTEST_MAX))
+
+    async def _recall_selftests(self, now: float | None = None) -> None:
+        """After a start of the web UI, a long self-test of the run before may still be under way: follow_selftests looks."""
+        now = time.time() if now is None else now
+        for device in self._settings().monitor_drives:
+            began = await asyncio.to_thread(self.history.get_meta, f"selftest_long_started_{device}")
+            if began is not None and 0 <= now - float(began) < LONG_TEST_GUARD:
+                self._under_test.setdefault(device, (float(began), 0.0))
+
+    async def follow_selftests(self, now: float | None = None) -> None:
+        """Read again the drives that run a self-test, each SELFTEST_POLL after its last reading, until it is over.
+
+        Meanwhile they are kept from spinning down (keep_awake): the test
+        does no I/O that hd-idle could see, and a drive that is stopped
+        interrupts it. The reading that finds it over has its result. A
+        test past SELFTEST_MAX is left to the readings of smart_schedule.
+        """
+        now = time.time() if now is None else now
+        monitored = self._settings().monitor_drives
+        due = []
+        for device, (since, looked) in list(self._under_test.items()):
+            if device not in monitored:
+                del self._under_test[device]  # not ours to read any more
+            elif now - since < SELFTEST_MAX and not 0 <= now - looked < SELFTEST_POLL:
+                due.append(device)
+        if due:
+            async with self._smart_lock:
+                await self._read_drives(due, now)
+        else:
+            await self._tell_tests(now)
 
     async def run_selftests(self, now: float | None = None) -> list[tuple[str, str]]:
         """Start the self-tests that are due by their cron expressions; return (device, kind) of those started.
@@ -799,6 +860,7 @@ class Monitor:
         once per drive. A drive asleep is left alone and tried again a
         minute later. No test starts on a drive whose long test started less
         than LONG_TEST_GUARD ago (it would abort it); the long test goes first.
+        The drives of the tests started are kept from spinning down (follow_selftests).
         """
         settings = self._settings()
         now = time.time() if now is None else now
@@ -824,6 +886,7 @@ class Monitor:
                 name = os.path.basename(device)
                 if result.get("status") == "started":
                     started.append((device, kind))
+                    self._under_test[device] = (now, now)
                     if kind == "long":
                         await asyncio.to_thread(self.history.set_meta, f"selftest_long_started_{device}", str(now))
                     if self._log is not None:
@@ -833,6 +896,8 @@ class Monitor:
                     self._log(
                         f"WARNING: cannot start the SMART {kind} self-test on {name}: {'; '.join(result.get('messages', []))}"
                     )
+        if started:
+            await self._tell_tests(now)
         return started
 
     async def _smart_loop(self) -> None:
@@ -843,10 +908,16 @@ class Monitor:
         start; after it, a read is due when the expression ran since the last.
         """
         last: float | None = None
+        recalled = False
         while True:
             await asyncio.sleep(SMART_CHECK_PERIOD)
             try:
+                if not recalled:
+                    await self._recall_selftests()
+                    recalled = True
                 await self.run_selftests()
+                await self.follow_selftests()
+                self._worked("SMART self-test")
             except Exception as err:  # the loop must outlive any error
                 self._failed("SMART self-test", err)
             expression = self._settings().smart_schedule

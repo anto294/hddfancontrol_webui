@@ -22,7 +22,7 @@ import sys
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -489,6 +489,8 @@ class Supervisor:
         self._moved: deque[tuple[int, dict[str, str]]] = deque(maxlen=MOVES_KEPT)
         self.hddfancontrol = Daemon(SOURCE_HDDFANCONTROL, hddfancontrol, logs, on_exit=self._measuring_lost)
         self.hdidle = Daemon(SOURCE_HDIDLE, hdidle, logs)
+        # The drives that run a SMART self-test, which hd-idle must not stop (keep_awake).
+        self._awake: frozenset[str] = frozenset()
         self.manual = False
         self._manual_timeout = manual_timeout
         self._manual_watch_period = manual_watch_period
@@ -924,11 +926,13 @@ class Supervisor:
             return
         # What reads the samples gets the sensors that are in them, not those of the settings.
         settings = self._measured(self.settings)
-        hdidle = hdidle_args(settings)
-        if hdidle is None:
-            self._log("hd-idle does not run: no drive has a spin down time.")
-        else:
+        hdidle = await self._hdidle_args()
+        if hdidle is not None:
             self.hdidle.start(hdidle)
+        elif hdidle_args(settings) is None:
+            self._log("hd-idle does not run: no drive has a spin-down time.")
+        else:
+            self._log("hd-idle does not run until the SMART self-tests are over.")
         if self.missing_hwmons:
             self._log(
                 "ERROR: these extra sensors are not on the host, so they are not measured: "
@@ -976,6 +980,38 @@ class Supervisor:
         self._up = False
         await asyncio.gather(self.hddfancontrol.stop(), self.hdidle.stop())
         await self.fans.stop(final)
+
+    async def _hdidle_args(self) -> list[str] | None:
+        """The arguments of hd-idle now: without the drives that run a self-test, whatever name the settings give them."""
+        awake = set(self._awake)
+        if awake and self.hardware is not None:
+            names = await asyncio.to_thread(self.hardware.kernel_names)
+            kernel = {names.get(drive, drive) for drive in awake}
+            awake.update(drive for drive in self.settings.drives if names.get(drive, drive) in kernel)
+        return hdidle_args(self.settings, awake)
+
+    async def keep_awake(self, drives: Collection[str]) -> None:
+        """Do not spin these drives down until told otherwise: they run a SMART self-test (Monitor.follow_selftests).
+
+        A self-test does no I/O that hd-idle could see, and stopping the
+        drive interrupts it. hd-idle takes its drives at its start only, so
+        it alone starts again without them, and with them at the end. What
+        is stopped now (a PWM test, a start that failed) takes them later.
+        """
+        async with self._lock:
+            before, self._awake = self._awake, frozenset(drives)
+            if self._awake == before or self.closing or self.read_only or not self._up:
+                return
+            args = await self._hdidle_args()
+            if args == (self.hdidle.args if self.hdidle.active else None):
+                return  # none of them has a spin-down time
+            await self.hdidle.stop()
+            if self._awake:
+                self._log("Not spun down until their SMART self-test is over: " + ", ".join(sorted(self._awake)))
+            else:
+                self._log("The SMART self-tests are over, the drives are spun down again when idle")
+            if args is not None:
+                self.hdidle.start(args)
 
     async def _restart(self) -> None:
         """Stop and start again. The lock is held."""
