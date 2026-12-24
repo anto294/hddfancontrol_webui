@@ -52,7 +52,7 @@ body:
   - type: input
     id: hardware
     attributes:
-      label: Mainboard and fan chip
+      label: Motherboard and fan chip
       description: The chip name is shown in the Fans tab (nct6798, it8728, ...).
       placeholder: ASRock B550M Pro4, nct6779
 

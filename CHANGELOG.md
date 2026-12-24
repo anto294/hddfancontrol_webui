@@ -9,6 +9,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- **The English texts were proofread.** The page sends you to the **Logs** tab by its
+  name, the ready-made schedules give the time as 3:00 or 22:00, a few sentences that
+  could be read in two ways say what they mean, and the noun is "spin-down" everywhere.
 - The bare metal tarball carries multidict 7.3.0.
 
 ### Fixed

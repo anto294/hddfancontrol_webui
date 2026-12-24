@@ -6,7 +6,7 @@
 
 <!-- Docker or bare metal, which distribution or TrueNAS version, which fan
      chip (nct6775, it87, ...) and drives, and what you actually exercised
-     (curve or auto mode, manual control, PWM test, spin down, ...). -->
+     (curve or auto mode, manual control, PWM test, spin-down, ...). -->
 
 ## Checklist
 

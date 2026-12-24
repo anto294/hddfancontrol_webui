@@ -89,7 +89,7 @@ not become "°C 48.3".
 ## Theme
 
 Light, dark or the system's: `data-theme` on `<html>`, remembered in `localStorage`.
-`style.css` defines colors as variables, with the dark ones for the system setting and
+`style.css` defines colours as variables, with the dark ones for the system setting and
 for `data-theme="dark"`.
 
 ## Tabs

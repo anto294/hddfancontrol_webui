@@ -14,7 +14,7 @@ browser ──HTTPS/HTTP──▶ gateway (unprivileged)  ──Unix socket─�
                                        ┌─────────────────────────────┼──────────────┐
                                        ▼                             ▼              ▼
                                  hddfancontrol                    hd-idle      smartctl,
-                                 (measures only)                (spin down)    sensors-detect
+                                 (measures only)                (spin-down)    sensors-detect
 ```
 
 - **Core** (`__main__.py`, `web.py`), root. It builds everything from the environment,
@@ -31,7 +31,7 @@ browser ──HTTPS/HTTP──▶ gateway (unprivileged)  ──Unix socket─�
 - **hddfancontrol** measures the drive temperatures without waking sleeping drives and
   writes them to a JSON lines log. It never touches a fan: it always runs with
   `--fan-cmd /bin/true`. See [fan-control.md](fan-control.md).
-- **hd-idle** spins down the drives that have a spin down time.
+- **hd-idle** spins down the drives that have a spin-down time.
 - Short-lived programs: `smartctl` (SMART data and self-tests), `sensors-detect` and
   `modprobe` (sensor modules at start), `openssl` (the self-signed certificate, in the
   gateway).

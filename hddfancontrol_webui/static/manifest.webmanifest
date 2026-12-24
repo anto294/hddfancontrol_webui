@@ -1,7 +1,7 @@
 {
   "name": "hddfancontrol",
   "short_name": "hddfancontrol",
-  "description": "Drive temperatures, fans and SMART of the NAS",
+  "description": "Drive temperatures, fans and SMART data of your NAS",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

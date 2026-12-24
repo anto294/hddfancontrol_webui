@@ -32,7 +32,7 @@ services:
       # in the log of the container (docker logs hddfancontrol), then for a
       # username and a password. These variables, when set, win over them.
       # - WEBUI_USERNAME=admin
-      # - WEBUI_PASSWORD=a-long-password-of-yours
+      # - WEBUI_PASSWORD=a-long-password
       # The networks allowed to connect: private ones by default.
       # - WEBUI_ALLOW=192.168.1.0/24  # or "private 2a02:…::/64" to add a network to the default ones
       # The host names the browser may use besides IP addresses and names of the
@@ -44,7 +44,7 @@ services:
       # - PWM=/sys/class/hwmon/hwmon3/pwm1:200:75
       # - DRIVE_TEMP_RANGE=40 60
       # - SPIN_DOWN_TIME_S=600
-      # - NOTIFY_URL=https://ntfy.sh/a-topic-of-yours
+      # - NOTIFY_URL=https://ntfy.sh/your-topic
       # - TZ=Europe/Rome
       # HTTPS is on, on the same port as HTTP (a self-signed certificate is
       # made in /config/web/tls). Send every browser to it, or turn it off:

@@ -1,8 +1,8 @@
 # History, SMART and alerts
 
-What the web UI records, how it reads SMART data without waking drives, when it
-raises and sends an alert, and how it helps to ask for support of new hardware. Setup from a user's point of view is in the
-[README](../README.md#alerts).
+What the web UI records, how it reads SMART data without waking drives, when it raises
+and sends an alert, and how it helps you ask for support for new hardware. The setup, from
+a user's point of view, is in the [README](../README.md#alerts).
 
 ## History
 
@@ -148,13 +148,13 @@ now fails is sent as failing, and shows even if the warning was taken note of.
 | Kind | When |
 | --- | --- |
 | `drive_hot` | A drive at its maximum, or at the 65/80 °C ceiling; it ends 2 °C lower. A null reading keeps the last one for `NULL_HOLD_INTERVALS` intervals (`DriveTemps`, as for the fans), so a failed probe does not end it. Nor does a new start of hddfancontrol (settings saved, a restart, a PWM test), which hides the samples so far: the alert waits for the next sample, until the last one is `FRESH_SAMPLE_SECONDS` (600 s) old |
-| `fan_stalled` | 0 RPM for `FAN_STALL_SECONDS` (120 s) at a speed where the fan surely turns (halfway between stop and start), for a chosen fan seen turning before: without a speed sensor a fan always reads 0 RPM. The fans seen turning are kept in `meta` (`SPUN_KEY`), by chip and output, so a fan that stopped while the web UI was off is told after the start. A fan taken out of the settings is forgotten. A path that is another chip's now (`_reading`) says nothing about the chosen fan |
+| `fan_stalled` | 0 RPM for `FAN_STALL_SECONDS` (120 s) at a speed where the fan surely turns (halfway between stop and start), for a chosen fan seen turning before: without a speed sensor a fan always reads 0 RPM. The fans seen turning are kept in `meta` (`SPUN_KEY`), by chip and output, so a fan that stopped while the web UI was off is reported after the start. A fan taken out of the settings is forgotten. A path that is another chip's now (`_reading`) says nothing about the chosen fan |
 | `fan_wear` | At the same PWM, the RPM of a chosen fan over the last week dropped by `WEAR_DROP` (15 %) from its baseline (the first week of its history, taken once that history is two weeks old (`WEAR_BASELINE_AGE`) and then kept, so a slow drop over months still shows); checked daily. The history is kept by path: `_fan_since` keeps in `meta` the chip found at each one (`fan_at_<path>`), and another chip there (two swapped their hwmon numbers at a boot) starts a new baseline. With `history_days` under 14 the purge never lets a history get that old, so the check never starts: the settings page says so under the field |
 | `smart_failing`, `smart_warning`, `smart_error` | The SMART verdict, worrying attributes, or SMART that cannot be read |
 | `drive_missing` | A monitored drive gone from `/dev` |
 | `fans_missing` | The chip of a chosen fan is gone (often a kernel update) |
 | `sensors_missing` | An extra temperature sensor of the settings is not on the host (`missing_hwmons`): it is not measured, and while it has a range the fans run at full speed. Not urgent: nothing is left without cooling |
-| `fan_unwritable` | The PWM file of a chosen fan could not be written for `FAN_WRITE_SECONDS` (120 s), with no write that worked: the driver refuses it. A chip that went away, or changed its hwmon number, fails too, but the supervisor looks for it within a minute (`recheck_fans`): the fan is then followed, or told by `fans_missing`. The time is counted between failed writes (`unwritable` in the status of the fan controller), so one failed write never raises it |
+| `fan_unwritable` | The PWM file of a chosen fan could not be written for `FAN_WRITE_SECONDS` (120 s), with no write that worked: the driver refuses it. A chip that went away, or changed its hwmon number, fails too, but the supervisor looks for it within a minute (`recheck_fans`): the fan is then followed, or reported by `fans_missing`. The time is counted between failed writes (`unwritable` in the status of the fan controller), so one failed write never raises it |
 | `safety` | A safety rule of the fan controller holds the fans at full speed, or the control loop failed |
 
 **Taking note.** A user can take note of an alert (`Alerts.ack`). The note stores the
@@ -190,7 +190,7 @@ networks (`10/8`, `192.168/16`, `fc00::/7`…) stay allowed.
 - `Alerts` queues the messages (at most `QUEUE_SIZE`, 100) for one sender task, so the
   monitor never waits for the notification server. A failed message is logged, never
   raised.
-- **Reminders:** an alert still on is sent again every `notify_repeat_h` hours, unless
+- **Reminders:** an alert that is still active is sent again every `notify_repeat_h` hours, unless
   someone took note of it.
 - **Restart:** the alerts that are on are sent again at a start, because the list of
   alerts is not kept, only the notes are. One taken note of, and no worse, is sent again

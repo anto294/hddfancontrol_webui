@@ -282,7 +282,7 @@ the outputs at the paths of the last look: after a change of number while runnin
 another chip's; during the first sensor scan, those of the last boot. And a chip that
 changed number while running was found again only at a new start of the container; a
 sensor that went away left the drives without a temperature, and the fans at full speed,
-until then. Now a chip is found within a minute, and one that goes away is told missing.
+until then. Now a chip is found within a minute, and one that goes away is reported missing.
 (2026-12-24)
 
 **Read only when `/sys` is read only.** Nothing starts, and a red banner says so. Why:
@@ -327,7 +327,7 @@ up. A sleeping drive keeps its previous data. (2026-11-16)
 inputs of a `drivetemp` chip (`_NO_READ_CHIPS`) with their path and label, and no
 value. Why: the kernel answers each read of its `temp*_input` with a SMART command to
 the drive, without looking whether it sleeps; its documentation says this may reset
-the spin down timer. The page and the monitor read the hwmon chips every few seconds,
+the spin-down timer. The page and the monitor read the hwmon chips every few seconds,
 so a drive could never spin down. The drive temperatures come from hddfancontrol, which
 checks first whether a drive sleeps. The inputs stay in the list, so a setting that
 names one is still shown. (2026-11-21)
@@ -368,7 +368,7 @@ shows; one row per counter per day stays small for years, so it is not cut at
 **Risk from Backblaze's failure rates, life as a labelled estimate.** Why: a raw count
 says little to most users ("2 pending sectors"); the annual failure rate of drives
 with that count (Backblaze's data) says how serious it is. The table and limits
-(tabulated by the Scrutiny project, MIT License) are taken as they are (MIT License) rather than tuned by
+(tabulated by the Scrutiny project, MIT License) are taken as they are rather than tuned by
 hand. Remaining life is only measurable for SSD/NVMe (their own wear); for hard drives
 it is a range from a 5–7 year service life, cut by the risk, and the page says it is
 an estimate. A growing critical counter counts more than its size. (2026-11-21)
@@ -424,7 +424,7 @@ user already knows of a SMART warning or a worn fan, and an update of the image 
 repeat it; but after a start the web UI cannot tell a drive that stayed hot from one that
 is hot again, and a message too many costs less than a missed one. (2026-12-17)
 
-**The fans seen turning are remembered across restarts.** A fan is told stalled only if
+**The fans seen turning are remembered across restarts.** A fan is reported stalled only if
 it turned once, since an output without a speed sensor always reads 0 RPM. That was kept
 in memory: a fan that died with the NAS off, or before an update of the web UI, never
 raised an alert. It is now a list in `meta`, by the chip and the output. Not taken from
@@ -469,7 +469,7 @@ everyone would let an attacker lock the owner out. (0.9.0, 2026-11-17)
 
 **`notify_url` leaves the core masked, and comes back masked.** Why: it carries a Gotify
 token or an ntfy topic that anyone who knows it can read, and the gateway (and anyone
-with a session) got it in clear from `GET /api/settings`, although the gateway's
+with a session) got it in clear text from `GET /api/settings`, although the gateway's
 environment was kept free of `NOTIFY_URL` for that reason. Sending the mask back to keep
 the address means the page and the backups never need the secret. In the path, ntfy's
 topic is masked and so is the whole path of a JSON webhook, where Slack and Discord
@@ -557,7 +557,7 @@ speaker would read them. Why: the communities that build their own NAS and home 
 are large where these languages are spoken and often read no English; Portuguese is the
 Brazilian one (`pt`, dates as `pt-BR`), the larger community, which Portugal reads too.
 Russian gets a letter in the language picker, not a flag, as Arabic does: it is spoken
-in many countries. Each language more is one more file for every new key, so the list
+in many countries. Each additional language is one more file for every new key, so the list
 stops where few users are left. (2026-11-27)
 
 ## Branches and images
