@@ -237,7 +237,7 @@ def test_lists_and_documents() -> None:
 
 
 def test_spin_down_per_drive() -> None:
-    """A drive's own spin down time wins; 0 keeps it spinning; unknown drives are refused."""
+    """A drive's own spin-down time wins; 0 keeps it spinning; unknown drives are refused."""
     settings = from_dict({"drives": [DRIVE, DRIVE2, "nvme"], "spin_down_drives": {DRIVE2: 0}, "spin_down_time_s": 900})
     assert settings.spin_down_of(DRIVE) == 900
     assert settings.spin_down_of(DRIVE2) == 0

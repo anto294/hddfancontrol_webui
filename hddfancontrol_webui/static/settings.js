@@ -100,7 +100,7 @@ function renderSettings() {
   renderModeHelp();
   renderHistoryHint();
 
-  // Drives: one row per drive found, with the name to use and its own spin down time.
+  // Drives: one row per drive found, with the name to use and its own spin-down time.
   const drives = $("drive-list");
   drives.replaceChildren(
     headRow(t("settings.drive_controls"), t("settings.drive_monitor"), t("settings.drive"), t("labels.label"), t("settings.drive_name"), t("settings.spin_down_own")),

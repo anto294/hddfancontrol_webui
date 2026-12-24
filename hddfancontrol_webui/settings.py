@@ -142,7 +142,7 @@ class Settings:
     """Everything the two daemons are started with.
 
     The defaults are the defaults of hddfancontrol, and hd-idle's own idle
-    time for the spin down, except restore_fan_settings: when hddfancontrol
+    time for the spin-down, except restore_fan_settings: when hddfancontrol
     stops, the fans get their previous settings back instead of running at
     full speed.
     """

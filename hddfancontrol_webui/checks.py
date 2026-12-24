@@ -46,7 +46,7 @@ MESSAGES = {
 # What each program does, for program_missing.
 PROGRAM_USES = {
     "hddfancontrol": "the drive temperatures",
-    "hd-idle": "the spin down of the drives",
+    "hd-idle": "the spin-down of the drives",
     "smartctl": "SMART",
     "sensors-detect": "the sensor scan",
     "modprobe": "loading the sensor modules",
