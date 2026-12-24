@@ -25,6 +25,45 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   off. The hardware support request carries what the web UI knows of the
   BMC: model, firmware, configuration, who drives the fans, every sensor.
 
+### Changed
+
+- The bare metal tarball carries multidict 7.3.0.
+
+### Fixed
+
+- **A page left open no longer saves a fan or a sensor where it was before.** The page
+  read the settings only when it was loaded. Opened while the chip of a fan or of a
+  temperature sensor was missing (its module not loaded yet, for example), it kept the
+  old place when the chip came back under another hwmon number, and the next save,
+  whatever was changed, sent that place back. The sensor was then missing for good, with
+  the fans at full speed if it had a range; the fan made the save fail until the page
+  was loaded again. The page now follows the settings by itself, and a save made from
+  an older page finds the fans and sensors where they are now. What you are typing in
+  **Settings** stays.
+- **A fan is never taken for the output of another chip while the web UI runs.** When a
+  chip lost its hwmon number to another one (a module loaded again, a USB fan controller
+  plugged in again), the web UI went on writing the old place: it drove the other chip's
+  fan and left its own at the last speed, without a word, and gave the other chip the
+  wrong mode at the end. It now checks the chip at every write, and writes nothing when
+  it is not there.
+- **A fan whose chip refuses its old mode is left at full speed.** When control ends,
+  each fan gets the mode it had before. A chip can refuse it (the adt7475 driver does
+  after its module is loaded again), and the fan then stayed at its last speed, however
+  low, with nobody driving it.
+- **A chip that goes away or changes number is found without restarting the
+  container.** Only a new start of the container found it; **Restart** did not. The web
+  UI now looks for it within a minute, and at every restart, save, manual control and
+  PWM test. A fan whose chip is gone is then reported missing, not as a fan that cannot
+  be written, and controlled again when it is back.
+- **A temperature sensor that goes away no longer stops the temperatures.** When the
+  chip of a chosen sensor disappeared while the web UI was running, hddfancontrol
+  stopped at every try, so no drive was measured and the fans stayed at full speed until
+  the settings were saved or the container was started again. The drives are now measured
+  without it within a minute, as at a start.
+- **A restart can no longer make a processor a hot drive, not even for an instant.**
+  0.16.0 closed most of that gap; if hddfancontrol restarted with one sensor fewer
+  exactly while its last reading was being read, a sensor could still count as a drive.
+
 ## [0.16.0] - 2026-12-18
 
 ### Added

@@ -217,3 +217,112 @@ for (const latest of [
 process.stdout.write(JSON.stringify(out));
 """
     assert run_node(program) == [[], [["sda X", 41], ["sdb Y", None]], [["sda X", 41]]]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_the_page_follows_the_settings_of_the_server() -> None:
+    """A new revision in the status makes the page read the settings again, once; an open form is drawn again when nothing is lost."""
+    program = function_source("settings.js", "takeSettings") + function_source("settings.js", "followSettings") + """
+const calls = [];
+let fail = false;
+let touched = false;
+globalThis.state = { status: { settings_revision: 1 }, tab: "overview", settingsRevision: null, formRevision: null, followingSettings: false };
+globalThis.api = async (method, path) => {
+  calls.push(path);
+  if (fail) throw new Error("network down");
+  return path === "/api/labels" ? { a: "Front" } : { settings: { n: state.status.settings_revision }, source: "file", revision: state.status.settings_revision };
+};
+globalThis.pollHardware = async () => calls.push("hardware");
+globalThis.settingsTouched = () => touched;
+globalThis.renderSettings = () => {
+  calls.push("form");
+  state.formRevision = state.settingsRevision;
+};
+const out = [];
+const round = async () => {
+  await followSettings();
+  out.push(calls.splice(0));
+};
+(async () => {
+  fail = true; // the first reading of the page failed too: the next status tries again
+  await round();
+  fail = false;
+  await Promise.all([followSettings(), round()]); // two statuses at once
+  await round();
+  state.tab = "settings"; // showTab drew the form
+  state.formRevision = 1;
+  state.status = { settings_revision: 2 }; // a chip came back
+  touched = true;
+  await round();
+  touched = false;
+  await round();
+  await round();
+  process.stdout.write(JSON.stringify([out, state.settings, state.settingsSource, state.settingsRevision, state.labels]));
+})();
+"""
+    read = ["/api/settings", "/api/labels"]
+    rounds, *kept = run_node(program)
+    # Typed values are not lost: the form is drawn again only at the first status that finds it untouched.
+    assert rounds == [read, read, ["hardware"], [*read, "hardware"], ["form"], []]
+    assert kept == [{"n": 2}, "file", 2, {"a": "Front"}]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_a_form_in_use_is_not_drawn_again() -> None:
+    """The Settings form counts as touched while a field has the focus or holds something else than when it was drawn."""
+    program = function_source("settings.js", "formFields") + function_source("settings.js", "settingsTouched") + """
+const fields = [{ type: "number", value: "30" }, { type: "checkbox", value: "on", checked: true }];
+globalThis.$ = () => ({ querySelectorAll: () => fields });
+const node = (inForm) => ({ matches: () => inForm });
+globalThis.document = { activeElement: node(false) };
+globalThis.state = { formRevision: null, formDrawn: "" };
+const out = [settingsTouched()]; // never drawn: nothing to lose
+state.formRevision = 4;
+state.formDrawn = formFields();
+out.push(settingsTouched());
+document.activeElement = node(true);
+out.push(settingsTouched());
+document.activeElement = null;
+fields[1].checked = false;
+out.push(settingsTouched());
+fields[1].checked = true;
+fields[0].value = "31";
+out.push(settingsTouched());
+fields[0].value = "30";
+out.push(settingsTouched());
+process.stdout.write(JSON.stringify(out));
+"""
+    assert run_node(program) == [False, False, True, True, True, False]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_a_save_names_the_revision_of_its_form() -> None:
+    """The form is saved with the revision it was drawn from, not the newest the page has read; the guided setup with that one."""
+    program = "".join(
+        function_source(script, name)
+        for script, name in (("settings.js", "takeSettings"), ("settings.js", "saveSettings"), ("wizard.js", "saveWizard"))
+    )
+    program += """
+const sent = [];
+globalThis.state = { settingsRevision: 5, formRevision: 3 };
+globalThis.$ = () => ({});
+globalThis.t = (key) => key;
+for (const name of ["showProblems", "renderSettings", "pollStatus", "closeWizard"]) globalThis[name] = () => {};
+globalThis.collectSettings = () => ({ interval_s: 20 });
+globalThis.wizardDocument = () => ({ interval_s: 30 });
+globalThis.api = async (method, path, body) => {
+  sent.push([method, path, body]);
+  return { settings: {}, source: "file", revision: 8 };
+};
+(async () => {
+  await saveSettings({ preventDefault: () => {} });
+  sent.push(state.settingsRevision);
+  await saveWizard({});
+  process.stdout.write(JSON.stringify(sent));
+})();
+"""
+    assert run_node(program) == [
+        ["PUT", "/api/settings", {"interval_s": 20, "revision": 3}],
+        8,
+        ["PUT", "/api/settings", {"interval_s": 30, "revision": 8}],
+    ]

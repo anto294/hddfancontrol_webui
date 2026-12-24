@@ -1306,6 +1306,242 @@ async def test_the_chip_of_a_sensor_is_recorded_only_from_its_file(
         await supervisor.stop()
 
 
+OTHER = "/sys/class/hwmon/hwmon5/pwm1"
+OTHER_CHIP = "/sys/devices/platform/it87.2624"
+
+
+def as_page(supervisor: Supervisor, **changes: Any) -> tuple[dict[str, Any], int]:
+    """What a page sends to save the settings it reads now: the document, whose fans and sensors name no chip, and its revision."""
+    document = {**supervisor.settings.to_dict(), **changes}
+    for key in ("pwms", "hwmons"):
+        document[key] = [{name: value for name, value in item.items() if name != "chip"} for item in document[key]]
+    return document, supervisor.revision
+
+
+async def test_a_page_opened_while_a_chip_was_missing_saves_it_where_it_is_now(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fan and a sensor whose chip comes back under another number after the page read the settings are saved there.
+
+    The page sends the paths they had while they were missing. The sensor
+    was then saved there without its chip, missing for good, with the fans
+    at full speed for its range; and the fan made the save refused.
+    """
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "calls.log"))
+    hwmon = fake_sys / "class" / "hwmon"
+    add_chip(fake_sys, 5, "it87.2624", name="it8688", pwm1="100", pwm1_enable="2", temp1_input="45000")
+    sensor = {"path": SENSOR, "temp_min": 40, "temp_max": 80}
+    supervisor, fans, store = sensor_supervisor(tmp_path, fake_sys, fake_dev, make_script, [sensor])
+    fan = {"start": 180, "stop": 60}
+    await supervisor.apply(from_dict({**CONFIG, "pwms": [{**fan, "path": PWM1}, {**fan, "path": OTHER}], "hwmons": [sensor]}))
+    await supervisor.stop()
+    # The next boot: its module is not loaded, and another chip has the number.
+    (hwmon / "hwmon5").rename(tmp_path / "gone")
+    add_chip(fake_sys, 5, "other.1", name="other", pwm1="30", pwm1_enable="2", temp1_input="71000")
+    try:
+        await supervisor.start()
+        assert len(supervisor.missing_pwms) == len(supervisor.missing_hwmons) == 1 and fans._sensor_lost
+        assert OTHER not in supervisor.missing_pwms and SENSOR not in supervisor.missing_hwmons  # both set aside
+        document, revision = as_page(supervisor, interval_s=2)
+        (tmp_path / "gone").rename(hwmon / "hwmon14")
+        assert await supervisor.recheck_fans()
+        assert supervisor.revision > revision
+        await supervisor.apply(from_dict(document), revision)
+        back = "/sys/class/hwmon/hwmon14"
+        assert supervisor.settings.pwms[1] == Pwm(f"{back}/pwm1", 180, 60, OTHER_CHIP)
+        assert supervisor.settings.hwmons == (Hwmon(f"{back}/temp1_input", 40, 80, OTHER_CHIP),)
+        assert supervisor.settings.interval_s == 2 and store.load() == (supervisor.settings, "file")
+        assert supervisor.missing_pwms == supervisor.missing_hwmons == []
+        await wait_for(lambda: f"{back}/pwm1" in fans.writer.values)
+        assert not fans._sensor_lost
+        assert read(hwmon / "hwmon5/pwm1") == "30\n" and read(hwmon / "hwmon5/pwm1_enable") == "2\n"
+        # Saved again from the same old copy: the paths are followed as before.
+        await supervisor.apply(from_dict(document), revision)
+        assert store.load() == (supervisor.settings, "file") and not supervisor.missing_pwms and not supervisor.missing_hwmons
+    finally:
+        await supervisor.stop()
+
+
+async def test_a_save_keeps_the_chips_in_force(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A chip that moved or went since the last start is followed, or missing, at a save: its path is never another chip's fan."""
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "calls.log"))
+    hwmon = fake_sys / "class" / "hwmon"
+    add_chip(fake_sys, 5, "it87.2624", name="it8688", pwm1="100", pwm1_enable="2", temp1_input="45000")
+    supervisor, fans, store = sensor_supervisor(tmp_path, fake_sys, fake_dev, make_script, [{"path": SENSOR}])
+    pwms = [{"path": PWM1, "start": 200, "stop": 75}, {"path": OTHER, "start": 180, "stop": 60}]
+    await supervisor.apply(from_dict({**CONFIG, "pwms": pwms, "hwmons": [{"path": SENSOR}]}))
+    try:
+        document, revision = as_page(supervisor)
+        # Its module was loaded again: another number, and its own is another chip's. Nothing noticed yet.
+        (hwmon / "hwmon5").rename(hwmon / "hwmon7")
+        add_chip(fake_sys, 5, "other.1", name="other", pwm1="30", pwm1_enable="2", temp1_input="71000")
+        await supervisor.apply(from_dict(document))  # also without a revision, like a program
+        moved = "/sys/class/hwmon/hwmon7"
+        assert supervisor.settings.pwms[1] == Pwm(f"{moved}/pwm1", 180, 60, OTHER_CHIP)
+        assert supervisor.settings.hwmons == (Hwmon(f"{moved}/temp1_input", chip=OTHER_CHIP),)
+        # A second page, opened before that save: its paths are followed too.
+        await supervisor.apply(from_dict({**document, "interval_s": 2}), revision)
+        assert supervisor.settings.interval_s == 2 and supervisor.settings.pwms[1].path == f"{moved}/pwm1"
+        assert [hwmon.path for hwmon in supervisor.settings.hwmons] == [f"{moved}/temp1_input"]
+        await wait_for(lambda: f"{moved}/pwm1" in fans.writer.values)
+        # Now it goes away for good: the save is not refused, and both wait for their chip.
+        (hwmon / "hwmon7").rename(tmp_path / "gone")
+        await supervisor.apply(from_dict(as_page(supervisor)[0]))
+        assert supervisor.missing_pwms == [f"{moved}/pwm1"] and supervisor.missing_hwmons == [f"{moved}/temp1_input"]
+        assert supervisor.settings.pwms[1].chip == supervisor.settings.hwmons[0].chip == OTHER_CHIP
+        assert store.load() == (supervisor.settings, "file")
+    finally:
+        await supervisor.stop()
+    assert read(hwmon / "hwmon5/pwm1") == "30\n" and read(hwmon / "hwmon5/pwm1_enable") == "2\n"
+
+
+@pytest.mark.parametrize("how", ["restart", "manual", "pwm_test", "watch"])
+async def test_every_start_looks_for_the_chips(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """The chip of a fan that changes number while the web UI runs is found by the next start, or by the watch as its writes fail.
+
+    Its old path is another chip's output by then: taken by path, that one
+    would be driven in its place, and get the mode of the first at the end.
+    """
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "calls.log"))
+    hwmon = fake_sys / "class" / "hwmon"
+    period = 0.05 if how == "watch" else 3600
+    supervisor, fans, store = sensor_supervisor(tmp_path, fake_sys, fake_dev, make_script, [], place_period=period)
+    await supervisor.start()
+    try:
+        await wait_for(lambda: PWM1 in fans.writer.values)
+        (hwmon / "hwmon2").rename(hwmon / "hwmon7")
+        add_chip(fake_sys, 2, "other.1", name="other", pwm1="30", pwm1_enable="2")
+        moved = "/sys/class/hwmon/hwmon7/pwm1"
+        if how == "restart":
+            await supervisor.restart()
+        elif how == "manual":
+            await supervisor.set_manual(True)
+            assert supervisor.settings.pwms[0].path == moved
+            await supervisor.set_manual(False)
+        elif how == "pwm_test":
+            await supervisor.start_pwm_test([moved])
+            assert supervisor.settings.pwms[0].path == moved
+            await wait_for(lambda: not supervisor.test.running)
+        await wait_for(lambda: supervisor.settings.pwms[0].path == moved and fans.active and moved in fans.writer.values)
+        assert store.load()[0] == supervisor.settings and supervisor.missing_pwms == []
+        assert PWM1 not in fans.writer.values and not fans.unwritable
+    finally:
+        await supervisor.stop()
+    assert read(hwmon / "hwmon2/pwm1") == "30\n" and read(hwmon / "hwmon2/pwm1_enable") == "2\n"
+    assert read(hwmon / "hwmon7/pwm1_enable") == "5\n"
+
+
+async def test_a_chip_that_goes_away_while_running_is_missing_until_it_is_back(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fan controller unplugged while the web UI runs is told missing, and controlled again wherever it comes back."""
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "calls.log"))
+    hwmon = fake_sys / "class" / "hwmon"
+    supervisor, fans, _store = sensor_supervisor(tmp_path, fake_sys, fake_dev, make_script, [], place_period=0.05)
+    await supervisor.start()
+    try:
+        await wait_for(lambda: PWM1 in fans.writer.values)
+        (hwmon / "hwmon2").rename(tmp_path / "gone")
+        # Listed first, then left alone by the restart that follows.
+        await wait_for(lambda: supervisor.missing_pwms == [PWM1] and supervisor.mode == "fans_missing")
+        (tmp_path / "gone").rename(hwmon / "hwmon7")
+        back = "/sys/class/hwmon/hwmon7/pwm1"
+        await wait_for(lambda: not supervisor.missing_pwms and back in fans.writer.values)
+    finally:
+        await supervisor.stop()
+    # The mode it had before the web UI first took it, not the manual one found when it came back.
+    assert read(hwmon / "hwmon7/pwm1_enable") == "5\n"
+
+
+async def test_a_sensor_that_goes_away_while_running_is_left_out(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """hddfancontrol exits when it cannot read a sensor any more: the watch looks for the chip, and measures the drives without it."""
+    calls = tmp_path / "calls.log"
+    monkeypatch.setenv("FAKE_LOG", str(calls))
+    monkeypatch.setenv("FAKE_SYS", str(fake_sys))
+    add_chip(fake_sys, 5, "it87.2624", name="it8688", temp1_input="45000")
+    chosen = [{"path": SENSOR, "temp_min": 40, "temp_max": 80}]
+    supervisor, fans, _store = sensor_supervisor(tmp_path, fake_sys, fake_dev, make_script, chosen, place_period=0.05)
+    supervisor.hddfancontrol.binary = make_script(
+        "hddfancontrol-reads",
+        """
+with open(os.environ["FAKE_LOG"], "a") as handle:
+    handle.write(" ".join(sys.argv[1:]) + "\\n")
+while "--hwmons" in sys.argv:
+    path = sys.argv[sys.argv.index("--hwmons") + 1].split(":")[0]
+    open(os.environ["FAKE_SYS"] + path.removeprefix("/sys")).close()
+    time.sleep(0.05)
+time.sleep(60)
+""",
+    )
+    await supervisor.start()
+    hwmon = fake_sys / "class" / "hwmon"
+    try:
+        await wait_for(lambda: f"--hwmons {SENSOR}:40:80" in read(calls))
+        calls.write_text("")
+        (hwmon / "hwmon5").rename(tmp_path / "gone")
+        await wait_for(lambda: supervisor.missing_hwmons == [SENSOR] and "daemon" in read(calls))
+        await wait_for(lambda: fans.active and supervisor.hddfancontrol.state == "running")
+        assert "--hwmons" not in read(calls) and fans._sensor_lost and supervisor.sensors == ()
+        (tmp_path / "gone").rename(hwmon / "hwmon7")
+        await wait_for(lambda: "--hwmons /sys/class/hwmon/hwmon7/temp1_input:40:80" in read(calls))
+        assert supervisor.missing_hwmons == []
+    finally:
+        await supervisor.stop()
+
+
+async def test_the_revision_counts_the_changes_of_the_settings(setup: tuple[Supervisor, Path]) -> None:
+    """It changes with every new content of the settings, however it came in force, and with nothing else."""
+    supervisor, _ = setup
+    first = supervisor.revision
+    assert supervisor.status()["settings_revision"] == first
+    await supervisor.start()
+    await supervisor.restart()
+    await supervisor.apply(supervisor.settings)
+    assert supervisor.revision == first
+    await supervisor.apply(replace(supervisor.settings, interval_s=2))
+    await supervisor.set_monitor_drives(("/dev/sdb",))
+    assert supervisor.revision == first + 2
+    await supervisor.reset()
+    assert supervisor.status()["settings_revision"] == first + 3
+    await supervisor.stop()
+
+
+def test_paths_are_followed_through_every_move(setup: tuple[Supervisor, Path]) -> None:
+    """The paths of a document take, one after the other, the moves made since its revision, those of two chips that swap at once."""
+    supervisor, _ = setup
+    path = "/sys/class/hwmon/hwmon{}/pwm1".format
+
+    def placed(*numbers: int) -> None:
+        """The fans in force were found on these hwmon numbers."""
+        settings = replace(supervisor.settings, pwms=tuple(Pwm(path(number), 200, 75) for number in numbers))
+        supervisor._put_in_force(supervisor.settings, settings, [], [])
+
+    def followed(revision: int | None, *numbers: int) -> list[str]:
+        """The paths of a document with these fans, made from the settings of that revision."""
+        document = replace(supervisor.settings, pwms=tuple(Pwm(path(number), 200, 75) for number in numbers))
+        return [pwm.path for pwm in supervisor._renamed(document, revision).pwms]
+
+    supervisor.settings = replace(supervisor.settings, pwms=(Pwm(path(2), 200, 75), Pwm(path(3), 200, 75)))
+    start = supervisor.revision
+    placed(3, 2)  # they swap
+    placed(4, 2)
+    placed(4, 9)
+    assert followed(start, 2, 3, 6) == [path(4), path(9), path(6)]
+    assert followed(start + 1, 3, 2) == [path(4), path(9)]
+    assert followed(start + 2, 4, 2) == [path(4), path(9)]
+    assert followed(start + 3, 2, 3) == [path(2), path(3)] == followed(None, 2, 3)
+    # A path that stood for two fans, now at two places, says nothing of either; a sensor listed twice moves as one.
+    twice = replace(supervisor.settings, pwms=(Pwm(path(1), 200, 75), Pwm(path(1), 200, 75)), hwmons=(Hwmon(SENSOR),) * 2)
+    apart = replace(twice, pwms=(Pwm(path(1), 200, 75), Pwm(path(8), 200, 75)), hwmons=(Hwmon(PLAIN_SENSOR),) * 2)
+    assert supervisor_module._moves(twice, apart) == {SENSOR: PLAIN_SENSOR}
+
+
 async def test_a_restart_never_reads_the_sample_of_the_run_before(
     tmp_path: Path, fake_sys: Path, make_script: ScriptMaker
 ) -> None:
@@ -1550,7 +1786,7 @@ async def test_recheck_says_which_fans_came_back_and_which_are_gone(
     assert await supervisor.recheck_fans()
     assert supervisor.missing_pwms == [PWM1, pwm_b]
     assert not any("came back" in text for text in lines())
-    assert any(text.endswith("gone too, they are not controlled: " + PWM1) for text in lines())
+    assert any(text.endswith("is gone, they are not controlled: " + PWM1) for text in lines())
 
     (tmp_path / "gone_a").rename(fake_sys / "class/hwmon/hwmon3")
     assert await supervisor.recheck_fans()

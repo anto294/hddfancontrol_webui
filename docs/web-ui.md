@@ -52,7 +52,16 @@ The footer shows the running version and, when `status.update` names a newer rel
   `pollStatus` does the same with the overview, the Fans state and the PWM test, but
   always runs `renderHeader`, `renderBanners` (the banners of the safety rules),
   `renderSmartState` (a SMART reading that ends reloads the data the bay map and the
-  settings use), `syncIpmi` (the button of the IPMI tab), `wizardOnStatus` and `followScan`.
+  settings use), `syncIpmi` (the button of the IPMI tab), `wizardOnStatus`,
+  `followScan` and `followSettings`.
+- **The settings are the server's.** The page keeps the ones it read, with their revision
+  (`takeSettings`). When the status names another one (`settings_revision`: a fan or a
+  sensor found under another hwmon number, a save from another page), `followSettings`
+  reads them again, with the names, which follow their fans, and the hardware. An open
+  Settings form is drawn again only when nothing would be lost (`settingsTouched`: no
+  field changed since it was drawn, none in use); otherwise it stays, and its save names
+  the revision it was drawn from (`formRevision`), so that the server follows what moved
+  since ([architecture](architecture.md#settings)).
 - **Rates in the page.** The hardware snapshot carries raw counters (I/O sectors, CPU
   ticks) and a monotonic `clock`; `updateRates` turns two snapshots into rates, so the
   server keeps no state per client.

@@ -152,11 +152,35 @@ it failed without the user having touched it. That was never meant: the check of
 host's own, for a fan that is already not controlled, so a client can still hide no fan
 from control. (2026-12-18)
 
+**Every fan and sensor in force keeps its chip at a save, not only a missing one.**
+`apply` gives each path of the settings in force the chip recorded for it, then looks
+for that chip. Why: a chip that had gone, or changed its hwmon number, since the last
+look was forgotten by the next save, whatever was changed. The fan became the output of
+the chip that had its path by then, or was refused (`unknown_pwm`); the sensor was saved
+without its chip, so it was never found again. During the first sensor scan after a boot
+the paths in force are still those of the last boot, and a save then could take another
+chip's output. (2026-12-24)
+
+**A save names the settings it was made from, and their paths are followed.** The
+settings have a revision; the page sends back the one its form was drawn from, and
+`apply` translates the paths of the fans and sensors that moved since (`_renamed`).
+Why: the page read the settings only when it was loaded. Opened while a chip was
+missing, it kept the path of that moment; the chip came back (a click on **Scan again**
+is enough) under another number, and the next save sent the old path. The sensor was
+saved there, missing for good, with the fans at full speed for its range; the fan made
+the save fail until the page was loaded again. The page now reads the settings again
+when they change, but between its last look and a click there is always a moment, and a
+form with something typed in it is not drawn again: only the server, under the lock that
+moves the fans, can tell what an old path stands for. Rejected: a chip sent by the page
+for each fan, since the chip is the host's to say (2026-11-20); and refusing a save made
+from older settings, which would throw away what was typed for a change the user did not
+make. (2026-12-24)
+
 **Saving never refuses a missing sensor, and keeps its chip.** A fan that was never a
 PWM output of the host is refused by `apply` (`unknown_pwm`); a sensor that is not
 there is saved and stays missing. The chip of a sensor is the host's to say, as for a fan, so
-`apply` drops one sent through the API, except for a sensor that is missing now, which
-keeps the one recorded. Why: nothing is ever written to a sensor, so there is nothing
+`apply` drops one sent through the API; a sensor of the settings in force keeps the one
+recorded. Why: nothing is ever written to a sensor, so there is nothing
 to protect by refusing, and a refusal would make the user take a sensor out of the
 settings, with its range, before anything else could be saved, for a module that is
 only loaded late. Without its chip the sensor could never be found again: the page
@@ -202,7 +226,8 @@ as hddfancontrol takes to stop, its last sample was read with the new number of
 sensors: with one sensor fewer, a processor at 70 °C was a drive for the monitor and
 the page, enough for a "drive hot" notification if the alerts were checked just then.
 Rare, since the stop is short, but it is the false alarm the fence was made for.
-(2026-12-18)
+(2026-12-18) Whoever counts a sample asks for the count before it reads the sample: read
+after it, the count could already be that of the next run. (2026-12-24)
 
 **Work that can outlast the gateway's wait runs in the background.** A SMART reading
 asked by the page and a sensor scan answer 202 at once, and the page follows them in the
@@ -228,6 +253,37 @@ could act, until a restart. That happens after a reboot when a module is loaded 
 (the TrueNAS Init Script runs after the app), on the hosts that need the most care.
 Writing the missing fan's old path is still never done: it may belong to another chip.
 (2026-11-20)
+
+**An output is written only on its chip, checked at every write.** `PwmWriter` keeps the
+chip each output was taken on and writes nothing, not even full speed, when the path is
+not there any more; the first write checks the chip of the settings. The saved mode goes
+back to the chip it was read from, wherever it is. Why: the hwmon numbers can change
+while the web UI runs (a module loaded again, a USB fan controller plugged in again),
+and a fan was only a path once control had started. The loop then went on writing the
+output of whichever chip had the number, maybe a pump or the processor's fan, while the
+fan of the drives stayed at its last speed, and nothing said so; at the end that chip got
+the mode of the other. Refusing full speed too is the rule of a missing fan: writing to
+the wrong output is worse than writing to none. The check only follows links of `/sys`,
+well under a millisecond, and a fan is written once per interval. (2026-12-24)
+
+**An output whose chip refuses its old mode gets full speed.** Why: `restore()` logged the
+error and left the output in manual mode at its last value, however low, with nobody to
+drive it. A chip can refuse: tried with two chips made by the kernel (`i2c-stub` in a
+VM), the adt7475 driver takes no automatic mode for an output it finds in manual mode
+when it is loaded. The mode is kept and tried again at the next start. (2026-12-24)
+
+**Every start looks for the chips first, and so does the watch when one seems gone.**
+`_start_daemons` calls `_look_again` before it starts anything; and the watch of the
+missing chips (`PLACE_PERIOD`) also looks while a fan cannot be written, or while
+hddfancontrol, which exits when it cannot read an extra sensor (`probe_hwmon_temps` in
+its `main.rs`), does not stay up. Why: only the start of the web UI, a save and the
+watch of a missing chip did. **Restart**, manual control and the end of a PWM test took
+the outputs at the paths of the last look: after a change of number while running,
+another chip's; during the first sensor scan, those of the last boot. And a chip that
+changed number while running was found again only at a new start of the container; a
+sensor that went away left the drives without a temperature, and the fans at full speed,
+until then. Now a chip is found within a minute, and one that goes away is told missing.
+(2026-12-24)
 
 **Read only when `/sys` is read only.** Nothing starts, and a red banner says so. Why:
 an unprivileged container cannot write the fans; pretending it controls them would be

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import os
 import stat
@@ -420,7 +421,7 @@ def test_manual_full_speed_is_written_again_after_a_failure(fake_sys: Path, monk
     fans.set_manual(PWM1, 10)
     write = writer.write
 
-    def failing(path: str, value: int) -> None:
+    def failing(path: str, value: int, chip: str | None = None) -> None:
         raise OSError(5, "Input/output error")
 
     monkeypatch.setattr(writer, "write", failing)
@@ -442,7 +443,7 @@ async def test_failed_writes_are_told_once_and_timed(fake_sys: Path, fast: None,
     write = writer.write
     error = OSError(5, "Input/output error")
 
-    def failing(path: str, value: int) -> None:
+    def failing(path: str, value: int, chip: str | None = None) -> None:
         if path == PWM1:
             raise error
         write(path, value)
@@ -890,6 +891,192 @@ def test_writer_survives_a_broken_state_file(fake_sys: Path, tmp_path: Path) -> 
     writer.write(PWM1, 60)
     writer.restore()
     assert read(fake_sys, "pwm1_enable") == "5"
+
+
+NCT = "/sys/devices/platform/nct6775.656"  # the chip of hwmon2 in the fake /sys
+
+
+def second_chip(fake_sys: Path, number: int, enable: str = "2") -> Path:
+    """Add another chip with one PWM output, automatic at 100, as hwmonN; return its folder."""
+    folder = fake_sys / "class" / "hwmon" / f"hwmon{number}"
+    folder.mkdir()
+    for name, value in {"name": "it8688", "pwm1": "100", "pwm1_enable": enable}.items():
+        (folder / name).write_text(value + "\n")
+    (fake_sys / "devices/platform/it87.2624").mkdir(exist_ok=True)
+    (folder / "device").symlink_to("../../../devices/platform/it87.2624")
+    return folder
+
+
+def output(folder: Path) -> tuple[str, str]:
+    """The mode and the value of pwm1 in a hwmon folder."""
+    return (folder / "pwm1_enable").read_text().strip(), (folder / "pwm1").read_text().strip()
+
+
+def test_writer_never_writes_another_chip(fake_sys: Path) -> None:
+    """When another chip gets the hwmon number of an output, it is not written, and the mode goes back to the right chip."""
+    hwmon = fake_sys / "class" / "hwmon"
+    writer = PwmWriter(fake_sys)
+    writer.write(PWM1, 90)
+    # The modules were loaded again, in another order.
+    (hwmon / "hwmon2").rename(hwmon / "hwmon7")
+    other = second_chip(fake_sys, 2)
+    for value in (120, 255):  # full speed for safety is a write like any other
+        with pytest.raises(OSError) as refused:
+            writer.write(PWM1, value)
+        assert refused.value.errno == errno.ENODEV
+    assert output(other) == ("2", "100") and output(hwmon / "hwmon7") == ("1", "90")
+    writer.restore()
+    assert output(other) == ("2", "100") and output(hwmon / "hwmon7") == ("5", "90")
+
+
+def test_writer_takes_an_output_only_on_the_chip_of_the_settings(fake_sys: Path, tmp_path: Path) -> None:
+    """The first write of a chosen fan checks its chip too: nothing is written nor saved when another one has the path."""
+    state = tmp_path / "pwm-state.json"
+    writer = PwmWriter(fake_sys, state, boot(tmp_path, "boot-1"))
+    for chip in ("/sys/devices/platform/it87.2624", NCT + "0"):
+        with pytest.raises(OSError):
+            writer.write(PWM1, 255, chip)
+    assert output(fake_sys / "class/hwmon/hwmon2") == ("5", "128") and not state.exists() and writer.values == {}
+    writer.write(PWM1, 90, NCT)
+    assert output(fake_sys / "class/hwmon/hwmon2") == ("1", "90")
+    # The fan controller names it, for full speed too.
+    fans = FanController(writer, lambda: None, lambda text: None)
+    fans._settings = replace(SETTINGS, pwms=(Pwm(PWM2, 200, 75, "/sys/devices/platform/it87.2624"),))
+    fans._write(fans._settings.pwms[0], 1.0)
+    fans._full_speed([PWM1, PWM2])
+    assert writer.values == {PWM1: 255} and fans.unwritable == [PWM2] and read(fake_sys, "pwm2_enable") == "1"
+
+
+def test_writer_gives_back_two_chips_that_changed_places(fake_sys: Path) -> None:
+    """Two chips that swap their numbers get each its own mode back."""
+    hwmon = fake_sys / "class" / "hwmon"
+    second_chip(fake_sys, 3)
+    writer = PwmWriter(fake_sys)
+    writer.write(PWM1, 90)
+    writer.write("/sys/class/hwmon/hwmon3/pwm1", 80)
+    (hwmon / "hwmon2").rename(hwmon / "aside")
+    (hwmon / "hwmon3").rename(hwmon / "hwmon2")
+    (hwmon / "aside").rename(hwmon / "hwmon3")
+    writer.restore()
+    assert output(hwmon / "hwmon3") == ("5", "90") and output(hwmon / "hwmon2") == ("2", "80")
+
+
+def test_writer_writes_the_mode_again_when_the_chip_is_back(fake_sys: Path, tmp_path: Path) -> None:
+    """A chip that goes away and comes back at its path may have taken its output back: it is put in manual mode again."""
+    chip = fake_sys / "class" / "hwmon" / "hwmon2"
+    writer = PwmWriter(fake_sys)
+    writer.write(PWM1, 90)
+    chip.rename(tmp_path / "gone")
+    with pytest.raises(OSError):
+        writer.write(PWM1, 100)
+    (tmp_path / "gone").rename(chip)
+    (chip / "pwm1_enable").write_text("2\n")  # its driver started afresh
+    writer.write(PWM1, 110)
+    assert output(chip) == ("1", "110")
+    writer.restore()
+    assert output(chip) == ("5", "110")
+
+
+def test_writer_takes_another_chip_with_its_own_state(fake_sys: Path, tmp_path: Path) -> None:
+    """What was saved for a chip that is gone is not taken for the state of the chip that has its path now."""
+    hwmon = fake_sys / "class" / "hwmon"
+    state = tmp_path / "pwm-state.json"
+    writer = PwmWriter(fake_sys, state, boot(tmp_path, "boot-1"))
+    writer.write(PWM1, 40)
+    (hwmon / "hwmon2").rename(tmp_path / "gone")
+    writer.restore()  # it cannot be given back now: kept, with its chip
+    saved = {"boot": "boot-1", "outputs": {PWM1: ["5", "128"]}, "chips": {PWM1: NCT}}
+    assert json.loads(state.read_text()) == saved
+    other = second_chip(fake_sys, 2)
+    writer.write(PWM1, 80)
+    writer.restore()
+    assert output(other) == ("2", "80")
+
+
+def test_writer_takes_the_state_of_a_chip_that_moved(fake_sys: Path, tmp_path: Path) -> None:
+    """Taken again under another hwmon number, an output still in manual mode gets the mode of the chip at the end."""
+    hwmon = fake_sys / "class" / "hwmon"
+    state = tmp_path / "pwm-state.json"
+    writer = PwmWriter(fake_sys, state, boot(tmp_path, "boot-1"))
+    writer.write(PWM1, 40)
+    (hwmon / "hwmon2").rename(tmp_path / "gone")
+    writer.restore()
+    (tmp_path / "gone").rename(hwmon / "hwmon7")
+    assert output(hwmon / "hwmon7") == ("1", "40")  # as the web UI left it
+    moved = "/sys/class/hwmon/hwmon7/pwm1"
+    writer.write(moved, 60)
+    assert json.loads(state.read_text()) == {"boot": "boot-1", "outputs": {moved: ["5", "128"]}, "chips": {moved: NCT}}
+    writer.restore()
+    assert output(hwmon / "hwmon7") == ("5", "60")  # not 255 in manual mode
+    assert json.loads(state.read_text())["outputs"] == {}
+
+
+def test_leftovers_are_given_back_where_their_chip_is(fake_sys: Path, tmp_path: Path) -> None:
+    """A killed run, then the modules loaded again in another order: the next run gives the mode to the right chip."""
+    hwmon = fake_sys / "class" / "hwmon"
+    state = tmp_path / "pwm-state.json"
+    PwmWriter(fake_sys, state, boot(tmp_path, "boot-1")).write(PWM1, 40)  # SIGKILL now
+    (hwmon / "hwmon2").rename(hwmon / "hwmon7")
+    other = second_chip(fake_sys, 2, enable="1")
+    writer = PwmWriter(fake_sys, state, boot(tmp_path, "boot-1"))
+    assert writer.restore_leftovers() == ["/sys/class/hwmon/hwmon7/pwm1"]
+    assert output(hwmon / "hwmon7") == ("5", "40") and output(other) == ("1", "100")
+    assert json.loads(state.read_text()) == {"boot": "boot-1", "outputs": {}, "chips": {}}
+
+
+def test_writer_leaves_full_speed_when_the_mode_is_refused(
+    fake_sys: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An output whose old mode the chip refuses is not left at its last value, and the mode is tried again later."""
+    chip = fake_sys / "class" / "hwmon" / "hwmon2"
+    writer = PwmWriter(fake_sys, tmp_path / "pwm-state.json", boot(tmp_path, "boot-1"))
+    writer.write(PWM1, 40)
+    (chip / "pwm1_enable").rename(chip / "kept")
+    (chip / "pwm1_enable").mkdir()  # a write fails, whoever runs the tests
+    writer.restore()
+    assert read(fake_sys, "pwm1") == "255" and "left at full speed" in caplog.text
+    (chip / "pwm1").rename(chip / "value")
+    (chip / "pwm1").mkdir()
+    assert writer.restore_leftovers() == [] and "left as it is" in caplog.text
+    (chip / "pwm1").rmdir()
+    (chip / "value").rename(chip / "pwm1")
+    (chip / "pwm1_enable").rmdir()
+    (chip / "kept").rename(chip / "pwm1_enable")
+    assert writer.restore_leftovers() == [PWM1] and read(fake_sys, "pwm1_enable") == "5"
+
+
+def test_writer_reads_a_state_file_without_chips(fake_sys: Path, tmp_path: Path) -> None:
+    """The file of 0.16.0 and older names no chip: its outputs are found by path, and get their chip when they are taken."""
+    state = tmp_path / "pwm-state.json"
+    (fake_sys / "class/hwmon/hwmon2/pwm1_enable").write_text("1\n")  # what the killed run left
+    state.write_text(json.dumps({"boot": "boot-1", "outputs": {PWM1: ["5", "128"]}}))
+    writer = PwmWriter(fake_sys, state, boot(tmp_path, "boot-1"))
+    writer.write(PWM1, 60)
+    writer.write(PWM2, 60)
+    assert json.loads(state.read_text())["chips"] == {PWM1: NCT, PWM2: NCT}
+    writer.restore()
+    assert read(fake_sys, "pwm1_enable") == "5"
+    # One that holds something else there is broken: the outputs are taken as they are.
+    state.write_text(json.dumps({"boot": "boot-1", "outputs": {PWM1: ["2", "128"]}, "chips": [NCT]}))
+    writer = PwmWriter(fake_sys, state, boot(tmp_path, "boot-1"))
+    writer.write(PWM1, 60)
+    writer.restore()
+    assert read(fake_sys, "pwm1_enable") == "5"
+
+
+def test_writer_saves_nothing_for_an_output_that_is_not_there(fake_sys: Path, tmp_path: Path) -> None:
+    """A write to a missing output fails and leaves no state behind, which would be given to a chip that comes there."""
+    state = tmp_path / "pwm-state.json"
+    writer = PwmWriter(fake_sys, state, boot(tmp_path, "boot-1"))
+    path = "/sys/class/hwmon/hwmon9/pwm1"
+    with pytest.raises(FileNotFoundError):
+        writer.write(path, 40)
+    with pytest.raises(FileNotFoundError):
+        writer.take(path)
+    assert not state.exists()
+    other = second_chip(fake_sys, 9)
+    writer.restore()
+    assert writer.restore_leftovers() == [] and output(other) == ("2", "100")
 
 
 def test_writer_keeps_only_pwm_outputs_of_the_state_file(fake_sys: Path, tmp_path: Path) -> None:

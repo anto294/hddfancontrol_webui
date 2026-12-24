@@ -27,7 +27,7 @@ from hddfancontrol_webui.labels import Labels
 from hddfancontrol_webui.monitor import Monitor
 from hddfancontrol_webui.notify import NotifyError
 from hddfancontrol_webui.sensors import SensorReport
-from hddfancontrol_webui.settings import NOTIFY_MASK, SettingsStore
+from hddfancontrol_webui.settings import NOTIFY_MASK, Hwmon, SettingsStore
 from hddfancontrol_webui.supervisor import LogBuffer, SettingsBroken, Supervisor
 from hddfancontrol_webui.templog import TempLog
 from hddfancontrol_webui.updates import RELEASE_PAGE, UpdateCheck
@@ -221,6 +221,62 @@ async def test_settings_api(make_client: ClientMaker) -> None:
 
     reset = await client.delete("/api/settings", headers=FETCH)
     assert (await reset.json())["source"] == "environment"
+
+
+async def test_settings_follow_the_fans_that_moved(make_client: ClientMaker, fake_sys: Path) -> None:
+    """The settings carry their revision; sent back with it, their fans are saved where the chip is now, whatever the page knew."""
+    client = await make_client()
+    hwmon = fake_sys / "class" / "hwmon"
+    first = await (await client.get("/api/settings")).json()
+    fan = {"path": PWM1, "start": 200, "stop": 75}
+    saved = await (await client.put("/api/settings", json={"drives": [DRIVE], "pwms": [fan]}, headers=FETCH)).json()
+    status = await (await client.get("/api/status")).json()
+    assert saved["revision"] == status["settings_revision"] == first["revision"] + 1
+    # The chip changes number twice, and is found by a restart each time.
+    for before, after in ((2, 7), (7, 8)):
+        (hwmon / f"hwmon{before}").rename(hwmon / f"hwmon{after}")
+        assert (await client.post("/api/restart", headers=FETCH)).status == 200
+    moved = "/sys/class/hwmon/hwmon8/pwm1"
+    now = await (await client.get("/api/settings")).json()
+    assert now["settings"]["pwms"][0]["path"] == moved and now["revision"] == saved["revision"] + 2
+    # A page that still has the first settings: without their revision, its fan is no fan of the host.
+    document = {"drives": [DRIVE], "pwms": [fan], "interval_s": 7}
+    for revision in ({}, {"revision": None}, {"revision": True}, {"revision": "1"}, {"revision": now["revision"]}):
+        refused = await client.put("/api/settings", json={**document, **revision}, headers=FETCH)
+        assert refused.status == 400 and (await refused.json())["problems"][0]["code"] == "unknown_pwm"
+    answer = await client.put("/api/settings", json={**document, "revision": saved["revision"]}, headers=FETCH)
+    assert answer.status == 200
+    last = await answer.json()
+    assert last["settings"]["pwms"][0]["path"] == moved and last["settings"]["interval_s"] == 7
+    reset = await (await client.delete("/api/settings", headers=FETCH)).json()
+    assert reset["revision"] == last["revision"] + 1
+
+
+@pytest.mark.parametrize("page", ["/api/status", "/metrics"])
+async def test_a_restart_between_two_reads_makes_no_sensor_a_drive(
+    make_client: ClientMaker, monkeypatch: pytest.MonkeyPatch, page: str
+) -> None:
+    """The sensors are counted before the sample is read: with one sensor fewer from then on, the processor stays a sensor."""
+    client = await make_client()
+    app = client.server.app
+    sensors = [Hwmon("/sys/class/hwmon/hwmon2/temp1_input"), Hwmon("/sys/class/hwmon/hwmon2/temp2_input")]
+    measures = [("sda X", 41.0), ("nct6775.656/1", 38.0), ("coretemp.0/1", 88.0)]
+    line = {"time_utc": "2026-11-16T10:01:00Z", "measures": [{"device": d, "temp_celcius": t} for d, t in measures]}
+    app[TEMP_LOG].path.write_text(json.dumps(line) + "\n")
+    app[SUPERVISOR]._started_with = tuple(sensors)
+    latest = app[TEMP_LOG].latest
+
+    def restarted() -> dict[str, Any] | None:
+        """The last sample of a run whose sensors were counted just before it ended."""
+        app[SUPERVISOR]._started_with = tuple(sensors[:1])
+        return latest()
+
+    monkeypatch.setattr(app[TEMP_LOG], "latest", restarted)
+    text = await (await client.get(page)).text()
+    if page == "/metrics":
+        assert 'drive="sda"' in text and "coretemp" not in text and "nct6775.656" not in text
+    else:
+        assert json.loads(text)["latest"]["sensors"] == [["nct6775.656/1", 38.0], ["coretemp.0/1", 88.0]]
 
 
 async def test_manual_api(make_client: ClientMaker, fake_sys: Path) -> None:

@@ -8,6 +8,12 @@ const state = {
   hardware: { drives: [], hwmons: [] },
   settings: null,
   settingsSource: "",
+  // How many changes the settings had seen when they were read: the status tells of newer ones (followSettings).
+  settingsRevision: null,
+  followingSettings: false,
+  // The revision the Settings form was last drawn from, and its fields as they were then (settingsTouched).
+  formRevision: null,
+  formDrawn: "",
   labels: {},
   tab: "overview",
   logSeq: 0,
@@ -649,6 +655,7 @@ async function pollStatus() {
       console.error(error);
     }
   }
+  await followSettings();
 }
 
 // A sensor scan just ended: the chips it loaded show up in the hardware.

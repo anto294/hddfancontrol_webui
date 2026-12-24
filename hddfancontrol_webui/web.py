@@ -222,10 +222,11 @@ async def get_status(request: web.Request) -> web.Response:
     alerts = app[MONITOR].alerts
     report: SensorReport = app[STATE]["sensors"]
     bmc = app[BMC]
+    # Only the supervisor knows which temperatures are drives: the page must not draw a sensor as one.
+    count = len(app[SUPERVISOR].sensors)  # before the sample (Supervisor.sensors)
     latest = await asyncio.to_thread(app[TEMP_LOG].latest)
     if latest is not None:
-        # Only the supervisor knows which temperatures are drives: the page must not draw a sensor as one.
-        _, measured = split_sample(latest, len(app[SUPERVISOR].sensors))
+        _, measured = split_sample(latest, count)
         latest = {"time": latest["time"], "temps": latest["temps"], "sensors": measured}
     data.update(
         version=VERSION,
@@ -720,8 +721,10 @@ async def get_cron(request: web.Request) -> web.Response:
 #   _settings_answer
 # ---------------------------
 def _settings_answer(supervisor: Supervisor) -> web.Response:
-    """The settings in force, with notify_url masked (its token never leaves the core), and where they come from."""
-    return web.json_response({"settings": supervisor.settings.masked_dict(), "source": supervisor.source})
+    """The settings in force, with notify_url masked (its token never leaves the core), where they come from and their revision."""
+    return web.json_response(
+        {"settings": supervisor.settings.masked_dict(), "source": supervisor.source, "revision": supervisor.revision}
+    )
 
 
 # ---------------------------
@@ -736,14 +739,24 @@ async def get_settings(request: web.Request) -> web.Response:
 #   put_settings
 # ---------------------------
 async def put_settings(request: web.Request) -> web.Response:
-    """Check, save and apply new settings."""
+    """Check, save and apply new settings.
+
+    A page adds to them the revision (_settings_answer) of the settings its
+    form was filled from: a fan or a sensor whose chip came back under
+    another hwmon number since then is saved where it is now
+    (Supervisor.apply). A document without one is taken as it is.
+    """
     supervisor = request.app[SUPERVISOR]
+    data = await _read_json(request)
     try:
-        settings = from_dict(restore_notify_url(await _read_json(request), supervisor.settings))
+        settings = from_dict(restore_notify_url(data, supervisor.settings))
     except SettingsError as err:
         return _json_error(400, "invalid_settings", err.problems)
+    revision = data.get("revision")  # a dict: from_dict takes nothing else
+    if isinstance(revision, bool) or not isinstance(revision, int):
+        revision = None
     try:
-        await supervisor.apply(settings)
+        await supervisor.apply(settings, revision)
     except SettingsError as err:  # a fan that is no PWM output of the host
         return _json_error(400, "invalid_settings", err.problems)
     except Busy:
@@ -983,6 +996,7 @@ async def get_metrics(request: web.Request) -> web.Response:
     app = request.app
     supervisor = app[SUPERVISOR]
     status = supervisor.status()
+    count = len(supervisor.sensors)  # before the sample (Supervisor.sensors)
     latest = await asyncio.to_thread(app[TEMP_LOG].latest)
     hwmons = await asyncio.to_thread(app[HARDWARE].hwmons)
     drives = await asyncio.to_thread(app[HARDWARE].drives)
@@ -1015,7 +1029,7 @@ async def get_metrics(request: web.Request) -> web.Response:
     temps: list[tuple[dict[str, Any], float]] = []
     asleep: list[tuple[dict[str, Any], float]] = []
     if latest:
-        for name, value in split_sample(latest, len(supervisor.sensors))[0].items():
+        for name, value in split_sample(latest, count)[0].items():
             kernel = name.split()[0]
             drive = by_name.get(kernel)
             label = next((labels[i] for i in (drive.ids if drive else []) if i in labels), "")

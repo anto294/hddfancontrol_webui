@@ -281,6 +281,36 @@ def test_the_hot_alert_counts_the_sensors_that_are_measured(
     monitor.history.close()
 
 
+def test_a_restart_while_the_sample_is_read_makes_no_sensor_a_hot_drive(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sensors are counted before the sample is read: one fewer from then on, a hot processor is still no drive.
+
+    A restart of hddfancontrol between the two leaves the count of the run
+    that wrote the sample, or no sample at all; never a new count for an
+    old sample.
+    """
+    monitor = conditions_monitor(tmp_path, fake_sys, fake_dev, drive_temp_min=30, drive_temp_max=50, target_temp=35)
+    monkeypatch.setattr("hddfancontrol_webui.monitor.FRESH_SAMPLE_SECONDS", 10**9)
+    measures = [{"device": "sda", "temp_celcius": 40.0}, {"device": "coretemp.0/1", "temp_celcius": 88.0}]
+    (tmp_path / "temps.jsonl").write_text(json.dumps({"time_utc": RECENT, "measures": measures}) + "\n")
+    counts = {"sensors": 1}
+    monitor._sensors = lambda: counts["sensors"]
+    latest = monitor.temp_log.latest
+
+    def restarted() -> dict[str, Any] | None:
+        """The last sample of a run whose sensors were counted just before it ended."""
+        counts["sensors"] = 0
+        return latest()
+
+    monkeypatch.setattr(monitor.temp_log, "latest", restarted)
+    assert not [key for key in monitor.conditions({}) if key.startswith("hot:")]
+    counts["sensors"] = 1
+    summary = monitor.summary()
+    assert summary is not None and "controlled: sda 40°C (hottest sda 40°C) | sensors: coretemp.0/1 88°C" in summary[1]
+    monitor.history.close()
+
+
 def test_conditions_hot_drive_at_the_ceiling(
     tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

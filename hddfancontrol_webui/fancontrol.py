@@ -31,11 +31,14 @@ Safety, in every mode:
 - When control ends, each PWM output gets back the pwmN_enable value it had,
   so the chip takes over again (or, with restore_fan_settings off, stays
   at full speed).
+- A PWM output is written only while its path belongs to the chip it was
+  taken on: the hwmon numbers can change while the web UI runs.
 """
 
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import logging
 import os
@@ -50,6 +53,7 @@ from typing import Any, Protocol
 
 from .aio import cancel_and_wait
 from .const import BMC_PWM
+from .hardware import Hardware
 from .settings import Hwmon, Pwm, Settings, is_pwm_path
 from .storage import write_atomic
 from .templog import split_sample
@@ -330,6 +334,12 @@ class PwmWriter:
     for good. It takes the saved state instead. After a reboot the chip
     starts afresh, so the state of another boot is ignored. An entry is
     removed once its output is given back.
+
+    Each output is kept with the chip it was taken on. The hwmon numbers
+    can change while the web UI runs (a module loaded again, a USB fan
+    controller that comes back), and the path may then be an output of
+    another chip: that one is never written in its place, and the mode
+    goes back to the output it was read from, wherever its chip is.
     """
 
     def __init__(
@@ -342,7 +352,10 @@ class PwmWriter:
         """Write under this tree (the real /sys, or a copy in the tests); keep the chip's state in state_file."""
         self.bmc = bmc
         self._sys = sys_root
+        self._host = Hardware(sys_root=sys_root)
         self._saved: dict[str, tuple[str | None, str | None]] = {}
+        # The chip of each output of _saved and _original (Hardware.chip_of); None when it cannot be told.
+        self._chips: dict[str, str | None] = {}
         self.values: dict[str, int] = {}
         # Outputs whose value was refused: their mode is written again before the next one.
         self._refused: set[str] = set()
@@ -354,7 +367,7 @@ class PwmWriter:
         self._original = self._load_state()
 
     def _load_state(self) -> dict[str, tuple[str | None, str | None]]:
-        """The states saved by an earlier run of this boot; empty when there are none or the file is broken."""
+        """The states saved by an earlier run of this boot; empty when there are none or the file is broken. Their chips go to _chips."""
         if self._state_file is None or not self._boot:
             return {}
         try:
@@ -369,6 +382,9 @@ class PwmWriter:
             kept = {path: state for path, state in outputs.items() if _sysfs_pwm(path) and all(map(_sysfs_number, state))}
             if dropped := sorted(set(outputs) - set(kept)):
                 _LOGGER.error("Ignoring entries of %s that are no PWM output or no number: %r", self._state_file, dropped)
+            # Only compared with the chips of the host. A file of 0.16.0 or older has none: found by path, as it did.
+            chips = data.get("chips", {})
+            self._chips = {path: str(chips[path]) for path in kept if chips.get(path) is not None}
             outputs = kept
         except FileNotFoundError:
             return {}
@@ -383,7 +399,11 @@ class PwmWriter:
         """Write the saved states, for a run after an unclean exit. Never raises: the fans come first."""
         if self._state_file is None or not self._boot:
             return
-        document = {"boot": self._boot, "outputs": {path: list(state) for path, state in self._original.items()}}
+        document = {
+            "boot": self._boot,
+            "outputs": {path: list(state) for path, state in self._original.items()},
+            "chips": {path: chip for path in self._original if (chip := self._chips.get(path)) is not None},
+        }
         try:
             write_atomic(self._state_file, json.dumps(document))
         except OSError as err:
@@ -399,6 +419,34 @@ class PwmWriter:
             return self._file(path).read_text(encoding="utf-8").strip()
         except OSError:
             return None
+
+    def _where(self, path: str) -> str | None:
+        """The path now of an output taken at path: another one when its chip changed hwmon number, None when the chip is gone."""
+        chip = self._chips.get(path)
+        return path if chip is None else self._host.locate(path, chip)
+
+    def _recall(self, path: str) -> tuple[str | None, str | None] | None:
+        """The state saved earlier for the output that is at path now, or None. Records the chip of the output.
+
+        It may have been saved under another path: its chip was gone when
+        the output was to be given back, and came back with another hwmon
+        number. And what was saved under this path may be the state of an
+        output of the chip that had it then. That one is dropped: should its
+        chip come back, the output is found in manual mode, and gets full
+        speed at the end like any other found so.
+        """
+        chip, before = self._host.chip_of(path), self._chips.get(path)
+        if path in self._original and before in (None, chip):
+            self._chips[path] = chip
+            return self._original[path]
+        old = next((old for old in self._original if old != path and self._where(old) == path), None)
+        state = None if old is None else self._original.pop(old)
+        self._original.pop(path, None)
+        self._chips[path] = chip
+        if state is not None:
+            self._original[path] = state
+            self._store_state()
+        return state
 
     def _take(self, path: str, always: bool) -> None:
         """Put the output in manual mode the first time, and only then save its state.
@@ -416,9 +464,12 @@ class PwmWriter:
             return
         if not is_pwm_path(path):
             raise ValueError(f"{path} is not a PWM output")
+        if not os.path.exists(self._file(path)):
+            # Nothing is saved for an output that is not there: its path may be another chip's later.
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), path)
         enable_file = self._file(f"{path}_enable")
         enable = self._read(f"{path}_enable")
-        original = self._original.get(path)
+        original = self._recall(path)
         if original is None:
             # An enable file that exists but cannot be read: its mode is unknown, so it is
             # saved as manual, which restore gives back as full speed (never the old value
@@ -434,8 +485,14 @@ class PwmWriter:
             enable_file.write_text(f"{ENABLE_MANUAL}\n", encoding="utf-8")
         self._saved[path] = original
 
-    def write(self, path: str, value: int) -> None:
-        """Take the output in manual mode, the first time, and set its value."""
+    def write(self, path: str, value: int, chip: str | None = None) -> None:
+        """Take the output in manual mode, the first time, and set its value.
+
+        Raises an OSError, writing nothing, when the path is not on the chip
+        of the output (it may be another chip's by now): the one it was
+        taken on, or, the first time, chip, the one the settings name
+        (None: whichever is there).
+        """
         value = max(0, min(PWM_MAX, int(value)))
         if path == BMC_PWM:
             if self.bmc is None:
@@ -444,6 +501,11 @@ class PwmWriter:
             self._saved[path] = (None, None)
             self.values[path] = value
             return
+        if path in self._saved:
+            chip = self._chips.get(path)
+        if chip is not None and self._host.locate(path, chip) != path:
+            self._refused.add(path)  # should the chip come back there, its mode is written again first
+            raise OSError(errno.ENODEV, "its chip is not at this path any more")
         self._take(path, always=True)
         try:
             self._file(path).write_text(f"{value}\n", encoding="utf-8")
@@ -496,33 +558,50 @@ class PwmWriter:
         not drive (a fan taken out of the settings, one moved by a slider in
         manual control) would otherwise stay in manual mode at the killed
         run's last value until a reboot. One this run drives is taken again
-        right after, from the chip's state.
+        right after, from the chip's state. One of this run whose chip was
+        gone when it was to be given back is tried again too.
         """
         leftovers = {path: state for path, state in self._original.items() if path not in self._saved}
-        for path, state in leftovers.items():
-            self._give_back(path, state)
+        given = [where for path, state in leftovers.items() if (where := self._give_back(path, state)) is not None]
         if leftovers:
             self._store_state()
-        return [path for path in leftovers if path not in self._original]
+        return given
 
-    def _give_back(self, path: str, state: tuple[str | None, str | None]) -> None:
-        """Write the saved mode (or value) of one output and forget it; an error is logged and the entry kept."""
+    def _give_back(self, path: str, state: tuple[str | None, str | None]) -> str | None:
+        """Write the saved mode (or value) of one output, where it is now, and forget it. Return that path.
+
+        None when it could not be given back: the error is logged and the
+        entry kept, for the next restore_leftovers. A chip that is there but
+        refuses the mode gets full speed meanwhile (adt7475 does, when its
+        module was loaded again with the output in manual mode): nobody
+        drives the fan from now on, and its last value may be a low one.
+        """
         enable, value = state
         if not _sysfs_pwm(path):
             _LOGGER.error("Not restoring %s: it is no PWM output", path)
             self._original.pop(path, None)
-            return
+            return None
+        where = self._where(path)
+        if where is None:
+            _LOGGER.error("Cannot restore %s: its chip is not on the host now", path)
+            return None
         try:
             if enable is not None and enable != str(ENABLE_MANUAL):
-                self._file(f"{path}_enable").write_text(f"{enable}\n", encoding="utf-8")
+                self._file(f"{where}_enable").write_text(f"{enable}\n", encoding="utf-8")
             elif enable is None and value is not None:
-                self._file(path).write_text(f"{value}\n", encoding="utf-8")
+                self._file(where).write_text(f"{value}\n", encoding="utf-8")
             else:
-                self._file(path).write_text(f"{PWM_MAX}\n", encoding="utf-8")
+                self._file(where).write_text(f"{PWM_MAX}\n", encoding="utf-8")
         except OSError as err:
-            _LOGGER.error("Cannot restore %s: %s", path, err)
-            return
+            try:
+                self._file(where).write_text(f"{PWM_MAX}\n", encoding="utf-8")
+                left = "at full speed"
+            except OSError:
+                left = "as it is"
+            _LOGGER.error("Cannot restore %s, left %s: %s", where, left, err)
+            return None
         self._original.pop(path, None)
+        return where
 
 
 # ---------------------------
@@ -604,6 +683,11 @@ class FanController:
     def active(self) -> bool:
         """Whether the controller drives the fans."""
         return self._task is not None and not self._task.done()
+
+    @property
+    def unwritable(self) -> list[str]:
+        """The outputs whose last write failed: their chip may be gone, or elsewhere (Supervisor.recheck_fans)."""
+        return list(self._unwritable)
 
     def start_control(self, settings: Settings, sensor_lost: bool = False) -> None:
         """Drive the configured fans in the mode of the settings (curve or auto).
@@ -712,7 +796,7 @@ class FanController:
         """Set one configured fan to a speed."""
         running = self.writer.values.get(pwm.path, 0) > 0
         try:
-            self.writer.write(pwm.path, speed_to_pwm(speed, pwm, running))
+            self.writer.write(pwm.path, speed_to_pwm(speed, pwm, running), pwm.chip)
         except OSError as err:
             if line := self._write_failed(pwm.path, err):
                 self._log(line)
@@ -723,9 +807,10 @@ class FanController:
         """Put these outputs at full speed, whatever fails, then log what failed. Used when the control loop fails."""
         failed: list[str | None] = []
         worked: list[str] = []
+        chips = {pwm.path: pwm.chip for pwm in self._settings.pwms}
         for path in dict.fromkeys(paths):
             try:
-                self.writer.write(path, PWM_MAX)
+                self.writer.write(path, PWM_MAX, chips.get(path))
                 worked.append(path)
             except Exception as err:  # the other fans must still be written
                 failed.append(self._write_failed(path, err))

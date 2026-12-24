@@ -14,7 +14,7 @@ ARG SDPARM_VERSION=1.12
 ARG SDPARM_SHA256=c4c9efafdbeb662e2f9712707ec490932bd4d010bb1129ae7a99526546eeadbe
 
 # --- hddfancontrol, static, so the same file also ships in the bare metal tarball
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS hddfancontrol
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS hddfancontrol
 ARG HDDFANCONTROL_VERSION
 ARG HDDFANCONTROL_COMMIT
 # A failing command inside a pipe must fail the build.
@@ -32,7 +32,7 @@ RUN target="$(rustc -vV | sed -n 's/^host: //p')" \
  && install -D "target/${target}/release/hddfancontrol" /out/hddfancontrol
 
 # --- hd-idle, cross-compiled: Go needs no emulation for other architectures
-FROM --platform=$BUILDPLATFORM golang:1.27-alpine3.25@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS hdidle
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine3.25@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS hdidle
 ARG HDIDLE_VERSION
 ARG HDIDLE_COMMIT
 ARG TARGETOS
@@ -47,7 +47,7 @@ RUN git clone --depth 1 --branch "${HDIDLE_VERSION}" https://github.com/adelolmo
 
 # --- sdparm: hddfancontrol uses it for the state of SAS drives. Alpine has it
 # only in edge/testing, so it is built from the Debian copy of the release.
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS sdparm
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS sdparm
 ARG SDPARM_VERSION
 ARG SDPARM_SHA256
 SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
@@ -67,7 +67,7 @@ COPY --from=hdidle /out/hd-idle /
 COPY --from=sdparm /out/sdparm /
 
 # --- the image
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 ARG APP_VERSION=dev
 # python3 and aiohttp come built from Alpine for every architecture: no
 # compiler, no pip, nothing downloaded at start. Without tzdata a TZ such as

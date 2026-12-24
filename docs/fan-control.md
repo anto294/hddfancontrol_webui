@@ -46,7 +46,10 @@ The count changes at the fence, not when the settings do. New settings are in fo
 while hddfancontrol is still being stopped, and its last sample is readable until the
 fence: `Supervisor.sensors` is what hddfancontrol was last started with
 (`_start_measuring` sets it right after the fence), so that sample is counted as its
-own run wrote it.
+own run wrote it. For the same reason whoever counts a sample (the alerts, the
+`[temps]` line, the status, `/metrics`) asks for the count first and reads the sample
+after: a restart between the two then leaves no sample, never an old one counted with
+the sensors of the new run.
 
 hddfancontrol writes `null` for a sleeping drive and for a probe that failed alike (it
 accepts 4 failed probes in a row, common during a scrub, and exits at the 5th). So
@@ -68,17 +71,27 @@ control.
 `fancontrol.PwmWriter` is the only code that writes a PWM file.
 
 - The first time it writes an output, it saves the output's `pwmN_enable` and value, in
-  memory and in `/config/pwm-state.json` together with the boot id. A run after a
-  SIGKILL of the same boot then takes the chip's real state from the file, not its own
-  leftovers ("manual, 255"). Only entries that are PWM outputs (`is_pwm_path`) with a
-  mode and a value of 0 to 255 are read back; the rest is logged and ignored, and
-  `_give_back` checks the path again. At start, before anything is taken, `restore_leftovers`
-  gives every output of that file back its mode (logged): one this run no longer
-  drives (a fan taken out of the settings, one moved by a slider in manual control)
-  would otherwise stay in manual mode at the killed run's last value until a reboot.
-  The outputs this run drives are taken again right after.
+  memory and in `/config/pwm-state.json` together with the boot id and the chip of the
+  output. A run after a SIGKILL of the same boot then takes the chip's real state from
+  the file, not its own leftovers ("manual, 255"). Only entries that are PWM outputs
+  (`is_pwm_path`) with a mode and a value of 0 to 255 are read back; the rest is logged
+  and ignored, and `_give_back` checks the path again. At start, before anything is
+  taken, `restore_leftovers` gives every output of that file back its mode (logged): one
+  this run no longer drives (a fan taken out of the settings, one moved by a slider in
+  manual control) would otherwise stay in manual mode at the killed run's last value
+  until a reboot. The outputs this run drives are taken again right after.
 - It sets `pwmN_enable` to 1 (manual), then the value. It writes only paths that pass
-  `is_pwm_path` (`/sys/class/hwmon/hwmonN/pwmN`).
+  `is_pwm_path` (`/sys/class/hwmon/hwmonN/pwmN`) and that are there: nothing is saved
+  for an output that is not.
+- An output is one of a chip, not a path. The hwmon numbers can change while the web UI
+  runs: a module loaded again, a USB fan controller plugged in again. So every write
+  first checks that the path is still on the chip the output was taken on
+  (`Hardware.locate`), and the first one that it is on the chip of the settings
+  (`Pwm.chip`). When it is not, nothing is written, full speed included, since the
+  output there may be another chip's; the write counts as failed, and the supervisor
+  looks for the chip at its next look, within `PLACE_PERIOD` (60 s). The saved mode is
+  given back by chip as well (`_where`): wherever the output is by then, or later if its
+  chip is gone at that moment (`_recall`), and never to the chip that has its old path.
 - A write that fails (the driver answers an error) leaves the other fans alone and is
   tried again at every step. `pwmN_enable` is then written again too (the state saved
   first is kept): a chip that took its output back, such as one whose module was loaded
@@ -90,7 +103,9 @@ control.
   mode gets 255: its old value may be one a killed run left, and full speed is the safe
   one. So does an output whose `pwmN_enable` exists but cannot be read: its mode is
   unknown, and its old value alone would leave it in manual mode at the speed of that
-  moment.
+  moment. And so does one whose chip refuses the old mode (adt7475 refuses the automatic
+  one when its module was loaded again with the output in manual mode): nobody would
+  drive it at its last value.
 - At the final stop with `RESTORE_FAN_SETTINGS=false`, the fans stay at full speed
   instead. Every other stop (apply, a mode change) always restores; otherwise the next
   run would save "manual, 255" as the chip's own state and the fans would never go back
@@ -144,11 +159,12 @@ the range is read from the end, and only when it is numbers, so such a path is
 reported as itself rather than cut into a wrong path and a wrong range.
 
 A sensor is kept with the `/sys/devices/…` path of its chip (`Hwmon.chip`), like a fan.
-`Supervisor._placed_sensors` runs with `_placed` at start, apply and reset: when the
-hwmon number of the chip changed, it corrects the path (`Hardware.locate`) and the
-settings are saved. Its old path may be the input of another chip by then, which
-hddfancontrol would read with this sensor's range. The chip is recorded only from a
-file that is there: the folder of a missing one may belong to any chip.
+`Supervisor._placed_sensors` runs with `_placed` at every start of hddfancontrol and of
+the fan controller (`_look_again`, and before a save): when the hwmon number of the chip
+changed, it corrects the path (`Hardware.locate`) and the settings are saved. Its old
+path may be the input of another chip by then, which hddfancontrol would read with this
+sensor's range. The chip is recorded only from a file that is there: the folder of a
+missing one may belong to any chip.
 
 The chip of an NVMe drive's sensor is its controller (`…/0000:01:00.0/nvme/nvme0`),
 whose number the kernel gives in the order in which the drives answer: with two drives,
@@ -169,7 +185,9 @@ a missing sensor has a range, curve and auto run every fan at full speed
 (`start_control(sensor_lost=True)`): what it would ask for is unknown. One without a
 range moves no fan, so only its line is gone. The supervisor looks for it every
 `PLACE_PERIOD` (60 s) and after a sensor scan (`recheck_fans`), and restarts with it
-when it is back; the alert is `sensors_missing`. Saving the settings meanwhile keeps
+when it is back; the alert is `sensors_missing`. A sensor whose chip goes away while
+hddfancontrol runs makes it exit, and again at each new try: the same look finds it
+missing, and the drives are measured without it. Saving the settings meanwhile keeps
 it, with its chip.
 
 ### Manual
@@ -194,7 +212,8 @@ These hold in every mode, whatever the settings. They must never be weakened.
 | hddfancontrol stops | Full speed until a newer sample; in manual control, every fan at 255 until it ends |
 | An unexpected error in the control or manual loop | Every fan at 255, `error` in the status, the loop goes on |
 | Control ends (stop, apply, exit) | Every output gets its previous mode back |
-| The chip of a chosen fan is missing | Only that fan is left alone (its old path may belong to another chip); the others are controlled and the drives watched |
+| The chip of a chosen fan is missing, also while the web UI runs | Only that fan is left alone (its old path may belong to another chip); the others are controlled and the drives watched |
+| The path of an output is another chip's now | It is not written, not even for full speed; its chip is looked for within a minute, and at every start |
 | An extra sensor with a range is not on the host | Curve and auto: every fan at 255 until it is back or taken out of the settings; the drives are measured all the same |
 
 The fans are always written before the line that says so is logged, and a log that

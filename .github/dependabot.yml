@@ -27,9 +27,13 @@ updates:
     commit-message:
       prefix: "Docker"
 
-  # aiohttp, for the bare metal package.
+  # aiohttp, for the bare metal package (its range in pyproject.toml). For /, Dependabot
+  # also reads the requirements files of the folders right under it: packaging/ has its
+  # own entry below, and each of its updates came twice.
   - package-ecosystem: pip
     directory: /
+    exclude-paths:
+      - "packaging/**"
     schedule:
       interval: weekly
     labels:
