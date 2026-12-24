@@ -410,7 +410,8 @@ async def test_a_backup_finds_each_fan_on_its_chip(make_client: ClientMaker, fak
     }
 
     # Another day: nothing is set, and the two chips have each other's number.
-    assert (await client.delete("/api/settings", headers=FETCH)).status == 200
+    response = await client.delete("/api/settings", headers=FETCH)
+    assert response.status == 200
     for key in (PWM1, rear, f"{other}/pwm1", DRIVE):
         await client.put("/api/labels", json={"key": key, "label": ""}, headers=FETCH)
     await client.put("/api/labels", json={"key": "/dev/disk/by-id/nvme-Samsung_980_S64", "label": "System"}, headers=FETCH)
