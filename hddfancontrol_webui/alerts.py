@@ -72,6 +72,10 @@ KINDS = (
     KIND_SENSORS_MISSING,
 )
 
+# The languages that write a decimal with a comma, as the page does through the browser, and the params it is for.
+DECIMAL_COMMA = frozenset({"de", "es", "fr", "it", "pt", "ru"})
+TEMP_PARAMS = ("temp", "max")
+
 # Params that change at every sample: they are not part of what was taken note of.
 VOLATILE_PARAMS = ("temp", "percent")
 # A key with such a path names its drive for good. The name in the text is then
@@ -127,14 +131,17 @@ def texts(lang: str) -> dict[str, str]:
 #   render
 # ---------------------------
 def render(lang: str, key: str, params: dict[str, Any]) -> str:
-    """Fill the text of key in lang with params; SMART warning codes become {problems}."""
+    """Fill the text of key in lang with params; SMART warning codes become {problems}, and a temperature gets its comma."""
     strings = texts(lang)
     text = strings.get(key, key)
     if "warnings" in params:
         problems = " ".join(strings.get(f"smart.warn.{code}", code) for code in params["warnings"])
         text = text.replace("{problems}", problems)
     for name, value in params.items():
-        text = text.replace("{" + name + "}", str(value))
+        shown = str(value)
+        if name in TEMP_PARAMS and lang in DECIMAL_COMMA:
+            shown = shown.replace(".", ",")
+        text = text.replace("{" + name + "}", shown)
     return text
 
 

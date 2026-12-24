@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "hddfancontrol-webui"
 # The release workflow sets the real version from the tag.
 version = "0.0.0"
-description = "Web UI for hddfancontrol and hd-idle: drive temperature fan control, manual fan control, history and SMART data"
+description = "Web UI for hddfancontrol and hd-idle: fan control from drive temperatures, manual control, history, SMART data and alerts"
 readme = "README.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]

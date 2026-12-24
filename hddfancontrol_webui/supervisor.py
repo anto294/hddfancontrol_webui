@@ -919,7 +919,7 @@ class Supervisor:
         if self.read_only:
             self._log(
                 "WARNING: /sys is read only (the container is not privileged), so the fans cannot be controlled: "
-                "hddfancontrol and hd-idle do not run and the web UI only shows. Run the container with privileged: true."
+                "hddfancontrol and hd-idle do not run and the web UI only shows data. Run the container with privileged: true."
             )
             return
         # What reads the samples gets the sensors that are in them, not those of the settings.

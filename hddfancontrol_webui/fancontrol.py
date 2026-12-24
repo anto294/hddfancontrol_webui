@@ -896,7 +896,11 @@ class FanController:
                 f"Curve mode: {settings.drive_temp_min:g} to {settings.drive_temp_max:g} °C, cooling down by {CURVE_COOLDOWN:g} °C"
             )
         if settings.drive_limits:
-            self._log("Own limits: " + ", ".join(f"{d.rsplit('/', 1)[-1]} {v}" for d, v in settings.drive_limits.items()))
+            own = (
+                f"{drive.rsplit('/', 1)[-1]} " + ", ".join(f"{name} {value:g} °C" for name, value in limits.items())
+                for drive, limits in settings.drive_limits.items()
+            )
+            self._log("Own limits: " + "; ".join(own))
         unranged = [h.path for h in settings.hwmons if h.temp_min is None or h.temp_max is None]
         if unranged:
             self._log(f"WARNING: fan control uses only the sensors with a range; without one: {', '.join(unranged)}")

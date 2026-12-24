@@ -733,6 +733,17 @@ async def test_a_restart_does_not_send_what_was_taken_note_of(tmp_path: Path) ->
     store.close()
 
 
+def test_render_writes_a_temperature_as_the_language_does() -> None:
+    """The temperatures of a message have the comma of the languages that write it; a name keeps its points."""
+    params = {"drive": "WD 4.0", "temp": "48.5", "max": "48"}
+    assert render("en", "alert.drive_hot", params) == "WD 4.0 is at 48.5 °C, at or above the maximum of 48 °C."
+    assert (
+        render("it", "alert.drive_hot", params)
+        == "WD 4.0 è a 48,5 °C: ha raggiunto o superato la temperatura massima di 48 °C."
+    )
+    assert "48.5 °C" in render("ja", "alert.drive_hot", params)
+
+
 def test_render_smart_problems() -> None:
     """SMART warning codes become the sentences of the web UI."""
     text = render("it", "alert.smart_warning", {"drive": "sda", "warnings": ["crc_errors"]})

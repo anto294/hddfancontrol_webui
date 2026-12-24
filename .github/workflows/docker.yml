@@ -52,7 +52,7 @@ jobs:
           # The description ghcr.io shows for each tag (an annotation of the
           # multi-arch index, and a label of each image). No comma: the
           # labels and annotations of metadata-action are lists.
-          base="Fan control from drive temperatures and drive spin down with a web UI. For any Linux host: TrueNAS SCALE · Proxmox VE · Unraid · OpenMediaVault · Debian."
+          base="Fan control from drive temperatures and drive spin-down with a web UI. For any Linux host: TrueNAS SCALE · Proxmox VE · Unraid · OpenMediaVault · Debian."
           if [[ "$EVENT" == release && "$PRERELEASE" == true ]]; then
             text="Pre-release for testing. $base"
           elif [[ "$EVENT" == release ]]; then

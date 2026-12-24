@@ -134,7 +134,7 @@ function renderSettings() {
   const configured = new Map(settings.pwms.map((pwm) => [pwm.path, pwm]));
   const rows = allPwms().map((pwm) => ({ path: pwm.path, label: pwmLabel(pwm.path), rpm: pwm.rpm }));
   for (const path of configured.keys()) {
-    if (!rows.some((r) => r.path === path)) rows.push({ path, label: `${path} (${t("settings.not_found")})`, rpm: null });
+    if (!rows.some((r) => r.path === path)) rows.push({ path, label: `${ltr(path)} (${t("settings.not_found")})`, rpm: null });
   }
   for (const item of rows) {
     const pwm = configured.get(item.path);
@@ -143,7 +143,7 @@ function renderSettings() {
         "tr",
         { "data-path": item.path },
         el("td", {}, el("input", { type: "checkbox", name: "pwm_use", checked: Boolean(pwm), "aria-label": item.path })),
-        el("td", {}, el("strong", { text: item.label }), el("br"), el("small", { class: "muted", text: item.path })),
+        el("td", {}, el("strong", { text: item.label }), el("br"), el("small", { class: "muted", text: ltr(item.path) })),
         el("td", {}, numberInput("pwm_start", pwm ? pwm.start : "", { min: 0, max: 255, placeholder: "200" })),
         el("td", {}, numberInput("pwm_stop", pwm ? pwm.stop : "", { min: 0, max: 255, placeholder: "75" })),
         el("td", { text: fmtRpm(item.rpm) }),
@@ -169,9 +169,9 @@ function renderSettings() {
   hwmons.replaceChildren(headRow(t("settings.use"), t("settings.sensor"), t("settings.now"), t("settings.temp_min"), t("settings.temp_max")));
   const chosen = new Map(settings.hwmons.map((h) => [h.path, h]));
   // The temperatures of a BMC only show (overview): hddfancontrol cannot read them.
-  const inputs = state.hardware.hwmons.flatMap((device) => device.temps.filter((temp) => !temp.path.startsWith("ipmi:")).map((temp) => ({ ...temp, chip: device.name || device.hwmon })));
+  const inputs = state.hardware.hwmons.flatMap((device) => device.temps.filter((temp) => !temp.path.startsWith("ipmi:")).map((temp) => ({ ...temp, name: `${device.name || device.hwmon} · ${temp.label}` })));
   for (const path of chosen.keys()) {
-    if (!inputs.some((i) => i.path === path)) inputs.push({ path, label: t("settings.not_found"), chip: "", celsius: null });
+    if (!inputs.some((i) => i.path === path)) inputs.push({ path, name: `${ltr(path)} (${t("settings.not_found")})`, celsius: null });
   }
   for (const input of inputs) {
     const hwmon = chosen.get(input.path);
@@ -180,7 +180,7 @@ function renderSettings() {
         "tr",
         { "data-path": input.path },
         el("td", {}, el("input", { type: "checkbox", name: "hwmon_use", checked: Boolean(hwmon), "aria-label": input.path })),
-        el("td", {}, el("strong", { text: `${input.chip} · ${input.label}` }), el("br"), el("small", { class: "muted", text: input.path })),
+        el("td", {}, el("strong", { text: input.name }), el("br"), el("small", { class: "muted", text: ltr(input.path) })),
         el("td", { text: fmtTemp(input.celsius) }),
         el("td", {}, numberInput("hwmon_min", hwmon ? hwmon.temp_min : "", { step: 0.5, min: 0, max: 120 })),
         el("td", {}, numberInput("hwmon_max", hwmon ? hwmon.temp_max : "", { step: 0.5, min: 0, max: 120 })),
@@ -191,7 +191,7 @@ function renderSettings() {
   $("hwmon-chosen").textContent = chosen.size ? t("settings.hwmons_chosen", { count: chosen.size }) : "";
   const own = Object.keys(settings.drive_limits || {}).length;
   $("limit-chosen").textContent = own ? t("settings.limits_chosen", { count: own }) : "";
-  $("advanced-summary").textContent = t("settings.advanced_summary", { interval: settings.interval_s, days: settings.history_days });
+  $("advanced-summary").textContent = t("settings.advanced_summary", { interval: settings.interval_s, days: fmtUnit(settings.history_days, "day") });
   renderCron();
   state.formRevision = state.settingsRevision;
   state.formDrawn = formFields();

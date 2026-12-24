@@ -23,6 +23,32 @@ function smartTitle(device, data) {
   return data.serial ? `${what} · ${data.serial}` : what;
 }
 
+// How a self-test ended, in the language of the page: from passed, or from smartctl's words, shown as they are when unknown.
+function selftestResult(test) {
+  const said = test.result || "";
+  if (test.passed === true) return t("smart.selftest_ok");
+  if (test.passed === false) return t("smart.selftest_failed");
+  if (/^(Aborted|Interrupted)/.test(said)) return t("smart.selftest_aborted");
+  return /in progress/.test(said) ? t("smart.selftest_running") : said;
+}
+
+// "Long · Failed · Completed: read failure · 30960 hours": the kind, the result, smartctl's words for the reason when
+// the test did not pass, and the power-on time it ran at. smartctl calls the kinds "Short offline", "Extended captive"
+// (ATA) or "Short", "Extended" (NVMe); any other is shown as it is.
+function selftestText(test) {
+  const type = test.type || "";
+  const kind = type.startsWith("Short") ? t("smart.selftest_short") : type.startsWith("Extended") ? t("smart.selftest_long") : type;
+  const result = selftestResult(test);
+  const reason = test.passed === true || test.result === result ? "" : test.result;
+  return [kind, result, reason, present(test.hours) ? fmtUnit(test.hours, "hour") : ""].filter(Boolean).join(" · ");
+}
+
+// "3.5 inches" and "< 1.8 inches" of smartctl in the language of the page; other form factors are names ("M.2").
+function formFactorText(name) {
+  const inches = /^(< )?([\d.]+) inch(?:es)?$/.exec(name || "");
+  return inches ? `${inches[1] || ""}${fmtUnit(Number(inches[2]), "inch")}` : name;
+}
+
 function smartCard(device, data) {
   const status = data.status || "error";
   const drive = state.hardware.drives.find((d) => d.ids.includes(device));
@@ -44,7 +70,7 @@ function smartCard(device, data) {
   if (present(data.temperature)) fact(t("smart.temperature"), fmtTemp(data.temperature), tempLevel(data.temperature, (state.hardware.drives.find((dr) => dr.ids.includes(device)) || {}).name));
   if (present(data.temp_lifetime_max)) fact(t("smart.temp_lifetime_max_short"), fmtTemp(data.temp_lifetime_max), limit !== null && data.temp_lifetime_max > limit ? "warm" : "");
   if (limit !== null) fact(t("smart.temp_limit_short"), fmtTemp(limit));
-  if (present(data.power_on_hours)) fact(t("smart.power_on_hours"), t("smart.years", { years: (data.power_on_hours / 8766).toFixed(1) }));
+  if (present(data.power_on_hours)) fact(t("smart.power_on_hours"), t("smart.years", { years: fmtNumber(data.power_on_hours / 8766, 1) }));
   if (present(data.percentage_used)) fact(t("smart.percentage_used"), ltr(`${data.percentage_used} %`), data.percentage_used >= 90 ? "hot" : "");
   // A counter above 0 takes the colour of how much it raises the risk (health.py), not always red.
   for (const key of SMART_ERRORS) {
@@ -54,8 +80,7 @@ function smartCard(device, data) {
   }
   const test = data.selftest;
   if (test) {
-    const result = test.running ? t("smart.selftest_running") : test.passed === true ? t("smart.selftest_ok") : test.passed === false ? t("smart.selftest_failed") : test.result;
-    fact(t("smart.selftest"), result, test.passed === false ? "hot" : "");
+    fact(t("smart.selftest"), test.running ? t("smart.selftest_running") : selftestResult(test), test.passed === false ? "hot" : "");
   }
   // Failure rate and the chance the drive still works (health.py): statistics, said so on the card.
   if (health && health.band !== null) {
@@ -91,30 +116,30 @@ function smartCard(device, data) {
     }
   }
 
-  const table = el("table", { class: "list" });
+  const table = el("table", { class: "list labels" });
   const fields = [
     ["family", data.family],
     ["connection", connectionText(drive, data)],
-    ["rpm", data.rpm ? ltr(`${data.rpm} RPM`) : null],
-    ["form_factor", data.form_factor],
+    ["rpm", data.rpm ? fmtRpm(data.rpm) : null],
+    ["form_factor", formFactorText(data.form_factor)],
     ["temp_limit", limit === null ? null : fmtTemp(limit)],
     ["temp_lifetime_max", present(data.temp_lifetime_max) ? fmtTemp(data.temp_lifetime_max) : null],
     ["serial", data.serial],
     ["firmware", data.firmware],
-    ["power_on_hours", present(data.power_on_hours) ? `${data.power_on_hours} h (${Math.round(data.power_on_hours / 24)} d)` : null],
+    ["power_on_hours", present(data.power_on_hours) ? `${fmtUnit(data.power_on_hours, "hour")} (${fmtUnit(Math.round(data.power_on_hours / 24), "day")})` : null],
     ["power_cycles", data.power_cycles],
     ["start_stop_count", data.start_stop_count],
     ["load_cycle_count", data.load_cycle_count],
     ...SMART_ERRORS.map((key) => [key, data[key]]),
     ["available_spare", present(data.available_spare) ? ltr(`${data.available_spare} %`) : null],
-    ["selftest_last", test ? [test.type, test.result, present(test.hours) ? ltr(`${test.hours} h`) : ""].filter(Boolean).join(" · ") : null],
+    ["selftest_last", test ? selftestText(test) : null],
     ["unsafe_shutdowns", data.unsafe_shutdowns],
   ];
   for (const [key, value] of fields) {
     if (present(value)) table.append(row(t(`smart.${key}`), String(value)));
   }
   // The details open in a window of their own (openDetails): the cards stay short.
-  const details = el("div", {}, table, el("p", { class: "muted small", text: device }));
+  const details = el("div", {}, table, el("p", { class: "muted small", text: ltr(device) }));
   if (data.attributes && data.attributes.length) {
     const attrs = el("table", { class: "list attrs" }, headRow("ID", t("smart.attribute"), t("smart.value"), t("smart.worst"), t("smart.thresh"), t("smart.raw")));
     for (const attr of data.attributes) {
@@ -122,9 +147,10 @@ function smartCard(device, data) {
       // Data saved before failed_now existed: any when_failed counts.
       const now = attr.failed_now ?? Boolean(attr.failed);
       if (attr.failed) line.className = now ? "failed" : "failed-past";
+      line.children[1].className = "code";
       attrs.append(line);
     }
-    details.append(el("h4", { text: t("smart.attributes") }), attrs);
+    details.append(el("h4", { text: t("smart.attributes") }), el("div", { class: "attrs-scroll" }, attrs));
   }
   if (health && health.attributes.length) {
     const risks = el("table", { class: "list attrs" }, headRow("ID", t("smart.attribute"), t("smart.raw"), t("health.ratio_head")));
@@ -133,7 +159,7 @@ function smartCard(device, data) {
       line.lastChild.className = `band-${attr.band}`;
       risks.append(line);
     }
-    details.append(el("h4", { text: t("health.title") }), risks);
+    details.append(el("h4", { text: t("health.title") }), el("div", { class: "attrs-scroll" }, risks));
   }
   if (health && health.band !== null) details.append(el("p", { class: "muted small", text: t(`health.note_${health.life && health.life.basis !== "risk" ? health.life.basis : "risk"}`) }));
   // The trend of the counters, read when the details are opened.
@@ -222,26 +248,26 @@ const RISK_BANDS = 7;
 
 // "2.5 %": an annual failure rate.
 function fmtAfr(afr) {
-  return ltr(`${(afr * 100).toFixed(afr < 0.1 ? 1 : 0)} %`);
+  return ltr(`${fmtNumber(afr * 100, afr < 0.1 ? 1 : 0)} %`);
 }
 
 // "×3.0": how many times a clean drive's rate.
 function fmtRatio(ratio) {
-  return ltr(`×${ratio.toFixed(1)}`);
+  return ltr(`×${fmtNumber(ratio, 1)}`);
 }
 
 // "98.6 %": a chance, never rounded to a certainty either way.
 function fmtChance(chance) {
   const percent = Math.min(99.9, chance * 100);
   if (percent < 1) return ltr("< 1 %");
-  return ltr(`${percent.toFixed(percent >= 10 ? 1 : 0)} %`);
+  return ltr(`${fmtNumber(percent, percent >= 10 ? 1 : 0)} %`);
 }
 
 // "1.4 % a year · like an average drive", or what the drive itself says when it has no counters.
 function riskText(data, health) {
   if (data.status === "failing") return t("health.replace_soon");
   if (health.afr === null) return t(health.band >= WARNING_BAND ? "health.nvme_warn" : "health.nvme_ok");
-  const versus = health.times < 1.5 ? t("health.like_average") : t("health.times_average", { times: health.times.toFixed(1) });
+  const versus = health.times < 1.5 ? t("health.like_average") : t("health.times_average", { times: fmtNumber(health.times, 1) });
   return `${t("health.afr", { afr: fmtAfr(health.afr) })} · ${versus}`;
 }
 
@@ -267,8 +293,8 @@ function lifeText(life) {
   }
   const [low, high] = life.years;
   if (high === 0) return t("health.worn_out");
-  if (low === high) return t("health.years_about", { years: low.toFixed(1) });
-  return t("health.years_range", { low: low.toFixed(1), high: high.toFixed(1) });
+  if (low === high) return t("health.years_about", { years: fmtNumber(low, 1) });
+  return t("health.years_range", { low: fmtNumber(low, 1), high: fmtNumber(high, 1) });
 }
 
 // Counters that should stay at 0, and the wear of an SSD, kept day by day (TREND_KEYS of smart.py).
@@ -295,7 +321,7 @@ async function loadTrendOf(device, box) {
   const pick = (keys) => keys.filter((key) => series[key] && series[key].some(([, value]) => value > 0)).map((key) => ({ name: key, points: series[key] }));
   const counters = pick(TREND_COUNTERS);
   const wear = pick(TREND_WEAR);
-  box.replaceChildren(el("p", { class: "muted small", text: t("smart.trend_since", { time: fmtTime(start), count: new Set(times).size }) }));
+  box.replaceChildren(el("p", { class: "muted small", text: t("smart.trend_since", { time: fmtTime(start), days: fmtUnit(new Set(times).size, "day") }) }));
   if (!counters.length) box.append(el("p", { class: "small ok", text: t("smart.trend_clean") }));
   for (const [list, unit] of [[counters, ""], [wear, "%"]]) {
     if (!list.length) continue;
@@ -363,7 +389,7 @@ async function changeDrive(action, device) {
 }
 
 function archivedRow(device, data) {
-  const what = [shortModel(data.model), data.capacity_bytes ? fmtBytes(data.capacity_bytes) : "", present(data.power_on_hours) ? t("smart.years", { years: (data.power_on_hours / 8766).toFixed(1) }) : ""];
+  const what = [shortModel(data.model), data.capacity_bytes ? fmtBytes(data.capacity_bytes) : "", present(data.power_on_hours) ? t("smart.years", { years: fmtNumber(data.power_on_hours / 8766, 1) }) : ""];
   const notes = [t("drive.archived_on", { time: fmtTime(data.archived) })];
   if (data.present) notes.push(t("drive.archived_back"));
   return el(
@@ -545,8 +571,8 @@ function bayTile(index, id, kind) {
   if (kind !== "none") tile.append(driveArt(kind));
   tile.append(
     el("span", { class: "bay-number muted", text: String(index + 1) }),
-    el("strong", { class: "bay-name" }),
-    el("small", { class: "muted bay-kernel" }),
+    el("strong", { class: "bay-name", dir: "auto" }),
+    el("small", { class: "muted bay-kernel", dir: "auto" }),
     el("span", { class: "bay-temp" }),
   );
   return tile;

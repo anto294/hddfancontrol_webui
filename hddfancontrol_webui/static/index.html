@@ -90,13 +90,13 @@
           <h3 class="control-group" data-icon="fan" data-i18n="overview.regulation"></h3>
           <table class="list" id="control-fans"></table>
           <h3 class="control-group" data-icon="restart" data-i18n="overview.services"></h3>
-          <table class="list" id="control-services"></table>
+          <table class="list labels" id="control-services"></table>
           <div class="actions">
             <button id="restart" class="secondary" data-icon="restart" data-i18n="action.restart"></button>
           </div>
           <div id="control-host-group" hidden>
             <h3 class="control-group" data-icon="chip" data-i18n="overview.host"></h3>
-            <table class="list" id="control-host"></table>
+            <table class="list labels" id="control-host"></table>
           </div>
         </article>
       </div>
@@ -192,14 +192,15 @@
         <div class="card-head">
           <h2 data-icon="thermometer" data-i18n="history.temps"></h2>
           <div class="actions-inline">
-          <select id="history-hours" aria-label="Window">
-            <option value="1">1 h</option>
-            <option value="6" selected>6 h</option>
-            <option value="24">24 h</option>
-            <option value="168">7 d</option>
-            <option value="720">30 d</option>
-            <option value="2160">90 d</option>
-            <option value="8760">1 y</option>
+          <!-- Hours; the script writes them in words (renderWindows). -->
+          <select id="history-hours" data-i18n-label="history.window">
+            <option value="1"></option>
+            <option value="6" selected></option>
+            <option value="24"></option>
+            <option value="168"></option>
+            <option value="720"></option>
+            <option value="2160"></option>
+            <option value="8760"></option>
           </select>
           <a id="history-csv" class="button secondary" href="/api/history.csv?hours=6" download data-icon="download" data-i18n="history.csv"></a>
           </div>
@@ -579,7 +580,7 @@
       <article class="card">
         <div class="card-head">
           <h2 data-icon="logs" data-i18n="tab.logs"></h2>
-          <select id="log-source" aria-label="Source">
+          <select id="log-source" data-i18n-label="logs.source">
             <option value="" data-i18n="logs.all"></option>
             <option>hddfancontrol</option>
             <option>hd-idle</option>

@@ -46,7 +46,7 @@ Open `https://<host>:28462` (the certificate is self-signed: accept it once), ty
 - [First setup](#first-setup)
 - [Fan control modes](#fan-control-modes)
   - [Safety rules](#safety-rules)
-- [Spin down](#spin-down)
+- [Spin-down](#spin-down)
 - [History, SMART data and names](#history-smart-data-and-names)
 - [On a phone](#on-a-phone)
 - [Prometheus and Grafana](#prometheus-and-grafana)
@@ -65,12 +65,12 @@ Open `https://<host>:28462` (the certificate is self-signed: accept it once), ty
 ## What you can do with it
 
 - **Quiet fans, cool drives.** The fans follow the hottest drive, along a curve or in the auto mode, which keeps the drives at a target temperature with as little fan speed as it can. Each fan can follow its own drives, and each drive can have its own limits.
-- **Safety first.** A drive at its maximum, temperatures that stop coming in, or an error of the fan control put the fans at full speed. When the web UI stops, every fan gets its previous setting back.
+- **Safety first.** A drive at its maximum, temperatures that stop coming in, or an error in fan control put the fans at full speed. When the web UI stops, every fan gets its previous setting back.
 - **Easy setup.** A guided setup asks one question at a time. Manual control and an **Identify** button show which fan is which, and the PWM test finds the speed at which each fan starts and stops.
 - **Watch the drives.** SMART health, scheduled self-tests, what each drive is (NAS or desktop, CMR or SMR, how it is connected), and a map of the bays of the case with the drives in them.
 - **Know when something is wrong.** A hot drive, a stopped or worn fan, a SMART problem: a banner, a log line and, if you want, a message on your phone through ntfy, Gotify or a webhook.
 
-Also: spin down of idle drives with hd-idle (nothing in the web UI wakes a sleeping drive), history charts from one hour to a year, names for fans and drives, settings backup, Prometheus metrics, a light and a dark theme, a phone layout, and eleven languages (English, Italian, Spanish, French, German, Brazilian Portuguese, Russian, Japanese, Chinese, Hindi, Arabic).
+Also: spin-down of idle drives with hd-idle (nothing in the web UI wakes a sleeping drive), history charts from one hour to a year, names for fans and drives, settings backup, Prometheus metrics, a light and a dark theme, a phone layout, and eleven languages (English, Italian, Spanish, French, German, Brazilian Portuguese, Russian, Japanese, Chinese, Hindi, Arabic).
 
 <table>
   <tr>
@@ -85,14 +85,14 @@ Also: spin down of idle drives with hd-idle (nothing in the web UI wakes a sleep
 
 ## Requirements
 
-- A mainboard whose fan headers are PWM-controlled through a Linux hwmon driver (`nct6775`, `it87`, …). Most consumer and many server boards work; if a BIOS fan mode exists, the fans must not be locked at full speed.
+- A motherboard whose fan headers are PWM-controlled through a Linux hwmon driver (`nct6775`, `it87`, …). Most consumer and many server boards work; if a BIOS fan mode exists, the fans must not be locked at full speed.
 - **Linux on the machine that has the fans and the drives**, x86_64 or arm64. The web UI must run on that host (or in a privileged container on it): a virtual machine does not see the fan chip, and an unprivileged LXC container cannot write it.
 - **Docker:** any host with Docker. TrueNAS SCALE 24.10 or later runs it as a Custom App, Unraid as a container.
 - **Bare metal:** Linux with systemd and Python 3.11 or later (Debian 12, Ubuntu 24.04, Proxmox VE 8, OpenMediaVault 7, Fedora, Arch, …), plus `smartmontools` and `hdparm`.
 
 ### Tested hardware
 
-| Fan chip (module) | Mainboard | System | Result |
+| Fan chip (module) | Motherboard | System | Result |
 |---|---|---|---|
 | nct6798 (`nct6775`) | ASRock B550M PG Riptide | TrueNAS SCALE, Docker | Works |
 
@@ -188,8 +188,8 @@ On the first start, with no drive and no fan chosen, the web UI opens the **guid
 
 In every mode hddfancontrol only measures: it reads the drive temperatures without waking sleeping drives, and the web UI writes the PWM files.
 
-- **Curve:** the same curve as hddfancontrol, with a margin so that the fans do not keep speeding up and slowing down: a drive asks for more speed as soon as it warms, but for less only once it is 2 °C cooler, and a fan slows down by at most 10 % per check. **Average** (`AVERAGE`) averages the last samples of each drive first.
-- **Auto:** a PI controller (feedback control, not machine learning). It speeds up at once when the drives warm, and slows down at most 10 % per check, so a short dip does not stop the fans.
+- **Curve:** the same curve as hddfancontrol, with a margin so that the fans do not keep speeding up and slowing down: a drive asks for more speed as soon as it warms up, but for less only once it is 2 °C cooler, and a fan slows down by at most 10 % per check. **Average** (`AVERAGE`) averages the last samples of each drive first.
+- **Auto:** a PI controller (feedback control, not machine learning). It speeds up at once when the drives warm up, and slows down at most 10 % per check, so a short dip does not stop the fans.
 - **Fan groups:** in **Settings**, each fan can follow only some drives; by default it follows all of them. A fan whose drives are all gone from the host follows every drive.
 - **Limits per drive:** each drive can have its own minimum, target and maximum instead of the common ones. The **Drives** tab shows the highest temperature the drive itself recommends. It is only a hint and is never applied by itself: some drives, such as the Seagate Exos, report 40 °C, well under the limit of their datasheet.
 - **Extra sensors:** the temperature sensors of **Settings** count when they have a range: each asks for a speed in proportion between its minimum and maximum, and every fan runs at the higher of that and what its drives need.
@@ -204,17 +204,17 @@ These hold in every mode, whatever the settings:
 - **A missing reading is held.** A drive whose temperature turns empty (asleep, or a failed probe during heavy I/O) keeps its last temperature for five checks.
 - **The fans go back.** When control ends, every PWM output gets its previous mode back, or stays at full speed with `RESTORE_FAN_SETTINGS=false`.
 
-## Spin down
+## Spin-down
 
 hd-idle spins the chosen drives down after an idle time. One time applies to every drive, and the drive list of **Settings** can set another per drive, where 0 keeps that drive spinning. Drives that are not chosen are never spun down. Use `scsi` as the command type for SAS drives and for USB enclosures that do not pass ATA commands.
 
 ## History, SMART data and names
 
 - **History:** every 30 seconds the web UI stores the drive temperatures that hddfancontrol measured (each drive under its `/dev/disk/by-id` name, since `sda` can be another drive after a reboot), and the PWM and speed of every fan, in `/config/history.db` (SQLite). It keeps 30 days by default; longer windows are averaged, so a chart never has more than 600 points per line.
-- **Logs:** besides the lines of hddfancontrol, hd-idle and the web UI, `docker logs` and the **Log** tab show a `[temps]` line: the drives the fans follow (and the hottest one), the chosen fans with their PWM and speed, and the drives that are only monitored, with their last SMART temperature. The line is written when a value changes by a degree or a percent, and at least every 10 minutes.
+- **Logs:** besides the lines of hddfancontrol, hd-idle and the web UI, `docker logs` and the **Logs** tab show a `[temps]` line: the drives the fans follow (and the hottest one), the chosen fans with their PWM and speed, and the drives that are only monitored, with their last SMART temperature. The line is written when a value changes by a degree or a percent, and at least every 10 minutes.
 - **SMART:** `smartctl -a -n standby` reads the drives marked as monitored in **Settings** (by default, the drives the fans follow) every 6 hours by default, and when you press **Read SMART now**. A drive that is asleep is not woken and keeps its last data.
 - **SMART self-tests:** set **Short/Long SMART self-test** in **Settings → Schedules** (cron expressions, such as `0 3 * * sun`) and the web UI starts the tests on every monitored drive. It never starts one on a sleeping drive (it tries again for 3 hours), runs the long test first, and starts no other test on that drive for a day. The drive runs the test by itself, and the next SMART read shows the result; a failed test is a SMART warning. TrueNAS can schedule self-tests too: use one or the other, not both.
-- **Bay map:** in **Drives → Bay map**, draw the bays of the case (rows and columns as seen from the front) and put each drive in its bay. The overview then shows the drives as they sit in the case, with their temperature and any SMART problem, so you find the drive to pull at once. Each bay draws its drive at work: the platter of a hard drive turns while it spins and its head moves while it reads or writes, and an activity light follows the real I/O, taken from the kernel's counters, which never wake a drive. Kept in `/config/bays.json`.
+- **Bay map:** in **Drives → Bay map**, draw the bays of the case (rows and columns as seen from the front) and put each drive in its bay. The overview then shows the drives as they sit in the case, with their temperature and any SMART problem, so you know at once which drive to pull. Each bay draws its drive at work: the platter of a hard drive turns while it spins and its head moves while it reads or writes, and an activity light follows the real I/O, taken from the kernel's counters, which never wake a drive. Kept in `/config/bays.json`.
 - **Processor:** the **Control** card of the overview shows the share of busy time of the processors, the load average and the package temperature.
 - **Names:** give a fan or a drive a name in the **Fans** tab or the drive list of **Settings**. Names are kept in `/config/labels.json`, and changing one does not restart fan control. Drives are named by their `/dev/disk/by-id` path, which does not change between boots.
 
@@ -243,22 +243,22 @@ The web UI watches for:
 - a drive the fans follow at or above its maximum temperature (the alert ends 2 °C under it);
 - a chosen fan that stops: 0 RPM for 2 minutes while its PWM value is well over its stop value (only fans that were seen turning, even before a restart, so a connector without a speed sensor never counts);
 - SMART saying that a monitored drive is failing, or reporting a problem (an attribute under its threshold only in the past is shown on the drive card, not raised);
-- a monitored drive that is not on the host any more, or whose SMART data cannot be read;
+- a monitored drive that is no longer on the host, or whose SMART data cannot be read;
 - a chosen fan that turns 15 % slower than it used to at the same PWM, which is how worn bearings show before the fan stops (the baseline is the first week of the fan's history, taken once that history is two weeks old, so `HISTORY_DAYS` must be 14 or more);
-- drive temperatures that stop coming in, or an error of the fan control itself, which put every fan at full speed;
+- drive temperatures that stop coming in, or an error in fan control itself, which put every fan at full speed;
 - a chosen fan whose PWM value cannot be written for 2 minutes, so it is not controlled (the error is in the alert);
-- a chosen fan whose chip is not found any more (see [Troubleshooting](#troubleshooting));
-- another temperature sensor of **Settings** that is not found any more: it is not measured, and if it has a range the fans run at full speed until it is back.
+- a chosen fan whose chip can no longer be found (see [Troubleshooting](#troubleshooting));
+- another temperature sensor of **Settings** that can no longer be found: it is not measured, and if it has a range the fans run at full speed until it is back.
 
 Each alert shows as a banner (**Noted, hide** hides it until it gets worse or comes back) and is logged (`[alerts]` in `docker logs`). When an address is set in **Settings → Notifications** or with `NOTIFY_URL`, the alert and its end are also sent there; **Send a test message** checks the address. The address depends on the format:
 
-- **ntfy**: `https://ntfy.sh/a-topic-of-yours` (pick a topic nobody can guess), or your own ntfy server.
+- **ntfy**: `https://ntfy.sh/your-topic` (pick a topic nobody can guess), or your own ntfy server.
 - **Gotify**: `https://your-server/message?token=APP_TOKEN`, with format `gotify`.
 - **json**: any webhook that takes a POST with `{"title", "message", "level"}` (`level` is `alert` or `ok`).
 
-Messages are never sent to the NAS itself (`localhost`, `127.0.0.1`) or to link-local addresses (`169.254.…`, `fe80::…`): for a server on the LAN, also one running on this NAS, use its LAN address (`http://192.168.1.10:2586/…`).
+Messages are never sent to the NAS itself (`localhost`, `127.0.0.1`) or to link-local addresses (`169.254.…`, `fe80::…`): for a server on the LAN, even one running on this NAS, use its LAN address (`http://192.168.1.10:2586/…`).
 
-An alert that stays on can be sent again every few hours (**Remind every**), unless you took note of it. In the **quiet hours** only urgent alerts go out (a hot drive, fans at full speed, a failing or missing drive, missing fans or fans that cannot be controlled); the others, and the ends of alerts, are sent together when the quiet hours end. A **summary** can come on a schedule, with the highest and average temperature of each drive, the speed of each fan, the alerts and the SMART state since the previous summary. The quiet hours and the summary are set in **Settings → Schedules**.
+An alert that stays active can be sent again every few hours (**Remind every**), unless you marked it as noted. In the **quiet hours** only urgent alerts go out (a hot drive, fans at full speed, a failing or missing drive, missing fans or fans that cannot be controlled); the others, and the ends of alerts, are sent together when the quiet hours end. A **summary** can come on a schedule, with the highest and average temperature of each drive, the speed of each fan, the alerts and the SMART state since the previous summary. The quiet hours and the summary are set in **Settings → Schedules**.
 
 ### Schedules
 
@@ -279,7 +279,7 @@ To reach the web UI from outside your network, use a VPN, or a reverse proxy wit
 
 The web UI speaks HTTPS on its own port (`ENABLE_TLS=false` turns it off). Without `TLS_CERT` and `TLS_KEY` it makes a self-signed certificate at the first start, in `/config/web/tls` (valid 10 years, for the host name, `localhost` and `127.0.0.1`): the browser warns once, and you accept it for that address. To avoid the warning, give your own certificate and key (PEM files, mounted in the container) with `TLS_CERT` and `TLS_KEY`. They may be symbolic links, as in the `live/` folder of certbot: mount the whole `/etc/letsencrypt`, read only, since those links lead to its `archive/` folder. The pair is read when the app starts: restart it after a renewal.
 
-The same port still answers plain HTTP, so an old bookmark keeps working; with `FORCE_HTTPS=true` a page asked over HTTP sends the browser to the same address over HTTPS, and the API and `/metrics` refuse plain HTTP (403). `/healthz` stays on HTTP for the container health check. Behind a reverse proxy that terminates HTTPS, `FORCE_HTTPS` alone does the same for the requests the proxy marks as HTTP (`X-Forwarded-Proto`). The move to HTTPS is made by the browser from its own address bar, never from the `Host` header, which a client can forge. The web UI sends no `Strict-Transport-Security`: with a self-signed certificate the browser would then refuse the page instead of warning.
+The same port still answers plain HTTP, so an old bookmark keeps working; with `FORCE_HTTPS=true` a page requested over HTTP sends the browser to the same address over HTTPS, and the API and `/metrics` refuse plain HTTP (403). `/healthz` stays on HTTP for the container health check. Behind a reverse proxy that terminates HTTPS, `FORCE_HTTPS` alone does the same for the requests the proxy marks as HTTP (`X-Forwarded-Proto`). The move to HTTPS is made by the browser from its own address bar, never from the `Host` header, which a client can forge. The web UI sends no `Strict-Transport-Security`: with a self-signed certificate the browser would then refuse the page instead of warning.
 
 If the certificate cannot be read or made, the web UI starts over plain HTTP (no redirect) and says why in the log: the fans are controlled either way. Opened over plain HTTP from another host, the login page warns that the password would cross the network in clear text, with a link to the same address over HTTPS.
 
@@ -296,7 +296,7 @@ The variables of **Web UI and access**, the advanced ones and `TZ` are read only
 | `WEBUI_PORT` | `28462` | Port of the web UI (8080 before 0.9.0) |
 | `WEBUI_HOST` | `0.0.0.0` | Address to listen on |
 | `WEBUI_ALLOW` | private networks | Networks allowed to connect, as CIDRs separated by commas or spaces; `private` stands for the default networks, `all` for every address; loopback is always allowed. See [Security](#security) |
-| `WEBUI_HOSTS` | names of the LAN | Host names the browser may use besides IP addresses and names of the LAN, by commas or spaces; `*.example.com` for subdomains, `any` for every name. Needed behind a reverse proxy with a public domain. See [Security](#security) |
+| `WEBUI_HOSTS` | names of the LAN | Host names the browser may use besides IP addresses and names of the LAN, separated by commas or spaces; `*.example.com` for subdomains, `any` for every name. Needed behind a reverse proxy with a public domain. See [Security](#security) |
 | `ENABLE_TLS` | `true` | Serve HTTPS (and plain HTTP) on `WEBUI_PORT`; `false` serves plain HTTP only; see [HTTPS](#https) |
 | `FORCE_HTTPS` | `false` | Redirect plain HTTP to HTTPS |
 | `TLS_CERT`, `TLS_KEY` | — | Certificate and key (PEM) to use; without them a self-signed pair is made in `/config/web/tls`. They are copied to `/config/web-tls` at start, so the gateway can read them |
@@ -318,11 +318,11 @@ The variables of **Web UI and access**, the advanced ones and `TZ` are read only
 | `RESTORE_FAN_SETTINGS` | `true` | When the web UI stops, give the fans back their settings; `false` leaves them at full speed (a restart after a change always gives them back) |
 | `VERBOSITY` | `INFO` | Log level of hddfancontrol: `TRACE`, `DEBUG`, `INFO`, `WARN` or `ERROR` |
 
-### Spin down
+### Spin-down
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `SPIN_DOWN_TIME_S` | `600` | Idle time before spin down, seconds; `0` turns hd-idle off |
+| `SPIN_DOWN_TIME_S` | `600` | Idle time before spin-down, seconds; `0` turns hd-idle off |
 | `SPIN_DOWN_COMMAND` | `ata` | `ata` or `scsi` |
 
 ### History, SMART and alerts
@@ -336,7 +336,7 @@ The variables of **Web UI and access**, the advanced ones and `TZ` are read only
 | `NOTIFY_URL` | — | Where alerts are sent (see [Alerts](#alerts)); empty, none |
 | `NOTIFY_FORMAT` | `ntfy` | `ntfy`, `gotify` or `json` |
 | `NOTIFY_LANGUAGE` | `en` | Language of the alerts: `en`, `it`, `es`, `fr`, `de`, `pt`, `ru`, `ja`, `zh`, `hi` or `ar` |
-| `NOTIFY_REPEAT_H` | `0` | Send again an alert still on (and not taken note of) every this many hours; `0` sends it once |
+| `NOTIFY_REPEAT_H` | `0` | Every how many hours an alert that is still active is sent again, unless you marked it as noted; `0` sends it only once |
 | `NOTIFY_QUIET` | — | Quiet hours, the minutes a cron expression matches, such as `* 22-23,0-6 * * *`: only urgent alerts go out, the rest when they end |
 | `NOTIFY_SUMMARY` | — | When a summary is sent (cron), such as `0 9 * * mon` |
 | `TZ` | — | Time zone of the container (such as `Europe/Rome`), for the schedules |
@@ -349,7 +349,7 @@ The variables of **Web UI and access**, the advanced ones and `TZ` are read only
 | `WEBUI_USER` | `hddfancontrol-webui` | User the gateway (the web server) runs as; when it does not exist, or is root or in root's group, the web UI does not start (an error in the log) and the fans are still controlled |
 | `CONFIG_DIR` | `/config` | Where settings, names, history and credentials are kept |
 | `WEBUI_ACCESS_LOG` | `false` | Log every HTTP request with the client's address, in the gateway's lines (the page polls every few seconds) |
-| `LOAD_SENSOR_MODULES` | `true` (`false` bare metal) | Run `sensors-detect --auto` at start and load the chip modules it finds |
+| `LOAD_SENSOR_MODULES` | `true` (`false` on bare metal) | Run `sensors-detect --auto` at start and load the chip modules it finds |
 | `CHECK_UPDATES` | `true` | Ask GitHub once a day for the latest release and name a newer one in the footer of the page; nothing about the host is sent |
 | `HDDFANCONTROL_BIN`, `HDIDLE_BIN`, `SMARTCTL_BIN`, `SENSORS_DETECT_BIN`, `MODPROBE_BIN` | from `PATH` | Programs to use |
 
@@ -363,9 +363,9 @@ The web UI is two Python processes with aiohttp, the core and the gateway, which
 
 **The Fans tab shows no PWM output.** The kernel module of the fan chip is not loaded. The web UI names the module it found and could not load; on TrueNAS, load it on the host as shown in [Installation](#truenas-scale). If `dmesg` then shows a resource conflict with ACPI, the chip also needs the kernel option `acpi_enforce_resources=lax`; on TrueNAS SCALE, run `midclt call system.advanced.update '{"kernel_extra_options": "acpi_enforce_resources=lax"}'` in the shell and reboot.
 
-**The log says the gateway could write `/config`.** The folder of the settings must be writable by root only, since the core trusts what it finds there. The web UI gives it to root and removes the write permission of group and others by itself (also from a folder with the sticky bit, such as mode 1777); when the host refuses (an ACL, NFS with root squash), the web UI does not start at all: the fans are still controlled, but the page is not served until the folder is fixed. Fix the permissions of the dataset (owner root, no write for others) and restart.
+**The log says the gateway could write `/config`.** The settings folder must be writable by root only, since the core trusts what it finds there. The web UI gives it to root and removes the write permission of group and others by itself (also from a folder with the sticky bit, such as mode 1777); when the host refuses (an ACL, NFS with root squash), the web UI does not start at all: the fans are still controlled, but the page is not served until the folder is fixed. Fix the permissions of the dataset (owner root, no write for others) and restart.
 
-**A yellow banner names a problem of permissions, devices or programs.** At start the web UI checks what it needs (root, a writable `/config`, the drives in `/dev`, the fan files, the capabilities for SMART and the sensor modules, the programs) and says what to do for each one it lacks; the log has the same lines (`startup check:`). Most are fixed by `privileged: true` and the volumes of the example; restart after the fix. **Hide** hides one in that browser while it says the same.
+**A yellow banner names a problem with permissions, devices or programs.** At start the web UI checks what it needs (root, a writable `/config`, the drives in `/dev`, the fan files, the capabilities for SMART and the sensor modules, the programs) and says what to do for each one it lacks; the log has the same lines (`startup check:`). Most are fixed by `privileged: true` and the volumes of the example; restart after the fix. **Hide** hides one in that browser while it says the same.
 
 **The web UI says it is read only.** `/sys` is mounted read only, which is what Docker does for a container that is not privileged, so no fan can be written: hddfancontrol and hd-idle do not start, and manual control and the PWM test are off. Set `privileged: true` (on TrueNAS SCALE, tick **Privileged** in the app settings) and restart the container.
 

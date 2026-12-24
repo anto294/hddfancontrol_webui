@@ -316,7 +316,7 @@ def test_summary(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     text = monitor.build_summary(due)
     assert text.splitlines()[0] == "hddfancontrol: from 17/11 09:00 to 18/11 09:00"
     assert "ST4000VN006: highest 45 °C, average 43 °C" in text
-    assert "pwm1: 1000 RPM on average" in text and "Alerts: 1 raised, 0 still on" in text
+    assert "pwm1: 1000 RPM on average" in text and "Alerts: 1 raised, 0 still active" in text
     assert "SMART: 0 OK, 1 to check, 0 failing" in text
     monitor._settings = lambda: from_dict({**settings.to_dict(), "notify_summary": ""})
     assert monitor.summary_due(local(19, 10)) is None

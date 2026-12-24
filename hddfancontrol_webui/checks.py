@@ -31,7 +31,7 @@ CAPABILITY_NAMES = {CAP_SYS_MODULE: "CAP_SYS_MODULE", CAP_SYS_RAWIO: "CAP_SYS_RA
 
 # The English line of each problem in the log; the page translates the code (check.<code>).
 MESSAGES = {
-    "not_root": "the core runs as uid {uid}, not root: it cannot write the fans nor read SMART. Run it as root.",
+    "not_root": "the core runs as uid {uid}, not root: it cannot control the fans or read SMART data. Run it as root.",
     "config_not_writable": "{path} cannot be written ({error}): settings, names and history are not saved. "
     "Mount a writable volume there.",
     "no_drives": "/dev/disk/by-id lists no drive: the drives cannot be found. Give the container /dev "

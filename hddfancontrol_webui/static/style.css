@@ -595,8 +595,28 @@ table.list {
   max-width: 20rem;
 }
 
+/* Labels in the first column (names of ours, never of a drive or a fan): the column is as wide as their longest word. */
+.list.labels td:first-child {
+  overflow-wrap: break-word;
+}
+
+/* The attributes of a drive: titles and numbers stay whole, smartctl's long names give way, then the table scrolls. */
 .attrs {
   font-size: 0.82rem;
+}
+
+.attrs th,
+.attrs td {
+  overflow-wrap: normal;
+}
+
+.attrs td.code {
+  min-width: 4.5rem;
+  overflow-wrap: anywhere;
+}
+
+.attrs-scroll {
+  overflow-x: auto;
 }
 
 /* Badges */
@@ -1263,6 +1283,11 @@ details.help p {
 
 .meter.drive .meter-value {
   white-space: nowrap;
+}
+
+/* "asleep" is several words in some languages. */
+.meter.drive.asleep .meter-value {
+  white-space: normal;
 }
 
 .meter.drive .meter-name {
@@ -2495,6 +2520,16 @@ input.cron,
     column-gap: 0.35rem;
   }
 
+  /* From four bays in a row the drawing goes over the text, which needs the whole width. */
+  .bays:not(.cols-1, .cols-2, .cols-3) .bay.has-art {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .bays:not(.cols-1, .cols-2, .cols-3) .bay.has-art > .drive-art {
+    grid-row: auto;
+    justify-self: center;
+  }
+
   .drive-art {
     width: 1.8rem;
   }
@@ -2605,6 +2640,20 @@ input.cron,
     overflow-x: visible;
   }
 
+  /* Six columns on a phone: narrow gaps, so that the raw value is in sight. */
+  .attrs {
+    font-size: 0.78rem;
+  }
+
+  .attrs th {
+    font-size: 0.75rem;
+  }
+
+  .attrs th,
+  .attrs td {
+    padding-inline: 0.2rem;
+  }
+
   /* The three tiles side by side, without their icons. */
   .stats {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -2650,8 +2699,7 @@ input.cron,
 
 [dir="rtl"] input.cron,
 [dir="rtl"] .cron-syntax,
-[dir="rtl"] input[type="url"],
-[dir="rtl"] #history-hours {
+[dir="rtl"] input[type="url"] {
   direction: ltr;
   text-align: right;
 }
@@ -2677,6 +2725,30 @@ input.cron,
 
 .chart .point {
   fill: var(--accent);
+}
+
+/* The labels of a chart are placed by its coordinates, which run to the right. */
+[dir="rtl"] .chart svg {
+  direction: ltr;
+}
+
+/* A name has the direction of its own letters (dir="auto"), so that one too long is cut at its end; its place is that of the page. */
+[dir="rtl"] .meter-title,
+[dir="rtl"] .meter-name small,
+[dir="rtl"] .bay strong,
+[dir="rtl"] .bay small {
+  text-align: right;
+}
+
+[dir="rtl"] .brand h1 {
+  direction: ltr;
+}
+
+/* The log and the support request are in English. */
+[dir="rtl"] .log,
+[dir="rtl"] #support-text {
+  direction: ltr;
+  text-align: left;
 }
 
 /* Fans: the hardware support request, shown before it goes to GitHub */

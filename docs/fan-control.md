@@ -241,11 +241,11 @@ second cancel that comes while the watch is being stopped does not skip it, so t
 outputs are given back, the test stops counting as running and the daemons start again.
 Each output is cut at `PWM_TEST_MAX_S` (600 s). Other changes answer `Busy` during a test.
 
-## Spin down
+## Spin-down
 
 hd-idle gets `-i 0` (it watches every disk of the system, so its default must be
-"never") and one `-a <drive> -i <seconds> -c ata|scsi` per chosen drive with a spin
-down time; a drive with 0 never spins down. Drives given as an interface name are no
+"never") and one `-a <drive> -i <seconds> -c ata|scsi` per chosen drive with a
+spin-down time; a drive with 0 never spins down. Drives given as an interface name are no
 files, and hd-idle cannot use them.
 
 ## Server fans through a BMC

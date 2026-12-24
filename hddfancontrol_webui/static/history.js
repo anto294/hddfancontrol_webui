@@ -57,15 +57,20 @@ function usualStep(points) {
 }
 
 function fmtValue(value, unit) {
-  return `${Number.isInteger(value) ? value : value.toFixed(1)}${unit}`;
+  return ltr(`${fmtNumber(value, Number.isInteger(value) ? 0 : 1)}${unit}`);
 }
 
 // A drive of the history: a /dev/disk/by-id path, or (before 0.2.0 and for
-// drives the host does not list) the "sda MODEL" name of hddfancontrol.
+// drives the host does not list) the "sda MODEL" name of hddfancontrol; or an
+// extra sensor ("coretemp.0/1"), called as on the overview while it is measured.
 function seriesDriveName(name) {
   if (!name.startsWith("/dev/")) {
-    const title = driveTitle(name);
-    return `${title.name} · ${name.split(" ")[0]}`;
+    const sensors = (state.status && state.status.latest && state.status.latest.sensors) || [];
+    const index = sensors.findIndex(([sensor]) => sensor === name);
+    if (index >= 0) return sensorTitle(sensorSetting(index), name);
+    const title = driveTitle(name).name;
+    const kernel = name.split(" ")[0];
+    return title === kernel ? title : `${title} · ${kernel}`;
   }
   const drive = state.hardware.drives.find((d) => d.ids.includes(name));
   const label = driveLabelById(name);
@@ -138,7 +143,7 @@ function drawChart(container, data, series, options) {
   const chart = svg("svg", { viewBox: `0 0 ${width} ${height}`, width, height, role: "img", "aria-label": options.title || "" });
   for (const tick of niceTicks(min, max, 4)) {
     chart.append(svg("line", { x1: pad.left, x2: plotRight, y1: y(tick), y2: y(tick), class: "gridline" }));
-    chart.append(svgText({ x: pad.left - 6, y: y(tick) + 4, class: "axis", "text-anchor": "end" }, `${tick}${unit}`));
+    chart.append(svgText({ x: pad.left - 6, y: y(tick) + 4, class: "axis", "text-anchor": "end" }, `${fmtNumber(tick)}${unit}`));
   }
   const long = data.end - data.start > 2 * 86400;
   const timeText = (ts, withDate) => {
@@ -239,6 +244,16 @@ function drawChart(container, data, series, options) {
     );
   }
   container.append(chart, legend);
+}
+
+// The windows of the charts in the language of the page: "6 hours", "7 days", "1 year".
+function renderWindows() {
+  for (const option of $("history-hours").options) {
+    const hours = Number(option.value);
+    if (hours >= 8760) option.textContent = fmtUnit(hours / 8760, "year");
+    else if (hours > 24) option.textContent = fmtUnit(hours / 24, "day");
+    else option.textContent = fmtUnit(hours, "hour");
+  }
 }
 
 async function loadHistory() {

@@ -62,6 +62,9 @@ The footer shows the running version and, when `status.update` names a newer rel
   field changed since it was drawn, none in use); otherwise it stays, and its save names
   the revision it was drawn from (`formRevision`), so that the server follows what moved
   since ([architecture](architecture.md#settings)).
+- **Words stay whole.** The label column of a table (`.list.labels`) is as wide as its
+  longest word, in every language; only names that are not ours (drives, fans, paths,
+  smartctl's attributes: `.code`) may break anywhere.
 - **Rates in the page.** The hardware snapshot carries raw counters (I/O sectors, CPU
   ticks) and a monotonic `clock`; `updateRates` turns two snapshots into rates, so the
   server keeps no state per client.
@@ -82,15 +85,37 @@ server error code or a status lacks a text, or when a language is missing from
 `LANGUAGES` (`i18n.js`), `NOTIFY_LANGUAGES` (`settings.py`) or the notification language
 options of `index.html`. Alerts sent by the server use the same files (`alert.<kind>`).
 
+No text is written in `index.html`, `login.html` or the scripts: `data-i18n` is the key
+of an element's text, `data-i18n-label` that of its name for a screen reader, `t()` gives
+the rest (`https.html`, which can load nothing else, says it in English and Italian). The
+log, the names of drives, chips and attributes and the messages of other programs stay in
+English. What smartctl says of a self-test or a form factor is translated when it is one
+of its known answers (`selftestText`, `formFactorText`) and shown as it is otherwise; next
+to a failed or interrupted self-test its own words stay, since they are what one looks up.
+The menus of TrueNAS (`banner.truenas_hint`) have the names of its own translation
+(`src/assets/i18n` of truenas/webui), in English where it has none (Portuguese, Hindi and
+Arabic).
+
+Numbers follow the language too. One with its unit in words ("7 days", "3.5 inches") goes
+through `fmtUnit`, which takes the words from the browser; any other that can have
+decimals goes through `fmtNumber`: "48.3" is "48,3" in Italian, never with a thousands
+sign. The messages of the server do the same (`DECIMAL_COMMA` in `alerts.py`). A count
+follows its noun ("Restarts: {count}"), so that the text is right for one too in every
+language, or the key has a twin for one (`alert.hidden_one`).
+
 Arabic turns the page right to left (`dir="rtl"`). So the CSS uses logical properties
 (`margin-inline-start`, `text-align: start`), never left or right, and a number with
-its unit goes through `ltr()`, which wraps it in direction isolates so "48.3 °C" does
-not become "°C 48.3".
+its unit, or a path, goes through `ltr()`, which wraps it in direction isolates so
+"48.3 °C" does not become "°C 48.3", nor "/dev/sda" "dev/sda/". Inside a sentence `t()`
+isolates each value, and `ar.json` a number with its unit (`\u2066{temp} °C\u2069`,
+written as escapes because the two characters are invisible). A name that can be cut has
+`dir="auto"`, so that it loses its end and not its beginning. The charts, the log and the
+support request stay left to right.
 
 ## Theme
 
 Light, dark or the system's: `data-theme` on `<html>`, remembered in `localStorage`.
-`style.css` defines colors as variables, with the dark ones for the system setting and
+`style.css` defines colours as variables, with the dark ones for the system setting and
 for `data-theme="dark"`.
 
 ## Tabs
@@ -100,7 +125,7 @@ for `data-theme="dark"`.
 | Overview | The Control card in three groups (fan control: state, mode, the speeds given; services: the programs and **Restart**; host: CPU), drives with bars and trends, the extra sensors after them (`latest.sensors` of the status names them: only the settings tell them from drives, and they count in no figure about the drives), fans, the bay map with animated drives (spinning platters, a head and a LED driven by real I/O; moving electrons for SSDs), the BMC state |
 | Fans | Every PWM output, its speed, RPM and name; manual control; the hardware support request |
 | Drives | SMART per drive, self-tests; a drive that is gone can be archived or deleted, and the archived ones restored |
-| History | Charts of temperatures, PWM and RPM, CSV export |
+| History | Charts of temperatures, PWM and RPM, CSV export; a series has the name of its drive, fan or sensor on the overview (`seriesDriveName`, `pwmLabel`) |
 | Settings | Everything of `settings.json`, folded sections, a cron composer for each schedule, backup |
 | IPMI | Only with a BMC (experimental, [bmc.md](bmc.md)) |
 | PWM test | Start and stop values of the fans |

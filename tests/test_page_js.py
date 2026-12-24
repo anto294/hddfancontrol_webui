@@ -12,7 +12,8 @@ from typing import Any
 import pytest
 
 from hddfancontrol_webui import const
-from hddfancontrol_webui.settings import from_dict
+from hddfancontrol_webui.alerts import DECIMAL_COMMA
+from hddfancontrol_webui.settings import NOTIFY_LANGUAGES, from_dict
 
 STATIC = Path(__file__).parent.parent / "hddfancontrol_webui" / "static"
 NODE = shutil.which("node")
@@ -24,6 +25,16 @@ def function_source(script: str, name: str) -> str:
     match = re.search(rf"^(?:async )?function {name}\(.*?^\}}$", text, re.MULTILINE | re.DOTALL)
     assert match is not None, name
     return match.group(0)
+
+
+def language_source(lang: str) -> str:
+    """The translation function of the page for node, with the texts and the locale of a language."""
+    locales = re.search(r"^const LOCALES = .*$", (STATIC / "i18n.js").read_text(encoding="utf-8"), re.MULTILINE)
+    assert locales is not None
+    texts = (STATIC / "i18n" / f"{lang}.json").read_text(encoding="utf-8")
+    rtl = "true" if lang == "ar" else "false"
+    language = f'const I18N = {{ strings: {texts}, locale: LOCALES["{lang}"] || "{lang}", rtl: {rtl} }};'
+    return "\n".join([locales.group(0), language, function_source("i18n.js", "t"), ""])
 
 
 def run_node(program: str) -> Any:
@@ -177,7 +188,8 @@ globalThis.api = async (method, path, body) => {
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_a_sensor_line_skips_the_missing_sensors() -> None:
     """The sensors of a sample are those of the settings that are on the host: a missing one gives no name or range to the next."""
-    program = function_source("app.js", "sensorLine") + """
+    program = "".join(function_source("app.js", name) for name in ("sensorSetting", "sensorTitle", "sensorLine"))
+    program += """
 const el = (tag, attrs, ...children) => ({ ...attrs, children });
 const t = (key) => key;
 const icon = () => null;
@@ -199,6 +211,30 @@ process.stdout.write(JSON.stringify(out));
     # Read with the range of the missing sensor (20 to 30 °C), 45 °C would show as hot.
     hot, named = ["meter drive hot", "nct6775.656/1"], ["meter drive mild", "nct6798 · SYSTIN"]
     assert run_node(program) == [hot, hot, named]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_the_history_names_a_series_once() -> None:
+    """A sensor of the history has the name of the overview; one that is no longer measured, or a drive without a model, its own once."""
+    names = ("shortModel", "driveLabelById", "driveTitle", "sensorSetting", "sensorTitle")
+    program = (
+        "".join(function_source("app.js", name) for name in names) + function_source("history.js", "seriesDriveName") + """
+const fmtBytes = () => "4 TB";
+const missing = "/sys/class/hwmon/hwmon9/temp1_input";
+const measured = "/sys/class/hwmon/hwmon2/temp1_input";
+globalThis.state = {
+  labels: {},
+  settings: { hwmons: [{ path: missing }, { path: measured }] },
+  hardware: { drives: [], hwmons: [{ name: "nct6798", temps: [{ path: measured, label: "SYSTIN" }] }] },
+  status: { missing_hwmons: [missing], latest: { sensors: [["nct6775.656/1", 45]] } },
+};
+const names = ["nct6775.656/1", "it87.2624/1", "sdz", "sdy WDC WD40EFRX"].map(seriesDriveName);
+state.status = null;
+names.push(seriesDriveName("nct6775.656/1"));
+process.stdout.write(JSON.stringify(names));
+"""
+    )
+    assert run_node(program) == ["nct6798 · SYSTIN", "it87.2624/1", "sdz", "WD40EFRX · sdy", "nct6775.656/1"]
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
@@ -326,3 +362,143 @@ globalThis.api = async (method, path, body) => {
         8,
         ["PUT", "/api/settings", {"interval_s": 30, "revision": 8}],
     ]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+@pytest.mark.parametrize(
+    ("lang", "windows"),
+    [
+        ("en", ["1 hour", "6 hours", "24 hours", "7 days", "30 days", "90 days", "1 year"]),
+        ("it", ["1 ora", "6 ore", "24 ore", "7 giorni", "30 giorni", "90 giorni", "1 anno"]),
+        ("ru", ["1 час", "6 часов", "24 часа", "7 дней", "30 дней", "90 дней", "1 год"]),
+    ],
+)
+def test_the_windows_of_the_charts_are_in_words(lang: str, windows: list[str]) -> None:
+    """The History tab names its windows in the language of the page, with the right plural."""
+    page = (STATIC / "index.html").read_text(encoding="utf-8")
+    select = re.search(r'<select id="history-hours".*?</select>', page, re.DOTALL)
+    assert select is not None
+    options = [{"value": value} for value in re.findall(r'<option value="(\d+)"', select.group(0))]
+    program = language_source(lang) + function_source("app.js", "fmtUnit") + function_source("history.js", "renderWindows")
+    program += f"""
+const options = {json.dumps(options)};
+globalThis.$ = () => ({{ options }});
+renderWindows();
+process.stdout.write(JSON.stringify(options.map((option) => option.textContent)));
+"""
+    assert run_node(program) == windows
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+@pytest.mark.parametrize(
+    ("lang", "tests", "factors"),
+    [
+        (
+            "en",
+            [
+                "Short · Passed · 20960 hours",
+                "Long · Failed · Completed: read failure · 1 hour",
+                "Long · Interrupted · Aborted: Self-test command · 0 hours",
+                "Conveyance offline · Running · Self-test routine in progress",
+                "Unknown status (0x9)",
+                "Failed",
+            ],
+            ["3.5 inches", "< 1.8 inches", "M.2", None],
+        ),
+        (
+            "it",
+            [
+                "Breve · Superato · 20960 ore",
+                "Lungo · Fallito · Completed: read failure · 1 ora",
+                "Lungo · Interrotto · Aborted: Self-test command · 0 ore",
+                "Conveyance offline · In corso · Self-test routine in progress",
+                "Unknown status (0x9)",
+                "Fallito",
+            ],
+            ["3,5 pollici", "< 1,8 pollici", "M.2", None],
+        ),
+    ],
+)
+def test_what_smartctl_says_is_translated(lang: str, tests: list[str], factors: list[str | None]) -> None:
+    """The self-test and the form factor of a drive are in the language of the page; what is not known stays as it is."""
+    names = (
+        ("app.js", "fmtUnit"),
+        ("drives.js", "selftestResult"),
+        ("drives.js", "selftestText"),
+        ("drives.js", "formFactorText"),
+    )
+    program = language_source(lang) + "".join(function_source(script, name) for script, name in names)
+    program += """
+const present = (value) => value !== undefined && value !== null && value !== "";
+const tests = [
+  { type: "Short offline", result: "Completed without error", passed: true, hours: 20960 },
+  { type: "Extended captive", result: "Completed: read failure", passed: false, hours: 1 },
+  { type: "Extended", result: "Aborted: Self-test command", passed: null, hours: 0 },
+  { type: "Conveyance offline", result: "Self-test routine in progress", passed: null, hours: null },
+  { type: "", result: "Unknown status (0x9)", passed: null },
+  { passed: false },
+];
+const factors = ["3.5 inches", "< 1.8 inches", "M.2", undefined];
+process.stdout.write(JSON.stringify([tests.map(selftestText), factors.map(formFactorText)]));
+"""
+    assert run_node(program) == [tests, factors]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+@pytest.mark.parametrize(
+    ("lang", "shown", "alert"),
+    [
+        (
+            "en",
+            ["48.3 °C", "–", "1249.5", "4.0 TB", "16 TB", "47.5°", "47°", "812 RPM", "61.5 %", "1.4 %", "×28.3"],
+            "sda 4.0 is at 48.5 °C, at or above the maximum of 48 °C.",
+        ),
+        (
+            "it",
+            ["48,3 °C", "–", "1249,5", "4,0 TB", "16 TB", "47,5°", "47°", "812 RPM", "61,5 %", "1,4 %", "×28,3"],
+            "sda 4.0 è a 48,5 °C: ha raggiunto o superato la temperatura massima di 48 °C.",
+        ),
+        (
+            "de",
+            ["48,3 °C", "–", "1249,5", "4,0 TB", "16 TB", "47,5°", "47°", "812 U/min", "61,5 %", "1,4 %", "×28,3"],
+            None,
+        ),
+    ],
+)
+def test_numbers_are_written_as_the_language_does(lang: str, shown: list[str], alert: str | None) -> None:
+    """Every number of the page has the decimal sign of its language and no thousands sign, those of the alerts too."""
+    names = (
+        *(("app.js", name) for name in ("ltr", "fmtNumber", "fmtTemp", "fmtRpm", "fmtBytes", "alertText")),
+        ("history.js", "fmtValue"),
+        *(("drives.js", name) for name in ("fmtChance", "fmtAfr", "fmtRatio")),
+    )
+    program = language_source(lang) + "".join(function_source(script, name) for script, name in names)
+    program += """
+globalThis.document = { documentElement: { dir: "ltr" } };
+const shown = [fmtTemp(48.25), fmtTemp(null), fmtNumber(1249.5), fmtBytes(4e12), fmtBytes(16e12), fmtValue(47.46, "°"), fmtValue(47, "°")];
+shown.push(fmtRpm(812), fmtChance(0.615), fmtAfr(0.014), fmtRatio(28.3));
+const alert = alertText({ kind: "drive_hot", params: { drive: "sda 4.0", temp: "48.5", max: "48" } });
+process.stdout.write(JSON.stringify([shown, alert]));
+"""
+    numbers, text = run_node(program)
+    assert numbers == shown
+    assert alert is None or text == alert
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_the_messages_know_the_decimal_sign_of_each_language() -> None:
+    """DECIMAL_COMMA (the notifications) holds the languages that the browser writes with a comma (the page)."""
+    comma = set()
+    for lang in NOTIFY_LANGUAGES:
+        program = language_source(lang) + function_source("app.js", "fmtNumber")
+        if run_node(program + "process.stdout.write(JSON.stringify(fmtNumber(48.5)));") == "48,5":
+            comma.add(lang)
+    assert comma == DECIMAL_COMMA
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_a_value_keeps_its_direction_in_arabic() -> None:
+    """In a right-to-left text each value is isolated, or a path would show its first slash at the other end."""
+    call = 'process.stdout.write(JSON.stringify(t("check.pwm_not_writable", { path: "/sys/x/pwm1" })));'
+    assert "\u2068/sys/x/pwm1\u2069" in run_node(language_source("ar") + call)
+    assert run_node(language_source("en") + call).startswith("/sys/x/pwm1 cannot be written")

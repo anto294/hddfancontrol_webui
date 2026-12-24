@@ -36,14 +36,34 @@ def test_languages_match() -> None:
 
 
 def test_keys_used_exist() -> None:
-    """Every data-i18n attribute and every literal t("...") key is translated."""
+    """Every data-i18n and data-i18n-label attribute and every literal t("...") key is translated."""
     en = load("en")
     used: set[str] = set()
     for page in STATIC.glob("*.html"):
-        used |= set(re.findall(r'data-i18n="([^"]+)"', page.read_text()))
+        used |= set(re.findall(r'data-i18n(?:-label)?="([^"]+)"', page.read_text()))
     for script in STATIC.glob("*.js"):
         used |= set(re.findall(r'\bt\("([a-z_]+\.[a-z_.]+)"', script.read_text()))
     assert used - set(en) == set()
+
+
+def test_counted_texts_are_right_for_one() -> None:
+    """No English text says "1 drives": the count goes after the noun, or the key has a _one twin; days go through fmtUnit."""
+    en = load("en")
+    wrong = {key for key, text in en.items() if re.search(r"\{(?:count|days)\} \w+s\b", text) and f"{key}_one" not in en}
+    # A host that drives fans has more than one processor; the wear check needs a fixed number of days.
+    assert wrong == {"overview.cpu_count", "settings.history_days_wear"}
+
+
+def test_french_typography() -> None:
+    """Every French text has the curved apostrophe, and a no-break space inside the quotes and before : ; ? and !."""
+    for key, text in load("fr").items():
+        assert not re.search(r"\w'\w| [:;?!»](?:\s|$)|« ", text), key
+
+
+def test_labels_come_from_the_translations() -> None:
+    """No name for a screen reader is written in the pages: data-i18n-label gives it in every language."""
+    for page in STATIC.glob("*.html"):
+        assert re.findall(r'(?:aria-label|title)="[^"]*"', page.read_text()) == [], page.name
 
 
 def test_codes_of_the_server_are_translated() -> None:

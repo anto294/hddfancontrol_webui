@@ -27,10 +27,50 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- **The English texts were proofread.** The page sends you to the **Logs** tab by its
+  name, the ready-made schedules give the time as 3:00 or 22:00, a few sentences that
+  could be read in two ways say what they mean, and the noun is "spin-down" everywhere.
+- **Every translation was read again as a native speaker reads it**, all 544 texts in
+  each of the ten languages. The same thing has the same name on every tab, sentences that
+  followed the English word for word are reworded, and the hint for TrueNAS names its
+  menus as TrueNAS translates them. Some texts were wrong: in German the parking of a
+  drive's heads was called charging cycles, and "on days of the week" meant working days;
+  in Hindi "Move bay" said "Delete bay", and Hindi and Arabic did not say whether a
+  schedule at 3:00 or 9:00 was in the morning.
+- **Numbers are written as your language does:** "48,3 °C", with a comma, in Italian,
+  Spanish, French, German, Portuguese and Russian, in the page and in the notifications.
+  The speed of a fan is in U/min in German and in об/мин in Russian, as in their other
+  texts. The log, the CSV export and `/metrics` keep the point.
 - The bare metal tarball carries multidict 7.3.0.
 
 ### Fixed
 
+- **Texts that stayed in English in every language are translated:** the periods of the
+  **History** tab ("7 d", "1 y") and, in the details of a drive, the power-on time, the
+  form factor and the last self-test. The reason of a failed self-test keeps smartctl's
+  words. Screen readers name the lists of the **History** and **Logs** tabs in the
+  language of the page.
+- **Words are no longer cut in two.** The last page of the guided setup split
+  "Temperatures" at any width; on a phone, so did the titles of a drive's attributes and
+  of other tables. On a phone, too, the text of a bay no longer leaves its tile when there
+  are four in a row or more, nor a sleeping drive its card in the languages that need more
+  words for "asleep".
+- **Arabic:** the labels of the charts are no longer cut or drawn over the lines, a path
+  keeps its first slash and "48 °C" its order inside a sentence, a name too long for its
+  place loses its end instead of its beginning, and the log reads from left to right.
+- **A temperature sensor has the same name on every tab.** The **History** tab called one
+  "coretemp.0/1 · coretemp.0/1" instead of "coretemp · Package id 0", and **Settings**
+  called one that is not on the host "· not found".
+- **Manual control says how to leave full speed after a drive got too hot.** The fans stay
+  at full speed until you leave manual control, even once the drive has cooled down; the
+  message said only that they do (the other two said it already).
+- **A count of one reads right:** no more "1 restarts", "1 drives with their own limits"
+  or "1 days".
+- The log writes the limits of a single drive in words ("max 48 °C"), no longer as Python
+  data ("{'max': 48.0}").
+- **`install.sh` prints the address with `https://`.** It printed `http://`, though
+  HTTPS is on unless `ENABLE_TLS=false`: the page opened with a warning that the
+  password would cross the network in clear text.
 - **A page left open no longer saves a fan or a sensor where it was before.** The page
   read the settings only when it was loaded. Opened while the chip of a fan or of a
   temperature sensor was missing (its module not loaded yet, for example), it kept the

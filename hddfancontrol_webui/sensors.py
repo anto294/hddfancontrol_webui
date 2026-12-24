@@ -162,7 +162,7 @@ async def scan_sensor_modules(
     """
     report = SensorReport(state="running")
     report.modules.append(await _ensure("i2c-dev", log, modprobe, sys_root))
-    log("Running sensors-detect --auto, this can take a minute")
+    log("Running sensors-detect --auto: this can take a minute")
     try:
         code, output = await _run(sensors_detect, "--auto")
     except OSError as err:

@@ -29,7 +29,7 @@ body:
     id: machine
     attributes:
       label: Machine
-      description: Maker and model of the server, the NAS or the mainboard.
+      description: Maker and model of the server, the NAS or the motherboard.
       placeholder: Dell PowerEdge R730xd, HPE ProLiant ML350 Gen9, ASRock B550M Pro4, …
     validations:
       required: true
