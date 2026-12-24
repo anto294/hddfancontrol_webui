@@ -154,6 +154,10 @@ def test_a_chip_the_kernel_reads_is_not_named() -> None:
         ("8688", [("it8792", "it87.2656")], ["ITE (ID 0x8688)"]),
         ("8688", [("it8688", "it87.2624")], []),
         ("8628", [("it8628", "it87.2624")], []),
+        # The driver from outside the kernel adds the model of the motherboard.
+        ("8689", [("it8689_90080909", "it87.2624")], []),
+        ("8695", [("it87952_a008090a", "it87.2656")], []),
+        ("8689", [("it87952_a008090a", "it87.2656")], ["ITE (ID 0x8689)"]),
         # The IT87952E, whose ID is not its number.
         ("8695", [("it87952", "it87.2656")], []),
         ("8695", [], ["ITE (ID 0x8695)"]),

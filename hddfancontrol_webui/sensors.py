@@ -48,7 +48,8 @@ _DEVICE = re.compile(r"[A-Za-z][\w-]*\.(\d+)")
 NO_DRIVER = "to-be-written"
 FAMILY_ITE = "ITE"
 # The hwmon name of an ITE chip is "it" and its ID ("it8688" for 0x8688). Of those sensors-detect does not know,
-# only the IT87952E has another.
+# only the IT87952E has another. The it87 driver from outside the kernel adds the model of the motherboard
+# ("it8689_90080909"): see _ite_chips.
 _ITE_NAMES = {0x8695: "it87952"}
 # ITE chips without sensors: the IT8883 is a bridge between two buses, on some boards at the second Super I/O address.
 _ITE_WITHOUT_SENSORS = frozenset({0x8883})
@@ -183,6 +184,14 @@ def detected_chips(output: str) -> list[DetectedChip]:
 
 
 # ---------------------------
+#   _ite_chips
+# ---------------------------
+def _ite_chips(hwmon_chips: Iterable[tuple[str, str]]) -> set[str]:
+    """The hwmon names of the ITE chips among these (Hardware.hwmon_chips), without what a driver adds to them."""
+    return {name.partition("_")[0] for name, _ in hwmon_chips if name.startswith("it8")}
+
+
+# ---------------------------
 #   without_driver
 # ---------------------------
 def without_driver(chips: Iterable[DetectedChip], hwmon_chips: Callable[[], list[tuple[str, str]]]) -> list[DetectedChip]:
@@ -205,11 +214,9 @@ def without_driver(chips: Iterable[DetectedChip], hwmon_chips: Callable[[], list
     ]
     if not doubtful:
         return []
-    names, addresses = set(), set()
-    for name, device in hwmon_chips():
-        names.add(name)
-        if match := _DEVICE.fullmatch(device):
-            addresses.add(int(match.group(1)))
+    hwmon = hwmon_chips()
+    names = _ite_chips(hwmon)
+    addresses = {int(match.group(1)) for _, device in hwmon if (match := _DEVICE.fullmatch(device))}
 
     def driven(chip: DetectedChip) -> bool:
         # The drivers leave out the lowest three bits of the address, sensors-detect does not.
