@@ -455,7 +455,7 @@ process.stdout.write(JSON.stringify([tests.map(selftestText), factors.map(formFa
         (
             "it",
             ["48,3 °C", "–", "1249,5", "4,0 TB", "16 TB", "47,5°", "47°", "812 RPM", "61,5 %", "1,4 %", "×28,3"],
-            "sda 4.0 è a 48,5 °C, alla temperatura massima di 48 °C o oltre.",
+            "sda 4.0 è a 48,5 °C: ha raggiunto o superato la temperatura massima di 48 °C.",
         ),
         (
             "de",

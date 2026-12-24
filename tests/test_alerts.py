@@ -737,7 +737,10 @@ def test_render_writes_a_temperature_as_the_language_does() -> None:
     """The temperatures of a message have the comma of the languages that write it; a name keeps its points."""
     params = {"drive": "WD 4.0", "temp": "48.5", "max": "48"}
     assert render("en", "alert.drive_hot", params) == "WD 4.0 is at 48.5 °C, at or above the maximum of 48 °C."
-    assert render("it", "alert.drive_hot", params) == "WD 4.0 è a 48,5 °C, alla temperatura massima di 48 °C o oltre."
+    assert (
+        render("it", "alert.drive_hot", params)
+        == "WD 4.0 è a 48,5 °C: ha raggiunto o superato la temperatura massima di 48 °C."
+    )
     assert "48.5 °C" in render("ja", "alert.drive_hot", params)
 
 

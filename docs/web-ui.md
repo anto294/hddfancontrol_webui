@@ -91,6 +91,9 @@ log, the names of drives, chips and attributes and the messages of other program
 English. What smartctl says of a self-test or a form factor is translated when it is one
 of its known answers (`selftestText`, `formFactorText`) and shown as it is otherwise; next
 to a failed or interrupted self-test its own words stay, since they are what one looks up.
+The menus of TrueNAS (`banner.truenas_hint`) have the names of its own translation
+(`src/assets/i18n` of truenas/webui), in English where it has none (Portuguese, Hindi and
+Arabic).
 
 Numbers follow the language too. One with its unit in words ("7 days", "3.5 inches") goes
 through `fmtUnit`, which takes the words from the browser; any other that can have
