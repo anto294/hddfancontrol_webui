@@ -590,7 +590,7 @@ class Hardware:
 
     def pwm_paths(self) -> set[str]:
         """Return the paths of every PWM output, to check what a client asks to test."""
-        return {pwm.path for device in self.hwmons() for pwm in device.pwms}
+        return {pwm.path for device in self.hwmons(temps=False) for pwm in device.pwms}
 
     def snapshot(self) -> dict[str, Any]:
         """Return drives, hwmon devices and processors as JSON-ready data.

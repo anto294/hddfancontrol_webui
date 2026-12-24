@@ -368,6 +368,20 @@ def test_hwmons_without_temperatures(fake_sys: Path, fake_dev: Path, monkeypatch
     assert not [path for path in opened if "/temp" in path]
 
 
+def test_pwm_paths_read_no_temperature(fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The list of outputs, asked for at every start and look for a chip, opens no temperature file."""
+    opened: list[str] = []
+    real_open = hardware_module.os.open
+
+    def watched(path: Any, flags: int, *args: Any) -> int:
+        opened.append(str(path))
+        return real_open(path, flags, *args)
+
+    monkeypatch.setattr(hardware_module.os, "open", watched)
+    assert Hardware(fake_dev, fake_sys).pwm_paths() == {f"/sys/class/hwmon/hwmon2/pwm{number}" for number in (1, 2)}
+    assert opened and not [path for path in opened if "/temp" in path]
+
+
 def test_drives_by_name_only(fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """full=False gives the same names, ids and models, and reads nothing else of a drive."""
     hardware = Hardware(fake_dev, fake_sys)
