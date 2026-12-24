@@ -90,11 +90,19 @@ control.
   runs: a module loaded again, a USB fan controller plugged in again. So every write
   first checks that the path is still on the chip the output was taken on
   (`Hardware.locate`), and the first one that it is on the chip of the settings
-  (`Pwm.chip`). When it is not, nothing is written, full speed included, since the
-  output there may be another chip's; the write counts as failed, and the supervisor
-  looks for the chip at its next look, within `PLACE_PERIOD` (60 s). The saved mode is
-  given back by chip as well (`_where`): wherever the output is by then, or later if its
-  chip is gone at that moment (`_recall`), and never to the chip that has its old path.
+  (`Pwm.chip`). When it is not, nothing is written there, full speed included, since the
+  output may be another chip's; the write counts as failed, and the supervisor looks for
+  the chip at its next look, within `PLACE_PERIOD` (60 s). Full speed for safety follows
+  the chip at once (`place`): in manual control nothing else looks for an output that is
+  not in the settings.
+- The saved mode is given back by chip as well (`_where`): wherever the output is by then,
+  and never to the chip that has its old path. When the chip is gone at that moment, or
+  refuses every write, the output is owed its mode (`PwmWriter.owed`): nobody drives it
+  any more, and it comes back with its chip in manual mode, at its last value, which can
+  be 0. `restore_owed` tries again at every stop of the control and at every look of the
+  supervisor (`recheck_fans`, which runs every `PLACE_PERIOD` while something is owed).
+  When another chip is taken at its old path meanwhile, its state waits under a hwmon
+  number that nothing has (`_recall`).
 - A write that fails (the driver answers an error) leaves the other fans alone and is
   tried again at every step. `pwmN_enable` is then written again too (the state saved
   first is kept): a chip that took its output back, such as one whose module was loaded
@@ -214,9 +222,9 @@ These hold in every mode, whatever the settings. They must never be weakened.
 | No sample newer than `max(3 × interval, 120 s)` | Every fan at 255 (manual control: only when drives are chosen) |
 | hddfancontrol stops | Full speed until a newer sample; in manual control, every fan at 255 until it ends |
 | An unexpected error in the control or manual loop | Every fan at 255, `error` in the status, the loop goes on |
-| Control ends (stop, apply, exit) | Every output gets its previous mode back |
+| Control ends (stop, apply, exit) | Every output gets its previous mode back, later if its chip is gone at that moment |
 | The chip of a chosen fan is missing, also while the web UI runs | Only that fan is left alone (its old path may belong to another chip); the others are controlled and the drives watched |
-| The path of an output is another chip's now | It is not written, not even for full speed; its chip is looked for within a minute, and at every start |
+| The path of an output is another chip's now | It is not written there, not even for full speed, which goes where its chip is now; the chip is looked for within a minute, and at every start |
 | An extra sensor with a range is not on the host | Curve and auto: every fan at 255 until it is back or taken out of the settings; the drives are measured all the same |
 
 The fans are always written before the line that says so is logged, and a log that

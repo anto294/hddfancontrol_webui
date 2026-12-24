@@ -579,7 +579,10 @@ class Supervisor:
         """Give back the fans that a killed run of this boot left in manual mode and this run does not drive."""
         if self.read_only:
             return
-        given = await asyncio.to_thread(self.fans.writer.restore_leftovers)
+        self._say_given(await asyncio.to_thread(self.fans.writer.restore_leftovers))
+
+    def _say_given(self, given: list[str]) -> None:
+        """Log the fans that got their mode back later than they should have."""
         if given:
             self._log(
                 "These fans were still in manual mode (the last run was killed, or their chip was gone for a while) "
@@ -614,18 +617,20 @@ class Supervisor:
     async def recheck_fans(self) -> bool:
         """Look again for the chips of the fans and extra sensors; restart when something changed. True when it restarted.
 
-        Called every place_period while a chip may be elsewhere (_astray),
-        and after a sensor scan (which may load the module of a chip).
-        Nothing is done during a PWM test or after release_fans: the next
-        look tries again.
+        Called every place_period while a chip may be elsewhere (_astray) or
+        a fan is still to be given back (PwmWriter.owed: its chip was gone
+        when control let it go), and after a sensor scan (which may load the
+        module of a chip). Nothing is done during a PWM test or after
+        release_fans: the next look tries again.
         """
         async with self._lock:
-            if self.closing or self.read_only or self.test.running or not self._astray:
+            if self.closing or self.read_only or self.test.running:
                 return False
-            if not await self._look_again():
-                return False
-            await self._restart()
-            return True
+            if self._astray and await self._look_again():
+                await self._restart()  # its stop gives back what it can, too
+                return True
+            self._say_given(self.fans.give_back_owed())
+            return False
 
     async def _look_again(self) -> bool:
         """Put in force where the chips of the fans and extra sensors are now, and say what changed. True when something did.
@@ -682,7 +687,7 @@ class Supervisor:
         """Every place_period, look for the chips that may be elsewhere (recheck_fans); a failure is logged and the watch goes on."""
         while not self.closing:
             await asyncio.sleep(self._place_period)
-            if not self._astray:
+            if not self._astray and not self.fans.writer.owed:
                 continue
             try:
                 await self.recheck_fans()

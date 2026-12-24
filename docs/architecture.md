@@ -106,14 +106,16 @@ nothing has (`_aside`), so that no path stands for two fans. When no fan is left
 control, the mode is `fans_missing` rather than `running`. While the list is not
 empty, or a chip may have gone or changed number since the start (`_astray`: a fan cannot
 be written, or hddfancontrol, which exits when it cannot read an extra sensor, does not
-stay up), the supervisor looks again every `PLACE_PERIOD` (60 s) and after each sensor
-scan of the page (`recheck_fans`), and restarts when something changed. The
+stay up), or a fan that is not driven any more is still owed its mode
+([Writing the PWM files](fan-control.md#writing-the-pwm-files)), the supervisor looks again
+every `PLACE_PERIOD` (60 s) and after each sensor scan of the page (`recheck_fans`), and
+restarts when something changed. The
 chip of a fan is always the host's: `apply` drops one sent with the settings (but for
-that of a backup, below), and `_placed` finds the real one with `Hardware.chip_of`. A fan of the settings in force
-keeps the chip recorded for it instead: it is followed if the chip changed number, and
-if the chip is gone the settings can be saved all the same, with the fan missing, and
-what was saved for it, until the chip is back. A chip whose path `from_dict`
-would refuse (`is_chip_path`) is not recorded: that fan stays at its path. The chip is
+that of a backup, below), and `_placed` finds the real one with `Hardware.chip_of`. A fan
+of the settings in force keeps the chip recorded for it instead: it is followed if the
+chip changed number, and if the chip is gone the settings can be saved all the same, with
+the fan missing, and what was saved for it, until the chip is back. A chip whose path
+`from_dict` would refuse (`is_chip_path`) is not recorded: that fan stays at its path. The chip is
 read from the hwmon folder of the path, so it is recorded only from a PWM file that is
 there: a path that is no file is an unknown fan (`unknown_pwm` at a save, missing at a
 start), whatever chip has its folder. Saving at

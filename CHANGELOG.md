@@ -127,6 +127,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   each fan gets the mode it had before. A chip can refuse it (the adt7475 driver does
   after its module is loaded again), and the fan then stayed at its last speed, however
   low, with nobody driving it.
+- **A fan goes back to its chip even when the chip was away at that moment.** The chip of a
+  fan can go away for a while: its module is loaded again, a USB fan controller is
+  unplugged. If meanwhile the fan left the settings, or manual control or a PWM test ended,
+  the fan came back at its last speed, or stopped, and nobody drove it until the web UI
+  started again. It now gets its own mode back within a minute. In manual control, full
+  speed for a hot drive also reaches a fan whose chip changed its number.
 - **A wrong clock no longer keeps the fans at full speed.** When the clock was set back, or
   was behind after a boot (an empty battery on the motherboard and no network), the new
   temperatures looked older than the last ones and were ignored, until the clock caught

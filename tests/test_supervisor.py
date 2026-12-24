@@ -1510,6 +1510,32 @@ async def test_a_chip_that_goes_away_while_running_is_missing_until_it_is_back(
     assert read(hwmon / "hwmon7/pwm1_enable") == "5\n"
 
 
+async def test_a_fan_let_go_while_its_chip_was_gone_gets_its_mode_back(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Taken out of the settings while its chip was gone, a fan comes back in manual mode: the watch gives it to the chip."""
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "calls.log"))
+    hwmon = fake_sys / "class" / "hwmon"
+    supervisor, fans, _store = sensor_supervisor(tmp_path, fake_sys, fake_dev, make_script, [], place_period=0.05)
+    await supervisor.start()
+    try:
+        await wait_for(lambda: PWM1 in fans.writer.values)
+        (hwmon / "hwmon2").rename(tmp_path / "gone")
+        await wait_for(lambda: supervisor.missing_pwms == [PWM1] and supervisor.mode == "fans_missing")
+        await supervisor.apply(replace(supervisor.settings, pwms=()))
+        await wait_for(lambda: supervisor.hddfancontrol.pid is not None)
+        pid = supervisor.hddfancontrol.pid
+        assert read(tmp_path / "gone/pwm1_enable") == "1\n" and fans.writer.owed
+        (tmp_path / "gone").rename(hwmon / "hwmon7")
+        await wait_for(lambda: read(hwmon / "hwmon7/pwm1_enable") == "5\n")
+        await wait_for(lambda: not fans.writer.owed)
+        assert supervisor.hddfancontrol.pid == pid  # nothing was started again for it
+        told = [line["text"] for line in supervisor.logs.since(0) if "got their mode back" in line["text"]]
+        assert len(told) == 1 and told[0].endswith(": /sys/class/hwmon/hwmon7/pwm1")
+    finally:
+        await supervisor.stop()
+
+
 async def test_a_sensor_that_goes_away_while_running_is_left_out(
     tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
 ) -> None:

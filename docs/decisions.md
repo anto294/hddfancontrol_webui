@@ -288,6 +288,18 @@ drive it. A chip can refuse: tried with two chips made by the kernel (`i2c-stub`
 VM), the adt7475 driver takes no automatic mode for an output it finds in manual mode
 when it is loaded. The mode is kept and tried again at the next start. (2026-12-24)
 
+**A fan that could not be given back is given back later.** The chip of a fan can be gone
+just when control lets the fan go: its module is loaded again, a USB fan controller is
+unplugged, during a PWM test or manual control, or before a save without that fan. Its
+state was kept, but looked at again only at the next start of the web UI, after a PWM test,
+or if the fan was driven again; and it was dropped when another chip was driven at its old
+path. The chip came back in manual mode, and its fan stayed at its last value, stopped if
+that was 0, with nobody to drive it. Now such an output is owed its mode, and every look of
+the supervisor and every stop try again. One left at full speed, because its chip refuses
+only the mode, is not tried every minute: it is safe, and its chip would refuse again. Found,
+like the clock of the samples above, by running the supervisor with a clock of its own
+through random faults, for days of its time. (2026-12-25)
+
 **Every start looks for the chips first, and so does the watch when one seems gone.**
 `_start_daemons` calls `_look_again` before it starts anything; and the watch of the
 missing chips (`PLACE_PERIOD`) also looks while a fan cannot be written, or while
