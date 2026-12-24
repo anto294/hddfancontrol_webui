@@ -9,10 +9,10 @@ The same output names the chips of the board, also those that no driver of
 this kernel reads (without_driver): their fans are nowhere in /sys, and the
 Fans tab says why.
 
-On TrueNAS SCALE, the main target, modprobe from inside the container often
-fails: the module must then be loaded on the host, with an Init/Shutdown
-Script. The result of every module is kept, and the web UI shows a warning
-with those steps for each module that is still missing.
+On some systems, TrueNAS SCALE first of all, modprobe from inside the
+container often fails: the module must then be loaded on the host, there with
+an Init/Shutdown Script. The result of every module is kept, and the web UI
+shows a warning with those steps for each module that is still missing.
 """
 
 from __future__ import annotations
