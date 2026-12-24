@@ -80,7 +80,7 @@
   "fans.how": "Comment ça marche",
   "fans.others": "Autres sorties ({count})",
   "fans.others_hint": "Non choisies dans Paramètres, sans nom et à l’arrêt : en général des connecteurs vides. Nommez-en une pour la garder dans la liste ci-dessus.",
-  "fans.no_driver": "Cette carte mère a une puce de ventilateurs, {chip}, pour laquelle ce noyau n’a pas de pilote : les ventilateurs branchés sur ses connecteurs n’apparaissent pas ici et ne peuvent pas être pilotés. Le BIOS continue de s’en charger.",
+  "fans.no_driver": "Cette carte mère a une puce de contrôle des ventilateurs, {chip}, pour laquelle ce noyau n’a pas de pilote : les ventilateurs branchés sur ses connecteurs n’apparaissent pas ici et ne peuvent pas être pilotés. Le BIOS continue de s’en charger.",
   "fans.safety": "Un disque a atteint la température maximale : les ventilateurs restent à plein régime. Quittez le contrôle manuel pour revenir au contrôle automatique.",
   "fans.safety_stale": "Aucune température récente des disques : les ventilateurs restent à plein régime. Quittez le contrôle manuel pour revenir au contrôle automatique.",
   "fans.safety_error": "Le pilotage des ventilateurs a rencontré une erreur : les ventilateurs restent à plein régime. Quittez le contrôle manuel pour revenir au contrôle automatique.",
