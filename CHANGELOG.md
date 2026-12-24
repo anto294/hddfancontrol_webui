@@ -39,6 +39,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **A temperature sensor has the same name on every tab.** The **History** tab called one
   "coretemp.0/1 · coretemp.0/1" instead of "coretemp · Package id 0", and **Settings**
   called one that is not on the host "· not found".
+- **Manual control says how to leave full speed after a drive got too hot.** The fans stay
+  at full speed until you leave manual control, even once the drive has cooled down; the
+  message said only that they do (the other two said it already).
 - **A count of one reads right:** no more "1 restarts", "1 drives with their own limits"
   or "1 days".
 - The log writes the limits of a single drive in words ("max 48 °C"), no longer as Python

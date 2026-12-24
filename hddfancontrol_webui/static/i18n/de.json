@@ -80,7 +80,7 @@
   "fans.how": "So funktioniert es",
   "fans.others": "Weitere Ausgänge ({count})",
   "fans.others_hint": "Nicht in den Einstellungen gewählt, ohne Namen und ohne Drehzahl: meist unbelegte Anschlüsse. Gib einem einen Namen, damit er oben bleibt.",
-  "fans.safety": "Ein Laufwerk hat die Höchsttemperatur erreicht: Die Lüfter bleiben auf voller Drehzahl.",
+  "fans.safety": "Ein Laufwerk hat die Höchsttemperatur erreicht: Die Lüfter bleiben auf voller Drehzahl. Verlasse die manuelle Steuerung, um zur automatischen zurückzukehren.",
   "fans.safety_stale": "Keine aktuelle Laufwerkstemperatur: Die Lüfter bleiben auf voller Drehzahl. Verlasse die manuelle Steuerung, um zur automatischen zurückzukehren.",
   "fans.safety_error": "Bei der Lüftersteuerung ist ein Fehler aufgetreten: Die Lüfter bleiben auf voller Drehzahl. Verlasse die manuelle Steuerung, um zur automatischen zurückzukehren.",
   "fans.output": "Ausgang",

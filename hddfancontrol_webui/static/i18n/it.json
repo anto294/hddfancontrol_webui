@@ -80,7 +80,7 @@
   "fans.how": "Come funziona",
   "fans.others": "Altre uscite ({count})",
   "fans.others_hint": "Non scelte nelle impostazioni, senza nome e ferme: di solito connettori vuoti. Dai un nome a una per tenerla sopra.",
-  "fans.safety": "Un disco ha raggiunto la temperatura massima: le ventole restano al massimo finché non esci dal controllo manuale.",
+  "fans.safety": "Un disco ha raggiunto la temperatura massima: le ventole restano al massimo. Esci dal controllo manuale per tornare al controllo automatico.",
   "fans.safety_stale": "Nessuna temperatura recente dei dischi: le ventole restano al massimo. Esci dal controllo manuale per tornare al controllo automatico.",
   "fans.safety_error": "Il controllo delle ventole ha avuto un errore: le ventole restano al massimo. Esci dal controllo manuale per tornare al controllo automatico.",
   "fans.output": "Uscita",

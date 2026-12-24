@@ -80,7 +80,7 @@
   "fans.how": "Comment ça marche",
   "fans.others": "Autres sorties ({count})",
   "fans.others_hint": "Non choisies dans Paramètres, sans nom et à l’arrêt : en général des connecteurs vides. Nommez-en une pour la garder plus haut.",
-  "fans.safety": "Un disque a atteint la température maximale : les ventilateurs restent à plein régime.",
+  "fans.safety": "Un disque a atteint la température maximale : les ventilateurs restent à plein régime. Quittez le contrôle manuel pour revenir au contrôle automatique.",
   "fans.safety_stale": "Aucune température récente des disques : les ventilateurs restent à plein régime. Quittez le contrôle manuel pour revenir au contrôle automatique.",
   "fans.safety_error": "Le pilotage des ventilateurs a rencontré une erreur : les ventilateurs restent à plein régime. Quittez le contrôle manuel pour revenir au contrôle automatique.",
   "fans.output": "Sortie",

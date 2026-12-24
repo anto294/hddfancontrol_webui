@@ -80,7 +80,7 @@
   "fans.how": "Como funciona",
   "fans.others": "Outras saídas ({count})",
   "fans.others_hint": "Não escolhidas em Configurações, sem nome e paradas: geralmente conectores vazios. Dê um nome a uma delas para mantê-la acima.",
-  "fans.safety": "Um disco atingiu a temperatura máxima: as ventoinhas ficam no máximo.",
+  "fans.safety": "Um disco atingiu a temperatura máxima: as ventoinhas ficam no máximo. Saia do controle manual para voltar ao controle automático.",
   "fans.safety_stale": "Nenhuma temperatura recente dos discos: as ventoinhas ficam no máximo. Saia do controle manual para voltar ao controle automático.",
   "fans.safety_error": "O controle das ventoinhas encontrou um erro: as ventoinhas ficam no máximo. Saia do controle manual para voltar ao controle automático.",
   "fans.output": "Saída",
