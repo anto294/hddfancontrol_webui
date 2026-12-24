@@ -675,6 +675,11 @@ class Supervisor:
         before hddfancontrol is stopped and the samples of its run are
         fenced off (_start_measuring), and until then the newest sample is
         still one of the run before, to be counted as that run was started.
+
+        Whoever counts a sample reads this first, then the sample: a restart
+        between the two then leaves no sample to read. The other way round,
+        a sample of the run before would be counted with the sensors of the
+        new one, and a sensor taken for a drive.
         """
         if self._started_with is not None:
             return self._started_with

@@ -217,10 +217,11 @@ async def get_status(request: web.Request) -> web.Response:
     data = app[SUPERVISOR].status()
     alerts = app[MONITOR].alerts
     report: SensorReport = app[STATE]["sensors"]
+    # Only the supervisor knows which temperatures are drives: the page must not draw a sensor as one.
+    count = len(app[SUPERVISOR].sensors)  # before the sample (Supervisor.sensors)
     latest = await asyncio.to_thread(app[TEMP_LOG].latest)
     if latest is not None:
-        # Only the supervisor knows which temperatures are drives: the page must not draw a sensor as one.
-        _, measured = split_sample(latest, len(app[SUPERVISOR].sensors))
+        _, measured = split_sample(latest, count)
         latest = {"time": latest["time"], "temps": latest["temps"], "sensors": measured}
     data.update(
         version=VERSION,
@@ -937,6 +938,7 @@ async def get_metrics(request: web.Request) -> web.Response:
     app = request.app
     supervisor = app[SUPERVISOR]
     status = supervisor.status()
+    count = len(supervisor.sensors)  # before the sample (Supervisor.sensors)
     latest = await asyncio.to_thread(app[TEMP_LOG].latest)
     hwmons = await asyncio.to_thread(app[HARDWARE].hwmons)
     drives = await asyncio.to_thread(app[HARDWARE].drives)
@@ -969,7 +971,7 @@ async def get_metrics(request: web.Request) -> web.Response:
     temps: list[tuple[dict[str, Any], float]] = []
     asleep: list[tuple[dict[str, Any], float]] = []
     if latest:
-        for name, value in split_sample(latest, len(supervisor.sensors))[0].items():
+        for name, value in split_sample(latest, count)[0].items():
             kernel = name.split()[0]
             drive = by_name.get(kernel)
             label = next((labels[i] for i in (drive.ids if drive else []) if i in labels), "")

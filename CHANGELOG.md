@@ -7,6 +7,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- **A restart can no longer make a processor a hot drive, not even for an instant.**
+  0.16.0 closed most of that gap; if hddfancontrol restarted with one sensor fewer
+  exactly while its last reading was being read, a sensor could still count as a drive.
+
 ## [0.16.0] - 2026-12-18
 
 ### Added

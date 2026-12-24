@@ -46,7 +46,10 @@ The count changes at the fence, not when the settings do. New settings are in fo
 while hddfancontrol is still being stopped, and its last sample is readable until the
 fence: `Supervisor.sensors` is what hddfancontrol was last started with
 (`_start_measuring` sets it right after the fence), so that sample is counted as its
-own run wrote it.
+own run wrote it. For the same reason whoever counts a sample (the alerts, the
+`[temps]` line, the status, `/metrics`) asks for the count first and reads the sample
+after: a restart between the two then leaves no sample, never an old one counted with
+the sensors of the new run.
 
 hddfancontrol writes `null` for a sleeping drive and for a probe that failed alike (it
 accepts 4 failed probes in a row, common during a scrub, and exits at the 5th). So

@@ -202,7 +202,8 @@ as hddfancontrol takes to stop, its last sample was read with the new number of
 sensors: with one sensor fewer, a processor at 70 °C was a drive for the monitor and
 the page, enough for a "drive hot" notification if the alerts were checked just then.
 Rare, since the stop is short, but it is the false alarm the fence was made for.
-(2026-12-18)
+(2026-12-18) Whoever counts a sample asks for the count before it reads the sample: read
+after it, the count could already be that of the next run. (2026-12-24)
 
 **Work that can outlast the gateway's wait runs in the background.** A SMART reading
 asked by the page and a sensor scan answer 202 at once, and the page follows them in the

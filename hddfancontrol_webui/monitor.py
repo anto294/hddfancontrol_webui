@@ -139,6 +139,7 @@ class Monitor:
         the environment stands in); tidy() deletes nothing while it is False.
         sensors() is how many extra sensors a sample ends with
         (Supervisor.sensors): those of the settings, unless one is missing.
+        It is asked before a sample is read, never after (Supervisor.sensors says why).
         """
         self.history = history
         self.temp_log = temp_log
@@ -246,9 +247,10 @@ class Monitor:
         settings = self._settings()
         parts: list[str] = []
         key: list[Any] = []
+        count = self._sensors()  # before the sample
         latest = self.temp_log.latest()
         if latest is not None and settings.drives:
-            by_name, measured = split_sample(latest, self._sensors())
+            by_name, measured = split_sample(latest, count)
             drives = [(name.split()[0], temp) for name, temp in by_name.items()]
             key += [(name, None if temp is None else round(temp)) for name, temp in drives]
             text = "controlled: " + ", ".join(
@@ -631,6 +633,7 @@ class Monitor:
         found: dict[str, Condition] = {}
         drives = {drive.name: drive for drive in self.hardware.drives(full=False)}
 
+        count = self._sensors()  # before the sample
         latest = self.temp_log.latest()
         age = None if latest is None else time.time() - datetime.fromisoformat(latest["time"]).timestamp()
         if latest is not None and age is not None and age < FRESH_SAMPLE_SECONDS and settings.drives:
@@ -641,7 +644,7 @@ class Monitor:
             if self._hot_interval != float(settings.interval_s):
                 self._hot_interval = float(settings.interval_s)
                 self._hot_temps = DriveTemps(NULL_HOLD_INTERVALS * self._hot_interval)
-            self._hot_temps.per_drive(latest, self._sensors())
+            self._hot_temps.per_drive(latest, count)
             # The drive's own maximum, found as the fan controller finds it (by-id, by-path or /dev/sdX).
             names = self.hardware.kernel_names()
             by_kernel = {names[d]: d for d in settings.drives if d in names}

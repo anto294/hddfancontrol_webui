@@ -25,7 +25,7 @@ from hddfancontrol_webui.labels import Labels
 from hddfancontrol_webui.monitor import Monitor
 from hddfancontrol_webui.notify import NotifyError
 from hddfancontrol_webui.sensors import SensorReport
-from hddfancontrol_webui.settings import NOTIFY_MASK, SettingsStore
+from hddfancontrol_webui.settings import NOTIFY_MASK, Hwmon, SettingsStore
 from hddfancontrol_webui.supervisor import LogBuffer, SettingsBroken, Supervisor
 from hddfancontrol_webui.templog import TempLog
 from hddfancontrol_webui.updates import RELEASE_PAGE, UpdateCheck
@@ -217,6 +217,33 @@ async def test_settings_api(make_client: ClientMaker) -> None:
 
     reset = await client.delete("/api/settings", headers=FETCH)
     assert (await reset.json())["source"] == "environment"
+
+
+@pytest.mark.parametrize("page", ["/api/status", "/metrics"])
+async def test_a_restart_between_two_reads_makes_no_sensor_a_drive(
+    make_client: ClientMaker, monkeypatch: pytest.MonkeyPatch, page: str
+) -> None:
+    """The sensors are counted before the sample is read: with one sensor fewer from then on, the processor stays a sensor."""
+    client = await make_client()
+    app = client.server.app
+    sensors = [Hwmon("/sys/class/hwmon/hwmon2/temp1_input"), Hwmon("/sys/class/hwmon/hwmon2/temp2_input")]
+    measures = [("sda X", 41.0), ("nct6775.656/1", 38.0), ("coretemp.0/1", 88.0)]
+    line = {"time_utc": "2026-11-16T10:01:00Z", "measures": [{"device": d, "temp_celcius": t} for d, t in measures]}
+    app[TEMP_LOG].path.write_text(json.dumps(line) + "\n")
+    app[SUPERVISOR]._started_with = tuple(sensors)
+    latest = app[TEMP_LOG].latest
+
+    def restarted() -> dict[str, Any] | None:
+        """The last sample of a run whose sensors were counted just before it ended."""
+        app[SUPERVISOR]._started_with = tuple(sensors[:1])
+        return latest()
+
+    monkeypatch.setattr(app[TEMP_LOG], "latest", restarted)
+    text = await (await client.get(page)).text()
+    if page == "/metrics":
+        assert 'drive="sda"' in text and "coretemp" not in text and "nct6775.656" not in text
+    else:
+        assert json.loads(text)["latest"]["sensors"] == [["nct6775.656/1", 38.0], ["coretemp.0/1", 88.0]]
 
 
 async def test_manual_api(make_client: ClientMaker, fake_sys: Path) -> None:
