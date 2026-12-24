@@ -351,7 +351,7 @@ The variables of **Web UI and access**, the advanced ones and `TZ` are read only
 | `WEBUI_ACCESS_LOG` | `false` | Log every HTTP request with the client's address, in the gateway's lines (the page polls every few seconds) |
 | `LOAD_SENSOR_MODULES` | `true` (`false` on bare metal) | Look for the fan chips at start and load their modules: with `sensors-detect --auto`, on a Gigabyte motherboard with the driver `it87` first |
 | `CHECK_UPDATES` | `true` | Ask GitHub once a day for the latest release and name a newer one in the footer of the page; nothing about the host is sent |
-| `HDDFANCONTROL_BIN`, `HDIDLE_BIN`, `SMARTCTL_BIN`, `SENSORS_DETECT_BIN`, `MODPROBE_BIN` | from `PATH` | Programs to use |
+| `HDDFANCONTROL_BIN`, `HDIDLE_BIN`, `SMARTCTL_BIN`, `SENSORS_DETECT_BIN`, `MODPROBE_BIN`, `OPENSSL_BIN` | from `PATH` | Programs to use |
 
 </details>
 
