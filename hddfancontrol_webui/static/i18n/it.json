@@ -430,7 +430,7 @@
   "alert.smart_error": "{drive}: i dati SMART non si possono leggere ({error}).",
   "settings.curve_now": "Disco più caldo ora: {temp}",
   "settings.backup": "Backup",
-  "settings.backup_help": "Esporta scrive in un file le impostazioni e i nomi di dischi e ventole; Importa controlla un file del genere e lo applica subito. Dischi e ventole sono indicati per percorso: su un'altra macchina, ricontrollali.",
+  "settings.backup_help": "Esporta scrive in un file le impostazioni e i nomi di dischi e ventole; Importa controlla un file del genere e lo applica subito. Le ventole vengono ritrovate sul loro chip, anche se nel frattempo il suo numero hwmon è cambiato. Su un'altra macchina, scegli di nuovo dischi e ventole.",
   "action.export": "Esporta",
   "action.import": "Importa",
   "settings.imported": "Importato e applicato.",

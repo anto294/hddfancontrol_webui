@@ -430,7 +430,7 @@
   "alert.smart_error": "{drive}: não foi possível ler os dados SMART ({error}).",
   "settings.curve_now": "Disco mais quente agora: {temp}",
   "settings.backup": "Backup",
-  "settings.backup_help": "Exportar grava em um arquivo as configurações e os nomes dos discos e das ventoinhas; Importar verifica esse arquivo e o aplica na hora. Discos e ventoinhas são identificados pelo caminho: em outra máquina, confira-os de novo.",
+  "settings.backup_help": "Exportar grava em um arquivo as configurações e os nomes dos discos e das ventoinhas; Importar verifica esse arquivo e o aplica na hora. As ventoinhas são localizadas pelo chip, mesmo que o número hwmon dele tenha mudado. Em outra máquina, escolha os discos e as ventoinhas de novo.",
   "action.export": "Exportar",
   "action.import": "Importar",
   "settings.imported": "Importado e aplicado.",

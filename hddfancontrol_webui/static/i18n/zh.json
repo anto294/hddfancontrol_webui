@@ -430,7 +430,7 @@
   "alert.smart_error": "{drive}：无法读取 SMART 数据（{error}）。",
   "settings.curve_now": "当前最热硬盘：{temp}",
   "settings.backup": "备份",
-  "settings.backup_help": "“导出”会将设置以及硬盘和风扇的名称写入文件；“导入”会检查这样的文件并立即应用。硬盘和风扇按路径保存：换到另一台机器上时，请重新检查。",
+  "settings.backup_help": "“导出”会将设置以及硬盘和风扇的名称写入文件；“导入”会检查这样的文件并立即应用。风扇按其芯片查找，即使芯片的 hwmon 编号已经改变也能找到。换到另一台机器上时，请重新选择硬盘和风扇。",
   "action.export": "导出",
   "action.import": "导入",
   "settings.imported": "已导入并应用。",

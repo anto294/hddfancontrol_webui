@@ -57,6 +57,7 @@ and every value that reaches a command line has been checked by `settings.from_d
 | `smart.py`, `drivedb.py` | SMART data and self-tests; brand and recording type of a model |
 | `cron.py` | The cron expressions of every schedule |
 | `labels.py`, `bays.py` | Names of drives and fans, the bay map |
+| `backup.py` | The settings and the names in one document, exported and imported (`/api/backup`) |
 | `updates.py` | Once a day, the latest release on GitHub, for the footer of the page (`CHECK_UPDATES`) |
 | `privsep.py`, `tls.py`, `auth.py` | The gateway's user and folders, TLS, credentials |
 
@@ -107,8 +108,8 @@ empty, or a chip may have gone or changed number since the start (`_astray`: a f
 be written, or hddfancontrol, which exits when it cannot read an extra sensor, does not
 stay up), the supervisor looks again every `PLACE_PERIOD` (60 s) and after each sensor
 scan of the page (`recheck_fans`), and restarts when something changed. The
-chip of a fan is always the host's: `apply` drops one sent with the settings, and
-`_placed` finds the real one with `Hardware.chip_of`. A fan of the settings in force
+chip of a fan is always the host's: `apply` drops one sent with the settings (but for
+that of a backup, below), and `_placed` finds the real one with `Hardware.chip_of`. A fan of the settings in force
 keeps the chip recorded for it instead: it is followed if the chip changed number, and
 if the chip is gone the settings can be saved all the same, with the fan missing, and
 what was saved for it, until the chip is back. A chip whose path `from_dict`
@@ -129,8 +130,18 @@ a page knows when to read them again; and a save names the revision its document
 made from (`revision`, next to the settings). `apply` then follows the paths of that
 revision through the moves made since (`_moved`, the last `MOVES_KEPT`, 100;
 `_renamed`), under the lock that the moves are made under. A document without a revision
-(a program, a backup) is taken as it is: a path of the settings in force is that fan or
-sensor, any other one is what the host has there.
+(a program) is taken as it is: a path of the settings in force is that fan or sensor,
+any other one is what the host has there.
+
+A backup is of another day, or of another host, so its paths say nothing by themselves.
+`GET /api/backup` writes the chip of each fan and sensor next to it, and that of every
+named fan (`chips`); `POST /api/backup` applies the settings with `apply(backup=True)`,
+the only case in which a chip that comes from outside counts. Each fan and sensor is then
+looked for on its chip, as at a start: found under another number, or missing, never
+another chip's output. The names are placed after them (`place_labels`). The fans in
+force are looked for first, so that their names follow a chip that has just changed
+number; the moves of the backup's paths move none of the names this host has, and no
+form of a page that was drawn before the import follows them.
 
 The extra temperature sensors are kept with their chip in the same way
 (`_placed_sensors`, `missing_hwmons`). One that is not on the host is not written to,

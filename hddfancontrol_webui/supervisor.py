@@ -689,9 +689,9 @@ class Supervisor:
             except Exception as err:  # the watch must outlive any failure of one look
                 self._log(f"ERROR: cannot look for the missing chips: {err!r}")
 
-    async def _place(self, settings: Settings) -> tuple[Settings, list[str], list[str]]:
+    async def _place(self, settings: Settings, with_labels: bool = True) -> tuple[Settings, list[str], list[str]]:
         """Return settings with each fan and extra sensor at its place now, the fans whose chip is gone, and such sensors."""
-        settings, missing = await self._placed(settings)
+        settings, missing = await self._placed(settings, with_labels)
         settings, lost = await self._placed_sensors(settings)
         return settings, missing, lost
 
@@ -772,7 +772,7 @@ class Supervisor:
             return self._started_with
         return self._measured(self.settings).hwmons
 
-    async def _placed(self, settings: Settings) -> tuple[Settings, list[str]]:
+    async def _placed(self, settings: Settings, with_labels: bool = True) -> tuple[Settings, list[str]]:
         """Return settings with each fan at its place now, and the fans whose chip is gone.
 
         A fan is kept with the chip that owns its PWM file. When the hwmon
@@ -781,7 +781,8 @@ class Supervisor:
         missing_pwms and not controlled, since the old path may now belong
         to another chip. It then gets a path of its own (_aside): two fans
         under one path would both be taken for missing, and the settings
-        saved with them refused at the next start.
+        saved with them refused at the next start. with_labels=False leaves
+        the labels alone: the paths are not of this host, or of another day.
         """
         pwms: list[Pwm] = []
         gone: list[int] = []
@@ -822,7 +823,7 @@ class Supervisor:
             missing = [pwm.path for index, pwm in enumerate(pwms) if index in gone or pwm.path not in known]
         else:
             missing = []
-        if moves and self._on_pwm_moved is not None:
+        if moves and with_labels and self._on_pwm_moved is not None:
             # The labels follow the fans. Done last, so that a start that fails above and is tried again
             # never moves them twice. Labels that cannot be written never stop a start or an apply.
             try:
@@ -1056,15 +1057,22 @@ class Supervisor:
             self._refuse_during_test()
             await self._restart()
 
-    async def apply(self, settings: Settings, revision: int | None = None) -> None:
-        """Save new settings and restart with them.
+    async def apply(self, settings: Settings, revision: int | None = None, backup: bool = False) -> Settings:
+        """Save new settings and restart with them. Return them as they are saved, with the fans in the same order.
 
         revision is that of the settings they were made from, when it is
         known (the page sends it): their paths are then followed to where
-        the fans and sensors are now.
+        the fans and sensors are now. With backup, they are of another day or
+        of another host, and the chip saved with each fan and sensor says
+        whose path it was: they are looked for on it, and one whose chip is
+        not here is missing, as after a boot, never at the output of another.
         """
         async with self._lock:
             self._refuse_during_test()
+            if backup:
+                # A chip that changed number since the last look: the fans in force take their names along first,
+                # or a name would stay at a path that is another chip's now.
+                await self._look_again()
             settings = self._renamed(settings, revision)
             # The chip of a fan is the host's to say: one sent with the settings (the page never
             # sends it) could only hide a fan from control. _placed finds the real one.
@@ -1073,21 +1081,27 @@ class Supervisor:
             # Without its chip, a missing fan would be one the host does not know (unknown_pwm), and
             # nothing could be saved until the chip is back or the fan is taken out, with its values.
             # The same for an extra sensor: without its chip, it could never be found again.
+            # Only those of a backup say where it is: they are of the host that wrote it.
             fans = {pwm.path: pwm.chip for pwm in self.settings.pwms}
             sensors = {hwmon.path: hwmon.chip for hwmon in self.settings.hwmons}
             sent = replace(
                 settings,
-                pwms=tuple(replace(pwm, chip=fans.get(pwm.path)) for pwm in settings.pwms),
-                hwmons=tuple(replace(hwmon, chip=sensors.get(hwmon.path)) for hwmon in settings.hwmons),
+                pwms=tuple(replace(pwm, chip=(pwm.chip if backup else None) or fans.get(pwm.path)) for pwm in settings.pwms),
+                hwmons=tuple(
+                    replace(hwmon, chip=(hwmon.chip if backup else None) or sensors.get(hwmon.path))
+                    for hwmon in settings.hwmons
+                ),
             )
-            settings, missing, lost = await self._place(sent)
+            settings, missing, lost = await self._place(sent, with_labels=not backup)
             if problems := await self._host_problems(settings):
                 raise SettingsError(problems)
             await asyncio.to_thread(self.store.save, settings)
             self.source = SOURCE_FILE
-            self._put_in_force(sent, settings, missing, lost)
-            self._log("Settings saved, restarting")
+            # The paths of a backup are not those a page may still have in its form: they are no moves to follow.
+            self._put_in_force(settings if backup else sent, settings, missing, lost)
+            self._log("Backup imported, restarting" if backup else "Settings saved, restarting")
             await self._restart()
+            return settings
 
     async def set_monitor_drives(self, drives: tuple[str, ...]) -> None:
         """Save a new list of monitored drives, restarting nothing (a drive archived, restored or deleted).

@@ -256,6 +256,47 @@ process.stdout.write(JSON.stringify(out));
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_an_import_is_the_server_s_work() -> None:
+    """The page sends the file as it is to POST /api/backup, and takes the settings and the names that it answers."""
+    program = "".join(function_source("settings.js", name) for name in ("takeSettings", "importSettings")) + """
+const nodes = {};
+const $ = (id) => (nodes[id] = nodes[id] || {});
+const t = (key) => key;
+const errorText = (error) => `error.${error.code}`;
+const problems = [];
+const showProblems = (list) => problems.push(list);
+const renderSettings = () => {};
+const pollStatus = () => {};
+const calls = [];
+let refuse = false;
+const api = async (method, path, body) => {
+  calls.push([method, path, body]);
+  if (refuse) throw { code: "invalid_settings", data: { problems: ["p"] } };
+  return { settings: { drives: ["b"] }, source: "file", revision: 7, labels: { b: "Parity" } };
+};
+globalThis.state = { settings: { drives: ["a"] }, labels: { a: "Old" } };
+const file = (text) => ({ text: async () => text });
+(async () => {
+  const out = [];
+  const step = async (text) => {
+    await importSettings(file(text));
+    out.push([nodes["backup-result"].textContent, state.settings.drives, state.settingsRevision ?? null, state.labels]);
+  };
+  await step("{");
+  await step('{"kind": "k", "settings": {}}');
+  refuse = true;
+  await step('{"kind": "k"}');
+  process.stdout.write(JSON.stringify([out, calls, problems]));
+})();
+"""
+    out, calls, problems = run_node(program)
+    old, new = [["a"], None, {"a": "Old"}], [["b"], 7, {"b": "Parity"}]
+    assert out == [["error.backup_invalid", *old], ["settings.imported", *new], ["error.invalid_settings", *new]]
+    assert calls == [["POST", "/api/backup", {"kind": "k", "settings": {}}], ["POST", "/api/backup", {"kind": "k"}]]
+    assert problems == [[], ["p"]]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_the_history_names_a_series_once() -> None:
     """A sensor of the history has the name of the overview; one that is no longer measured, or a drive without a model, its own once."""
     names = ("shortModel", "driveLabelById", "driveTitle", "sensorSetting", "sensorTitle")

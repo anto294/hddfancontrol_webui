@@ -430,7 +430,7 @@
   "alert.smart_error": "{drive}: Die SMART-Daten können nicht gelesen werden ({error}).",
   "settings.curve_now": "Wärmstes Laufwerk jetzt: {temp}",
   "settings.backup": "Sicherung",
-  "settings.backup_help": "Exportieren schreibt die Einstellungen und die Namen von Laufwerken und Lüftern in eine Datei; Importieren prüft eine solche Datei und wendet sie sofort an. Laufwerke und Lüfter werden über ihren Pfad zugeordnet: Prüfe sie auf einem anderen Rechner erneut.",
+  "settings.backup_help": "Exportieren schreibt die Einstellungen und die Namen von Laufwerken und Lüftern in eine Datei; Importieren prüft eine solche Datei und wendet sie sofort an. Die Lüfter werden über ihren Chip wiedergefunden, auch wenn sich dessen hwmon-Nummer inzwischen geändert hat. Wähle auf einem anderen Rechner Laufwerke und Lüfter neu aus.",
   "action.export": "Exportieren",
   "action.import": "Importieren",
   "settings.imported": "Importiert und angewendet.",

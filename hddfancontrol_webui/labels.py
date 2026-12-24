@@ -12,6 +12,7 @@ import json
 import logging
 import threading
 import unicodedata
+from collections.abc import Mapping
 from collections.abc import Set as AbstractSet
 from pathlib import Path
 
@@ -88,19 +89,34 @@ class Labels:
 
     def set(self, key: str, label: str) -> dict[str, str]:
         """Set the label of a drive or a fan; an empty label removes it. Return every label."""
-        if not (is_dev_path(key) or is_sys_path(key)):
-            raise LabelError("invalid_label_key")
-        label = " ".join(label.split())
-        if len(label) > MAX_LABEL_LENGTH or any(unicodedata.category(c).startswith("C") for c in label):
-            raise LabelError("invalid_label")
+        return self.update({key: label})
+
+    def update(self, changes: Mapping[str, str]) -> dict[str, str]:
+        """Set these labels at once, or none when one of them cannot be stored; an empty one is removed. Return every label."""
         with self._lock:
-            labels = dict(self._labels)
+            labels = self._changed(changes)
+            write_atomic(self.path, json.dumps(labels, indent=2, ensure_ascii=False) + "\n")
+            self._labels = labels
+            return dict(labels)
+
+    def check(self, changes: Mapping[str, str]) -> None:
+        """Raise LabelError when update() would refuse these labels; nothing is stored."""
+        with self._lock:
+            self._changed(changes)
+
+    def _changed(self, changes: Mapping[str, str]) -> dict[str, str]:
+        """Every label with these changes, checked. The lock is held."""
+        labels = dict(self._labels)
+        for key, label in changes.items():
+            if not (is_dev_path(key) or is_sys_path(key)):
+                raise LabelError("invalid_label_key")
+            label = " ".join(label.split())
+            if len(label) > MAX_LABEL_LENGTH or any(unicodedata.category(c).startswith("C") for c in label):
+                raise LabelError("invalid_label")
             if label:
                 labels[key] = label
             else:
                 labels.pop(key, None)
-            if len(labels) > MAX_LABELS:
-                raise LabelError("too_many_labels")
-            write_atomic(self.path, json.dumps(labels, indent=2, ensure_ascii=False) + "\n")
-            self._labels = labels
-            return dict(labels)
+        if len(labels) > MAX_LABELS:
+            raise LabelError("too_many_labels")
+        return labels

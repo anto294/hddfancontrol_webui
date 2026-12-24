@@ -430,7 +430,7 @@
   "alert.smart_error": "{drive}: no se pueden leer los datos SMART ({error}).",
   "settings.curve_now": "Disco más caliente ahora: {temp}",
   "settings.backup": "Copia de seguridad",
-  "settings.backup_help": "Exportar guarda en un archivo los ajustes y los nombres de discos y ventiladores; Importar revisa un archivo así y lo aplica al momento. Los discos y ventiladores se guardan por ruta: en otra máquina, revísalos.",
+  "settings.backup_help": "Exportar guarda en un archivo los ajustes y los nombres de discos y ventiladores; Importar revisa un archivo así y lo aplica al momento. Los ventiladores se localizan por su chip, aunque entretanto haya cambiado su número hwmon. En otra máquina, vuelve a elegir los discos y los ventiladores.",
   "action.export": "Exportar",
   "action.import": "Importar",
   "settings.imported": "Importado y aplicado.",

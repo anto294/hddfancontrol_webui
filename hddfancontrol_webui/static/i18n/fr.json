@@ -430,7 +430,7 @@
   "alert.smart_error": "{drive} : impossible de lire les données SMART ({error}).",
   "settings.curve_now": "Disque le plus chaud actuellement : {temp}",
   "settings.backup": "Sauvegarde",
-  "settings.backup_help": "Exporter écrit dans un fichier les paramètres et les noms des disques et des ventilateurs ; Importer vérifie un tel fichier et l’applique aussitôt. Disques et ventilateurs sont identifiés par leur chemin : sur une autre machine, revérifiez-les.",
+  "settings.backup_help": "Exporter écrit dans un fichier les paramètres et les noms des disques et des ventilateurs ; Importer vérifie un tel fichier et l’applique aussitôt. Les ventilateurs sont retrouvés grâce à leur puce, même si son numéro hwmon a changé entre-temps. Sur une autre machine, choisissez à nouveau les disques et les ventilateurs.",
   "action.export": "Exporter",
   "action.import": "Importer",
   "settings.imported": "Importé et appliqué.",

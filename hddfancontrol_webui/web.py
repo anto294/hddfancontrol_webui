@@ -32,6 +32,7 @@ from typing import Any
 from aiohttp import web
 
 from .aio import cancel_and_wait
+from .backup import BackupError, make_backup, place_labels, read_backup
 from .bays import BayError, Bays
 from .const import (
     HEADER_CLIENT,
@@ -53,7 +54,7 @@ from .labels import LabelError, Labels
 from .monitor import Monitor
 from .notify import NOTIFY_FORBIDDEN, NotifyError
 from .sensors import SensorReport, scan_sensor_modules, without_driver
-from .settings import SettingsError, from_dict, is_drive_path, restore_notify_url
+from .settings import Settings, SettingsError, from_dict, is_drive_path, restore_notify_url
 from .supervisor import Busy, ReadOnly, SettingsBroken, Supervisor
 from .templog import TempLog, split_sample
 
@@ -694,10 +695,10 @@ async def get_cron(request: web.Request) -> web.Response:
 # ---------------------------
 #   _settings_answer
 # ---------------------------
-def _settings_answer(supervisor: Supervisor) -> web.Response:
+def _settings_answer(supervisor: Supervisor, **more: Any) -> web.Response:
     """The settings in force, with notify_url masked (its token never leaves the core), where they come from and their revision."""
     return web.json_response(
-        {"settings": supervisor.settings.masked_dict(), "source": supervisor.source, "revision": supervisor.revision}
+        {"settings": supervisor.settings.masked_dict(), "source": supervisor.source, "revision": supervisor.revision, **more}
     )
 
 
@@ -729,8 +730,17 @@ async def put_settings(request: web.Request) -> web.Response:
     revision = data.get("revision")  # a dict: from_dict takes nothing else
     if isinstance(revision, bool) or not isinstance(revision, int):
         revision = None
+    applied = await _apply(request.app, settings, revision=revision)
+    return applied if isinstance(applied, web.Response) else _settings_answer(supervisor)
+
+
+# ---------------------------
+#   _apply
+# ---------------------------
+async def _apply(app: web.Application, settings: Settings, **how: Any) -> Settings | web.Response:
+    """Supervisor.apply(settings, **how): the settings as they were saved, or the answer that says why they were not."""
     try:
-        await supervisor.apply(settings, revision)
+        applied = await app[SUPERVISOR].apply(settings, **how)
     except SettingsError as err:  # a fan that is no PWM output of the host
         return _json_error(400, "invalid_settings", err.problems)
     except Busy:
@@ -738,8 +748,48 @@ async def put_settings(request: web.Request) -> web.Response:
     except OSError as err:
         _LOGGER.error("Cannot save the settings: %s", err)
         return _json_error(500, "save_failed")
-    await _unarchive_monitored(request.app)
-    return _settings_answer(supervisor)
+    await _unarchive_monitored(app)
+    return applied
+
+
+# ---------------------------
+#   get_backup
+# ---------------------------
+async def get_backup(request: web.Request) -> web.Response:
+    """The settings and the names of drives and fans in one document, to keep in a file (backup.py)."""
+    app = request.app
+    return web.json_response(await asyncio.to_thread(make_backup, app[SUPERVISOR].settings, app[LABELS].all(), app[HARDWARE]))
+
+
+# ---------------------------
+#   post_backup
+# ---------------------------
+async def post_backup(request: web.Request) -> web.Response:
+    """Check a backup, whole, then apply it: the settings, with each fan and sensor where its chip is now, and the names.
+
+    The answer is that of the settings, with every name (labels).
+    """
+    app = request.app
+    supervisor = app[SUPERVISOR]
+    try:
+        backup = read_backup(await _read_json(request), supervisor.settings)
+        app[LABELS].check(backup.labels)
+    except BackupError:
+        return _json_error(400, "backup_invalid")
+    except SettingsError as err:
+        return _json_error(400, "invalid_settings", err.problems)
+    except LabelError as err:
+        return _json_error(400, err.code)
+    applied = await _apply(app, backup.settings, backup=True)
+    if isinstance(applied, web.Response):
+        return applied
+    try:
+        placed = await asyncio.to_thread(place_labels, backup, applied, app[HARDWARE])
+        labels = await asyncio.to_thread(app[LABELS].update, placed)
+    except OSError as err:
+        _LOGGER.error("Cannot save the labels: %s", err)
+        return _json_error(500, "save_failed")
+    return _settings_answer(supervisor, labels=labels)
 
 
 # ---------------------------
@@ -1146,6 +1196,8 @@ def create_app(
     router.add_get("/api/settings", get_settings)
     router.add_put("/api/settings", put_settings)
     router.add_delete("/api/settings", delete_settings)
+    router.add_get("/api/backup", get_backup)
+    router.add_post("/api/backup", post_backup)
     router.add_post("/api/restart", post_restart)
     router.add_post("/api/notify/test", post_notify_test)
     router.add_put("/api/alerts/ack", put_alert_ack)

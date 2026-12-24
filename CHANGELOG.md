@@ -52,6 +52,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   is over. A test started elsewhere, by TrueNAS for example, is protected from the first
   SMART reading that sees it. The **Drives** tab also says that a test is running on a SAS
   drive, and on a drive that is tested for the first time.
+- **A backup finds its fans again on their chip.** An import took each fan, sensor and
+  name at the path it had on the day of the export. After a boot that had changed the hwmon
+  numbers, or on another machine, that path could be a fan of another chip, which was then
+  driven with the values of the first. Now each one is looked for on the chip that the
+  backup names, and a fan whose chip is not there is shown as missing and left alone.
+  Backups made by earlier versions work too.
 - **Texts that stayed in English in every language are translated:** the periods of the
   **History** tab ("7 d", "1 y") and, in the details of a drive, the power-on time, the
   form factor and the last self-test. The reason of a failed self-test keeps smartctl's

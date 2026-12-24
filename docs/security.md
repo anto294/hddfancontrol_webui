@@ -22,8 +22,8 @@ supplementary groups, umask 077, stdin from `/dev/null` and a session of its own
 can never reach a terminal the core was started from), a filtered environment (`privsep.GATEWAY_ENV`: no `NOTIFY_URL`, for example),
 `HOME=/nonexistent`, no `PYTHONPATH` and `python -I`, the package root passed as an
 argument. The notification address does not reach it through the API either: every
-answer that holds the settings (`GET`, `PUT` and `DELETE /api/settings`, so the backup
-too) masks the user and password, the query values (the Gotify token), the fragment and
+answer that holds the settings (`GET`, `PUT` and `DELETE /api/settings`, `/api/backup`)
+masks the user and password, the query values (the Gotify token), the fragment and
 the ntfy topic with `NOTIFY_MASK` (`settings.mask_notify_url`), and the whole path of
 a JSON webhook (Slack and Discord keep their token there); scheme, host, port and the
 other paths stay visible. The masked value sent back keeps the address in

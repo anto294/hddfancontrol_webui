@@ -430,7 +430,7 @@
   "alert.smart_error": "{drive}: the SMART data cannot be read ({error}).",
   "settings.curve_now": "Hottest drive now: {temp}",
   "settings.backup": "Backup",
-  "settings.backup_help": "Export writes the settings and the names of drives and fans to a file; Import checks such a file and applies it at once. Drives and fans are kept by path: on another machine, check them again.",
+  "settings.backup_help": "Export writes the settings and the names of drives and fans to a file; Import checks such a file and applies it at once. The fans are looked for on their chip, even if its hwmon number has changed. On another machine, choose the drives and fans again.",
   "action.export": "Export",
   "action.import": "Import",
   "settings.imported": "Imported and applied.",

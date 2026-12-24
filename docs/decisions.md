@@ -176,6 +176,17 @@ for each fan, since the chip is the host's to say (2026-11-20); and refusing a s
 from older settings, which would throw away what was typed for a change the user did not
 make. (2026-12-24)
 
+**An imported backup is looked for on the chips it was made with.** A backup has its own
+endpoint, `/api/backup`, and there the chip saved with each fan and sensor says whose path
+it was; the names of the fans follow them. Why: the page sent a backup as a normal save,
+which drops the chips and takes each path as it is now. After a boot that had changed the
+hwmon numbers, or on another machine, a fan of the backup became the output of the chip
+that had its number by then, driven with the start and stop values of the first, and
+nothing said so. The rule that the chip is the host's to say (2026-11-20) stays for a
+save, whose paths are of today. A fan whose chip is not there is missing, with its banner
+and its alert, rather than refused: the rest of the backup is worth having, and the module
+of the chip may only have to be loaded. (2026-12-24)
+
 **Saving never refuses a missing sensor, and keeps its chip.** A fan that was never a
 PWM output of the host is refused by `apply` (`unknown_pwm`); a sensor that is not
 there is saved and stays missing. The chip of a sensor is the host's to say, as for a fan, so
