@@ -593,7 +593,7 @@ async def test_fan_groups_and_drive_limits(fake_sys: Path, fast: None) -> None:
                 {"path": PWM1, "start": 200, "stop": 75, "drives": [A]},
                 {"path": PWM2, "start": 200, "stop": 75, "drives": [B]},
             ],
-            "drive_limits": {A: {"min": 30, "max": 40}},
+            "drive_limits": {A: {"min": 30, "max": 40}, B: {"max": 50}},
             "drive_temp_min": 30,
             "drive_temp_max": 50,
             "min_fan_speed_prct": 0,
@@ -606,9 +606,11 @@ async def test_fan_groups_and_drive_limits(fake_sys: Path, fast: None) -> None:
     def latest() -> dict[str, Any]:
         return {"time": datetime.now(UTC).isoformat(), **sample_now}
 
-    fans = FanController(PwmWriter(fake_sys), latest, lambda _: None, lambda: names)
+    lines: list[str] = []
+    fans = FanController(PwmWriter(fake_sys), latest, lines.append, lambda: names)
     fans.start_control(settings)
     await steps(40)
+    assert f"Own limits: {A.rsplit('/', 1)[-1]} min 30 °C, max 40 °C; {B.rsplit('/', 1)[-1]} max 50 °C" in lines
     # sda is at its own maximum (40): full speed; sdb at 35 of 30-50: a quarter.
     assert fans.auto.speeds[PWM1] == 1.0
     assert fans.auto.speeds[PWM2] == pytest.approx(0.25)

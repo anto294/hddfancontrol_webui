@@ -772,12 +772,14 @@ async def test_support_hides_the_serial_numbers(make_client: ClientMaker) -> Non
     logs.add(
         "hddfancontrol", f"Starting: hddfancontrol daemon --drives {DRIVE} /dev/disk/by-id/ata-GONE_SERIAL9 --interval 20s"
     )
-    logs.add("fan-control", "Own limits: ata-ST4000VN006-3CW104_ZW627CWW 30/40/50, nvme-eui.0025385b71b0a1c2 40/50/60")
+    logs.add(
+        "fan-control", "Own limits: ata-ST4000VN006-3CW104_ZW627CWW max 50 °C; nvme-eui.0025385b71b0a1c2 min 40 °C, max 60 °C"
+    )
     logs.add("webui", "The fan chip moved: /dev/disk/by-path/pci-0000:00:17.0-ata-1 stays")
     data = (await (await client.get("/api/support")).json())["logs"]
     assert "ZW627CWW" not in data and "GONE_SERIAL9" not in data and "0025385b71b0a1c2" not in data
     assert "--drives sda <drive> --interval" in data
-    assert "Own limits: sda 30/40/50, <drive> 40/50/60" in data
+    assert "Own limits: sda max 50 °C; <drive> min 40 °C, max 60 °C" in data
     assert "/dev/disk/by-path/pci-" in data  # no serial in a path name
 
 
