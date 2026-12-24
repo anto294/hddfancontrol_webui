@@ -13,6 +13,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- **`install.sh` prints the address with `https://`.** It printed `http://`, though
+  HTTPS is on unless `ENABLE_TLS=false`: the page opened with a warning that the
+  password would cross the network in clear text.
 - **A page left open no longer saves a fan or a sensor where it was before.** The page
   read the settings only when it was loaded. Opened while the chip of a fan or of a
   temperature sensor was missing (its module not loaded yet, for example), it kept the

@@ -103,6 +103,11 @@ if [ "${1:-}" = "--no-start" ]; then
 else
     systemctl restart hddfancontrol-webui.service
     port=$(sed -n 's/^WEBUI_PORT=//p' "$ETC/env" | tail -n 1)
-    say "Installed and started: http://$(hostname):${port:-28462}"
+    # HTTPS is on unless ENABLE_TLS turns it off.
+    case $(sed -n 's/^ENABLE_TLS=//p' "$ETC/env" | tail -n 1 | tr '[:upper:]' '[:lower:]') in
+        "" | 1 | true | yes | on) scheme=https ;;
+        *) scheme=http ;;
+    esac
+    say "Installed and started: $scheme://$(hostname):${port:-28462}"
 fi
 say "Settings: $ETC/env   Data: $DATA   Logs: journalctl -u hddfancontrol-webui"
