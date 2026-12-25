@@ -25,6 +25,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **In manual control, full speed for a hot drive reaches every fan even when two fan
   chips change places.** When their modules were loaded again and each got the hwmon
   number of the other, one fan could be put at full speed twice, and another never.
+- **The sliders of manual control work when no drive is chosen**, whatever the last
+  temperatures in the log were. If a drive was over its maximum when the drives were
+  taken out of the settings, even weeks before, manual control took it for hot now: the
+  chosen fans went to full speed and no slider did anything.
 
 ## [0.17.0] - 2026-12-25
 

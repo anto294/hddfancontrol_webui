@@ -232,7 +232,9 @@ itself after `MANUAL_IDLE_TIMEOUT` (120 s) without a sign of the page: every ope
 asks for the status every few seconds, also from a background tab while manual control
 is on. A safety loop watches the drives meanwhile: once it has put the fans at full
 speed, it writes 255 again at every check until manual control ends, so a fan whose
-write failed the first time does not stay slow next to a hot drive.
+write failed the first time does not stay slow next to a hot drive. With no drive chosen
+nothing is measured, so there is nothing to watch (`drive_danger`): a hot drive in the
+last line of the log is of a time when drives were chosen, and does not hold the sliders.
 
 ## Safety rules
 

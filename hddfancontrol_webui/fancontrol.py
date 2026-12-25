@@ -1111,10 +1111,14 @@ class FanController:
         SAFETY_HOT when a drive is at its maximum; SAFETY_STALE when drives
         are set and no sample is newer than stale_after (counted from
         started, on the monotonic clock: one that is set back must not make
-        the wait longer). Blocking (reads the temperature log). Used by
-        manual control and by the watch of the PWM test; temps_state keeps a
-        sleeping drive's last temperature between calls.
+        the wait longer). Without drives nothing is measured, so there is
+        nothing to watch: a sample still in the log is of another day.
+        Blocking (reads the temperature log). Used by manual control and by
+        the watch of the PWM test; temps_state keeps a sleeping drive's last
+        temperature between calls.
         """
+        if not settings.drives:
+            return None, None
         latest = self._latest()
         temps_state.per_drive(latest, len(settings.hwmons))
         names = self._kernel_names()
@@ -1129,7 +1133,7 @@ class FanController:
             return SAFETY_HOT, max(hot)
         stale = self._stale(latest, stale_after)
         waiting = time.monotonic() - started < stale_after
-        if settings.drives and not waiting and stale:
+        if not waiting and stale:
             return SAFETY_STALE, None
         return None, None
 

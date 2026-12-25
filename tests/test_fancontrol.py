@@ -377,6 +377,18 @@ async def test_manual_control_without_recent_temperatures(fake_sys: Path, fast: 
     await fans.stop()
 
 
+async def test_manual_control_without_drives_ignores_an_old_sample(fake_sys: Path, fast: None) -> None:
+    """With no drive chosen nothing is measured: a hot drive in the last line of the log is of another day, the sliders work."""
+    old = sample({"sda A": 70.0}, age=86400)
+    fans = FanController(PwmWriter(fake_sys), lambda: old, lambda text: None)
+    fans.start_manual(from_dict({"pwms": [{"path": PWM1, "start": 200, "stop": 75}], "interval_s": 1}))
+    await asyncio.sleep(0.05)
+    fans.set_manual(PWM1, 90)
+    await asyncio.sleep(0.05)
+    assert not fans.safety and read(fake_sys, "pwm1") == "90"
+    await fans.stop()
+
+
 def test_manual_step_after_hddfancontrol_ended(fake_sys: Path) -> None:
     """A stopped hddfancontrol counts as stale in manual control, unless a newer sample came meanwhile."""
     current: dict[str, Any] = {"value": sample({"sda": 30.0, "coretemp.0/1": 50.0})}
