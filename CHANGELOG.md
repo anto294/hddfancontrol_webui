@@ -38,6 +38,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   that it had sent it, and sent it again every 30 seconds until there was room. In the
   same way a scheduled short self-test started again as soon as the one before was over,
   for three hours.
+- **The errors of the page can be read.** Most of them were shown among the notices that
+  the page draws again every 3 seconds, and went away with those: at once after
+  **Restart** or **Noted, hide**, so that pressing **Restart** during a PWM test seemed
+  to do nothing. Now an error stays for 20 seconds or until you hide it, and one about
+  the history or the drives for as long as they cannot be read.
 - **Stopping the web UI right after a crash no longer leaves the fans without control.**
   A run that is killed (out of memory, `docker kill`) leaves its fans in manual mode, and
   the next one gives them back once it has looked for the sensors: a few seconds, but

@@ -53,6 +53,12 @@ The footer shows the running version and, when `status.update` names a newer rel
   always runs `renderHeader`, `renderBanners` (the banners of the safety rules),
   `renderSmartState` (a SMART reading that ends reloads the data the bay map and the
   settings use), `wizardOnStatus`, `followScan` and `followSettings`.
+- **An error has a place of its own.** `renderBanners` draws the banners of the status
+  again at every poll, every 3 seconds and right after many actions. The error of an
+  action goes above them, in `#errors` (`alertBanner`), and stays for 20 seconds
+  (`ERROR_SHOWN_MS`) or until it is hidden. That of something a tab reads and cannot (the
+  history, the drives) has a key, and stays until it could be read (`clearAlert`) or the
+  tab changes.
 - **The settings are the server's.** The page keeps the ones it read, with their revision
   (`takeSettings`). When the status names another one (`settings_revision`: a fan or a
   sensor found under another hwmon number, a save from another page), `followSettings`

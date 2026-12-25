@@ -46,6 +46,7 @@ const POLL_HARDWARE_FAST_MS = 2000;
 const POLL_HARDWARE_SLOW_MS = 15000;
 const POLL_LOGS_MS = 2000;
 const POLL_HISTORY_MS = 60000;
+const ERROR_SHOWN_MS = 20000;
 // The arrow next to a drive compares its temperature with this long ago, and
 // shows from this many degrees of change.
 const TREND_SECONDS = 600;
@@ -251,6 +252,7 @@ function showTab(name) {
   } catch {
     // Storage may be blocked; the tab is only a convenience.
   }
+  for (const other of ["history", "smart"]) if (other !== name) clearAlert(other);
   if (name === "history") loadHistory();
   if (name === "smart") loadSmart();
   if (name === "settings") renderSettings();
@@ -724,8 +726,20 @@ async function rescanSensors() {
   await pollStatus();
 }
 
-function alertBanner(text) {
-  $("banners").prepend(banner("error", text));
+// An error, above the banners of the status: those are drawn again at every poll, and it would go with them.
+// The error of an action goes by itself after ERROR_SHOWN_MS, or when it is hidden. With a key, it is that of
+// something that a tab reads and cannot: it stays until clearAlert(key), when it could be read or the tab changes.
+function alertBanner(text, key = "") {
+  clearAlert(key || text);
+  const hide = el("button", { type: "button", class: "link", text: t("action.hide"), onclick: () => node.remove() });
+  const node = banner("error", text, el("div", { class: "banner-actions" }, hide));
+  node.dataset.key = key || text;
+  $("errors").prepend(node);
+  if (!key) setTimeout(() => node.remove(), ERROR_SHOWN_MS);
+}
+
+function clearAlert(key) {
+  for (const node of [...$("errors").children]) if (node.dataset.key === key) node.remove();
 }
 
 // ---------------------------------------------------------------------------
