@@ -264,7 +264,8 @@ when the loop it cancels ended with an error, and so do the parts of the supervi
 lead to it (`_stop_daemons`, `release_fans`) after an error of a daemon, of a watch or of
 the PWM test. `LogBuffer` echoes to stdout from a
 thread of its own, through a queue of `ECHO_QUEUE` (1000) lines that drops what does
-not fit, so `add()` never waits on the event loop.
+not fit, so `add()` never waits on the event loop. What the modules log goes to stderr in
+the same way (`LogHandler`, `echo.py`), with its tracebacks put together in that thread.
 
 The settings themselves are capped: drive temperatures up to 80 °C, the limits of one
 SATA/SAS drive up to 70 °C.

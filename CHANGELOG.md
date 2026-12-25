@@ -18,9 +18,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   two minutes.
 - **The same when the disk of the container's image does not answer.** Docker often keeps
   the images on the pool of the drives. The web UI stopped altogether at the next program
-  it had to start from there, for a SMART reading for example, or at the first alert it had
-  to raise: a drive could reach any temperature with the fans at their last speed. Now only
-  what needs the disk waits for it.
+  it had to start from there, for a SMART reading for example, at the first alert it had to
+  raise or the first error it had to log: a drive could reach any temperature with the fans
+  at their last speed. Now only what needs the disk waits for it.
 - **The alerts go out also when the disk of `/config` does not answer.** The web UI
   waited for its database, and no notification left, not even the one that says that the
   fans are at full speed; the **Drives** and **History** tabs went on loading for ever.

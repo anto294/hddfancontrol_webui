@@ -529,14 +529,17 @@ that was being written then kept the lock of the history, and everything that re
 writes it waited: the page, and the loop that raises the alerts. Seen in a VM whose
 `/config` was made to hang: the fans went to full speed after two minutes, and the
 message that says so left only once the disk was back; now it leaves at the next look. A
-damaged table of SMART data kept every alert from being updated in the same way. Why 30
-s: the drives of a sleeping pool may need 20 s to spin up. A call that is given up too
-early costs a line in the log: what it had to write is written all the same. The longest
-one, to delete a drive with a year of samples, takes under a second on a fast processor,
-and may take `LONG_PATIENCE_S` (120 s). The write of a setting or a name waits for as
-long as the disk does, instead: given up, and then done by the disk hours later, it
-would come into force at the next start, after the page had said that it failed.
-(2026-12-25)
+damaged table of SMART data kept every alert from being updated in the same way. It
+takes the programs started from a thread, the texts read at the start and the log
+written by a thread, all of the same day: as long as the monitor waited for the database
+it never got to those, and with the image of the container on the same disk it would now
+have stopped the event loop there. Tried with both on one disk that hangs. Why 30 s: the
+drives of a sleeping pool may need 20 s to spin up. A call that is given up too early
+costs a line in the log: what it had to write is written all the same. The longest one,
+to delete a drive with a year of samples, takes under a second on a fast processor, and
+may take `LONG_PATIENCE_S` (120 s). The write of a setting or a name waits for as long
+as the disk does, instead: given up, and then done by the disk hours later, it would
+come into force at the next start, after the page had said that it failed. (2026-12-25)
 
 **A SMART reading counts also when it cannot be saved.** It is kept in memory until the
 next one. Why: the alerts and the page went by `history.db` alone. With a full `/config`
@@ -700,7 +703,11 @@ fails. Why: `print` ran on the event loop, next to the failsafe: a stdout that b
 (a log FIFO nobody reads) froze every safety rule, and one that fails
 (`BrokenPipeError`) killed the control loop between a failure and full speed. A line
 missing in `docker logs` is a small price; it stays in the **Logs** tab.
-(2026-11-20)
+(2026-11-20) What the modules log on stderr, errors for the most part, goes the same way
+now (`echo.py`). Why: it was written on the event loop, and for a traceback Python reads
+the lines of code from the source files, which are in the image of the container. When
+that disk did not answer, the first error to be logged, often about that same disk,
+stopped the control of the fans. (2026-12-25)
 
 **A `/config` that cannot be closed to the gateway means no gateway.** Why: the core
 runs as root on what it finds there; a gateway taken over that could write

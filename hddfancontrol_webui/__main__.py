@@ -47,6 +47,7 @@ from .const import (
     VERSION,
     env_flag,
 )
+from .echo import LogHandler
 from .fancontrol import FanController, PwmWriter
 from .hardware import Hardware
 from .history import History
@@ -349,7 +350,7 @@ async def serve(core: Core) -> None:
 # ---------------------------
 def main() -> None:
     """Run until SIGTERM or SIGINT, which stop the daemons and give the fans back."""
-    logging.basicConfig(level=logging.INFO, format="[webui] %(levelname)s %(name)s: %(message)s")
+    logging.basicConfig(level=logging.INFO, format="[webui] %(levelname)s %(name)s: %(message)s", handlers=[LogHandler()])
     # Everything the core writes in /config (history, settings, labels) is root's alone.
     os.umask(0o077)
     core = build()
