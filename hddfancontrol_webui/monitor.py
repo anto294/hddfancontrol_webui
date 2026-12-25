@@ -34,7 +34,7 @@ from .cron import parse
 from .fancontrol import NULL_HOLD_INTERVALS, DriveTemps, drive_ceiling
 from .hardware import Drive, Hardware
 from .health import assess
-from .history import History
+from .history import DRIVE_META_KEYS, History
 from .settings import Pwm, Settings
 from .smart import STATUS_ERROR, STATUS_STANDBY, failed_now, read_smart, start_selftest, trend_values
 from .templog import TempLog, split_sample
@@ -189,10 +189,16 @@ class Monitor:
         # Fans turning slower than their baseline: {path: drop}, checked daily.
         self.wear: dict[str, float] = {}
         self._wear_at = -WEAR_PERIOD
-        # The last error of each loop, logged once until the loop works again.
+        # The last error of each job of the loops, logged once until the job works again.
         self._errors: dict[str, str] = {}
+        # The SMART data that smart() read last from the database (None: not read yet): they count on while it cannot be read.
+        self._smart_known: dict[str, dict[str, Any]] | None = None
+        # Those that the drives gave since, and the database could not take (_save_smart).
+        self._smart_unsaved: dict[str, dict[str, Any]] = {}
         # The names of each monitored drive last kept in history.db (remember_ids).
         self._known_ids: dict[str, list[str]] = {}
+        # When the summary and the self-tests last ran, under their keys of meta: the times that could not be saved there.
+        self._runs_unsaved: dict[str, str] = {}
 
     def start(self) -> None:
         """Start the background loops."""
@@ -224,7 +230,20 @@ class Monitor:
         return min(drive.ids, key=lambda i: (not os.path.basename(i).startswith("wwn-"), i))
 
     def record_once(self) -> int:
-        """Store the newest temperatures, if new, and the fan speeds. Return how many values."""
+        """Store the newest temperatures, if new, and the fan speeds. Return how many values.
+
+        The fans are read first: the alerts need them, whatever becomes of
+        the database.
+        """
+        fans: list[tuple[str, str, float]] = []
+        self._fans = {}
+        for device in self.hardware.hwmons(temps=False):
+            for pwm in device.pwms:
+                self._fans[pwm.path] = (None if pwm.value is None else pwm.value * 100 / 255, pwm.rpm)
+                if pwm.value is not None:
+                    fans.append(("pwm", pwm.path, round(pwm.value * 100 / 255, 1)))
+                if pwm.rpm is not None:
+                    fans.append(("rpm", pwm.path, float(pwm.rpm)))
         values: list[tuple[str, str, float]] = []
         latest = self.temp_log.latest()
         if latest is not None and latest["time"] != self._last_sample:
@@ -237,15 +256,6 @@ class Monitor:
             ]
             if values:
                 self.history.record(ts, values)
-        fans: list[tuple[str, str, float]] = []
-        self._fans = {}
-        for device in self.hardware.hwmons(temps=False):
-            for pwm in device.pwms:
-                self._fans[pwm.path] = (None if pwm.value is None else pwm.value * 100 / 255, pwm.rpm)
-                if pwm.value is not None:
-                    fans.append(("pwm", pwm.path, round(pwm.value * 100 / 255, 1)))
-                if pwm.rpm is not None:
-                    fans.append(("rpm", pwm.path, float(pwm.rpm)))
         if fans:
             self.history.record(int(time.time()), fans)
         return len(values) + len(fans)
@@ -289,7 +299,7 @@ class Monitor:
         # temperature is the one of the last SMART read.
         only_monitored = [d for d in settings.monitor_drives if d not in settings.drives]
         if only_monitored:
-            smart = self.history.smart()
+            smart = self.smart()
             items = []
             for device in only_monitored:
                 name = os.path.basename(os.path.realpath(device))
@@ -312,19 +322,19 @@ class Monitor:
             self._logged_key = key
             self._logged_at = now
 
-    def _failed(self, loop: str, err: Exception) -> None:
-        """Log an error of a loop, once until it changes or the loop works again."""
+    def _failed(self, job: str, err: Exception) -> None:
+        """Log an error of a job of the loops, once until it changes or the job works again."""
         text = f"{type(err).__name__}: {err}"
-        if self._errors.get(loop) != text:
-            self._errors[loop] = text
-            _LOGGER.error("The %s loop failed", loop, exc_info=err)
+        if self._errors.get(job) != text:
+            self._errors[job] = text
+            _LOGGER.error("Failed: %s", job, exc_info=err)
             if self._log is not None:
-                self._log(f"ERROR: {loop} failed, trying again: {text}")
+                self._log(f"ERROR: {job} failed, trying again: {text}")
 
-    def _worked(self, loop: str) -> None:
-        """A loop worked: say so if it had failed."""
-        if self._errors.pop(loop, None) is not None and self._log is not None:
-            self._log(f"{loop} works again")
+    def _worked(self, job: str) -> None:
+        """A job worked: say so if it had failed."""
+        if self._errors.pop(job, None) is not None and self._log is not None:
+            self._log(f"{job} works again")
 
     async def _record_loop(self) -> None:
         """Record every RECORD_PERIOD seconds, log the temperatures, send the summary, check fan wear and purge.
@@ -368,13 +378,16 @@ class Monitor:
         """The hourly cleaning: old samples go, and the SMART data of drives neither monitored nor archived. Blocking.
 
         The other names of each monitored drive are kept first, so that its
-        series can still be found and deleted once the drive is gone. While
+        series can still be found and deleted once the drive is gone, and the
+        times that could not be saved when a job ran (_save_run). While
         settings.json is broken (settings_ok() is False) nothing is deleted:
         the environment that stands in may list other drives or keep fewer
         days, and what is deleted cannot come back once the file is fixed.
         """
         settings = self._settings()
         self.remember_ids()
+        for key, value in list(self._runs_unsaved.items()):  # the disk may have room again
+            self._save_run(key, value)
         if not self._settings_ok():
             if not self._tidy_held and self._log is not None:
                 self._log(
@@ -383,6 +396,8 @@ class Monitor:
             self._tidy_held = True
             return
         self._tidy_held = False
+        for device in set(self._smart_unsaved) - set(settings.monitor_drives):
+            self._smart_unsaved.pop(device, None)
         self.history.purge(settings.history_days)
         self.history.forget_smart(set(settings.monitor_drives) | set(self.history.archived()))
 
@@ -412,6 +427,9 @@ class Monitor:
         names = self.drive_names(device)
         self.history.forget_drive(device, names)
         self._known_ids.pop(device, None)
+        self._smart_unsaved.pop(device, None)
+        for pattern in DRIVE_META_KEYS:
+            self._runs_unsaved.pop(pattern.format(device), None)
         return names
 
     def smart_view(self) -> dict[str, dict[str, Any]]:
@@ -508,6 +526,25 @@ class Monitor:
                 worn[pwm.path] = 1 - ratio / weight
         return worn
 
+    def _last_run(self, key: str) -> str | None:
+        """When the summary or a self-test last ran, as kept under its key of meta, or None. Blocking: SQLite."""
+        return self._runs_unsaved.get(key) or self.history.get_meta(key)
+
+    def _save_run(self, key: str, value: str) -> None:
+        """Keep when it ran; in memory until it can be saved, which tidy tries again every hour. Blocking: SQLite.
+
+        It has run: with a full disk the summary went out again at every
+        look, and a self-test started again.
+        """
+        self._runs_unsaved[key] = value
+        try:
+            self.history.set_meta(key, value)
+        except sqlite3.Error as err:
+            self._failed("saving the times of the summary and the self-tests", err)
+        else:
+            self._runs_unsaved.pop(key, None)
+            self._worked("saving the times of the summary and the self-tests")
+
     def summary_due(self, now: float | None = None) -> float | None:
         """The time of the summary to send now, or None. Blocking: SQLite.
 
@@ -522,9 +559,9 @@ class Monitor:
         due = parse(settings.notify_summary).previous(now)
         if due is None:
             return None
-        expression, _, last = (self.history.get_meta(SUMMARY_KEY) or "").rpartition("|")
+        expression, _, last = (self._last_run(SUMMARY_KEY) or "").rpartition("|")
         if expression != settings.notify_summary or float(last) - now > AHEAD_MAX_S:
-            self.history.set_meta(SUMMARY_KEY, f"{settings.notify_summary}|{due}")
+            self._save_run(SUMMARY_KEY, f"{settings.notify_summary}|{due}")
             return None
         return due if due > float(last) else None
 
@@ -573,7 +610,7 @@ class Monitor:
             return
         text = await asyncio.to_thread(self.build_summary, due)
         self.alerts.send_summary(text)
-        await asyncio.to_thread(self.history.set_meta, SUMMARY_KEY, f"{self._settings().notify_summary}|{due}")
+        await asyncio.to_thread(self._save_run, SUMMARY_KEY, f"{self._settings().notify_summary}|{due}")
 
     def _drive_name(self, ids: list[str], fallback: str) -> str:
         """The name given to a drive, by any of its stable names, or fallback."""
@@ -610,19 +647,26 @@ class Monitor:
         may be another fan, without a sensor), but not while settings.json is
         broken and the environment stands in, nor while the chip of a fan is
         not known: with the fans set by the environment, it is found at each
-        start, and later when its driver loads late. A failed write (a full
-        disk) is logged once and tried again at the next look: it never
-        keeps the alerts from being updated.
+        start, and later when its driver loads late. A read or a write that
+        fails (a full disk, or one that does not answer) is logged once and
+        tried again at the next look: it never keeps the alerts from being
+        updated.
         """
+        turning = {_fan_key(pwm) for pwm in settings.pwms if self._reading(pwm)[1]}
         if self._spun is None:
-            saved = self.history.get_meta(SPUN_KEY)
+            try:
+                saved = self.history.get_meta(SPUN_KEY)
+                self._worked("reading the fans seen turning")
+            except sqlite3.Error as err:  # nothing is saved over those of the runs before
+                self._failed("reading the fans seen turning", err)
+                return turning
             try:
                 self._spun_saved = {str(key) for key in json.loads(saved or "[]")}
             except (ValueError, TypeError):  # not a list: written again below
                 self._spun_saved = set()
             self._spun = set(self._spun_saved)
         chosen = {_fan_key(pwm) for pwm in settings.pwms}
-        self._spun |= {_fan_key(pwm) for pwm in settings.pwms if self._reading(pwm)[1]}
+        self._spun |= turning
         if self._settings_ok() and all(pwm.chip for pwm in settings.pwms):
             self._spun &= chosen
         if self._spun != self._spun_saved:
@@ -764,9 +808,33 @@ class Monitor:
         return found
 
     def smart(self) -> dict[str, dict[str, Any]]:
-        """The last SMART data of the monitored drives. Blocking: SQLite."""
+        """The last SMART data of the monitored drives. Blocking: SQLite.
+
+        While the database cannot be read (its disk does not answer, the
+        file is damaged), those it gave last: a drive that was failing still
+        is, and the alerts of everything else go out. With those that it
+        could not take (a full disk): a drive that fails now is told.
+        """
+        try:
+            self._smart_known = self.history.smart()
+            self._worked("reading the SMART data")
+        except sqlite3.Error as err:
+            self._failed("reading the SMART data", err)
         monitored = self._settings().monitor_drives
-        return {device: data for device, data in self.history.smart().items() if device in monitored}
+        newest = {**(self._smart_known or {}), **self._smart_unsaved}
+        return {device: dict(data) for device, data in newest.items() if device in monitored}
+
+    def _save_smart(self, device: str, data: dict[str, Any], ts: int, trend: dict[str, float]) -> None:
+        """Keep a reading of a drive, and its counters in the trend; in memory while it cannot be saved. Blocking: SQLite."""
+        self._smart_unsaved[device] = {"time": ts, **data}
+        try:
+            self.history.save_smart(device, data, ts)
+            self._smart_unsaved.pop(device, None)
+            self.history.record_smart(device, trend, ts)
+        except sqlite3.Error as err:
+            self._failed("saving the SMART data", err)
+        else:
+            self._worked("saving the SMART data")
 
     @property
     def smart_refreshing(self) -> bool:
@@ -795,19 +863,20 @@ class Monitor:
 
     async def _read_drives(self, devices: Iterable[str], now: float) -> None:
         """Read the SMART data of these drives and keep it, and note which run a self-test. _smart_lock is held."""
-        previous = await asyncio.to_thread(self.history.smart)
+        previous = await asyncio.to_thread(self.smart)
         for device in devices:
             data = await self._smart_reader(device)
             self._note_test(device, data, now)
             if data.get("status") == STATUS_STANDBY and device in previous:
-                old = dict(previous[device])
-                old.pop("time", None)
+                old = previous[device]
+                ts = old.pop("time")
                 old.update(asleep=True, testing=False)
-                await asyncio.to_thread(self.history.save_smart, device, old, previous[device]["time"])
+                await asyncio.to_thread(self._save_smart, device, old, ts, {})
                 continue
-            await asyncio.to_thread(self.history.save_smart, device, data)
-            if data.get("status") not in (STATUS_STANDBY, STATUS_ERROR):
-                await asyncio.to_thread(self.history.record_smart, device, trend_values(data))
+            if data.get("status") == STATUS_STANDBY and self._smart_known is None:
+                continue  # the database may have data of this drive, and could not be read: they are not written over
+            fresh = data.get("status") not in (STATUS_STANDBY, STATUS_ERROR)
+            await asyncio.to_thread(self._save_smart, device, data, int(time.time()), trend_values(data) if fresh else {})
         await self._tell_tests(now)
 
     def _note_test(self, device: str, data: dict[str, Any], now: float) -> None:
@@ -828,7 +897,7 @@ class Monitor:
         """After a start of the web UI, a long self-test of the run before may still be under way: follow_selftests looks."""
         now = time.time() if now is None else now
         for device in self._settings().monitor_drives:
-            began = await asyncio.to_thread(self.history.get_meta, f"selftest_long_started_{device}")
+            began = await asyncio.to_thread(self._last_run, f"selftest_long_started_{device}")
             if began is not None and 0 <= now - float(began) < LONG_TEST_GUARD:
                 self._under_test.setdefault(device, (float(began), 0.0))
 
@@ -874,22 +943,22 @@ class Monitor:
                 continue
             for device in settings.monitor_drives:
                 key = f"selftest_{kind}_{device}"
-                last = await asyncio.to_thread(self.history.get_meta, key)
+                last = await asyncio.to_thread(self._last_run, key)
                 if last is not None and due <= float(last) <= now + AHEAD_MAX_S:
                     continue
-                long_last = await asyncio.to_thread(self.history.get_meta, f"selftest_long_started_{device}")
+                long_last = await asyncio.to_thread(self._last_run, f"selftest_long_started_{device}")
                 if long_last is not None and -AHEAD_MAX_S <= now - float(long_last) < LONG_TEST_GUARD:
                     continue
                 result = await self._selftest(device, kind)
                 if result.get("status") == STATUS_STANDBY:
                     continue
-                await asyncio.to_thread(self.history.set_meta, key, str(now))
+                await asyncio.to_thread(self._save_run, key, str(now))
                 name = os.path.basename(device)
                 if result.get("status") == "started":
                     started.append((device, kind))
                     self._under_test[device] = (now, now)
                     if kind == "long":
-                        await asyncio.to_thread(self.history.set_meta, f"selftest_long_started_{device}", str(now))
+                        await asyncio.to_thread(self._save_run, f"selftest_long_started_{device}", str(now))
                     if self._log is not None:
                         self._log(f"SMART {kind} self-test started on {name}")
                 elif self._log is not None:

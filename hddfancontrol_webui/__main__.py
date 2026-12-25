@@ -9,10 +9,12 @@ to that socket (privsep.py).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import shutil
 import signal
+import sqlite3
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
@@ -48,6 +50,7 @@ from .const import (
     VERSION,
     env_flag,
 )
+from .echo import LogHandler
 from .fancontrol import FanController, PwmWriter
 from .hardware import Hardware
 from .history import History
@@ -70,6 +73,7 @@ from .smart import read_smart, start_selftest
 from .supervisor import Daemon, LogBuffer, Supervisor
 from .templog import TempLog
 from .updates import UpdateCheck
+from .watchdog import Watchdog
 from .web import STATE, create_app
 
 # Where the package is imported from (root's): the gateway imports it from there only.
@@ -249,6 +253,8 @@ def build() -> Core:
         task = asyncio.create_task(start_all(), name="startup")
         updates: UpdateCheck | None = app[STATE].get("updates")
         update_task = asyncio.create_task(updates.run(), name="updates") if updates is not None else None
+        watchdog = Watchdog(fans.writer.full_speed_at_once, lambda text: logs.add(SOURCE_FAN_CONTROL, text))
+        watchdog_task = asyncio.create_task(watchdog.run(), name="watchdog")
         yield
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
@@ -259,7 +265,9 @@ def build() -> Core:
         await monitor.stop()
         await alerts.stop()
         await supervisor.stop()
-        history.close()
+        await cancel_and_wait(watchdog_task)
+        with contextlib.suppress(sqlite3.Error):  # its disk may not answer: SQLite takes up again where it was
+            history.close()
 
     app.cleanup_ctx.append(lifecycle)
     if env_flag(env, "CHECK_UPDATES", True):
@@ -372,7 +380,7 @@ async def serve(core: Core) -> None:
 # ---------------------------
 def main() -> None:
     """Run until SIGTERM or SIGINT, which stop the daemons and give the fans back."""
-    logging.basicConfig(level=logging.INFO, format="[webui] %(levelname)s %(name)s: %(message)s")
+    logging.basicConfig(level=logging.INFO, format="[webui] %(levelname)s %(name)s: %(message)s", handlers=[LogHandler()])
     # Everything the core writes in /config (history, settings, labels) is root's alone.
     os.umask(0o077)
     core = build()

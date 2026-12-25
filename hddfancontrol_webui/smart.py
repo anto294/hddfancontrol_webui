@@ -7,11 +7,11 @@ web UI shows, plus the attribute table for the details.
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
 import json
+import subprocess
 from typing import Any
 
+from .aio import run_program
 from .const import SMARTCTL_BIN
 from .drivedb import lookup
 
@@ -266,7 +266,7 @@ def trend_values(summary: dict[str, Any]) -> dict[str, float]:
 async def read_smart(device: str, smartctl: str = SMARTCTL_BIN, limit_s: float = SMARTCTL_TIMEOUT) -> dict[str, Any]:
     """Run smartctl on a drive and summarize what it says. It gets limit_s seconds."""
     try:
-        proc = await asyncio.create_subprocess_exec(
+        code, output = await run_program(
             smartctl,
             "-j",
             "-a",
@@ -276,27 +276,20 @@ async def read_smart(device: str, smartctl: str = SMARTCTL_BIN, limit_s: float =
             "-n",
             "standby",
             device,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            limit_s=limit_s,
         )
+    except TimeoutError:
+        return {"status": STATUS_ERROR, "messages": [f"smartctl did not answer within {limit_s:g} s"]}
     except OSError as err:
         return {"status": STATUS_ERROR, "messages": [str(err)]}
-    try:
-        output, _ = await asyncio.wait_for(proc.communicate(), limit_s)
-    except TimeoutError:
-        with contextlib.suppress(ProcessLookupError):
-            proc.kill()
-        # A process stuck in the kernel dies only when its I/O returns: do not wait for it.
-        with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(proc.wait(), 5)
-        return {"status": STATUS_ERROR, "messages": [f"smartctl did not answer within {limit_s:g} s"]}
     try:
         data = json.loads(output)
     except (json.JSONDecodeError, UnicodeDecodeError):
         return {"status": STATUS_ERROR, "messages": ["smartctl gave no JSON"]}
     if not isinstance(data, dict):
         return {"status": STATUS_ERROR, "messages": ["smartctl gave no JSON"]}
-    return summarize(data, proc.returncode or 0)
+    return summarize(data, code)
 
 
 # ---------------------------
@@ -310,31 +303,18 @@ async def start_selftest(device: str, kind: str, smartctl: str = SMARTCTL_BIN, l
     if kind not in ("short", "long"):
         raise ValueError(kind)
     try:
-        proc = await asyncio.create_subprocess_exec(
-            smartctl,
-            "-j",
-            "-n",
-            "standby",
-            "-t",
-            kind,
-            device,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
+        code, output = await run_program(
+            smartctl, "-j", "-n", "standby", "-t", kind, device, stderr=subprocess.DEVNULL, limit_s=limit_s
         )
+    except TimeoutError:
+        return {"status": STATUS_ERROR, "messages": [f"smartctl did not answer within {limit_s:g} s"]}
     except OSError as err:
         return {"status": STATUS_ERROR, "messages": [str(err)]}
-    try:
-        output, _ = await asyncio.wait_for(proc.communicate(), limit_s)
-    except TimeoutError:
-        with contextlib.suppress(ProcessLookupError):
-            proc.kill()
-        return {"status": STATUS_ERROR, "messages": [f"smartctl did not answer within {limit_s:g} s"]}
     try:
         data = json.loads(output)
     except (json.JSONDecodeError, UnicodeDecodeError):
         data = {}
     messages = _messages(data) if isinstance(data, dict) else []
-    code = proc.returncode or 0
     if code & EXIT_OPEN_FAILED and any("STANDBY" in m.upper() or "SLEEP" in m.upper() for m in messages):
         return {"status": STATUS_STANDBY}
     if code & (EXIT_COMMAND_FAILED | EXIT_OPEN_FAILED | 0x04):

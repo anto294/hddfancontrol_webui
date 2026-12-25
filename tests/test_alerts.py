@@ -6,6 +6,7 @@ import ipaddress
 import json
 import socket
 import sqlite3
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -15,14 +16,15 @@ from aiohttp import web
 from aiohttp.abc import AbstractResolver, ResolveResult
 from aiohttp.test_utils import TestServer
 
+from hddfancontrol_webui import alerts as alerts_module
 from hddfancontrol_webui import fancontrol
 from hddfancontrol_webui import notify as notify_module
-from hddfancontrol_webui.alerts import NOTE_GRACE_S, URGENT_KINDS, Alerts, render
+from hddfancontrol_webui.alerts import NOTE_GRACE_S, RAISED_KEY, URGENT_KINDS, Alerts, render
 from hddfancontrol_webui.hardware import Hardware
 from hddfancontrol_webui.history import History
 from hddfancontrol_webui.monitor import FAN_STALL_SECONDS, FAN_WRITE_SECONDS, SPUN_KEY, Monitor
 from hddfancontrol_webui.notify import NotifyError, send
-from hddfancontrol_webui.settings import Settings, from_dict
+from hddfancontrol_webui.settings import NOTIFY_LANGUAGES, Settings, from_dict
 
 from .test_monitor import DRIVE, RECENT, make_monitor
 
@@ -473,6 +475,85 @@ def test_the_fan_of_another_chip_is_not_the_chosen_one(tmp_path: Path, fake_sys:
     monitor.conditions(status, now=0)
     assert "stalled:" + PWM1 not in monitor.conditions(status, now=FAN_STALL_SECONDS)
     assert "it87" in (monitor.history.get_meta(SPUN_KEY) or "")  # still chosen: not forgotten
+    monitor.history.close()
+
+
+def test_the_texts_are_read_at_the_start(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """When there is something to say, their disk may not answer: from then on nobody opens them again."""
+    before = {lang: render(lang, "alert.drive_missing", {"drive": "sda"}) for lang in NOTIFY_LANGUAGES}
+    assert len(set(before.values())) == len(NOTIFY_LANGUAGES)
+    alerts_module.texts.cache_clear()
+    Alerts(Settings, lambda _: None)
+    monkeypatch.setattr(alerts_module, "I18N_DIR", tmp_path)
+    assert {lang: render(lang, "alert.drive_missing", {"drive": "sda"}) for lang in NOTIFY_LANGUAGES} == before
+    assert not any(key.startswith("tab.") for key in alerts_module.texts("it"))  # only what the messages are made of
+
+
+async def test_the_alerts_go_out_while_the_database_does_not_answer(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With a /config that hangs only the history is lost: what starts and ends is told, and what SMART said counts on."""
+    monkeypatch.setattr("hddfancontrol_webui.monitor.FRESH_SAMPLE_SECONDS", 10**9)
+    logged: list[str] = []
+    sent: list[str] = []
+    answers = threading.Event()
+
+    async def sender(url: str, fmt: str, text: str, urgent: bool) -> None:
+        sent.append(text)
+
+    def sample(minute: int, temp: float) -> None:
+        when = f"{RECENT[:10]}T00:{minute:02}:00Z"
+        line = {"time_utc": when, "measures": [{"device": "sda", "temp_celcius": temp}]}
+        with monitor.temp_log.path.open("a") as log:  # as hddfancontrol does: written over, it may look the same as before
+            log.write(json.dumps(line) + "\n")
+
+    monitor = conditions_monitor(tmp_path, fake_sys, fake_dev, drive_temp_max=50, notify_url="http://192.0.2.1/x")
+    monitor.alerts = Alerts(monitor._settings, logged.append, sender, store=monitor.history)
+    monitor.history.save_smart(DRIVE, {"status": "failing", "warnings": []})
+    sample(1, 30.0)
+    await monitor._record_step()
+    assert set(monitor.alerts.active) == {f"smart:{DRIVE}"}
+    with pytest.raises(TimeoutError):
+        monitor.history._disk.call(lambda: answers.wait(5), 0.1)
+    (fake_sys / "class/hwmon/hwmon2/fan1_input").write_text("0\n")
+    for minute, temp, active in ((2, 55.0, {f"smart:{DRIVE}", HOT}), (3, 30.0, {f"smart:{DRIVE}"})):
+        sample(minute, temp)
+        with pytest.raises(sqlite3.OperationalError, match="does not answer"):
+            await monitor._record_step()  # the history misses the sample, which the loop logs
+        assert set(monitor.alerts.active) == active
+    await monitor.alerts.flush()
+    assert len(sent) == 3 and "sda" in sent[1] and "55" in sent[1] and "sda" in sent[2]
+    assert monitor._fans[PWM1][1] == 0  # read now, for the alert of a fan that stops
+    assert sum("cannot keep the notes" in line for line in logged) == 1
+    answers.set()
+    assert monitor.history._disk._late is not None and monitor.history._disk._late.result(5)
+    await monitor._record_step()
+    assert monitor.history.get_meta(RAISED_KEY) is not None
+    await monitor.alerts.stop()
+    monitor.history.close()
+
+
+def test_the_fans_seen_turning_are_read_again_when_the_database_answers(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Asked at the start of a run and not read, those of the runs before are not lost, nor written over."""
+    monitor = conditions_monitor(tmp_path, fake_sys, fake_dev)
+    logged: list[str] = []
+    monitor._log = logged.append
+    monitor.history.set_meta(SPUN_KEY, json.dumps([PWM1]))
+    (fake_sys / "class/hwmon/hwmon2/fan1_input").write_text("0\n")
+    monitor.record_once()
+    read = monitor.history.get_meta
+
+    def hanging(key: str) -> str | None:
+        raise sqlite3.OperationalError("the disk does not answer")
+
+    monkeypatch.setattr(monitor.history, "get_meta", hanging)
+    for _ in range(2):
+        assert monitor._seen_turning(monitor._settings()) == set()  # it stands still, and nobody knows of it
+    assert len(logged) == 1 and "does not answer" in logged[0]
+    monkeypatch.setattr(monitor.history, "get_meta", read)
+    assert monitor._seen_turning(monitor._settings()) == {PWM1} and "works again" in logged[-1]
     monitor.history.close()
 
 

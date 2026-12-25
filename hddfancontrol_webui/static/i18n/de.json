@@ -534,6 +534,7 @@
   "error.wrong_setup_code": "Falscher Einrichtungscode. Kopiere ihn erneut aus dem Protokoll des Containers: Er ändert sich bei jedem Start.",
   "error.already_set_up": "Benutzername und Passwort sind bereits festgelegt: Melde dich an.",
   "error.core_unavailable": "Der Dienst der Lüftersteuerung hat nicht geantwortet. Versuche es gleich noch einmal; wenn es so bleibt, sieh im Protokoll des Containers nach.",
+  "error.history_unavailable": "Verlauf und SMART-Daten in /config lassen sich nicht lesen: Möglicherweise antwortet das Laufwerk nicht. Näheres steht im Protokoll.",
   "error.forbidden": "Nicht erlaubt.",
   "error.bmc_no_test": "Die Lüfter eines BMC bleiben nie stehen: Sie brauchen keinen PWM-Test.",
   "bmc.fans": "Lüfter",

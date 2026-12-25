@@ -32,10 +32,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from functools import cache
+from functools import cache, partial
 from pathlib import Path
 from typing import Any
 
@@ -44,7 +45,7 @@ from .const import AHEAD_MAX_S
 from .cron import parse
 from .history import History
 from .notify import NotifyError, send
-from .settings import Settings
+from .settings import NOTIFY_LANGUAGES, Settings
 
 I18N_DIR = Path(__file__).parent / "static" / "i18n"
 
@@ -109,6 +110,8 @@ URGENT_KINDS = (
 )
 # At most this many held messages go in the message sent after the quiet hours.
 HELD_LINES = 20
+# The texts of static/i18n that the messages are made of: the others are the page's.
+MESSAGE_KEYS = ("alert.", "summary.", "smart.warn.")
 
 Condition = tuple[str, dict[str, Any]]
 Sender = Callable[[str, str, str, bool], Awaitable[None]]
@@ -120,12 +123,10 @@ Message = tuple[str, str, str, bool]
 # ---------------------------
 @cache
 def texts(lang: str) -> dict[str, str]:
-    """The texts of the web UI in lang, over the English ones."""
-    english: dict[str, str] = json.loads((I18N_DIR / "en.json").read_text(encoding="utf-8"))
-    if lang == "en":
-        return english
-    other: dict[str, str] = json.loads((I18N_DIR / f"{lang}.json").read_text(encoding="utf-8"))
-    return {**english, **other}
+    """The texts of the messages (MESSAGE_KEYS) in lang, over the English ones."""
+    data: dict[str, str] = json.loads((I18N_DIR / f"{lang}.json").read_text(encoding="utf-8"))
+    own = {key: text for key, text in data.items() if key.startswith(MESSAGE_KEYS)}
+    return own if lang == "en" else {**texts("en"), **own}
 
 
 # ---------------------------
@@ -173,7 +174,13 @@ class Alerts:
 
         With store, the notes taken survive a restart in its database.
         uptime times NOTE_GRACE_S: the clock can jump just after a boot.
+        The texts are read now: an alert is raised on the event loop, which
+        controls the fans, maybe because the disk that holds them, with the
+        image of the container, does not answer any more.
         """
+        for lang in NOTIFY_LANGUAGES:
+            with suppress(OSError, ValueError):  # raised again by whoever uses it: a broken file keeps nothing from starting
+                texts(lang)
         self._settings = settings
         self._log = log
         self._send = sender
@@ -192,6 +199,7 @@ class Alerts:
         # The first HELD_LINES messages of the quiet hours, and how many there were in all.
         self._held: list[str] = []
         self._held_count = 0
+        self._store_failed = False
         # When each kind of alert started, for the summary: kept RAISED_KEEP_S, in the store across restarts.
         self.raised: list[tuple[float, str]] = []
         if store is not None:
@@ -266,7 +274,7 @@ class Alerts:
         for key in dropped:
             del self.acks[key]
         if dropped and self._store is not None:
-            await asyncio.to_thread(self._store.delete_notes, dropped)
+            await self._keep(partial(self._store.delete_notes, dropped))
         for key in [k for k in self.active if k not in conditions]:
             alert = self.active.pop(key)
             self._log("Over: " + render("en", f"alert.{alert['kind']}", alert["params"]))
@@ -280,7 +288,18 @@ class Alerts:
         changed = len(self.raised) != count or len(kept) != len(self.raised)
         self.raised = kept
         if changed and self._store is not None:
-            await asyncio.to_thread(self._store.set_meta, RAISED_KEY, json.dumps(self.raised))
+            await self._keep(partial(self._store.set_meta, RAISED_KEY, json.dumps(self.raised)))
+
+    async def _keep(self, write: Callable[[], None]) -> None:
+        """Write to the store. A failure is logged, once until it works again: what starts and ends is told all the same."""
+        try:
+            await asyncio.to_thread(write)
+        except sqlite3.Error as err:
+            if not self._store_failed:
+                self._log(f"WARNING: cannot keep the notes and the count of the alerts: {err}")
+            self._store_failed = True
+        else:
+            self._store_failed = False
 
     def _remind(self, settings: Settings, now: float) -> None:
         """Send again the alerts still on after notify_repeat_h hours, unless taken note of."""

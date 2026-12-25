@@ -534,6 +534,7 @@
   "error.wrong_setup_code": "Codice di configurazione sbagliato. Copialo di nuovo dal log del container: cambia a ogni avvio.",
   "error.already_set_up": "Nome utente e password sono già impostati: accedi.",
   "error.core_unavailable": "Il servizio di controllo ventole non ha risposto. Riprova tra poco; se continua, guarda i log del container.",
+  "error.history_unavailable": "Impossibile leggere lo storico e i dati SMART in /config: forse il disco non risponde. I dettagli sono nei log.",
   "error.forbidden": "Non consentito.",
   "error.bmc_no_test": "Le ventole di un BMC non si fermano mai: non serve il test PWM.",
   "bmc.fans": "Ventole",

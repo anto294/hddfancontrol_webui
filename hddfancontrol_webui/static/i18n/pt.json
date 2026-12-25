@@ -534,6 +534,7 @@
   "error.wrong_setup_code": "Código de configuração incorreto. Copie-o de novo do log do contêiner: ele muda a cada inicialização.",
   "error.already_set_up": "O usuário e a senha já foram definidos: entre.",
   "error.core_unavailable": "O serviço de controle das ventoinhas não respondeu. Tente de novo em instantes; se continuar, veja os logs do contêiner.",
+  "error.history_unavailable": "Não foi possível ler o histórico e os dados SMART em /config: talvez o disco não esteja respondendo. Veja os detalhes nos logs.",
   "error.forbidden": "Não permitido.",
   "error.bmc_no_test": "As ventoinhas de um BMC nunca param: não precisam de teste PWM.",
   "bmc.fans": "Ventoinhas",

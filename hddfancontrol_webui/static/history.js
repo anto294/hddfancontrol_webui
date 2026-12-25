@@ -262,6 +262,7 @@ async function loadHistory() {
   $("history-csv").setAttribute("href", `/api/history.csv?hours=${encodeURIComponent(hours)}`);
   try {
     const data = await api("GET", `/api/history?hours=${encodeURIComponent(hours)}`);
+    clearAlert("history");
     const of = (kind) => data.series.filter((s) => s.kind === kind);
     const settings = state.settings;
     const refs = [];
@@ -275,6 +276,7 @@ async function loadHistory() {
     drawChart($("chart-rpm"), data, of("rpm"), { unit: "", labelOf: pwmLabel, kind: "rpm", hiddenByDefault: hidden, title: t("history.rpm") });
     drawChart($("chart-pwm"), data, of("pwm"), { unit: "%", labelOf: pwmLabel, kind: "pwm", hiddenByDefault: hidden, title: t("history.pwm") });
   } catch (error) {
-    alertBanner(errorText(error));
+    // Without any answer, pollStatus says so.
+    if (error.data !== undefined && state.tab === "history") alertBanner(errorText(error), "history");
   }
 }

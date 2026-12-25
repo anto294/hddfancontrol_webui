@@ -41,7 +41,7 @@ Without a usable gateway user (as root: a missing user, root itself or root's gr
 there is no gateway and no web UI, but the core still controls the fans. It never
 falls back to `nobody`.
 
-Every program is started with `asyncio.create_subprocess_exec`, never through a shell,
+Every program of the core is started with `aio.start_program`, never through a shell,
 and every value that reaches a command line has been checked by `settings.from_dict`.
 
 ## Inside the core
@@ -62,9 +62,15 @@ and every value that reaches a command line has been checked by `settings.from_d
 | `backup.py` | The settings and the names in one document, exported and imported (`/api/backup`) |
 | `updates.py` | Once a day, the latest release on GitHub, for the footer of the page (`CHECK_UPDATES`) |
 | `privsep.py`, `tls.py`, `auth.py` | The gateway's user and folders, TLS, credentials |
+| `watchdog.py` | A thread that puts the fans at full speed when the event loop stands still all the same |
+| `aio.py`, `storage.py`, `echo.py` | What must not hold the event loop: programs, a disk that does not answer, the lines on stdout and stderr |
 
-Nothing blocks the event loop: file and SQLite work goes through
-`asyncio.to_thread`, programs through `asyncio.create_subprocess_exec`.
+Nothing blocks the event loop: file and SQLite work goes through `asyncio.to_thread`,
+programs through `aio.start_program`. That one starts each program from a thread of its
+own: asyncio starts them on the event loop, which stands still until the kernel has read
+the program from its disk ([why](decisions.md#fan-control)). A test
+(`tests/test_core.py`) runs the whole core and fails if its event loop opens a file, but
+in `/sys`, `/dev` and `/proc`, or starts a program.
 
 The control of the fans waits for none of those threads. They are few (asyncio starts
 four more than there are processors), and when the disk of `/config` does not answer,
@@ -73,6 +79,12 @@ needs of that disk, to read the newest sample and to save the state of the fans,
 is `storage.DiskThread`: a thread for each, waited for `READ_PATIENCE_S` (1 s) and
 `STATE_PATIENCE_S` (5 s) at most. The status of the page reads the sample in the same
 way ([why](decisions.md#fan-control)).
+
+The database has a `DiskThread` too, the only thread that uses it (`_on_disk` of
+`history.py`), and whoever asks waits `PATIENCE_S` (30 s) at most. When a call is late
+the next ones are refused at once, with an `sqlite3.OperationalError`, until it ends. So
+the alerts go on without the history, and the page is told that it cannot be read (503
+`history_unavailable`; [why](decisions.md#data)).
 
 ## Where the data lives
 

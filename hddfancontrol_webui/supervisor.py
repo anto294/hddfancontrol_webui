@@ -16,9 +16,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import queue
 import re
-import sys
+import subprocess
 import threading
 import time
 from collections import deque
@@ -28,7 +27,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .aio import cancel_and_wait
+from .aio import Program, cancel_and_wait, start_program
 from .const import (
     HDDFANCONTROL_BIN,
     HDIDLE_BIN,
@@ -45,6 +44,7 @@ from .const import (
     SOURCE_WEBUI,
     STOP_TIMEOUT,
 )
+from .echo import Echo
 from .fancontrol import NULL_HOLD_INTERVALS, SAFETY_HOT, DriveTemps, FanController, NotManual
 from .hardware import Hardware
 from .settings import (
@@ -75,9 +75,6 @@ MODE_FANS_MISSING = "fans_missing"
 # A program that ended by itself, until it is started again (Daemon.state).
 STATE_RESTARTING = "restarting"
 
-
-# Lines waiting for stdout at most; more are dropped from stdout (never from the buffer).
-ECHO_QUEUE = 1000
 # The PWM test of one output takes a few minutes; past this it is stopped.
 PWM_TEST_MAX_S = 600.0
 # The temperatures are old, and the PWM test stops, after 3 intervals and at least this.
@@ -125,25 +122,21 @@ class LogBuffer:
     """The last lines of every process, numbered so a client asks only for new ones.
 
     Every line also goes to stdout with its source, so docker logs keeps
-    showing what the upstream image showed. A thread of its own writes
-    them, from a queue of at most ECHO_QUEUE lines: add() runs on the
-    event loop, next to the fan control, and must never wait for a stdout
-    that is full (a log FIFO nobody reads) nor fail with one that is gone
-    (BrokenPipeError). Lines that do not fit are dropped from stdout only,
-    and counted in the next line that gets through.
+    showing what the upstream image showed. An Echo writes them: add() runs
+    on the event loop, next to the fan control, and must never wait for a
+    stdout that is full (a log FIFO nobody reads) nor fail with one that is
+    gone (BrokenPipeError). Lines that do not fit are dropped from stdout
+    only.
     """
 
     def __init__(self, maxlen: int = LOG_BUFFER_LINES, echo: bool = True) -> None:
         """Keep at most maxlen lines."""
         self._lines: deque[dict[str, Any]] = deque(maxlen=maxlen)
         self._seq = 0
-        self._echo = echo
+        self._echo = Echo("stdout") if echo else None
         # Lines come from the event loop and from worker threads (the hooks of
         # Daemon run in one): numbering and reading must not interleave.
         self._lock = threading.Lock()
-        self._queue: queue.Queue[str | None] = queue.Queue(maxsize=ECHO_QUEUE)
-        self._dropped = 0
-        self._writer: threading.Thread | None = None
 
     @property
     def last_seq(self) -> int:
@@ -156,41 +149,13 @@ class LogBuffer:
         with self._lock:
             self._seq += 1
             self._lines.append({"seq": self._seq, "time": datetime.now(UTC).isoformat(), "source": source, "text": text})
-        if self._echo:
-            self._echo_line(f"[{source}] {text}")
-
-    def _echo_line(self, line: str) -> None:
-        """Queue a line for stdout without waiting; drop it when the queue is full."""
-        with self._lock:
-            if self._writer is None:
-                self._writer = threading.Thread(target=self._write_echo, name="log-echo", daemon=True)
-                self._writer.start()
-            if self._dropped:
-                line = f"{line} ({self._dropped} earlier lines were not echoed: stdout was too slow)"
-            try:
-                self._queue.put_nowait(line)
-            except queue.Full:
-                self._dropped += 1
-            else:
-                self._dropped = 0
-
-    def _write_echo(self) -> None:
-        """The echo thread: write each queued line to stdout until close(); a failing stdout loses the line, nothing else."""
-        while (line := self._queue.get()) is not None:
-            try:
-                print(line, file=sys.stdout, flush=True)
-            except (OSError, ValueError):  # stdout gone or closed: the line stays in the buffer
-                pass
+        if self._echo is not None:
+            self._echo.put(lambda: f"[{source}] {text}")
 
     def close(self, timeout: float = 2.0) -> None:
-        """Let the echo thread write what is queued, for at most timeout seconds (at exit)."""
-        with self._lock:
-            writer = self._writer
-        if writer is None:
-            return
-        with contextlib.suppress(queue.Full):
-            self._queue.put(None, timeout=timeout)
-        writer.join(timeout)
+        """Let the echo write what is queued, for at most timeout seconds (at exit)."""
+        if self._echo is not None:
+            self._echo.close(timeout)
 
     def since(self, seq: int) -> list[dict[str, Any]]:
         """Return the lines newer than seq that are still kept."""
@@ -201,24 +166,22 @@ class LogBuffer:
 # ---------------------------
 #   _terminate
 # ---------------------------
-async def _terminate(proc: asyncio.subprocess.Process) -> None:
+async def _terminate(proc: Program) -> None:
     """Ask a process to stop, and kill it if it does not in time."""
     if proc.returncode is not None:
         return
-    with contextlib.suppress(ProcessLookupError):
-        proc.terminate()
+    proc.terminate()
     try:
         await asyncio.wait_for(proc.wait(), STOP_TIMEOUT)
     except TimeoutError:
-        with contextlib.suppress(ProcessLookupError):
-            proc.kill()
+        proc.kill()
         await proc.wait()
 
 
 # ---------------------------
 #   _pump
 # ---------------------------
-async def _pump(proc: asyncio.subprocess.Process, log: Callable[[str], None]) -> None:
+async def _pump(proc: Program, log: Callable[[str], None]) -> None:
     """Pass every line of the output of a process to log, until it closes."""
     if proc.stdout is None:
         return
@@ -306,18 +269,18 @@ class Daemon:
                         "group": self._user[1],
                         "extra_groups": [],
                         "umask": 0o077,
-                        "stdin": asyncio.subprocess.DEVNULL,
+                        "stdin": subprocess.DEVNULL,
                         "start_new_session": True,
                     }
-                proc = await asyncio.create_subprocess_exec(
+                proc = await start_program(
                     self.binary,
                     *args,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.STDOUT,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
                     env=self._env,
                     **extra,
                 )
-            except Exception as err:  # not only an OSError: no thread for its watcher is a RuntimeError (Python 3.11)
+            except Exception as err:  # not only an OSError: no thread for it is a RuntimeError
                 log(f"Cannot start {self.binary}: {err}")
                 self.state = "failed"
             else:
@@ -1286,15 +1249,15 @@ class Supervisor:
                 result.update(status="failed", error=match.group(1))
 
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await start_program(
                 self.hddfancontrol.binary,
                 "-v",
                 "INFO",
                 "pwm-test",
                 "--pwm",
                 path,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
             )
         except OSError as err:
             log(f"Cannot start {self.hddfancontrol.binary}: {err}")

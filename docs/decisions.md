@@ -245,6 +245,42 @@ too old, and back to its chip at the stop. The names of the drives are read on t
 loop again (they were moved to a thread on 2026-11-17, should `/dev` hang): `/dev` is in
 memory, and they take less than a millisecond. (2026-12-25)
 
+**Programs are started from a thread.** `aio.start_program` stands in for
+`asyncio.create_subprocess_exec`: a daemon thread for each program starts it and waits
+for its end. Why: asyncio starts a program on the event loop, and that call returns only
+once the kernel has read the program from its disk. The image of a container is often on
+the pool of `/config` or of the drives. When that one did not answer, the next SMART
+reading, or the next start of hddfancontrol or hd-idle, stopped all that the core does,
+with the fans at their last speed. Seen in a VM: a drive at 61 °C with a maximum of 50,
+and a fan that stayed at 43 % until the disk was back; now it goes to full speed at the
+next look, and the page goes on. Whoever gives up meanwhile (a restart, a stop) leaves
+no program behind: it is killed as soon as it has started. With Python 3.11 programs are
+started without `vfork`, because its first releases (Debian 12 has 3.11.2) hold every
+thread for that long. (2026-12-25)
+
+**What the alerts say is read at the start.** `Alerts` loads the texts of the messages
+in all the languages (90 KB, the rest of the files is the page's). Why: they were read
+when the first alert was raised, on the event loop, and they are in the image of the
+container. A drive that disappears from a pool that does not answer raises an alert: the
+web UI stopped right there, with the fans at the speed of that moment, and told nobody.
+Found by listing every file that the event loop opens (`strace`) while the web UI works.
+(2026-12-25)
+
+**A thread watches the event loop, and puts the fans at full speed when it stands
+still.** (`watchdog.py`, after 30 s.) Why: every safety rule runs on the event loop, so
+none of them can act when something holds it up, and the fans keep their last speed. In
+one day four such things were found (the newest sample, the start of a program, the
+texts of the alerts, the source lines of a traceback): each has its own remedy, but
+there may be a fifth, or a driver that hangs. A thread and not another process, which
+could also outlive a kill: it would need to know the fans, their chips and when they are
+given back, and what kills the core (the container, systemd) starts it again, which
+finds the fans as the run before left them (`pwm-state.json`). It writes full speed
+only, never a mode, and only to the outputs that this run has taken. What it cannot see
+is a process that is stopped whole: `docker pause`, or every thread waiting for the
+disk. The simulated host has the event loop stand still too, and there it was seen that
+the log then blamed another program on an nct6775, which reads as in another mode at
+full speed. (2026-12-25)
+
 **The temperature samples of an earlier run of hddfancontrol are fenced off.** Before
 each start of hddfancontrol, `TempLog.fence` records where the file ends, and nothing
 reads what comes before again. Why: drives and extra sensors are told apart by
@@ -500,6 +536,41 @@ killed the core, which drives the fans, because of a download. Now it takes 20 M
 error in the middle can only close the connection, since the answer has begun: the
 browser then reports a download that failed. (2026-12-25)
 
+**The alerts go out without the database.** Its calls are made in a thread of its own
+(`storage.DiskThread`), for which nobody waits longer than `PATIENCE_S` (30 s), and an
+error of the database leaves out only what needs it. Why: the disk of `/config` stops
+answering when drives are in trouble, and that is when an alert matters most. The sample
+that was being written then kept the lock of the history, and everything that reads or
+writes it waited: the page, and the loop that raises the alerts. Seen in a VM whose
+`/config` was made to hang: the fans went to full speed after two minutes, and the
+message that says so left only once the disk was back; now it leaves at the next look. A
+damaged table of SMART data kept every alert from being updated in the same way. It
+takes the programs started from a thread, the texts read at the start and the log
+written by a thread, all of the same day: as long as the monitor waited for the database
+it never got to those, and with the image of the container on the same disk it would now
+have stopped the event loop there. Tried with both on one disk that hangs. Why 30 s: the
+drives of a sleeping pool may need 20 s to spin up. A call that is given up too early
+costs a line in the log: what it had to write is written all the same. The longest one,
+to delete a drive with a year of samples, takes under a second on a fast processor, and
+may take `LONG_PATIENCE_S` (120 s). The write of a setting or a name waits for as long
+as the disk does, instead: given up, and then done by the disk hours later, it would
+come into force at the next start, after the page had said that it failed. (2026-12-25)
+
+**A SMART reading counts also when it cannot be saved.** It is kept in memory until the
+next one. Why: the alerts and the page went by `history.db` alone. With a full `/config`
+the first drive whose reading could not be saved ended the round: the others were not
+read, and a drive that began to fail raised no alert, for as long as the disk was full.
+(2026-12-25)
+
+**What has run counts as run, also when that cannot be saved.** The times of the last
+summary and of the last self-tests are kept in memory until `history.db` takes them.
+Why: they were only written there, after the summary was sent or the test started. With
+a full `/config` the write failed, and at the next look the summary was due again: a
+message every 30 seconds until somebody made room, and one short self-test after the
+other for three hours. Not saved before, instead: then a full disk would mean no summary
+at all, and a sleeping drive, which is tried again every minute, would lose its test. A
+restart with the disk still full sends that summary once more. (2026-12-25)
+
 **Drives are recorded under a stable `/dev/disk/by-id` name (`wwn-` first), never
 `sdX`.** Why: `sdX` names can change at a reboot and would mix two drives' histories.
 (2026-11-16)
@@ -647,7 +718,11 @@ fails. Why: `print` ran on the event loop, next to the failsafe: a stdout that b
 (a log FIFO nobody reads) froze every safety rule, and one that fails
 (`BrokenPipeError`) killed the control loop between a failure and full speed. A line
 missing in `docker logs` is a small price; it stays in the **Logs** tab.
-(2026-11-20)
+(2026-11-20) What the modules log on stderr, errors for the most part, goes the same way
+now (`echo.py`). Why: it was written on the event loop, and for a traceback Python reads
+the lines of code from the source files, which are in the image of the container. When
+that disk did not answer, the first error to be logged, often about that same disk,
+stopped the control of the fans. (2026-12-25)
 
 **A `/config` that cannot be closed to the gateway means no gateway.** Why: the core
 runs as root on what it finds there; a gateway taken over that could write

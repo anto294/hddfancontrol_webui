@@ -15,24 +15,36 @@ everything of one drive, when the user deletes a drive that is gone.
 Long windows are answered by averaging the samples of equal time buckets in
 SQL, so a month never sends more than HISTORY_MAX_POINTS points per series.
 
-Every method blocks, and the web server calls them from worker threads.
+Every method blocks, and the web server calls them from worker threads. The
+database itself is used by one thread of its own (storage.DiskThread), which
+nobody waits for longer than PATIENCE_S: when the disk of /config does not
+answer they raise sqlite3.OperationalError, and the alerts, the page and the
+rest go on without the history.
 """
 
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import logging
 import sqlite3
-import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, Concatenate, ParamSpec, TypeVar
 
 from .const import HISTORY_MAX_POINTS
+from .storage import DiskThread
 
 _LOGGER = logging.getLogger(__name__)
+
+P = ParamSpec("P")
+R = TypeVar("R")
+
+# How long whoever asks waits for the database, and for what may have a year of samples to delete.
+PATIENCE_S = 30.0
+LONG_PATIENCE_S = 120.0
 
 KINDS = ("temp", "pwm", "rpm")
 
@@ -108,6 +120,30 @@ def time_window(hours: float, now: float | None, max_points: int) -> tuple[int, 
 
 
 # ---------------------------
+#   _on_disk
+# ---------------------------
+def _on_disk(
+    patience: float | None = None,
+) -> Callable[[Callable[Concatenate[History, P], R]], Callable[Concatenate[History, P], R]]:
+    """Run a method of History in the thread that uses the database, and wait patience seconds at most (None: PATIENCE_S).
+
+    A method made so must not call another one: it would wait for itself.
+    """
+
+    def wrap(method: Callable[Concatenate[History, P], R]) -> Callable[Concatenate[History, P], R]:
+        @functools.wraps(method)
+        def call(self: History, /, *args: P.args, **kwargs: P.kwargs) -> R:
+            try:
+                return self._disk.call(functools.partial(method, self, *args, **kwargs), patience)
+            except TimeoutError as err:  # for the callers, an error of the database like the others
+                raise sqlite3.OperationalError(str(err)) from None
+
+        return call
+
+    return wrap
+
+
+# ---------------------------
 #   History
 # ---------------------------
 class History:
@@ -122,7 +158,7 @@ class History:
         and the error is logged.
         """
         path.parent.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.Lock()
+        self._disk = DiskThread("history", PATIENCE_S)
         self._series: dict[tuple[str, str], int] = {}
         try:
             self._db = self._open(path)
@@ -142,25 +178,24 @@ class History:
         """Connect to the database, set it up and read the series. Raises sqlite3.DatabaseError."""
         db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         try:
-            with self._lock:
-                # WAL lets a read run while the recorder writes; NORMAL is safe with WAL.
-                db.execute("PRAGMA journal_mode=WAL")
-                db.execute("PRAGMA synchronous=NORMAL")
-                db.executescript(_SCHEMA)
-                for series_id, kind, name in db.execute("SELECT id, kind, name FROM series"):
-                    self._series[(kind, name)] = series_id
+            # WAL writes a sample without waiting for the disk; NORMAL is safe with WAL.
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=NORMAL")
+            db.executescript(_SCHEMA)
+            for series_id, kind, name in db.execute("SELECT id, kind, name FROM series"):
+                self._series[(kind, name)] = series_id
         except sqlite3.DatabaseError:
             db.close()
             raise
         return db
 
+    @_on_disk()
     def close(self) -> None:
         """Close the database."""
-        with self._lock:
-            self._db.close()
+        self._db.close()
 
     def _series_id(self, kind: str, name: str) -> int:
-        """Return the id of a series, creating it the first time. The lock is held."""
+        """Return the id of a series, creating it the first time. Only for the methods that run on the disk thread."""
         key = (kind, name)
         if key not in self._series:
             cursor = self._db.execute("INSERT INTO series (kind, name) VALUES (?, ?)", key)
@@ -169,36 +204,51 @@ class History:
             self._series[key] = cursor.lastrowid
         return self._series[key]
 
+    @_on_disk()
     def record(self, ts: int, values: list[tuple[str, str, float]]) -> None:
         """Store (kind, name, value) samples taken at ts. A repeated sample is ignored."""
-        with self._lock:
-            rows = [(self._series_id(kind, name), ts, value) for kind, name, value in values]
-            self._db.execute("BEGIN")
-            try:
-                self._db.executemany("INSERT OR IGNORE INTO samples (series, ts, value) VALUES (?, ?, ?)", rows)
-                # A COMMIT that fails with SQLITE_BUSY leaves the transaction open, as SQLite documents.
-                self._db.execute("COMMIT")
-            except sqlite3.Error:
-                # Left open, the transaction would make every later BEGIN fail. SQLite may
-                # have rolled it back itself already (a full disk): then there is nothing to undo.
-                if self._db.in_transaction:
-                    with contextlib.suppress(sqlite3.Error):
-                        self._db.execute("ROLLBACK")
-                raise
+        rows = [(self._series_id(kind, name), ts, value) for kind, name, value in values]
+        self._db.execute("BEGIN")
+        try:
+            self._db.executemany("INSERT OR IGNORE INTO samples (series, ts, value) VALUES (?, ?, ?)", rows)
+            # A COMMIT that fails with SQLITE_BUSY leaves the transaction open, as SQLite documents.
+            self._db.execute("COMMIT")
+        except sqlite3.Error:
+            # Left open, the transaction would make every later BEGIN fail. SQLite may
+            # have rolled it back itself already (a full disk): then there is nothing to undo.
+            if self._db.in_transaction:
+                with contextlib.suppress(sqlite3.Error):
+                    self._db.execute("ROLLBACK")
+            raise
 
     def purge(self, days: int, now: float | None = None) -> int:
-        """Delete the samples older than days, then the series left empty; return how many samples."""
+        """Delete the samples older than days, then the series left empty; return how many samples.
+
+        At most a day of them at a time: with a history made much shorter
+        (months to delete), whoever asks for something meanwhile does not
+        wait for the end, and the alerts go out.
+        """
         limit = int((now or time.time()) - days * 86400)
-        with self._lock:
-            deleted = self._db.execute("DELETE FROM samples WHERE ts < ?", (limit,)).rowcount
-            # A drive or fan gone for longer than the history leaves an empty series behind.
-            empty = self._db.execute(
-                "SELECT id, kind, name FROM series WHERE NOT EXISTS (SELECT 1 FROM samples WHERE series = series.id)"
-            ).fetchall()
-            for series_id, kind, name in empty:
-                self._db.execute("DELETE FROM series WHERE id = ?", (series_id,))
-                self._series.pop((kind, name), None)
-            return deleted
+        deleted = 0
+        while (oldest := self.oldest()) is not None and oldest < limit:
+            deleted += self._delete_before(min(oldest + 86400, limit))
+        self._drop_empty_series()
+        return deleted
+
+    @_on_disk()
+    def _delete_before(self, limit: int) -> int:
+        """Delete the samples older than limit; return how many."""
+        return self._db.execute("DELETE FROM samples WHERE ts < ?", (limit,)).rowcount
+
+    @_on_disk()
+    def _drop_empty_series(self) -> None:
+        """Delete the series without samples: a drive or fan gone for longer than the history leaves one behind."""
+        empty = self._db.execute(
+            "SELECT id, kind, name FROM series WHERE NOT EXISTS (SELECT 1 FROM samples WHERE series = series.id)"
+        ).fetchall()
+        for series_id, kind, name in empty:
+            self._db.execute("DELETE FROM series WHERE id = ?", (series_id,))
+            self._series.pop((kind, name), None)
 
     def query(self, hours: float, now: float | None = None, max_points: int = HISTORY_MAX_POINTS) -> dict[str, Any]:
         """Return every series of the last hours, averaged into at most max_points buckets."""
@@ -208,142 +258,147 @@ class History:
     def read_series(self, start: int, end: int, bucket: int) -> Iterator[dict[str, Any]]:
         """Each series between two times, averaged in buckets, read only when it is asked for.
 
-        The lock is taken for one series at a time: the recorder never waits
-        for a whole year to be read. Whoever sends them one by one (the CSV)
-        never holds more than one in memory.
+        The database is asked for one series at a time: the recorder never
+        waits for a whole year to be read. Whoever sends them one by one (the
+        CSV) never holds more than one in memory.
         """
-        with self._lock:
-            names = self._db.execute("SELECT id, kind, name FROM series ORDER BY kind, name").fetchall()
-        for series_id, kind, name in names:
-            with self._lock:
-                rows = self._db.execute(_BUCKETS, {"series": series_id, "start": start, "end": end, "size": bucket}).fetchall()
+        for series_id, kind, name in self._names():
+            rows = self._points({"series": series_id, "start": start, "end": end, "size": bucket})
             if rows:
                 yield {"kind": kind, "name": name, "points": [[ts, round(value, 2)] for ts, value in rows]}
 
+    @_on_disk()
+    def _names(self) -> list[tuple[int, str, str]]:
+        """(id, kind, name) of every series."""
+        return self._db.execute("SELECT id, kind, name FROM series ORDER BY kind, name").fetchall()
+
+    @_on_disk()
+    def _points(self, window: dict[str, int]) -> list[tuple[int, float]]:
+        """(time, average) of the buckets of one series."""
+        return self._db.execute(_BUCKETS, window).fetchall()
+
+    @_on_disk()
     def save_smart(self, device: str, data: dict[str, Any], ts: int | None = None) -> None:
         """Keep the last SMART data of a drive."""
-        with self._lock:
-            self._db.execute(
-                "INSERT OR REPLACE INTO smart (device, ts, data) VALUES (?, ?, ?)",
-                (device, int(ts or time.time()), json.dumps(data)),
-            )
+        self._db.execute(
+            "INSERT OR REPLACE INTO smart (device, ts, data) VALUES (?, ?, ?)",
+            (device, int(ts or time.time()), json.dumps(data)),
+        )
 
+    @_on_disk()
     def smart(self) -> dict[str, dict[str, Any]]:
         """Return the last SMART data of every drive, with its time."""
-        with self._lock:
-            rows = self._db.execute("SELECT device, ts, data FROM smart").fetchall()
+        rows = self._db.execute("SELECT device, ts, data FROM smart").fetchall()
         return {device: {"time": ts, **json.loads(data)} for device, ts, data in rows}
 
+    @_on_disk()
     def forget_smart(self, keep: set[str]) -> int:
         """Delete the SMART data and trend of every drive not in keep (no longer monitored or gone); return how many."""
-        with self._lock:
-            devices = [row[0] for row in self._db.execute("SELECT device FROM smart")]
-            gone = [(device,) for device in devices if device not in keep]
-            self._db.executemany("DELETE FROM smart WHERE device = ?", gone)
-            trends = [row[0] for row in self._db.execute("SELECT DISTINCT device FROM smart_history")]
-            self._db.executemany("DELETE FROM smart_history WHERE device = ?", [(d,) for d in trends if d not in keep])
-            return len(gone)
+        devices = [row[0] for row in self._db.execute("SELECT device FROM smart")]
+        gone = [(device,) for device in devices if device not in keep]
+        self._db.executemany("DELETE FROM smart WHERE device = ?", gone)
+        trends = [row[0] for row in self._db.execute("SELECT DISTINCT device FROM smart_history")]
+        self._db.executemany("DELETE FROM smart_history WHERE device = ?", [(d,) for d in trends if d not in keep])
+        return len(gone)
 
+    @_on_disk()
     def record_smart(self, device: str, values: dict[str, float], ts: int | None = None) -> None:
         """Keep the SMART counters of a reading in the trend: one reading per drive per UTC day, the newest."""
         if not values:
             return
         ts = int(ts or time.time())
         day = ts - ts % 86400
-        with self._lock:
-            self._db.execute("BEGIN")
-            try:
-                self._db.execute(
-                    "DELETE FROM smart_history WHERE device = ? AND ts >= ? AND ts < ?", (device, day, day + 86400)
-                )
-                self._db.executemany(
-                    "INSERT INTO smart_history (device, ts, key, value) VALUES (?, ?, ?, ?)",
-                    [(device, ts, key, float(value)) for key, value in values.items()],
-                )
-                self._db.execute("COMMIT")
-            except sqlite3.Error:
-                if self._db.in_transaction:
-                    with contextlib.suppress(sqlite3.Error):
-                        self._db.execute("ROLLBACK")
-                raise
+        self._db.execute("BEGIN")
+        try:
+            self._db.execute("DELETE FROM smart_history WHERE device = ? AND ts >= ? AND ts < ?", (device, day, day + 86400))
+            self._db.executemany(
+                "INSERT INTO smart_history (device, ts, key, value) VALUES (?, ?, ?, ?)",
+                [(device, ts, key, float(value)) for key, value in values.items()],
+            )
+            self._db.execute("COMMIT")
+        except sqlite3.Error:
+            if self._db.in_transaction:
+                with contextlib.suppress(sqlite3.Error):
+                    self._db.execute("ROLLBACK")
+            raise
 
+    @_on_disk()
     def smart_history(self, device: str) -> dict[str, list[list[float]]]:
         """The trend of a drive: {key: [[ts, value], ...]} in time order."""
-        with self._lock:
-            rows = self._db.execute(
-                "SELECT key, ts, value FROM smart_history WHERE device = ? ORDER BY key, ts", (device,)
-            ).fetchall()
+        rows = self._db.execute(
+            "SELECT key, ts, value FROM smart_history WHERE device = ? ORDER BY key, ts", (device,)
+        ).fetchall()
         series: dict[str, list[list[float]]] = {}
         for key, ts, value in rows:
             series.setdefault(key, []).append([ts, value])
         return series
 
+    @_on_disk()
     def notes(self) -> dict[str, str]:
         """Return the notes taken on alerts, as key -> signature."""
-        with self._lock:
-            return dict(self._db.execute("SELECT key, signature FROM alert_notes").fetchall())
+        return dict(self._db.execute("SELECT key, signature FROM alert_notes").fetchall())
 
+    @_on_disk()
     def save_note(self, key: str, signature: str) -> None:
         """Keep a note on an alert."""
-        with self._lock:
-            self._db.execute(
-                "INSERT OR REPLACE INTO alert_notes (key, signature, ts) VALUES (?, ?, ?)", (key, signature, int(time.time()))
-            )
+        self._db.execute(
+            "INSERT OR REPLACE INTO alert_notes (key, signature, ts) VALUES (?, ?, ?)", (key, signature, int(time.time()))
+        )
 
+    @_on_disk()
     def delete_notes(self, keys: list[str]) -> None:
         """Forget the notes on these alerts."""
-        with self._lock:
-            self._db.executemany("DELETE FROM alert_notes WHERE key = ?", [(key,) for key in keys])
+        self._db.executemany("DELETE FROM alert_notes WHERE key = ?", [(key,) for key in keys])
 
+    @_on_disk()
     def stats(self, since: int) -> list[tuple[str, str, float, float, float]]:
         """(kind, name, minimum, average, maximum) of every series since a time."""
-        with self._lock:
-            rows = self._db.execute(
-                "SELECT s.kind, s.name, MIN(m.value), AVG(m.value), MAX(m.value) "
-                "FROM samples m JOIN series s ON s.id = m.series WHERE m.ts >= ? GROUP BY m.series ORDER BY s.kind, s.name",
-                (since,),
-            ).fetchall()
+        rows = self._db.execute(
+            "SELECT s.kind, s.name, MIN(m.value), AVG(m.value), MAX(m.value) "
+            "FROM samples m JOIN series s ON s.id = m.series WHERE m.ts >= ? GROUP BY m.series ORDER BY s.kind, s.name",
+            (since,),
+        ).fetchall()
         return [(kind, name, low, avg, high) for kind, name, low, avg, high in rows]
 
+    @_on_disk()
     def get_meta(self, key: str) -> str | None:
         """A small value kept by the web UI (when the last summary went out, for example)."""
-        with self._lock:
-            row = self._db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        row = self._db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
         return None if row is None else str(row[0])
 
+    @_on_disk()
     def set_meta(self, key: str, value: str) -> None:
         """Keep a small value."""
-        with self._lock:
-            self._db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, value))
+        self._db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, value))
 
+    @_on_disk()
     def oldest(self, kind: str | None = None, name: str | None = None) -> int | None:
         """The time of the oldest sample, of every series or of one (kind, name), or None."""
-        with self._lock:
-            if kind is None or name is None:
-                row = self._db.execute("SELECT MIN(ts) FROM samples").fetchone()
-            else:
-                row = self._db.execute(
-                    "SELECT MIN(s.ts) FROM samples s JOIN series r ON r.id = s.series WHERE r.kind = ? AND r.name = ?",
-                    (kind, name),
-                ).fetchone()
+        if kind is None or name is None:
+            row = self._db.execute("SELECT MIN(ts) FROM samples").fetchone()
+        else:
+            row = self._db.execute(
+                "SELECT MIN(s.ts) FROM samples s JOIN series r ON r.id = s.series WHERE r.kind = ? AND r.name = ?",
+                (kind, name),
+            ).fetchone()
         return None if row is None or row[0] is None else int(row[0])
 
+    @_on_disk()
     def fan_curve(self, path: str, start: int, end: int, step: float = 5.0) -> dict[float, tuple[float, int]]:
         """Average RPM of a fan for each PWM band (step %), between two times: {band: (rpm, samples)}.
 
         PWM and RPM are recorded together, so a sample of each with the same
         time make a pair; a fan standing still (0 RPM) does not count.
         """
-        with self._lock:
-            rows = self._db.execute(
-                "SELECT ROUND(p.value / ?) * ? AS band, AVG(r.value), COUNT(*) "
-                "FROM samples p "
-                "JOIN series sp ON sp.id = p.series AND sp.kind = 'pwm' AND sp.name = ? "
-                "JOIN series sr ON sr.kind = 'rpm' AND sr.name = ? "
-                "JOIN samples r ON r.series = sr.id AND r.ts = p.ts "
-                "WHERE p.ts >= ? AND p.ts <= ? AND r.value > 0 GROUP BY band",
-                (step, step, path, path, start, end),
-            ).fetchall()
+        rows = self._db.execute(
+            "SELECT ROUND(p.value / ?) * ? AS band, AVG(r.value), COUNT(*) "
+            "FROM samples p "
+            "JOIN series sp ON sp.id = p.series AND sp.kind = 'pwm' AND sp.name = ? "
+            "JOIN series sr ON sr.kind = 'rpm' AND sr.name = ? "
+            "JOIN samples r ON r.series = sr.id AND r.ts = p.ts "
+            "WHERE p.ts >= ? AND p.ts <= ? AND r.value > 0 GROUP BY band",
+            (step, step, path, path, start, end),
+        ).fetchall()
         return {float(band): (float(rpm), int(count)) for band, rpm, count in rows}
 
     def remember_ids(self, device: str, ids: list[str]) -> None:
@@ -355,42 +410,42 @@ class History:
         saved = self.get_meta(f"drive_ids:{device}")
         return [] if saved is None else [str(name) for name in json.loads(saved)]
 
+    @_on_disk()
     def archive(self, device: str, ts: int | None = None) -> None:
         """Mark a drive as archived: no longer monitored, its last SMART data and its series kept."""
-        with self._lock:
-            self._db.execute("INSERT OR REPLACE INTO archived (device, ts) VALUES (?, ?)", (device, int(ts or time.time())))
+        self._db.execute("INSERT OR REPLACE INTO archived (device, ts) VALUES (?, ?)", (device, int(ts or time.time())))
 
+    @_on_disk()
     def unarchive(self, device: str) -> None:
         """A drive monitored again is no longer archived."""
-        with self._lock:
-            self._db.execute("DELETE FROM archived WHERE device = ?", (device,))
+        self._db.execute("DELETE FROM archived WHERE device = ?", (device,))
 
+    @_on_disk()
     def archived(self) -> dict[str, int]:
         """The archived drives, with when they were archived."""
-        with self._lock:
-            return dict(self._db.execute("SELECT device, ts FROM archived").fetchall())
+        return dict(self._db.execute("SELECT device, ts FROM archived").fetchall())
 
+    @_on_disk(LONG_PATIENCE_S)
     def forget_drive(self, device: str, names: set[str]) -> None:
         """Delete everything kept of a drive: SMART data, archive mark, the series named in names, notes and meta keys."""
-        with self._lock:
-            self._db.execute("BEGIN")
-            try:
-                self._db.execute("DELETE FROM smart WHERE device = ?", (device,))
-                self._db.execute("DELETE FROM smart_history WHERE device = ?", (device,))
-                self._db.execute("DELETE FROM archived WHERE device = ?", (device,))
-                for pattern in DRIVE_ALERT_KEYS:
-                    self._db.execute("DELETE FROM alert_notes WHERE key = ?", (pattern.format(device),))
-                for pattern in DRIVE_META_KEYS:
-                    self._db.execute("DELETE FROM meta WHERE key = ?", (pattern.format(device),))
-                gone = [(key, series_id) for key, series_id in self._series.items() if key[1] in names]
-                for _key, series_id in gone:
-                    self._db.execute("DELETE FROM samples WHERE series = ?", (series_id,))
-                    self._db.execute("DELETE FROM series WHERE id = ?", (series_id,))
-                self._db.execute("COMMIT")
-            except sqlite3.Error:
-                if self._db.in_transaction:
-                    with contextlib.suppress(sqlite3.Error):
-                        self._db.execute("ROLLBACK")
-                raise
-            for key, _series_id in gone:
-                self._series.pop(key, None)
+        self._db.execute("BEGIN")
+        try:
+            self._db.execute("DELETE FROM smart WHERE device = ?", (device,))
+            self._db.execute("DELETE FROM smart_history WHERE device = ?", (device,))
+            self._db.execute("DELETE FROM archived WHERE device = ?", (device,))
+            for pattern in DRIVE_ALERT_KEYS:
+                self._db.execute("DELETE FROM alert_notes WHERE key = ?", (pattern.format(device),))
+            for pattern in DRIVE_META_KEYS:
+                self._db.execute("DELETE FROM meta WHERE key = ?", (pattern.format(device),))
+            gone = [(key, series_id) for key, series_id in self._series.items() if key[1] in names]
+            for _key, series_id in gone:
+                self._db.execute("DELETE FROM samples WHERE series = ?", (series_id,))
+                self._db.execute("DELETE FROM series WHERE id = ?", (series_id,))
+            self._db.execute("COMMIT")
+        except sqlite3.Error:
+            if self._db.in_transaction:
+                with contextlib.suppress(sqlite3.Error):
+                    self._db.execute("ROLLBACK")
+            raise
+        for key, _series_id in gone:
+            self._series.pop(key, None)

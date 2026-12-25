@@ -65,7 +65,8 @@ class DiskThread:
     gone. A call to it then ends only when that does, and nothing can cut it
     short, not even a read of what is in memory (it may have to write the
     time of the access). The control of the fans runs on the event loop with
-    all the rest of the web UI: what it needs of /config it asks here.
+    all the rest of the web UI: what it needs of /config it asks here. So
+    does whoever uses the history (history.py), so that the alerts go out.
     """
 
     def __init__(self, name: str, patience: float) -> None:
@@ -77,8 +78,8 @@ class DiskThread:
         self._thread: threading.Thread | None = None
         self._late: Future[Any] | None = None  # a call that nobody waits for any more
 
-    def call(self, func: Callable[[], T]) -> T:
-        """The result of func, or its error; TimeoutError when neither comes in time.
+    def call(self, func: Callable[[], T], patience: float | None = None) -> T:
+        """The result of func, or its error; TimeoutError when neither comes in time (patience, when it is not the usual one).
 
         func ends when the disk answers, all the same. Until then other
         calls are refused at once: each would only wait for nothing.
@@ -93,7 +94,7 @@ class DiskThread:
                 self._thread = thread
             self._calls.put((func, future))
         try:
-            return future.result(self._patience)
+            return future.result(self._patience if patience is None else patience)
         except TimeoutError:
             if future.done():
                 raise  # an error of func itself (ETIMEDOUT)

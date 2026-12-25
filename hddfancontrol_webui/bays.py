@@ -82,9 +82,9 @@ class Bays:
             _LOGGER.error("Cannot read %s, starting without a bay map: %r", self.path, err)
 
     def get(self) -> dict[str, Any]:
-        """The bay map."""
-        with self._lock:
-            return dict(self._map, slots=list(self._map["slots"]))
+        """The bay map. Never waits for a change that is being written: it puts another map in place when it is done."""
+        bay_map = self._map
+        return dict(bay_map, slots=list(bay_map["slots"]))
 
     def set(self, data: Any) -> dict[str, Any]:
         """Check and store a new bay map. Blocking."""

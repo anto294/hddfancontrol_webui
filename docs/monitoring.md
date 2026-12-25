@@ -24,8 +24,18 @@ that it never takes more memory than one series. A day of 8 drives and 6 fans ta
 
 Every hour `purge` drops samples older than `history_days` and empty series, and
 `forget_smart` drops the SMART data of drives no longer monitored; while `settings.json`
-is broken (the environment stands in) neither runs, and the log says so once. A corrupt
-database is set aside and a new one started, so the start never fails on it.
+is broken (the environment stands in) neither runs, and the log says so once. With months
+to drop, because `history_days` was made shorter, `purge` takes a day of samples at a
+time, and nobody waits for the end of it. A corrupt database is set aside and a new one
+started, so the start never fails on it.
+
+While the web UI runs, a database that cannot be used (its disk does not answer or is
+full, the file was damaged since) takes only the history away. The error is logged once,
+until it works again. The alerts go by the temperature log, by the fans as they are read
+at that moment and by the SMART data read last (`Monitor.smart`), and so does
+`GET /metrics`; the page says that the history cannot be read. The drives are read at the
+runs of `smart_schedule` all the same: a reading that cannot be saved stays in memory
+until the next one (`_save_smart`), and the alerts and the page go by it.
 
 The same database keeps the last SMART summary per drive, the notes on alerts and a
 small `meta` table (last summary sent, fan wear baselines, fans seen turning, self-test times).
@@ -109,7 +119,9 @@ drives, not a forecast, and the card says so (`health.estimate`):
 
 **Self-tests.** Every minute the SMART loop starts the short or long tests that are due
 (`selftest_short`, `selftest_long`, cron), with `smartctl -n standby -t short|long`, and
-keeps the times in `meta` so a restart does not run them twice. A due test is tried for
+keeps the times in `meta` so a restart does not run them twice. A time that cannot be
+saved (a full disk) is kept in memory, or the test would start again as soon as it was
+over, and `tidy` tries to save it every hour (`_save_run`). A due test is tried for
 `SELFTEST_GRACE` (3 h): a sleeping drive is tried again every minute, and a web UI
 started late still runs it. No test starts on a drive whose long test began less than a
 day ago (`LONG_TEST_GUARD`), since it would abort it.
@@ -217,7 +229,8 @@ networks (`10/8`, `192.168/16`, `fc00::/7`…) stay allowed.
   `safety`, `smart_failing`, `fans_missing`, `fan_unwritable`, `drive_missing`) go out;
   the rest is held and sent as one message when the quiet hours end.
 - **Summary** (`notify_summary`): the drives and fans in one message. The time of the
-  last one is kept in `meta`; it is never sent at the very first look. It counts the
+  last one is kept in `meta`, and in memory while it cannot be saved, like those of the
+  self-tests; it is never sent at the very first look. It counts the
   alerts started in its period from the starts kept in `meta` (`RAISED_KEEP_S`, 32
   days), at most the newest `RAISED_MAX` (1000): an alert that comes and goes would
   otherwise grow that list, rewritten at every start, by over a megabyte a month.

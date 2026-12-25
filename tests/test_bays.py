@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -56,3 +57,11 @@ def test_clear(tmp_path: Path) -> None:
     (tmp_path / "bays.json").unlink()
     assert bays.clear({"/dev/x"}) is False
     assert not (tmp_path / "bays.json").exists()
+
+
+def test_reading_never_waits_for_a_write(tmp_path: Path) -> None:
+    """A map that is being saved on a disk that does not answer does not hold the page, which shows it."""
+    bays = Bays(tmp_path)
+    bays.set({"rows": 1, "cols": 1, "slots": [A]})
+    with ThreadPoolExecutor(1) as other, bays._lock:
+        assert other.submit(bays.get).result(timeout=2) == {"rows": 1, "cols": 1, "slots": [A]}

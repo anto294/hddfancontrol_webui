@@ -102,33 +102,6 @@ def test_log_buffer(capsys: pytest.CaptureFixture[str]) -> None:
     assert "[x] line 2" in capsys.readouterr().out
 
 
-def test_log_echo_never_raises_nor_blocks(monkeypatch: pytest.MonkeyPatch) -> None:
-    """stdout gone (BrokenPipeError) or full (a FIFO nobody reads): add() returns at once, and keeps every line itself."""
-    import threading
-
-    release = threading.Event()
-
-    class Stuck:
-        """A stdout whose write waits until released, then fails."""
-
-        def write(self, text: str) -> int:
-            release.wait(5)
-            raise BrokenPipeError(32, "Broken pipe")
-
-        def flush(self) -> None:
-            raise BrokenPipeError(32, "Broken pipe")
-
-    monkeypatch.setattr(supervisor_module.sys, "stdout", Stuck())
-    logs = LogBuffer(maxlen=5000)
-    began = time.monotonic()
-    for i in range(3000):
-        logs.add("x", f"line {i}")
-    assert time.monotonic() - began < 2
-    assert logs.last_seq == 3000 and logs.since(2999)[0]["text"] == "line 2999"
-    release.set()
-    logs.close(2)
-
-
 async def test_curve_mode(setup: tuple[Supervisor, Path]) -> None:
     """hddfancontrol only measures, the fan controller runs the curve, hd-idle runs, and all stop."""
     supervisor, calls = setup
@@ -643,14 +616,14 @@ async def test_a_daemon_run_as_another_user_gets_no_terminal(
     """
     import os
 
-    real = asyncio.create_subprocess_exec
+    real = supervisor_module.start_program
     changes: list[dict[str, Any]] = []
 
     async def as_me(*args: Any, **kwargs: Any) -> Any:
         changes.append({key: kwargs.pop(key) for key in ("user", "group", "extra_groups") if key in kwargs})
         return await real(*args, **kwargs)
 
-    monkeypatch.setattr(supervisor_module.asyncio, "create_subprocess_exec", as_me)
+    monkeypatch.setattr(supervisor_module, "start_program", as_me)
     logs = LogBuffer(echo=False)
     body = (
         "import os\n"
@@ -2496,9 +2469,29 @@ async def test_the_fans_are_given_back_at_the_stop_whatever_failed_before(
     assert read(mode) == "5\n"
 
 
+def test_a_loop_that_closes_as_a_daemon_starts_leaves_no_program(make_script: ScriptMaker) -> None:
+    """As that of a test that fails then: it cancels every task at once, and must still end."""
+    logs, pids = LogBuffer(echo=False), []
+
+    async def fails(turns: int) -> None:
+        daemon = Daemon("x", make_script("steady", "time.sleep(60)"), logs)
+        daemon.start([])
+        for _ in range(turns):
+            await asyncio.sleep(0.005)
+        pids.append(daemon.pid)
+
+    for turns in range(6):
+        asyncio.run(fails(turns))
+    for thread in threading.enumerate():
+        if thread.name == "program":
+            thread.join(10)
+            assert not thread.is_alive()
+    assert pids[0] is None and pids[-1] is not None  # cancelled before, and after, it started
+
+
 async def test_a_daemon_is_tried_again_after_any_error(make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Not only one of the system: with Python 3.11, no thread for the watcher of the process is a RuntimeError."""
-    real, spawn, failures = asyncio.sleep, asyncio.create_subprocess_exec, []
+    """Not only one of the system: no thread to start the program is a RuntimeError."""
+    real, spawn, failures = asyncio.sleep, supervisor_module.start_program, []
 
     async def quick(_: float) -> None:
         await real(0.01)
@@ -2512,7 +2505,7 @@ async def test_a_daemon_is_tried_again_after_any_error(make_script: ScriptMaker,
     logs = LogBuffer(echo=False)
     daemon = Daemon("x", make_script("steady", "time.sleep(60)"), logs)
     monkeypatch.setattr(supervisor_module.asyncio, "sleep", quick)
-    monkeypatch.setattr(supervisor_module.asyncio, "create_subprocess_exec", failing)
+    monkeypatch.setattr(supervisor_module, "start_program", failing)
     daemon.start([])
     await wait_for(lambda: daemon.pid is not None)
     assert daemon.state == "running" and daemon.restarts == 2

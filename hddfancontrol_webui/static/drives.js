@@ -336,10 +336,11 @@ async function loadTrendOf(device, box) {
 async function loadSmart() {
   try {
     const [smart, archived] = await Promise.all([api("GET", "/api/smart"), api("GET", "/api/drives/archived")]);
+    clearAlert("smart");
     renderSmart(smart);
     renderArchived(archived);
   } catch (error) {
-    alertBanner(errorText(error));
+    if (error.data !== undefined) alertBanner(errorText(error), "smart"); // without any answer, pollStatus says so
   }
 }
 

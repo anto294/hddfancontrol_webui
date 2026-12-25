@@ -101,6 +101,49 @@ const t = (key) => key;
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_an_error_stays_long_enough_to_be_read() -> None:
+    """The banners of the status are drawn again at every poll, often right after the error of an action: it is not among them."""
+    program = "".join(function_source("app.js", name) for name in ("alertBanner", "clearAlert", "renderBanners")) + """
+const ERROR_SHOWN_MS = 20000;
+const box = () => ({ children: [], prepend(node) { node.box = this; this.children.unshift(node); }, append(node) { this.children.push(node); }, replaceChildren(...nodes) { this.children = nodes; } });
+const boxes = { errors: box(), banners: box() };
+const $ = (id) => boxes[id];
+const t = (key) => key;
+const el = (tag, attrs = {}, ...children) => ({ ...attrs, children, dataset: {}, remove() { this.box.children = this.box.children.filter((node) => node !== this); } });
+const banner = (kind, text, ...extra) => ({ ...el("div", {}, ...extra), kind, text });
+const later = [];
+globalThis.setTimeout = (run, ms) => later.push([run, ms]);
+const state = { status: { sensors: { modules: [] }, missing_pwms: [], alerts: [], fans: { auto: { failsafe: true } } }, hardware: { hwmons: [] } };
+const shown = () => boxes.errors.children.map((node) => node.text);
+const out = [];
+alertBanner("busy");
+renderBanners();
+out.push([shown(), boxes.banners.children.map((node) => node.text)]);
+alertBanner("busy");                 // again: once, for as long
+alertBanner("unreadable", "history");
+alertBanner("unreadable", "smart");
+out.push(shown());
+later[0][0]();                       // of the first one, which is not there any more
+out.push(shown());
+later[1][0]();
+out.push([shown(), later.map(([, ms]) => ms)]);
+clearAlert("history");
+out.push(shown());
+boxes.errors.children[0].children[0].children[0].onclick();   // Hide
+out.push(shown());
+process.stdout.write(JSON.stringify(out));
+"""
+    assert run_node(program) == [
+        [["busy"], ["banner.failsafe"]],
+        ["unreadable", "unreadable", "busy"],
+        ["unreadable", "unreadable", "busy"],
+        [["unreadable", "unreadable"], [20000, 20000]],
+        ["unreadable"],
+        [],
+    ]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_every_survives_a_failing_round() -> None:
     """A round of every() that throws is logged and the next round is still scheduled."""
     program = function_source("app.js", "every") + """

@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from hddfancontrol_webui import monitor as monitor_module
+from hddfancontrol_webui.alerts import Alerts
 from hddfancontrol_webui.hardware import Hardware
 from hddfancontrol_webui.history import History
 from hddfancontrol_webui.monitor import Monitor
@@ -547,6 +550,140 @@ async def test_selftests_follow_their_schedule(tmp_path: Path, fake_sys: Path, f
     # The next Wednesday the short tests are due again; DRIVE's long test was 7 days ago, so its short one runs.
     assert sorted(await monitor.run_selftests(local(25, 3))) == sorted([(DRIVE, "short"), (other, "short")])
     monitor.history.close()
+
+
+async def test_what_has_run_does_not_run_again_on_a_full_disk(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Where nothing can be written the summary goes out once each time it is due, and a self-test starts once."""
+    sent: list[str] = []
+    started: list[str] = []
+    lines: list[str] = []
+
+    async def sender(url: str, fmt: str, text: str, urgent: bool) -> None:
+        sent.append(text)
+
+    async def selftest(device: str, kind: str) -> dict[str, Any]:
+        started.append(kind)
+        return {"status": "started"}
+
+    def local(day: int, hour: int, minute: int = 0) -> float:
+        return time.mktime((2026, 11, day, hour, minute, 0, 0, 0, -1))
+
+    async def looks(day: int, hour: int) -> None:
+        for minute in range(5):
+            now = local(day, hour, minute)
+            monkeypatch.setattr(time, "time", partial(float, now))
+            await monitor._send_summary()
+            await monitor.run_selftests()
+
+    schedules = {"selftest_short": "0 3 * * *", "selftest_long": "0 4 18 * *", "notify_summary": "0 9 * * *"}
+    settings = from_dict({"monitor_drives": [DRIVE], "notify_url": "http://192.0.2.1/x", **schedules})
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, settings)
+    monitor._selftest, monitor._log = selftest, lines.append
+    history = monitor.history
+    monitor.alerts = Alerts(monitor._settings, lambda _: None, sender, store=history)
+    history._disk.call(lambda: history._db.execute("PRAGMA query_only=ON"))
+    await looks(17, 3)  # the first one only takes the time of the summary
+    await looks(17, 9)
+    await looks(18, 3)
+    assert started == ["short", "short"]
+    await looks(18, 4)
+    await looks(18, 5)
+    assert started == ["short", "short", "long"]
+    await looks(18, 9)
+    await monitor.alerts.flush()
+    assert [text.splitlines()[0] for text in sent] == [
+        f"hddfancontrol: from {day - 1}/11 09:00 to {day}/11 09:00" for day in (17, 18)
+    ]
+    error = "ERROR: saving the times of the summary and the self-tests failed, trying again: OperationalError: "
+    assert lines[:1] == [error + "attempt to write a readonly database"] and sum("ERROR" in line for line in lines) == 1
+    # Room again: they are saved within the hour, for the next start of the web UI.
+    history._disk.call(lambda: history._db.execute("PRAGMA query_only=OFF"))
+    assert history.get_meta("summary_last") is None
+    monitor.tidy()
+    assert history.get_meta("summary_last") == f"0 9 * * *|{local(18, 9)}" and monitor._runs_unsaved == {}
+    assert history.get_meta(f"selftest_long_started_{DRIVE}") == str(local(18, 4))
+    assert lines[-1] == "saving the times of the summary and the self-tests works again"
+    # The times of a drive that is deleted go with it.
+    monitor._runs_unsaved[f"selftest_short_{DRIVE}"] = "1"
+    monitor.forget_drive(DRIVE)
+    assert monitor._last_run(f"selftest_short_{DRIVE}") is None
+    await monitor.alerts.stop()
+    history.close()
+
+
+async def test_smart_data_that_cannot_be_saved_count(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """On a full disk every drive is read all the same: one that fails raises its alert, and the page shows it."""
+    other = "/dev/disk/by-id/nvme-Samsung_980_S64"
+    ok = {"status": "ok", "warnings": [], "reallocated_sectors": 0}
+    answers = {DRIVE: ok, other: ok}
+    lines: list[str] = []
+
+    async def reader(device: str) -> dict[str, Any]:
+        return dict(answers[device])
+
+    settings = from_dict({"monitor_drives": [DRIVE, other]})
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, settings, reader)
+    monitor._log = lines.append
+    history = monitor.history
+    before = (await monitor.refresh_smart())[other]["time"]
+
+    def full(state: str) -> None:
+        history._disk.call(lambda: history._db.execute(f"PRAGMA query_only={state}"))
+
+    full("ON")
+    answers.update({DRIVE: {"status": "failing", "warnings": [], "reallocated_sectors": 9}, other: {"status": "standby"}})
+    for _ in range(2):
+        data = await monitor.refresh_smart()
+    assert data[DRIVE]["status"] == "failing" and data[DRIVE]["time"] >= before
+    assert (data[other]["status"], data[other]["asleep"], data[other]["time"]) == ("ok", True, before)
+    assert monitor.conditions({})[f"smart:{DRIVE}"][0] == "smart_failing"
+    view = monitor.smart_view()
+    assert view[DRIVE]["reallocated_sectors"] == 9 and view[DRIVE]["health"]["risk"] == "high"
+    assert "missing" not in monitor.smart()[DRIVE] and "health" not in monitor.smart()[DRIVE]
+    assert len(lines) == 1 and lines[0].startswith("ERROR: saving the SMART data failed, trying again: ")
+    assert history.smart()[DRIVE]["status"] == "ok" and history.smart_history(DRIVE)["reallocated_sectors"][0][1] == 0
+    # Room again: the next reading is saved, with its counters in the trend.
+    full("OFF")
+    await monitor.refresh_smart()
+    assert monitor._smart_unsaved == {} and lines[1:] == ["saving the SMART data works again"]
+    assert history.smart()[DRIVE]["status"] == "failing" and history.smart_history(DRIVE)["reallocated_sectors"][0][1] == 9
+    assert history.smart()[other]["asleep"] is True
+    # Those of a drive that is deleted, or not monitored any more, go with it.
+    monitor._smart_unsaved[DRIVE] = monitor._smart_unsaved["/dev/sdz"] = {"time": 0}
+    monitor.forget_drive(DRIVE)
+    monitor.tidy()
+    assert monitor._smart_unsaved == {}
+    history.close()
+
+
+async def test_a_sleeping_drive_keeps_the_data_that_could_not_be_read(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The database did not answer since the start: that the drive sleeps is not written over what may be there."""
+    answers = {"status": "standby"}
+
+    async def reader(device: str) -> dict[str, Any]:
+        return dict(answers)
+
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, from_dict({"monitor_drives": [DRIVE]}), reader)
+    history = monitor.history
+    history.save_smart(DRIVE, {"status": "warning", "warnings": ["pending"]}, ts=1000)
+
+    def unreadable() -> Any:
+        raise sqlite3.OperationalError("the disk does not answer")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(history, "smart", unreadable)
+        assert await monitor.refresh_smart() == {}
+    assert history.smart()[DRIVE] == {"time": 1000, "status": "warning", "warnings": ["pending"]}
+    # Read again, it is known; and a drive without any data is shown asleep.
+    assert (await monitor.refresh_smart())[DRIVE]["asleep"] is True
+    history.forget_smart(set())
+    monitor._smart_unsaved.clear()
+    assert (await monitor.refresh_smart())[DRIVE]["status"] == "standby"
+    history.close()
 
 
 async def test_schedules_after_a_clock_that_was_a_year_ahead(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:

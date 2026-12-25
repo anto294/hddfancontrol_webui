@@ -249,8 +249,9 @@ These hold in every mode, whatever the settings. They must never be weakened.
 | No sample newer than `max(3 × interval, 120 s)`, by its own time (one more than `FUTURE_TOLERANCE_S`, 60 s, ahead is no sample either) and by how long it has been the newest | Every fan at 255 (manual control: only when drives are chosen) |
 | hddfancontrol stops | Full speed until another sample; in manual control, every fan at 255 until it ends |
 | An unexpected error in the control or manual loop | Every fan at 255, `error` in the status, the loop goes on |
+| The core itself stands still: its event loop, for `PATIENCE_S` (30 s) | Every output that it has taken at 255, written by a thread that does nothing else (`watchdog.py`) and again every `BEAT_S` (5 s) until the loop goes on. The log says so |
 | Control ends (stop, apply, exit) | Every output gets its previous mode back, later if its chip is gone at that moment |
-| The disk of `/config` does not answer | The control goes on without it. hddfancontrol, whose log is there, hangs, so no sample comes: every fan at 255, as above. A stop gives the fans back all the same |
+| The disk of `/config` does not answer | The control goes on without it. hddfancontrol, whose log is there, hangs, so no sample comes: every fan at 255, as above, and the alert goes out ([monitoring.md](monitoring.md#history)). A stop gives the fans back all the same |
 | Control cannot start again: after a save, manual control or a PWM test, or when a chip is back | It is tried again every `PLACE_PERIOD` (60 s) until it works; meanwhile the fans have the mode of their chips |
 | The chip of a chosen fan is missing, also while the web UI runs | Only that fan is left alone (its old path may belong to another chip); the others are controlled and the drives watched |
 | The path of an output is another chip's now | It is not written there, not even for full speed, which goes where its chip is now; the chip is looked for within a minute, and at every start |
@@ -264,7 +265,8 @@ when the loop it cancels ended with an error, and so do the parts of the supervi
 lead to it (`_stop_daemons`, `release_fans`) after an error of a daemon, of a watch or of
 the PWM test. `LogBuffer` echoes to stdout from a
 thread of its own, through a queue of `ECHO_QUEUE` (1000) lines that drops what does
-not fit, so `add()` never waits on the event loop.
+not fit, so `add()` never waits on the event loop. What the modules log goes to stderr in
+the same way (`LogHandler`, `echo.py`), with its tracebacks put together in that thread.
 
 The settings themselves are capped: drive temperatures up to 80 °C, the limits of one
 SATA/SAS drive up to 70 °C.
@@ -281,10 +283,10 @@ events follow one another: drives that warm up, fall asleep or are not read, chi
 go, come back and change hwmon number, outputs that refuse a value or a mode or that
 another program takes back, hddfancontrol that ends or hangs, a clock set to another
 time, a `/config` that is full or whose disk does not answer, a `settings.json` that
-cannot be read, threads that cannot be started, an error in the control loop, settings
-saved, also from a page opened before a chip moved, sliders, PWM tests, some without an
-end and some cancelled as they begin, SMART self-tests, backups, stops, kills and
-reboots.
+cannot be read, threads that cannot be started, an error in the control loop, an event
+loop that stands still, settings saved, also from a page opened before a chip moved,
+sliders, PWM tests, some without an end and some cancelled as they begin, SMART
+self-tests, backups, stops, kills and reboots.
 
 Every 5 seconds of that clock (`LOOK_PERIOD`) the rules are checked on the files of the
 fans, from what the simulation knows of its host and not from what the code believes:

@@ -34,6 +34,33 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   them back to the motherboard. Now the control waits for no disk. The temperatures cannot
   be written there meanwhile, so the fans go to full speed, as whenever there are none for
   two minutes.
+- **The same when the disk of the container's image does not answer.** Docker often
+  keeps the images on the pool of the drives. The web UI stopped altogether at the next
+  program it had to start from there, for a SMART reading for example, at the first
+  alert it had to raise or the first error it had to log: a drive could reach any
+  temperature with the fans at their last speed. Now only what needs the disk waits for
+  it.
+- **The fans go to full speed when the web UI itself hangs.** Should something else that
+  nobody thought of hold it up, a part of it that does nothing else notices within 40
+  seconds, and puts the fans that it controls at full speed until it goes on. The log
+  says when that happened.
+- **The alerts go out also when the disk of `/config` does not answer.** The web UI
+  waited for its database, and no notification left, not even the one that says that the
+  fans are at full speed; the **Drives** and **History** tabs went on loading for ever.
+  Now only the history is missing until the disk is back, and the page says so. The same
+  holds for a database that is damaged while the web UI runs.
+- **A drive that begins to fail raises its alert also when `/config` is full.** The
+  first SMART reading that could not be saved ended the round: the other drives were not
+  read, and neither the alerts nor the page knew of anything new.
+- **With a full `/config` the summary is sent once.** The web UI could not write down
+  that it had sent it, and sent it again every 30 seconds until there was room. In the
+  same way a scheduled short self-test started again as soon as the one before was over,
+  for three hours.
+- **The errors of the page can be read.** Most of them were shown among the notices that
+  the page draws again every 3 seconds, and went away with those: at once after
+  **Restart** or **Noted, hide**, so that pressing **Restart** during a PWM test seemed
+  to do nothing. Now an error stays for 20 seconds or until you hide it, and one about
+  the history or the drives for as long as they cannot be read.
 - **Stopping the web UI right after a crash no longer leaves the fans without control.**
   A run that is killed (out of memory, `docker kill`) leaves its fans in manual mode, and
   the next one gives them back once it has looked for the sensors: a few seconds, but

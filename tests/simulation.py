@@ -54,7 +54,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from hddfancontrol_webui import __main__ as main_module
-from hddfancontrol_webui import fancontrol, hardware, labels, storage, supervisor
+from hddfancontrol_webui import fancontrol, hardware, labels, storage, supervisor, watchdog
 from hddfancontrol_webui import settings as settings_module
 from hddfancontrol_webui.backup import make_backup, place_labels, read_backup
 from hddfancontrol_webui.const import (
@@ -255,6 +255,7 @@ class Host:
         # is asked for something then waits for it, and so does hddfancontrol, whose log is there.
         self.threads_fail_until = self.disk_hangs_until = 0.0
         self.threads_began = 0.0  # since when the threads have had trouble, of one kind or the other
+        self.stood_still = 0.0  # how long the event loop of the web UI has stood still, in all: only the watchdog can tell
         self.temps = dict.fromkeys(DRIVES, 35.0)
         self.towards = dict.fromkeys(DRIVES, 30.0)  # the temperature that each drive is heading for
         self.asleep: set[str] = set()
@@ -279,6 +280,7 @@ class Host:
         self.state_unsaved = False
         for name in CHIPS:
             self.reset(name)
+        self.meddled.clear()  # the web UI had none
         self.move(dict(zip(CHIPS, numbers, strict=True)))
 
     def folder(self, name: str) -> str:
@@ -380,6 +382,11 @@ class Host:
         """Whether an output is on the host and takes writes."""
         chip = self.chips[output.chip]
         return chip.number is not None and output.file not in chip.refusing
+
+    def in_manual(self, output: Output) -> bool:
+        """Whether an output is in manual mode, or has no mode; 0 is manual too at full speed, as nct6775 says it."""
+        mode = self.read(output, "_enable")
+        return mode in (None, "1") or (mode == "0" and _at_full(self.read(output)))
 
     def is_own(self, output: Output) -> bool:
         """Whether an output is as its chip has it, or as it is given back: 255 for one found in manual mode."""
@@ -539,16 +546,13 @@ class Program:
 
     def terminate(self) -> None:
         """SIGTERM."""
-        if self.returncode is not None:
-            raise ProcessLookupError
-        if not self._stubborn:
+        if self.returncode is None and not self._stubborn:
             self._task.cancel()
 
     def kill(self) -> None:
         """SIGKILL."""
-        if self.returncode is not None:
-            raise ProcessLookupError
-        self._task.cancel()
+        if self.returncode is None:
+            self._task.cancel()
 
     async def wait(self) -> int | None:
         """Wait for its end."""
@@ -573,9 +577,9 @@ class Programs:
         self.hangs_until = self.fails_until = 0.0
 
     async def spawn(self, *argv: str, **_options: Any) -> Program:
-        """Stand in for asyncio.create_subprocess_exec."""
+        """Stand in for aio.start_program."""
         await asyncio.sleep(self.rng.choice((0, 0.01, 0.2)))
-        self.host.start_thread(self.rng)  # up to Python 3.11 one waits for each program
+        self.host.start_thread(self.rng)  # one starts each program and waits for its end
         if self.rng.random() < 0.01:
             raise FileNotFoundError(2, "No such file or directory")
         self.running.append(Program(self, argv))
@@ -636,6 +640,7 @@ class Core:
             on_pwm_moved=self.labels.move,
             fence_samples=temp_log.fence,
         )
+        self.watchdog = watchdog.Watchdog(self.fans.writer.full_speed_at_once, lambda text: logs.add("fan-control", text))
         self.programs = programs
         self.started = host.clock.now  # when the supervisor last started what the settings ask for
         self.changes = 0  # how many times the settings were changed by somebody
@@ -724,6 +729,7 @@ class Rules:
         """Judge this run from now on, and forget what was seen before it."""
         self.core, self.sup = core, core.sup
         self.host.mode_refused.clear()  # each run tries again
+        self.control: Control | None = None  # that of the last look that found one
         self.quiet = self.host.clock.now  # since when nothing has happened to the host
         self.now = self.host.clock.now  # the time of the look
         self._down: float | None = None  # since when hddfancontrol has not been running
@@ -898,9 +904,8 @@ class Rules:
         """A fan under control is in manual mode, so that the chip does not drive it too; 0 does as well at full speed."""
         if not self.control.manual:
             for output in self.ready:
-                mode, value = self.host.read(output, "_enable"), self.host.read(output)
-                fine = mode in (None, "1") or (mode == "0" and _at_full(value))
-                yield None if fine else f"{output} is under control in mode {mode}, at {value}"
+                mode = f"{output} is under control in mode {self.host.read(output, '_enable')}, at {self.host.read(output)}"
+                yield None if self.host.in_manual(output) else mode
 
     # The rules of the whole: with or without control.
 
@@ -992,18 +997,30 @@ class Rules:
         yield None if given == due else f"hd-idle has {sorted(given)}, not {sorted(due)}"
 
     def told(self) -> Iterator[str | None]:
-        """The log says that something took a fan back only when something did."""
+        """The log says that something took a fan back only when something did, since the web UI last had it in hand."""
         for output in filter(None, self.core.warned):
             yield None if output in self.host.meddled else f"the log says that {output} was taken back, and nothing did"
-            self.host.meddled.discard(output)
         self.core.warned.clear()
+        self.host.meddled = {output for output in self.host.meddled if not self.host.in_manual(output)}
 
     def error(self) -> Iterator[str | None]:
         """No error in the control loop but the one made on purpose. Those of the tasks come from the event loop."""
         error = self.core.fans.error
         yield None if error is None or FAULT in error else f"the control loop failed: {error}"
 
-    # The rules of one moment: a slider that was moved, settings that were saved, the end of a run.
+    # The rules of one moment: the web UI stands still, a slider that was moved, settings that were saved, the end of a run.
+
+    def still(self, seconds: float) -> None:
+        """The event loop, which controls the fans, has stood still for so long: full speed for those that it has in hand."""
+        if self.core.control is None or self.core.control is not self.control or self.sup.test.running:
+            return  # it has none, or only just took them
+        if seconds >= watchdog.PATIENCE_S + watchdog.BEAT_S:
+            # By hand, a fan that nobody has moved is still its chip's; and so is one that something has just taken back.
+            ours = [output for output in self._in_hand() if not self.control.manual or output in self.core.touched]
+            for output in ours:
+                if self.host.in_manual(output):
+                    value = self.host.read(output)
+                    self._judge("still", [None if _at_full(value) else f"{output} is at {value} after {seconds:.0f} s"])
 
     def slider(self, output: Output, value: int) -> None:
         """A slider moves its fan, when nothing since manual control began can have made a safety rule want full speed."""
@@ -1034,7 +1051,7 @@ class Rules:
 
 CONTROL_RULES = ("hot", "stale", "stopped", "failed", "sensor", "calm", "taken")
 LOOK_RULES = ("followed", "foreign", "given_back", "pwm_test", "manual_ends", "spin_down", "told", "error")
-RULES = (*CONTROL_RULES, *LOOK_RULES, "slider", "saved", "stop")
+RULES = (*CONTROL_RULES, *LOOK_RULES, "still", "slider", "saved", "stop")
 
 
 # ---------------------------
@@ -1052,7 +1069,21 @@ EVENTS = {
     8: ("heat", "cool", "plug", "save", "slider"),
     5: ("spike", "sleep", "renumber", "unplug", "accept", "hang", "manual", "automatic", "page"),
     3: ("crash", "down", "set_clock", "swap", "late", "backup", "meddle", "restart", "test", "stop"),
-    2: ("refuse", "fault", "threads", "disk", "full", "cancel", "reset", "selftest", "monitored", "calm", "kill", "reboot"),
+    2: (
+        "refuse",
+        "fault",
+        "threads",
+        "disk",
+        "full",
+        "cancel",
+        "reset",
+        "selftest",
+        "monitored",
+        "calm",
+        "kill",
+        "reboot",
+        "still",
+    ),
 }
 _DICE = [event for often, events in EVENTS.items() for event in events for _ in range(often)]
 # Where a drive that works is heading: just over a maximum of _settings or a ceiling, where a small mistake shows, or more.
@@ -1113,7 +1144,8 @@ class Life:
         """One run of the web UI, from its start to a stop, a SIGKILL or a power cut. Return which."""
         self.core = core = Core(self.host, self.programs, self.story)
         self.rules.begin(core)
-        self._around = [asyncio.create_task(task) for task in (self._weather(), self._startup(), self._monitor())]
+        around = (self._weather(), self._startup(), self._monitor(), self._watchdog())
+        self._around = [asyncio.create_task(task) for task in around]
         looks, events = asyncio.create_task(self._looks()), asyncio.create_task(self._events(end))
         await asyncio.wait({looks, events}, return_when=asyncio.FIRST_COMPLETED)
         if looks.done():
@@ -1148,6 +1180,13 @@ class Life:
             await asyncio.sleep(60)
             with contextlib.suppress(NoThread):
                 await self.core.sup.keep_awake(self.core.selftests)
+
+    async def _watchdog(self) -> None:
+        """The event loop goes on, and the thread of the watchdog looks at it."""
+        while True:
+            self.core.watchdog.beat()
+            await asyncio.sleep(watchdog.BEAT_S)
+            self.core.watchdog.look()
 
     async def _looks(self) -> None:
         """Check the rules, and be the page that asks for the status, until the rule that is to be broken was."""
@@ -1279,6 +1318,14 @@ class Life:
         """The disk of /config does not answer for a while."""
         self.host.trouble()
         self.host.disk_hangs_until = self.clock.now + self.rng.choice((5, 60, 200, 400))
+
+    async def still(self, core: Core) -> None:
+        """The event loop stands still for a while, whatever holds it up. The host waits for it, but not the thread of the watchdog."""
+        before = self.host.stood_still
+        for _ in range(self.rng.choice((3, 8, 30))):
+            self.host.stood_still += watchdog.BEAT_S
+            core.watchdog.look()
+            self.rules.still(self.host.stood_still - before)
 
     async def fault(self, core: Core) -> None:
         """The control loop meets an error for a while."""
@@ -1512,10 +1559,11 @@ def _install(host: Host, programs: Programs, rng: random.Random, story: Story) -
     steady = types.SimpleNamespace(monotonic=lambda: clock.now)
     for where, name, fake in (
         (asyncio, "to_thread", to_thread),
-        (asyncio, "create_subprocess_exec", programs.spawn),
+        (supervisor, "start_program", programs.spawn),
         (fancontrol, "time", steady),
         (fancontrol, "datetime", Datetime),
         (supervisor, "time", steady),
+        (watchdog, "time", types.SimpleNamespace(monotonic=lambda: clock.now + host.stood_still)),
         (supervisor, "datetime", Datetime),
         (fancontrol.PwmWriter, "_file", lambda _self, path: host.file(path)),
         (main_module, "in_daemon_thread", lambda func, name: to_thread(func)),
@@ -1584,6 +1632,7 @@ BREAKS: dict[str, tuple[Any, str, Any]] = {
     "spin_down": (supervisor.Supervisor, "keep_awake", _only_note),
     "told": (fancontrol, "PWM_FULL", 300),
     "error": (fancontrol, "curve_speed", lambda temp, low, high, min_speed: 1 / 0),
+    "still": (fancontrol.PwmWriter, "full_speed_at_once", lambda self: None),
     "slider": (fancontrol.FanController, "set_manual", lambda self, path, value: None),
     "saved": (supervisor.Supervisor, "_renamed", lambda self, settings, revision: settings),
     "stop": (fancontrol.PwmWriter, "restore", fancontrol.PwmWriter.forget),

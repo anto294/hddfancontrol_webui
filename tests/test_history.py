@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 import sqlite3
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -11,7 +12,7 @@ from typing import Any
 import pytest
 
 from hddfancontrol_webui.const import HISTORY_MAX_POINTS
-from hddfancontrol_webui.history import History
+from hddfancontrol_webui.history import PATIENCE_S, History
 
 NOW = 1_800_000_000
 
@@ -67,7 +68,7 @@ def test_read_series_reads_one_at_a_time(tmp_path: Path) -> None:
     history.record(NOW, [("temp", "sda", 40.0), ("temp", "sdb", 41.0)])
     series = history.read_series(NOW - 60, NOW, 1)
     assert next(series) == {"kind": "temp", "name": "sda", "points": [[NOW, 40.0]]}
-    history.record(NOW - 1, [("temp", "sda", 30.0), ("temp", "sdb", 31.0)])  # the lock is free between two series
+    history.record(NOW - 1, [("temp", "sda", 30.0), ("temp", "sdb", 31.0)])  # the database is free between two series
     assert next(series) == {"kind": "temp", "name": "sdb", "points": [[NOW - 1, 31.0], [NOW, 41.0]]}
     assert next(series, None) is None
     history.close()
@@ -238,4 +239,50 @@ def test_smart_history(tmp_path: Path) -> None:
     assert history.smart_history("/dev/b") == {}
     history.forget_drive("/dev/a", {"/dev/a"})
     assert history.smart_history("/dev/a") == {}
+    history.close()
+
+
+def test_purge_a_day_at_a_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Months to delete hold nobody up: between two days the database is free. A sample of 1970 (no clock) is one step."""
+    history = History(tmp_path / "history.db")
+    for day in range(40):
+        history.record(NOW - day * 86400, [("temp", "sda", 30.0), ("rpm", "p1", 800.0)])
+    history.record(3600, [("temp", "old", 1.0)])
+    delete, steps = history._delete_before, []
+
+    def counted(limit: int) -> int:
+        steps.append(delete(limit))
+        return steps[-1]
+
+    monkeypatch.setattr(history, "_delete_before", counted)
+    assert history.purge(10, now=NOW) == 1 + 29 * 2
+    assert steps == [1] + [2] * 29
+    assert history.oldest() == NOW - 10 * 86400 and [s["name"] for s in history.query(24 * 60, now=NOW)["series"]] == [
+        "p1",
+        "sda",
+    ]
+    assert [name for _, _, name in history._names()] == ["p1", "sda"]  # and the series left without samples goes
+    assert history.purge(10, now=NOW) == 0 and len(steps) == 30
+    history.close()
+
+
+def test_a_disk_that_does_not_answer_holds_nobody(tmp_path: Path) -> None:
+    """Whoever asks gets an error in time, the first one, and at once after that. All is as before when the disk answers."""
+    history, answers = History(tmp_path / "history.db"), threading.Event()
+    history.save_smart("/dev/a", {"status": "ok"}, ts=NOW)
+    history.record(NOW - 60, [("temp", "sda", 40.0)])
+    with pytest.raises(TimeoutError):
+        history._disk.call(lambda: answers.wait(5), 0.1)
+    began = time.monotonic()
+    for ask in (history.smart, history.notes, history.archived, lambda: history.query(1, now=NOW), lambda: history.purge(1)):
+        with pytest.raises(sqlite3.OperationalError, match="does not answer"):
+            ask()
+    with pytest.raises(sqlite3.OperationalError, match="does not answer"):
+        history.record(NOW, [("temp", "sda", 41.0)])
+    assert time.monotonic() - began < PATIENCE_S / 2
+    answers.set()
+    assert history._disk._late is not None and history._disk._late.result(5)
+    assert history.smart()["/dev/a"]["status"] == "ok"
+    history.record(NOW, [("temp", "sda", 42.0)])
+    assert [value for _, value in history.query(1, now=NOW)["series"][0]["points"]] == [40.0, 42.0]
     history.close()

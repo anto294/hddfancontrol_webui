@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -127,3 +128,11 @@ def test_remove(tmp_path: Path) -> None:
     (tmp_path / "labels.json").unlink()
     labels.remove({"/dev/nothing"})
     assert not (tmp_path / "labels.json").exists()
+
+
+def test_reading_never_waits_for_a_write(tmp_path: Path) -> None:
+    """A name that is being saved on a disk that does not answer holds neither the page nor the alerts, which show the names."""
+    labels = Labels(tmp_path)
+    labels.set(PWM, "Front")
+    with ThreadPoolExecutor(1) as other, labels._lock:
+        assert other.submit(labels.all).result(timeout=2) == {PWM: "Front"}

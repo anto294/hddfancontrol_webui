@@ -15,7 +15,6 @@ goes to PWM files that the host really has.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import csv
 import io
 import logging
@@ -178,9 +177,9 @@ async def core_guard(request: web.Request, handler: Handler) -> web.StreamRespon
     if peers is not None and _peer_uid(request) not in peers:
         return _json_error(403, "forbidden")
     if request.method in ("GET", "HEAD"):
-        return await handler(request)
+        return await _answer(request, handler)
     try:
-        response = await handler(request)
+        response = await _answer(request, handler)
     except web.HTTPException as exc:
         _audit(request, exc.status)
         raise
@@ -190,6 +189,18 @@ async def core_guard(request: web.Request, handler: Handler) -> web.StreamRespon
         raise
     _audit(request, response.status)
     return response
+
+
+# ---------------------------
+#   _answer
+# ---------------------------
+async def _answer(request: web.Request, handler: Handler) -> web.StreamResponse:
+    """The answer of the handler, or an error that the page can tell when history.db cannot be read (monitor.py says why)."""
+    try:
+        return await handler(request)
+    except sqlite3.Error as err:
+        _LOGGER.error("Cannot read history.db: %s", err)
+        return _json_error(503, "history_unavailable")
 
 
 # ---------------------------
@@ -362,7 +373,7 @@ async def get_history_csv(request: web.Request) -> web.StreamResponse:
     series = request.app[HISTORY].read_series(*time_window(hours, None, CSV_MAX_POINTS))
     pieces = _history_csv(series, request.app[LABELS].all())
     # Up to CSV_MAX_POINTS rows each: read and written in a thread, never on the event loop. The first one before the
-    # answer begins: a database that cannot be read is still a 500.
+    # answer begins: a database that cannot be read is still an error (_answer).
     piece = await asyncio.to_thread(next, pieces, None)
     name = f"hddfancontrol-history-{hours:g}h.csv"
     response = web.StreamResponse(
@@ -371,10 +382,18 @@ async def get_history_csv(request: web.Request) -> web.StreamResponse:
     await response.prepare(request)
     if request.method == "HEAD":  # aiohttp would write the pieces after the headers all the same
         return response
-    with contextlib.suppress(ConnectionResetError):  # whoever asked went away: there is nobody left to send the rest to
+    try:
         while piece is not None:
             await response.write(piece)
             piece = await asyncio.to_thread(next, pieces, None)
+    except ConnectionResetError:
+        return response  # whoever asked went away: there is nobody left to send the rest to
+    except sqlite3.Error as err:
+        # Too late for another answer. The connection closes without the end of this one, as in
+        # gateway.forward, or the part of the file that was sent would pass for the whole.
+        _LOGGER.error("Cannot read the rest of the history: %s", err)
+        if request.transport is not None:
+            request.transport.abort()
     return response
 
 
@@ -647,7 +666,8 @@ async def get_support(request: web.Request) -> web.Response:
     report: SensorReport = app[STATE]["sensors"]
     host = f"== sensors-detect\n{report.describe_chips()}\n{await asyncio.to_thread(app[HARDWARE].report)}"
     names = await asyncio.to_thread(app[HARDWARE].kernel_names)
-    runs_in = "Docker image" if any(mark.exists() for mark in CONTAINER_MARKS) else "bare metal"
+    in_container = await asyncio.to_thread(lambda: any(mark.exists() for mark in CONTAINER_MARKS))
+    runs_in = "Docker image" if in_container else "bare metal"
     lines = [line for line in app[SUPERVISOR].logs.since(0) if line["source"] in SUPPORT_SOURCES]
     logs = "\n".join(f"[{line['source']}] {line['text']}" for line in lines[-SUPPORT_LOG_LINES:])
     bmc = app[BMC]

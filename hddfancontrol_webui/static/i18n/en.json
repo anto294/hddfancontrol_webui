@@ -534,6 +534,7 @@
   "error.wrong_setup_code": "Wrong setup code. Copy it again from the log of the container: it changes at every start.",
   "error.already_set_up": "The username and password are already set: log in.",
   "error.core_unavailable": "The fan control service did not answer. Try again in a moment; if it persists, look at the logs of the container.",
+  "error.history_unavailable": "The history and the SMART data in /config cannot be read: its disk may not be answering. The logs say more.",
   "error.forbidden": "Not allowed.",
   "error.bmc_no_test": "The fans of a BMC never stop: they need no PWM test.",
   "bmc.fans": "Fans",
