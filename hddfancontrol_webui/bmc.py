@@ -627,7 +627,7 @@ class Bmc:
         self.state.read_at = self._clock()
 
     def _cpu_temp(self) -> float | None:
-        """The processor temperature: the host's, else the hottest processor sensor of the BMC. Blocking."""
+        """The processor temperature: the host's, from /sys, else the hottest processor sensor of the BMC."""
         try:
             temp = self.host_cpu_temp()
         except Exception:  # an unreadable /sys file: the BMC's sensors are there for that
@@ -682,7 +682,9 @@ class Bmc:
         with self._lock:
             desired = self._desired
         if self.drives_fans:
-            cpu = self._cpu_level(await asyncio.to_thread(self._cpu_temp))
+            # On the event loop: a read of /sys, a fraction of a millisecond. The threads of asyncio.to_thread may all be
+            # waiting for a /config that does not answer, and this loop would stop with the fans at their last speed.
+            cpu = self._cpu_level(self._cpu_temp())
         else:
             # The iDRAC drives: a curve taken up again starts from the temperature of then.
             cpu = self.state.cpu_temp = self.state.cpu_percent = None

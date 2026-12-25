@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import HangThreads
 
 from hddfancontrol_webui import bmc as bmc_module
 from hddfancontrol_webui.bmc import (
@@ -303,6 +304,16 @@ async def test_dell_cpu_temperature_from_the_bmc(tmp_path: Path) -> None:
     bmc.host_cpu_temp = lambda: cpu[0]
     await bmc._apply()
     assert bmc.state.handback is None and "drives the fans again (no_cpu_temp is over)" in logged[-1]
+    await bmc.close()
+
+
+async def test_dell_fans_wait_for_no_shared_thread(tmp_path: Path, hang_threads: HangThreads) -> None:
+    """The speed is worked out and sent also while every thread of asyncio.to_thread hangs, for a /config that does not answer."""
+    bmc, fake, _ = await started(tmp_path, WEBUI)
+    hang_threads()
+    bmc.write(255)
+    await asyncio.wait_for(bmc._apply(), 5)
+    assert fake.take_calls() == ["raw 0x30 0x30 0x01 0x00", "raw 0x30 0x30 0x02 0xff 0x64"]
     await bmc.close()
 
 

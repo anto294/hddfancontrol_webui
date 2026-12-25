@@ -94,7 +94,9 @@ last word.
 
 For full speed the fans are not given back: the safety rules of the web UI (a drive at
 its maximum, temperatures that stop coming in) put the fans of the iDRAC at 100 %, which
-cools everything.
+cools everything. That holds also while the disk of `/config` does not answer: the loop
+that drives these fans waits neither for it nor for the threads that may be waiting for
+it ([why](decisions.md#fan-control)).
 
 What it cannot cover: if the whole container is killed while the fans are in manual
 mode, they stay at their speed until the web UI starts again (Docker's restart policy
