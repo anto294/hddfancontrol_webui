@@ -750,6 +750,42 @@ async def test_full_speed_does_not_wait_for_the_average(fake_sys: Path, fast: No
         await fans.stop()
 
 
+@pytest.mark.parametrize("mode", ["auto", "curve"])
+@pytest.mark.parametrize(("reading", "target", "maximum"), [(50.0, 45, 50), (65.0, 60, 70)])  # the maximum; the ceiling
+def test_the_maximum_alone_gives_full_speed(fake_sys: Path, mode: str, reading: float, target: int, maximum: int) -> None:
+    """From the minimum speed to 255 in one step at the maximum: the average, and so the mode by itself, asks for less."""
+    settings = from_dict(
+        {
+            "drives": [A],
+            "pwms": [{"path": PWM1, "start": 200, "stop": 75}],
+            "control_mode": mode,
+            "drive_temp_min": 35,
+            "target_temp": target,
+            "drive_temp_max": maximum,
+            "min_fan_speed_prct": 0,
+            "average": 10,
+        }
+    )
+    current = {"value": sample({"sda A": 30.0})}
+    fans = FanController(PwmWriter(fake_sys), lambda: current["value"], lambda text: None)
+    fans._names, fans._temps = NAMES, DriveTemps(100, settings.average)
+    controllers = {PWM1: PiController(settings.target_temp, settings.drive_temp_max, 0.0)}
+    asked: dict[str, float] = {}
+    started = time.monotonic()
+
+    def step() -> None:
+        fans._control_step(settings, controllers, asked, 20, 120, started)
+
+    for _ in range(30):
+        step()
+    assert fans.writer.values == {PWM1: 0}
+    for value, expected in ((reading - 1, False), (reading, True)):
+        current["value"] = sample({"sda A": value})
+        step()
+        assert (fans.writer.values[PWM1] == 255) is expected
+        assert fans.auto.hottest is not None and fans.auto.hottest < reading - 5
+
+
 def test_drive_temps_raw_reading() -> None:
     """raw holds the last reading of each drive, held like the average while the drive is null."""
     temps = DriveTemps(hold_s=100, average=3)
