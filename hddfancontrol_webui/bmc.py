@@ -547,18 +547,21 @@ class Bmc:
         command = " ".join((self._program, *args))
         if (before := self._call) is not None and not before.done():
             with contextlib.suppress(OSError, subprocess.SubprocessError):
-                await asyncio.wait_for(asyncio.shield(before), TIMEOUT_S)
+                async with asyncio.timeout(TIMEOUT_S):
+                    await asyncio.shield(before)
             if not before.done():
                 raise BmcError(f"{command}: the {self._program} before it has not ended yet")
         call = self._call = asyncio.ensure_future(in_daemon_thread(partial(self._ipmitool, *args), name="ipmitool"))
         call.add_done_callback(lambda ended: ended.cancelled() or ended.exception())  # maybe nobody waits for it any more
         try:
-            done = await asyncio.wait_for(asyncio.shield(call), TIMEOUT_S + 1)
+            async with asyncio.timeout(TIMEOUT_S + 1):
+                done = await asyncio.shield(call)
         except asyncio.CancelledError:
             # The request may already be with the BMC: let it end, so that a
             # command sent after this one (DELL_AUTO at close) lands last.
             with contextlib.suppress(OSError, subprocess.SubprocessError):
-                await asyncio.wait_for(asyncio.shield(call), TIMEOUT_S)
+                async with asyncio.timeout(TIMEOUT_S):
+                    await asyncio.shield(call)
             raise
         except (TimeoutError, subprocess.TimeoutExpired) as err:
             raise NoAnswerError(f"{command}: no answer in {TIMEOUT_S:g} s") from err
