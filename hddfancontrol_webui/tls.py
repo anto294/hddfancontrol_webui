@@ -411,7 +411,8 @@ class DualListener:
         conn.setblocking(False)
         handed = False
         try:
-            first = await asyncio.wait_for(self._peek(conn), SNIFF_TIMEOUT_S)
+            async with asyncio.timeout(SNIFF_TIMEOUT_S):
+                first = await self._peek(conn)
             if not first:
                 conn.close()
                 return

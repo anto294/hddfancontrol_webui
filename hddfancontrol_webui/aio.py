@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import subprocess
+import subprocess  # nosec B404  # the programs of the core, never a shell
 import sys
 import threading
 from collections.abc import Callable
@@ -207,7 +207,8 @@ async def run_program(*argv: str, limit_s: float, **options: Any) -> tuple[int, 
             proc.kill()
             # A process stuck in the kernel dies only when its I/O returns: do not wait for it.
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(proc.wait(), 5)
+                async with asyncio.timeout(5):
+                    await proc.wait()
         raise
     except asyncio.CancelledError:
         if proc is not None:

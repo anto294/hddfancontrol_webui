@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import re
-import subprocess
+import subprocess  # nosec B404  # only its constants: aio.start_program starts the programs
 import threading
 import time
 from collections import deque
@@ -172,7 +172,8 @@ async def _terminate(proc: Program) -> None:
         return
     proc.terminate()
     try:
-        await asyncio.wait_for(proc.wait(), STOP_TIMEOUT)
+        async with asyncio.timeout(STOP_TIMEOUT):
+            await proc.wait()
     except TimeoutError:
         proc.kill()
         await proc.wait()
@@ -1037,7 +1038,8 @@ class Supervisor:
             await self._stop_watches()
         finally:
             try:
-                await asyncio.wait_for(self._lock.acquire(), RELEASE_WAIT_S)
+                async with asyncio.timeout(RELEASE_WAIT_S):
+                    await self._lock.acquire()
                 locked = True
             except TimeoutError:
                 locked = False
@@ -1283,7 +1285,8 @@ class Supervisor:
             for path in paths:
                 self.test.current = path
                 try:
-                    await asyncio.wait_for(self._test_one(path, log), PWM_TEST_MAX_S)
+                    async with asyncio.timeout(PWM_TEST_MAX_S):
+                        await self._test_one(path, log)
                 except TimeoutError:
                     log(f"The test of {path} took longer than {PWM_TEST_MAX_S / 60:g} minutes: stopped")
                     self.test.results[path].update(status="failed", error="timeout")

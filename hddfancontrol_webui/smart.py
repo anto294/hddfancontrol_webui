@@ -8,7 +8,7 @@ web UI shows, plus the attribute table for the details.
 from __future__ import annotations
 
 import json
-import subprocess
+import subprocess  # nosec B404  # only its constants: aio.run_program starts the programs
 from typing import Any
 
 from .aio import run_program

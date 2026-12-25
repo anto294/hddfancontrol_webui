@@ -18,6 +18,7 @@ CI runs all of these, and a finding fails the job:
 ```bash
 black .
 ruff check hddfancontrol_webui --select E,F,B,ASYNC,S,I --ignore E501
+bandit -q -r hddfancontrol_webui
 mypy
 python -m pytest --cov --cov-report=term-missing
 docker build -t hddfancontrol_webui:dev .

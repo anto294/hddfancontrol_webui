@@ -633,9 +633,10 @@ async def test_past_the_global_limit_the_right_password_still_logs_in(
     assert (await gw.client.post("/api/login", json=GOOD, headers=FETCH)).status == 200  # slowed, not refused
     assert loop.time() - started >= 0.3
     monkeypatch.setattr(LoginLimiter, "client", staticmethod(lambda address: "10.1.1.1"))  # a client without failures
+    monkeypatch.setattr(gateway_module, "LOGIN_SLOW_BASE", 30.0)
     started = loop.time()
     assert (await gw.client.post("/api/login", json=GOOD, headers=FETCH)).status == 200
-    assert loop.time() - started < 0.3
+    assert loop.time() - started < 20  # at once, but for a busy machine
 
 
 async def test_session_cookie_is_secure_behind_an_https_proxy(make_gateway: GatewayMaker) -> None:
