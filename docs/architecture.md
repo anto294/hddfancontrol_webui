@@ -138,12 +138,14 @@ any other one is what the host has there.
 A backup is of another day, or of another host, so its paths say nothing by themselves.
 `GET /api/backup` writes the chip of each fan and sensor next to it, and that of every
 named fan (`chips`); `POST /api/backup` applies the settings with `apply(backup=True)`,
-the only case in which a chip that comes from outside counts. Each fan and sensor is then
-looked for on its chip, as at a start: found under another number, or missing, never
-another chip's output. The names are placed after them (`place_labels`). The fans in
-force are looked for first, so that their names follow a chip that has just changed
-number; the moves of the backup's paths move none of the names this host has, and no
-form of a page that was drawn before the import follows them.
+the only case in which a chip that comes from outside counts. Each fan and sensor is
+then looked for on its chip, as at a start: found under another number, or missing,
+never another chip's output. The names are placed after them (`place_labels`). The fans
+in force are looked for first, so that their names follow a chip that has just changed
+number, and they start again at once where they are, since the backup may still be
+refused and no later look would find anything new; the moves of the backup's paths move
+none of the names this host has, and no form of a page that was drawn before the import
+follows them.
 
 The extra temperature sensors are kept with their chip in the same way
 (`_placed_sensors`, `missing_hwmons`). One that is not on the host is not written to,

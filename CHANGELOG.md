@@ -31,6 +31,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   chosen fans went to full speed and no slider did anything.
 - A fan moved by hand goes back to the motherboard also when its chip changed hwmon number
   meanwhile and then refused every write for a while.
+- **A backup that is refused no longer leaves fans without control.** An import first looks
+  for the fan chips. When one had just come back, or changed its hwmon number, and the
+  backup was then refused, its fans stayed without control until the next restart.
 
 ## [0.17.0] - 2026-12-25
 

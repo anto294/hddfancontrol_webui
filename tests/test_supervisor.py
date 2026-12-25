@@ -1628,6 +1628,30 @@ async def test_a_save_takes_the_names_along(
         await supervisor.stop()
 
 
+async def test_a_fan_is_driven_where_it_is_now_also_when_a_backup_is_refused(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An import first looks where the fans are: what it finds must be started, whatever comes of the import.
+
+    The periodic look finds nothing new after it, so nobody else would.
+    """
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "calls.log"))
+    supervisor, fans, _store = sensor_supervisor(tmp_path, fake_sys, fake_dev, make_script, [])
+    await supervisor.start()
+    try:
+        await wait_for(lambda: PWM1 in fans.writer.values)
+        now = "/sys/class/hwmon/hwmon7/pwm1"
+        (fake_sys / "class/hwmon/hwmon2").rename(fake_sys / "class/hwmon/hwmon7")
+        other = Pwm("/sys/class/hwmon/hwmon99/pwm1", 100, 50)
+        with pytest.raises(SettingsError):  # no output of this host
+            await supervisor.apply(replace(supervisor.settings, pwms=(other,)), backup=True)
+        assert supervisor.settings.pwms[0].path == now
+        await wait_for(lambda: now in fans.writer.values)
+        assert supervisor.mode == "running" and not fans.unwritable
+    finally:
+        await supervisor.stop()
+
+
 async def test_a_start_never_saves_the_settings_of_the_environment(
     tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
 ) -> None:

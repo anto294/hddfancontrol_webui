@@ -1094,10 +1094,11 @@ class Supervisor:
         """
         async with self._lock:
             self._refuse_during_test()
-            if backup:
-                # A chip that changed number since the last look: the fans in force take their names along first,
-                # or a name would stay at a path that is another chip's now.
-                await self._look_again()
+            # A chip that changed number since the last look: the fans in force take their names along first,
+            # or a name would stay at a path that is another chip's now.
+            if backup and await self._look_again():
+                # And they start again there: the backup may still be refused, and no later look would find anything new.
+                await self._restart()
             settings = self._renamed(settings, revision)
             # The chip of a fan is the host's to say: one sent with the settings (the page never
             # sends it) could only hide a fan from control. _placed finds the real one.
