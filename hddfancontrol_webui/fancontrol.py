@@ -48,13 +48,14 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from .aio import cancel_and_wait
 from .hardware import Hardware
 from .settings import Hwmon, Pwm, Settings, is_pwm_path
-from .storage import write_atomic
+from .storage import DiskThread, write_atomic
 from .templog import split_sample
 
 _LOGGER = logging.getLogger(__name__)
@@ -75,6 +76,8 @@ _HWMON_NUMBER = re.compile(r"/hwmon([0-9]+)/")
 _MOVED = "its chip is not at this path any more"
 # Changes at every boot: the state saved by PwmWriter holds for one boot only.
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
+# How long the control waits for the disk while the state of the fans is saved: a busy one may take seconds.
+STATE_PATIENCE_S = 5.0
 
 # Gains of the PI controller, per °C of error. The proportional part adds 8 %
 # of speed per °C above the target; the integral part adds about 9 % per
@@ -346,6 +349,7 @@ class PwmWriter:
         # Outputs of _original that could not be given back and stay at their last value: restore_owed tries again.
         self._owed: set[str] = set()
         self._state_file = state_file
+        self._disk = DiskThread("pwm-state", STATE_PATIENCE_S)
         try:
             self._boot = boot_id_file.read_text(encoding="utf-8").strip()
         except OSError:
@@ -382,7 +386,7 @@ class PwmWriter:
         return outputs
 
     def _store_state(self) -> None:
-        """Write the saved states, for a run after an unclean exit. Never raises: the fans come first."""
+        """Write the saved states, for a run after an unclean exit. Never raises, nor waits for long: the fans come first."""
         if self._state_file is None or not self._boot:
             return
         document = {
@@ -391,8 +395,8 @@ class PwmWriter:
             "chips": {path: chip for path in self._original if (chip := self._chips.get(path)) is not None},
         }
         try:
-            write_atomic(self._state_file, json.dumps(document))
-        except OSError as err:
+            self._disk.call(partial(write_atomic, self._state_file, json.dumps(document)))
+        except Exception as err:  # with a TimeoutError it is saved when the disk answers
             _LOGGER.error("Cannot save the state of the fans in %s: %s", self._state_file, err)
 
     def _file(self, path: str) -> Path:
@@ -937,10 +941,17 @@ class FanController:
             self._newest = (latest["time"], now)
         return now - self._newest[1] > stale_after or _is_stale(_age_seconds(latest, datetime.now(UTC)), stale_after)
 
-    async def _refresh_names(self) -> None:
-        """Read again the kernel name of every /dev path of a drive, every NAMES_REFRESH_S, in a thread (it reads /dev)."""
+    def _refresh_names(self) -> None:
+        """Read again the kernel name of every /dev path of a drive, every NAMES_REFRESH_S.
+
+        On the event loop: the links of /dev are in memory, some drives take
+        less than a millisecond. The loops below wait for no thread. When
+        /config does not answer (its pool hangs), all those of
+        asyncio.to_thread can wait for it, and a loop that needed one would
+        stop there, with the fans at their last speed whatever the drives do.
+        """
         if time.monotonic() - self._names_at >= NAMES_REFRESH_S:
-            self._names = await asyncio.to_thread(self._drive_names)
+            self._names = self._drive_names()
             self._names_at = time.monotonic()
 
     def _kernel_names(self) -> dict[str, str]:
@@ -1017,7 +1028,7 @@ class FanController:
             self._log("WARNING: an extra sensor with a temperature range is missing: fans at full speed until it is back")
         while True:
             try:
-                await self._refresh_names()
+                self._refresh_names()
                 self._control_step(settings, controllers, asked, interval, stale_after, started)
             except Exception as err:  # the loop must outlive any error: full speed
                 self.auto.speed = 1.0
@@ -1105,7 +1116,7 @@ class FanController:
         self._temps = DriveTemps(NULL_HOLD_INTERVALS * float(settings.interval_s))
         while True:
             try:
-                await self._refresh_names()
+                self._refresh_names()
                 self._manual_step(settings, stale_after, started)
             except Exception as err:  # the loop must outlive any error: full speed
                 with self._manual_lock:
@@ -1149,12 +1160,12 @@ class FanController:
             return SAFETY_STALE, None
         return None, None
 
-    async def watch_drives(
+    def watch_drives(
         self, settings: Settings, temps_state: DriveTemps, started: float, stale_after: float
     ) -> tuple[str | None, float | None]:
-        """drive_danger, with the drive names refreshed first; the blocking part runs in a thread."""
-        await self._refresh_names()
-        return await asyncio.to_thread(self.drive_danger, settings, temps_state, started, stale_after)
+        """drive_danger, with the drive names refreshed first."""
+        self._refresh_names()
+        return self.drive_danger(settings, temps_state, started, stale_after)
 
     def _manual_step(self, settings: Settings, stale_after: float, started: float) -> None:
         """Check the drives once; a drive at its maximum, old temperatures or a stopped hddfancontrol put every fan at full speed."""

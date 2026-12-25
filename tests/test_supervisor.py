@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import threading
 import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -12,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import ScriptMaker
+from conftest import HangThreads, ScriptMaker
 
 from hddfancontrol_webui import supervisor as supervisor_module
 from hddfancontrol_webui.fancontrol import FanController, PwmWriter
@@ -685,14 +687,75 @@ async def test_daemon_hook_errors_are_logged(make_script: ScriptMaker, monkeypat
     assert any("RuntimeError('hook')" in line["text"] for line in logs.since(0))
 
 
-async def test_pwm_test_starts_again_under_the_lock(setup: tuple[Supervisor, Path]) -> None:
-    """The end of the test waits for the lock: until then it still runs, and refuses other changes."""
+async def test_a_daemon_waits_for_no_thread(
+    make_script: ScriptMaker, hang_threads: HangThreads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """hddfancontrol starts again, and its end is told to the fan control, also while every shared thread hangs."""
+    hang_threads()
+    real, told = asyncio.sleep, []
+
+    async def quick(_: float) -> None:
+        await real(0.01)
+
+    monkeypatch.setattr(supervisor_module.asyncio, "sleep", quick)
+    daemon = Daemon("x", make_script("exits3", "sys.exit(1)"), LogBuffer(echo=False), on_exit=lambda: told.append(True))
+    daemon.start([])
+    await wait_for(lambda: daemon.restarts >= 2)
+    await daemon.stop()
+    assert len(told) >= 2
+
+
+@pytest.mark.parametrize("where", ["save", "curve", "manual", "test"])
+async def test_the_stop_does_not_wait_for_a_change_that_hangs(
+    setup: tuple[Supervisor, Path], fake_sys: Path, monkeypatch: pytest.MonkeyPatch, hang_threads: HangThreads, where: str
+) -> None:
+    """A save, a start or a PWM test waits for a /config that does not answer, and the container is stopped: the fans go back.
+
+    When the disk answers at last, what was waiting goes on: it must not take the fans again.
+    """
+    supervisor, _ = setup
+    monkeypatch.setattr(supervisor_module, "RELEASE_WAIT_S", 0.2)
+    await supervisor.start()
+    await wait_for(lambda: PWM1 in supervisor.fans.writer.values)
+    if where == "save":
+        answers = hang_threads()
+        change = asyncio.create_task(supervisor.apply(from_dict({**CONFIG, "interval_s": 2})))
+    else:
+        measure = supervisor._start_measuring
+
+        async def hanging(settings: Any) -> None:
+            nonlocal answers
+            answers = hang_threads()
+            await measure(settings)
+
+        answers = threading.Event()
+        monkeypatch.setattr(supervisor, "_start_measuring", hanging)
+        asked = {"curve": supervisor.restart, "manual": partial(supervisor.set_manual, True)}
+        change = asyncio.create_task(asked.get(where, partial(supervisor.start_pwm_test, [PWM1]))())
+    await asyncio.sleep(0.3)
+    assert supervisor._lock.locked() and not change.done()
+    await asyncio.wait_for(supervisor.release_fans(), 3)
+    mode = fake_sys / "class/hwmon/hwmon2/pwm1_enable"
+    assert read(mode) == "5\n"
+    answers.set()
+    with pytest.raises(Busy) if where == "test" else contextlib.nullcontext():
+        await change
+    assert not supervisor.fans.active and supervisor.fans.mode is None and read(mode) == "5\n"
+    assert not supervisor.test.running
+    await supervisor.stop()
+    assert read(mode) == "5\n" and not supervisor.hddfancontrol.active
+
+
+async def test_pwm_test_starts_again_under_the_lock(setup: tuple[Supervisor, Path], fake_sys: Path) -> None:
+    """The end of the test waits for the lock: until then it still runs, and refuses other changes. Its output is given back."""
     supervisor, _ = setup
     await supervisor.start_pwm_test([PWM1])
     async with supervisor._lock:
-        await asyncio.sleep(0.5)
+        await wait_for(lambda: supervisor.test.results.get(PWM1, {}).get("status") == "done")
+        await asyncio.sleep(0.2)
         # hddfancontrol only measures meanwhile (for the watch); the fan control waits.
         assert supervisor.test.running and not supervisor.fans.active
+        assert read(fake_sys / "class/hwmon/hwmon2/pwm1_enable") == "5\n"
     await wait_for(lambda: not supervisor.test.running and supervisor.fans.active)
     await supervisor.stop()
 
@@ -1044,7 +1107,7 @@ async def test_pwm_test_ends_when_its_watch_fails(
     supervisor = watched_supervisor(tmp_path, fake_sys, make_script, lambda: sample)
     monkeypatch.setattr(supervisor_module, "PWM_TEST_MAX_S", 3.0)
 
-    async def broken(*args: Any) -> Any:
+    def broken(*args: Any) -> Any:
         raise RuntimeError("watch broken")
 
     restored: list[bool] = []
@@ -2334,14 +2397,14 @@ async def test_a_pwm_test_is_over_whatever_its_end_meets(
     restore, failed = supervisor.fans.writer.restore, []
 
     def failing() -> None:
-        if not failed:
+        if len(failed) < 2:  # at the end of the test, and once more when it has the lock
             failed.append(True)
             raise RuntimeError("can't start new thread")
         restore()
 
     await supervisor.start_pwm_test([PWM1])
     monkeypatch.setattr(supervisor.fans.writer, "restore", failing)
-    await wait_for(lambda: bool(failed) and not supervisor.test.running)
+    await wait_for(lambda: len(failed) == 2 and not supervisor.test.running)
     assert supervisor.test.finished_at and supervisor.test.current is None
     assert read(fake_sys / "class/hwmon/hwmon2/pwm1_enable") == "1\n"
     assert await supervisor.recheck_fans()  # the next look: it gives the output back, and starts the control

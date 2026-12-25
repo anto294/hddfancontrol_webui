@@ -7,6 +7,7 @@ import errno
 import json
 import os
 import stat
+import threading
 import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -14,10 +15,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import HangThreads
 
 from hddfancontrol_webui import fancontrol
 from hddfancontrol_webui.fancontrol import DriveTemps, FanController, PiController, PwmWriter, speed_to_pwm
 from hddfancontrol_webui.settings import Pwm, from_dict
+from hddfancontrol_webui.storage import write_atomic
 
 PWM1 = "/sys/class/hwmon/hwmon2/pwm1"
 PWM2 = "/sys/class/hwmon/hwmon2/pwm2"
@@ -137,6 +140,31 @@ SETTINGS = from_dict(
         "interval_s": 1,
     }
 )
+
+
+@pytest.mark.parametrize("manual", [False, True])
+async def test_the_control_waits_for_no_thread(
+    fake_sys: Path, fast: None, hang_threads: HangThreads, monkeypatch: pytest.MonkeyPatch, manual: bool
+) -> None:
+    """Next to a drive that gets hot the fans go to full speed also while every shared thread hangs (a disk of /config)."""
+    hang_threads()
+    monkeypatch.setattr(fancontrol, "NAMES_REFRESH_S", 0.0)
+    temps: dict[str, float | None] = {"sda A": 30.0}
+    settings = replace(SETTINGS, hwmons=())
+    fans = FanController(PwmWriter(fake_sys), lambda: sample(temps), lambda text: None, lambda: {"/dev/sda": "sda"})
+    if manual:
+        fans.start_manual(settings)
+        await asyncio.sleep(0.05)
+        fans.set_manual(PWM1, 60)
+    else:
+        fans.start_control(settings)
+    await steps(20)
+    assert int(read(fake_sys, "pwm1")) < 200
+    temps["sda A"] = 70.0
+    await steps(5)
+    assert read(fake_sys, "pwm1") == "255"
+    assert fans.watch_drives(settings, DriveTemps(60), time.monotonic(), 120)[0] == "hot"  # that of the PWM test too
+    await fans.stop()
 
 
 async def test_a_failing_log_never_keeps_the_fans_slow(fake_sys: Path, fast: None) -> None:
@@ -874,7 +902,7 @@ async def test_the_own_maximum_of_a_drive_holds_in_manual_control_and_in_the_tes
     for name, expected in (("sda A", None), ("sdb B", "hot")):
         temps = sample({"sda A": 30.0, "sdb B": 30.0, name: 46.0})
         fans = FanController(PwmWriter(fake_sys), lambda temps=temps: temps, lambda text: None, lambda: NAMES)
-        assert (await fans.watch_drives(settings, DriveTemps(60), time.monotonic(), 120))[0] == expected
+        assert fans.watch_drives(settings, DriveTemps(60), time.monotonic(), 120)[0] == expected
         fans = FanController(PwmWriter(fake_sys), lambda temps=temps: temps, lambda text: None, lambda: NAMES)
         fans.start_manual(settings)
         fans.set_manual(PWM1, 80)
@@ -942,23 +970,6 @@ async def test_stop_clears_the_failsafe(fake_sys: Path, fast: None) -> None:
     fans.start_manual(SETTINGS)
     assert fans.status()["auto"]["failsafe"] is False
     await fans.stop()
-
-
-async def test_drive_names_are_read_in_a_thread(fake_sys: Path, fast: None) -> None:
-    """Hardware.kernel_names reads /dev: the control loop calls it off the event loop."""
-    import threading
-
-    threads: list[threading.Thread] = []
-
-    def names() -> dict[str, str]:
-        threads.append(threading.current_thread())
-        return NAMES
-
-    fans = FanController(PwmWriter(fake_sys), lambda: sample({"sda A": 30.0}), lambda _: None, names)
-    fans.start_control(from_dict({**SETTINGS.to_dict(), "drives": [A], "hwmons": []}))
-    await steps(3)
-    await fans.stop()
-    assert threads and threading.main_thread() not in threads
 
 
 def test_writer_saves_an_output_only_once_it_is_taken(fake_sys: Path) -> None:
@@ -1360,6 +1371,29 @@ def test_writer_takes_the_state_of_a_chip_that_moved(fake_sys: Path, tmp_path: P
     writer.restore()
     assert output(hwmon / "hwmon7") == ("5", "60")  # not 255 in manual mode
     assert json.loads(state.read_text())["outputs"] == {}
+
+
+def test_a_disk_that_does_not_answer_holds_no_fan(
+    fake_sys: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The state of an output is saved before it is taken, but not waited for longer than STATE_PATIENCE_S."""
+    state, answers = tmp_path / "pwm-state.json", threading.Event()
+
+    def slow(path: Path, text: str) -> None:
+        answers.wait(5)
+        write_atomic(path, text)
+
+    monkeypatch.setattr(fancontrol, "STATE_PATIENCE_S", 0.2)
+    monkeypatch.setattr(fancontrol, "write_atomic", slow)
+    writer = PwmWriter(fake_sys, state, boot(tmp_path, "boot-1"))
+    began = time.monotonic()
+    writer.write(PWM1, 120)
+    writer.restore()
+    assert time.monotonic() - began < 2 and "the disk does not answer" in caplog.text
+    assert read(fake_sys, "pwm1_enable") == "5" and not state.exists()
+    answers.set()
+    while not state.exists():
+        time.sleep(0.01)
 
 
 def test_leftovers_are_given_back_where_their_chip_is(fake_sys: Path, tmp_path: Path) -> None:

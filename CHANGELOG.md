@@ -9,6 +9,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- **The fans are controlled, and given back at the stop, also when the disk of `/config`
+  does not answer** (its pool is suspended, for example, or its NFS server is gone). The
+  web UI could end up waiting for that disk with all the rest of its work: the fans kept
+  their last speed, however hot the drives got, and a stop of the container did not give
+  them back to the motherboard. Now the control waits for no disk. The temperatures cannot
+  be written there meanwhile, so the fans go to full speed, as whenever there are none for
+  two minutes.
 - **Stopping the web UI right after a crash no longer leaves the fans without control.**
   A run that is killed (out of memory, `docker kill`) leaves its fans in manual mode, and
   the next one gives them back once it has looked for the sensors: a few seconds, but

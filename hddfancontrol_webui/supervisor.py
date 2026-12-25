@@ -82,6 +82,8 @@ ECHO_QUEUE = 1000
 PWM_TEST_MAX_S = 600.0
 # The temperatures are old, and the PWM test stops, after 3 intervals and at least this.
 PWM_TEST_STALE_MIN_S = 120.0
+# At the stop the fans wait this long at most for a change under way: it may be waiting for a disk that does not answer.
+RELEASE_WAIT_S = 5.0
 # test.stopped_by when the watch itself failed (the others are the safety reasons of fancontrol: hot, stale).
 PWM_TEST_STOPPED_ERROR = "error"
 # How many changes of the paths of fans and sensors are remembered (Supervisor._renamed), the newest.
@@ -249,9 +251,9 @@ class Daemon:
     ) -> None:
         """Name the program for the logs and the API.
 
-        on_exit() runs (in a thread) when the program ended by itself or could
-        not start. With user (uid, gid), root starts it as that user, with
-        no other group and umask 077; with env, in that environment only.
+        on_exit() runs on the event loop when the program ended by itself or
+        could not start. With user (uid, gid), root starts it as that user,
+        with no other group and umask 077; with env, in that environment only.
         """
         self.name = name
         self.binary = binary
@@ -332,26 +334,16 @@ class Daemon:
                 log(f"Exited with code {self.last_exit}")
                 self.state = STATE_RESTARTING
             if self._on_exit is not None:
-                await self._hook(self._on_exit)
+                try:
+                    self._on_exit()
+                except Exception as err:  # the restart loop must go on
+                    log(f"ERROR: {err!r}")
             if time.monotonic() - began >= RESTART_RESET_AFTER:
                 delay = RESTART_DELAY_MIN
             log(f"Starting again in {delay:g} s")
             await asyncio.sleep(delay)
             self.restarts += 1
             delay = min(delay * 2, RESTART_DELAY_MAX)
-
-    async def _hook(self, hook: Callable[[], None]) -> None:
-        """Run a hook in a thread; its failure is logged, never raised."""
-        # A stop while the hook writes the fans waits for it, so that
-        # nothing is written after the fans were given back.
-        future = asyncio.ensure_future(asyncio.to_thread(hook))
-        try:
-            await asyncio.shield(future)
-        except asyncio.CancelledError:
-            await asyncio.wait({future})
-            raise
-        except Exception as err:  # the restart loop must go on
-            self._log(f"ERROR: {err!r}")
 
     def _log(self, text: str) -> None:
         """Log a line under the name of this program."""
@@ -978,6 +970,8 @@ class Supervisor:
                 await self._start_measuring(settings)
             else:
                 self._log("WARNING: no drive is set, so manual control cannot watch the drive temperatures.")
+            if self.closing:
+                return  # release_fans did not wait for this start: the fans were given back meanwhile
             # A missing fan's path may belong to another chip now, or to nothing: never written, even for safety.
             self.fans.start_manual(replace(settings, pwms=tuple(p for p in settings.pwms if p.path not in self.missing_pwms)))
             self._log("Manual control: the fans keep the values you set")
@@ -1001,7 +995,7 @@ class Supervisor:
                 "or choose the fans again in the web UI."
             )
         found = tuple(p for p in settings.pwms if p.path not in self.missing_pwms)
-        if found:
+        if found and not self.closing:  # as above
             # What a missing sensor with a range would ask for is unknown: it counts as full speed.
             ranged = [
                 h for h in self.settings.hwmons if h.path in self.missing_hwmons and None not in (h.temp_min, h.temp_max)
@@ -1070,18 +1064,28 @@ class Supervisor:
         does it, has not come yet: it waits for the first sensor scan, and
         nobody would drive them any more. From here on nothing starts
         again: changes answer Busy. An error of the test or of a watch is
-        raised only once the fans were given back.
+        raised only once the fans were given back, and a change that still
+        has the lock after RELEASE_WAIT_S is not waited for: it takes no fan
+        any more, and stop() comes after it.
         """
         self.closing = True
         try:
             await self.cancel_pwm_test()
             await self._stop_watches()
         finally:
-            async with self._lock:
+            try:
+                await asyncio.wait_for(self._lock.acquire(), RELEASE_WAIT_S)
+                locked = True
+            except TimeoutError:
+                locked = False
+            try:
                 left = self.fans.mode in ("curve", "auto") and not self.settings.restore_fan_settings
                 await self.fans.stop(final=True)
                 if self._leftovers:
                     self._give_back_leftovers()
+            finally:
+                if locked:
+                    self._lock.release()
             self._log("Stopping: the fans are " + ("left at full speed" if left else "given back"))
 
     async def stop(self) -> None:
@@ -1250,6 +1254,7 @@ class Supervisor:
             # hddfancontrol keeps measuring (it never writes a fan this way), so the test can be watched.
             if self.settings.drives:
                 await self._start_measuring(self.settings)
+            self._refuse_during_test()  # the web UI may be stopping since: release_fans waits only so long
             self.test = PwmTestState(running=True, paths=list(paths), started_at=datetime.now(UTC).isoformat())
             self._test_task = asyncio.create_task(self._run_pwm_test(list(paths)), name="pwm-test")
 
@@ -1357,7 +1362,7 @@ class Supervisor:
         while True:
             await asyncio.sleep(interval)
             try:
-                reason, hottest = await self.fans.watch_drives(settings, temps, started, stale_after)
+                reason, hottest = self.fans.watch_drives(settings, temps, started, stale_after)
             except Exception as err:  # when in doubt the test stops: the fans go back to their control
                 log(f"ERROR: the drive temperatures cannot be watched ({err!r}): the PWM test stops")
                 self.test.stopped_by = PWM_TEST_STOPPED_ERROR
@@ -1374,20 +1379,24 @@ class Supervisor:
             return
 
     async def _after_test(self, log: Callable[[str], None]) -> None:
-        """Give the outputs back and start everything again, holding the lock.
+        """Give the outputs back, then start everything again, holding the lock.
 
         Until the lock is held the test still counts as running, so a
         restart or new settings cannot start the daemons at the same time.
+        The outputs do not wait for it: whoever has it (start(), when the
+        test began before it) may be waiting for a disk that does not answer.
         After an error the test is over all the same, or every change would
         answer Busy for good: _watch_place then gives back what is left and
         starts everything (or start(), when the test began before it).
         """
+        with contextlib.suppress(Exception):  # tried again below
+            # hddfancontrol pwm-test leaves the outputs in manual mode at its
+            # last value: give each one back the mode and value it had.
+            self.fans.writer.restore()
         try:
             async with self._lock:
                 try:
-                    # hddfancontrol pwm-test leaves the outputs in manual mode at its
-                    # last value: give each one back the mode and value it had.
-                    self.fans.writer.restore()
+                    self.fans.writer.restore()  # what is left, after an error
                     # Not done yet when the test began before start() (during the first sensor scan).
                     self._give_back_leftovers()
                     await self.hddfancontrol.stop()  # it measured for the watch; _start_daemons starts it again

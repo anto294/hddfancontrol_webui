@@ -227,6 +227,24 @@ test it was worse: the test counted as running for good, which refuses every cha
 the fan maybe stopped. No such error was seen on a real host; the simulated one makes them
 up (no thread for a while, as in a container at its limit of processes). (2026-12-25)
 
+**The control of the fans waits for no disk.** Its loops, the watch of a PWM test and
+the word that hddfancontrol has ended need no thread of `asyncio.to_thread`, and what
+they need of `/config` they ask a `storage.DiskThread`, which they wait for only so
+long; at the stop, `release_fans` gives a change under way `RELEASE_WAIT_S` (5 s). Why:
+when the disk of `/config` does not answer (its ZFS pool is suspended, its NFS server is
+gone), that lasts for as long as nobody repairs it, and it is when drives are in
+trouble. The newest sample was read on the event loop, and even a read of what is in
+memory waits then, because ext4 writes the time of the access. And the names of the
+drives were read once a minute in a thread that the control shared with every request of
+the page: with all of them waiting for the disk, there was none. Either way the fans
+stayed at their last speed, neither the maximum of a drive nor the stale failsafe could
+act, and at the stop nothing gave them back. Seen in a VM, with two real fan drivers and
+a `/config` on ext4 that was made to hang: 0.17.0 left its fan at 43 % for as long as
+the disk hung, also after SIGTERM; now it goes to full speed when the temperatures are
+too old, and back to its chip at the stop. The names of the drives are read on the event
+loop again (they were moved to a thread on 2026-11-17, should `/dev` hang): `/dev` is in
+memory, and they take less than a millisecond. (2026-12-25)
+
 **The temperature samples of an earlier run of hddfancontrol are fenced off.** Before
 each start of hddfancontrol, `TempLog.fence` records where the file ends, and nothing
 reads what comes before again. Why: drives and extra sensors are told apart by

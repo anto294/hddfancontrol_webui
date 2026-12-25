@@ -64,6 +64,14 @@ and every value that reaches a command line has been checked by `settings.from_d
 Nothing blocks the event loop: file and SQLite work goes through
 `asyncio.to_thread`, programs through `asyncio.create_subprocess_exec`.
 
+The control of the fans waits for none of those threads. They are few (asyncio starts
+four more than there are processors), and when the disk of `/config` does not answer,
+each request that needs it keeps one until it does. For the two things that the control
+needs of that disk, to read the newest sample and to save the state of the fans, there
+is `storage.DiskThread`: a thread for each, waited for `READ_PATIENCE_S` (1 s) and
+`STATE_PATIENCE_S` (5 s) at most. The status of the page reads the sample in the same
+way ([why](decisions.md#fan-control)).
+
 ## Where the data lives
 
 Everything is in `/config` (`CONFIG_DIR`), written with mode 0600 through
@@ -215,7 +223,8 @@ Stop (SIGTERM or SIGINT):
 1. `Supervisor.release_fans`: cancels a PWM test, ends manual control, gives every fan
    back (`fans.stop(final=True)`), and those that a killed run left too when the start,
    which does it, has not come yet; from then on nothing starts and changes answer `Busy`.
-   An error of the test or of a watch is raised only after that.
+   An error of the test or of a watch is raised only after that, and a change under way,
+   which may be waiting for a disk that does not answer, is given `RELEASE_WAIT_S` (5 s).
 2. The gateway stops, then the daemons.
 
 ## Read only

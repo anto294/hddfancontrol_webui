@@ -1,17 +1,26 @@
-"""Write the small files of /config so that a crash or a power cut never leaves half of one.
+"""Write the small files of /config so that a crash or a power cut never leaves half of one, and not wait for a disk for ever.
 
-The text goes to a new temporary file with a random name next to the target, which is flushed to
-the disk, then renamed over the target; the folder is flushed too, so the
-rename itself survives. A reader sees the old file or the new one, never an
-empty one. Blocking: call it with asyncio.to_thread from the event loop.
+write_atomic writes the text to a new temporary file with a random name next
+to the target, flushes it to the disk, then renames it over the target; the
+folder is flushed too, so the rename itself survives. A reader sees the old
+file or the new one, never an empty one. Blocking: call it with
+asyncio.to_thread from the event loop, or through a DiskThread where the
+control of the fans needs it.
 """
 
 from __future__ import annotations
 
 import contextlib
 import os
+import queue
 import tempfile
+import threading
+from collections.abc import Callable
+from concurrent.futures import Future
 from pathlib import Path
+from typing import Any, TypeVar
+
+T = TypeVar("T")
 
 
 # ---------------------------
@@ -44,3 +53,60 @@ def write_atomic(path: Path, text: str) -> None:
             os.fsync(folder)
         finally:
             os.close(folder)
+
+
+# ---------------------------
+#   DiskThread
+# ---------------------------
+class DiskThread:
+    """Calls to a disk, made one after the other in a daemon thread of their own, for whoever must go on without the answer.
+
+    A disk may stop answering: its pool is suspended, its NFS server is
+    gone. A call to it then ends only when that does, and nothing can cut it
+    short, not even a read of what is in memory (it may have to write the
+    time of the access). The control of the fans runs on the event loop with
+    all the rest of the web UI: what it needs of /config it asks here.
+    """
+
+    def __init__(self, name: str, patience: float) -> None:
+        """Name the thread, which begins with the first call; whoever calls waits patience seconds at most."""
+        self._name = name
+        self._patience = patience
+        self._calls: queue.SimpleQueue[tuple[Callable[[], Any], Future[Any]]] = queue.SimpleQueue()
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self._late: Future[Any] | None = None  # a call that nobody waits for any more
+
+    def call(self, func: Callable[[], T]) -> T:
+        """The result of func, or its error; TimeoutError when neither comes in time.
+
+        func ends when the disk answers, all the same. Until then other
+        calls are refused at once: each would only wait for nothing.
+        """
+        future: Future[T] = Future()
+        with self._lock:
+            if self._late is not None and not self._late.done():
+                raise TimeoutError("the disk does not answer")
+            if self._thread is None:
+                thread = threading.Thread(target=self._work, name=self._name, daemon=True)
+                thread.start()  # may fail: then the next call tries again
+                self._thread = thread
+            self._calls.put((func, future))
+        try:
+            return future.result(self._patience)
+        except TimeoutError:
+            if future.done():
+                raise  # an error of func itself (ETIMEDOUT)
+            self._late = future
+            raise TimeoutError("the disk does not answer") from None
+
+    def _work(self) -> None:
+        """Make the calls as they come."""
+        while True:
+            func, future = self._calls.get()
+            try:
+                result = func()
+            except BaseException as err:  # handed to whoever called
+                future.set_exception(err)
+            else:
+                future.set_result(result)

@@ -26,7 +26,9 @@ At the first sample of a day hddfancontrol compresses the log of the day before
 start (`drop_old_logs`).
 
 `templog.py` reads only the last line of that log, and only when its size or mtime
-changed; it keeps the last sample across the daily rotation. A line with a temperature
+changed; it keeps the last sample across the daily rotation. It reads in a thread of its
+own, which nobody waits for longer than `READ_PATIENCE_S` (1 s): when the disk does not
+answer, the sample is the one read before, and gets old. A line with a temperature
 that is no finite number (`NaN`, an infinity) is no sample at all (`parse_line`): `NaN`
 would pass every comparison with a maximum, so the line ends in the stale failsafe
 rather than in a drive left out. In a line hddfancontrol
@@ -248,6 +250,7 @@ These hold in every mode, whatever the settings. They must never be weakened.
 | hddfancontrol stops | Full speed until another sample; in manual control, every fan at 255 until it ends |
 | An unexpected error in the control or manual loop | Every fan at 255, `error` in the status, the loop goes on |
 | Control ends (stop, apply, exit) | Every output gets its previous mode back, later if its chip is gone at that moment |
+| The disk of `/config` does not answer | The control goes on without it. hddfancontrol, whose log is there, hangs, so no sample comes: every fan at 255, as above. A stop gives the fans back all the same |
 | Control cannot start again: after a save, manual control or a PWM test, or when a chip is back | It is tried again every `PLACE_PERIOD` (60 s) until it works; meanwhile the fans have the mode of their chips |
 | The chip of a chosen fan is missing, also while the web UI runs | Only that fan is left alone (its old path may belong to another chip); the others are controlled and the drives watched |
 | The path of an output is another chip's now | It is not written there, not even for full speed, which goes where its chip is now; the chip is looked for within a minute, and at every start |

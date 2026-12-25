@@ -4,14 +4,20 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+import time
 from pathlib import Path
+from typing import Any
 
+import pytest
+
+from hddfancontrol_webui import templog
 from hddfancontrol_webui.templog import TAIL_BYTES, TempLog, drop_old_logs, parse_line, split_sample
 
 
-def line(time: str, *temps: tuple[str, float | None]) -> str:
+def line(when: str, *temps: tuple[str, float | None]) -> str:
     """Build a log line as hddfancontrol writes it."""
-    return json.dumps({"time_utc": time, "measures": [{"device": d, "temp_celcius": t} for d, t in temps]}) + "\n"
+    return json.dumps({"time_utc": when, "measures": [{"device": d, "temp_celcius": t} for d, t in temps]}) + "\n"
 
 
 def test_parse_line() -> None:
@@ -149,3 +155,32 @@ def test_fence_hides_the_samples_of_the_run_before(tmp_path: Path) -> None:
     path.write_text(line("2026-02-13T12:00:20Z", ("sda", 41.0)))
     latest = log.latest()
     assert latest is not None and latest["temps"] == {"sda": 41.0}
+
+
+def test_a_disk_that_does_not_answer_is_not_waited_for(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The control of the fans asks on the event loop: it gets the sample of before, whose own time tells how old it is."""
+    monkeypatch.setattr(templog, "READ_PATIENCE_S", 0.2)
+    path, answers = tmp_path / "temps.jsonl", threading.Event()
+    log = TempLog(path)
+    path.write_text(line("2026-02-13T12:50:01Z", ("sda", 40.0)))
+    before = log.latest()
+    assert before is not None
+    read = log._read_last
+
+    def slow(size: int, begin: int) -> Any:
+        answers.wait(5)
+        return read(size, begin)
+
+    monkeypatch.setattr(log, "_read_last", slow)
+    with path.open("a") as handle:
+        handle.write(line("2026-02-13T12:51:01Z", ("sda", 60.0)))
+    began = time.monotonic()
+    assert [log.latest() for _ in range(20)] == [before] * 20
+    assert time.monotonic() - began < 2
+    answers.set()
+    for _ in range(100):
+        if log.latest() != before:
+            break
+        time.sleep(0.01)
+    after = log.latest()
+    assert after is not None and after["temps"] == {"sda": 60.0}
