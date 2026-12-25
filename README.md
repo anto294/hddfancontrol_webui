@@ -329,7 +329,7 @@ The variables of **Web UI and access**, the advanced ones and `TZ` are read only
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `HISTORY_DAYS` | `30` | Days of history to keep |
+| `HISTORY_DAYS` | `30` | Days of history to keep, up to 365 (about 1.6 MB a day with 8 drives and 6 fans) |
 | `SMART_SCHEDULE` | `0 */6 * * *` | When SMART is read (cron, see [Schedules](#schedules)); empty reads only on demand. The older `SMART_INTERVAL_H` (hours) still works |
 | `SELFTEST_SHORT` | — | When a short SMART self-test starts (cron), such as `0 3 * * sun` |
 | `SELFTEST_LONG` | — | When a long SMART self-test starts (cron), such as `0 3 1 * *` |

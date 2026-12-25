@@ -19,7 +19,8 @@ to bucket along the key (`_BUCKETS`), without a sort: a year of 8 drives and 6 f
 million samples, takes about 1 s on a fast processor, and the recorder waits only for
 the series being read. `GET /api/history.csv` averages into at most `CSV_MAX_POINTS`
 (20,000) buckets and is sent while it is read, one series at a time (`read_series`), so
-that it never takes more memory than one series.
+that it never takes more memory than one series. A day of 8 drives and 6 fans takes about
+1.6 MB of disk: 50 MB with the default 30 days, 600 MB with a year.
 
 Every hour `purge` drops samples older than `history_days` and empty series, and
 `forget_smart` drops the SMART data of drives no longer monitored; while `settings.json`
