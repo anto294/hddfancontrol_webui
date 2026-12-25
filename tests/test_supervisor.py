@@ -192,6 +192,10 @@ async def test_hd_idle_leaves_a_drive_under_test_alone(
     idle, said = supervisor.hdidle.pid, len(lines())
     await supervisor.keep_awake([same])
     assert supervisor.hdidle.pid == idle and len(lines()) == said
+    # Once the web UI is stopping, hd-idle is not started again.
+    await supervisor.release_fans()
+    await supervisor.keep_awake([other])
+    assert supervisor.hdidle.pid == idle
     await supervisor.stop()
     await supervisor.keep_awake([])
     assert not supervisor.hdidle.active
@@ -541,7 +545,9 @@ async def test_manual_ends_without_a_page(setup: tuple[Supervisor, Path], fake_s
     supervisor._manual_timeout = 0.2
     supervisor._manual_watch_period = 0.05
     await supervisor.start()
+    supervisor._manual_seen = -1e9  # nobody had the page open for long: the time starts when manual control does
     await supervisor.set_manual(True)
+    await asyncio.sleep(0.1)
     supervisor.set_pwm(PWM1, 99)
     for _ in range(6):  # an open page keeps it going
         await asyncio.sleep(0.05)
@@ -1537,6 +1543,87 @@ async def test_a_fan_let_go_while_its_chip_was_gone_gets_its_mode_back(
         await supervisor.stop()
 
 
+async def test_a_fan_moved_by_hand_gets_its_mode_back_when_its_chip_does(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Manual control ended while the chip of a fan outside the settings was gone: nothing is missing, and the watch still looks."""
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "calls.log"))
+    hwmon = fake_sys / "class" / "hwmon"
+    add_chip(fake_sys, 5, "it87.2624", name="it8688", pwm1="100", pwm1_enable="2")
+    supervisor, fans, _store = sensor_supervisor(tmp_path, fake_sys, fake_dev, make_script, [], place_period=0.05)
+    await supervisor.start()
+    try:
+        await supervisor.set_manual(True)
+        supervisor.set_pwm("/sys/class/hwmon/hwmon5/pwm1", 40)
+        (hwmon / "hwmon5").rename(tmp_path / "gone")
+        await supervisor.set_manual(False)
+        assert fans.writer.owed and not supervisor._astray
+        (tmp_path / "gone").rename(hwmon / "hwmon6")
+        await wait_for(lambda: read(hwmon / "hwmon6/pwm1_enable") == "2\n")
+    finally:
+        await supervisor.stop()
+
+
+async def test_the_look_for_the_chips_waits(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """During a PWM test, with /sys read only and after the fans were given back, a chip that moved restarts nothing."""
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "calls.log"))
+    supervisor, fans, _store = sensor_supervisor(tmp_path, fake_sys, fake_dev, make_script, [])
+    await supervisor.start()
+    try:
+        await wait_for(lambda: PWM1 in fans.writer.values)
+        (fake_sys / "class/hwmon/hwmon2").rename(fake_sys / "class/hwmon/hwmon7")
+        fans._write_failed(PWM1, OSError(2, "No such file or directory"))
+        for owner, name in ((supervisor.test, "running"), (supervisor, "read_only"), (supervisor, "closing")):
+            setattr(owner, name, True)
+            assert not await supervisor.recheck_fans() and supervisor.settings.pwms[0].path == PWM1
+            setattr(owner, name, False)
+        assert await supervisor.recheck_fans() and supervisor.settings.pwms[0].path == "/sys/class/hwmon/hwmon7/pwm1"
+    finally:
+        await supervisor.stop()
+
+
+async def test_a_save_takes_the_names_along(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A chip that moved since the last look: a save moves the name of its fan too. The names of a backup come with it."""
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "calls.log"))
+    moved: list[dict[str, str]] = []
+    supervisor, _fans, _store = sensor_supervisor(tmp_path, fake_sys, fake_dev, make_script, [], on_pwm_moved=moved.append)
+    await supervisor.start()
+    try:
+        old, now = supervisor.settings, "/sys/class/hwmon/hwmon7/pwm1"
+        (fake_sys / "class/hwmon/hwmon2").rename(fake_sys / "class/hwmon/hwmon7")
+        await supervisor.apply(replace(old, interval_s=2), supervisor.revision)
+        assert supervisor.settings.pwms[0].path == now and moved == [{PWM1: now}]
+        await supervisor.apply(old, backup=True)
+        assert supervisor.settings.pwms[0].path == now and moved == [{PWM1: now}]
+    finally:
+        await supervisor.stop()
+
+
+async def test_a_start_never_saves_the_settings_of_the_environment(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The chips a start records, and a move, stay in memory: a settings.json would take the place of the environment for good."""
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "calls.log"))
+    supervisor, _fans, _store = sensor_supervisor(tmp_path, fake_sys, fake_dev, make_script, [])
+    saved = tmp_path / "config" / "settings.json"
+    saved.unlink()
+    supervisor.store = SettingsStore(tmp_path / "config", {"DRIVES": CONFIG["drives"][0], "PWM": f"{PWM1}:200:75"})
+    supervisor.settings, supervisor.source = supervisor.store.load()
+    await supervisor.start()
+    try:
+        assert supervisor.source == "environment" and supervisor.settings.pwms[0].chip is not None
+        (fake_sys / "class/hwmon/hwmon2").rename(fake_sys / "class/hwmon/hwmon7")
+        supervisor.missing_pwms = [PWM1]
+        assert await supervisor.recheck_fans() and supervisor.settings.pwms[0].path == "/sys/class/hwmon/hwmon7/pwm1"
+        assert not saved.exists()
+    finally:
+        await supervisor.stop()
+
+
 async def test_a_sensor_that_goes_away_while_running_is_left_out(
     tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1571,6 +1658,9 @@ time.sleep(60)
         (tmp_path / "gone").rename(hwmon / "hwmon7")
         await wait_for(lambda: "--hwmons /sys/class/hwmon/hwmon7/temp1_input:40:80" in read(calls))
         assert supervisor.missing_hwmons == []
+        told = [line["text"] for line in supervisor.logs.since(0) if "extra sensors" in line["text"]]
+        assert told[0].endswith(f"is gone, they are not measured: {SENSOR}")
+        assert told[-1].endswith("came back, they are measured again: /sys/class/hwmon/hwmon7/temp1_input")
     finally:
         await supervisor.stop()
 
@@ -1821,6 +1911,7 @@ async def test_monitored_drives_change_without_a_restart(setup: tuple[Supervisor
     await asyncio.sleep(0.2)
     assert read(calls).count("--fan-cmd") == runs
     await supervisor.release_fans()
+    assert supervisor.logs.since(0)[-1]["text"] == "Stopping: the fans are given back"
     with pytest.raises(Busy):
         await supervisor.set_monitor_drives(())
     await supervisor.stop()
@@ -2024,6 +2115,17 @@ async def test_a_new_try_leaves_alone_what_was_made_to_work(
     assert running("fan-control") == loop
     await supervisor.start()  # a start after one that worked is a new one
     assert len(running("fan-control")) == 1 and running("fan-control") != loop
+    await supervisor.stop()
+
+
+async def test_only_the_final_stop_leaves_the_fans_at_full_speed(setup: tuple[Supervisor, Path], fake_sys: Path) -> None:
+    """With restore_fan_settings off, a fan taken out of the settings still goes back to its chip."""
+    supervisor, _ = setup
+    alone = {**CONFIG, "restore_fan_settings": False}
+    await supervisor.apply(from_dict(alone))
+    await wait_for(lambda: PWM1 in supervisor.fans.writer.values)
+    await supervisor.apply(from_dict({**alone, "pwms": []}))
+    assert (fake_sys / "class/hwmon/hwmon2/pwm1_enable").read_text() == "5\n"
     await supervisor.stop()
 
 
