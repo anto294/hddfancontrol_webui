@@ -7,10 +7,12 @@ import signal
 import subprocess
 import sys
 import threading
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from hddfancontrol_webui import aio
 from hddfancontrol_webui.aio import cancel_and_wait, in_daemon_thread, run_program, start_program
 
 
@@ -42,6 +44,13 @@ async def test_cancel_and_wait() -> None:
     with pytest.raises(asyncio.CancelledError):
         await asyncio.gather(waiter)
     slow.cancel()
+
+
+def test_nothing_waits_with_wait_for() -> None:
+    """With Python 3.11 asyncio.wait_for drops a cancellation that comes as the wait ends; asyncio.timeout does not."""
+    modules = sorted(Path(aio.__file__).parent.glob("*.py"))
+    assert "aio.py" in [path.name for path in modules]
+    assert [path.name for path in modules if "wait_for(" in path.read_text(encoding="utf-8")] == []
 
 
 async def test_in_daemon_thread() -> None:

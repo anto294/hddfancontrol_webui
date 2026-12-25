@@ -258,6 +258,13 @@ no program behind: it is killed as soon as it has started. With Python 3.11 prog
 started without `vfork`, because its first releases (Debian 12 has 3.11.2) hold every
 thread for that long. (2026-12-25)
 
+**A wait is limited with `asyncio.timeout`, never with `asyncio.wait_for`.** Why: with
+Python 3.11 `wait_for` drops a cancellation that comes just as what it waits for ends.
+The task goes on as if nobody had cancelled it, and whoever did waits for its end. A PWM
+test cancelled in that moment (a drive too hot, the stop) went on with the next fan.
+Python 3.12 made `wait_for` out of `asyncio.timeout`, so the image never had this;
+Debian 12, and with it Proxmox VE 8 and OpenMediaVault 7, has Python 3.11. (2026-12-25)
+
 **What the alerts say is read at the start.** `Alerts` loads the texts of the messages
 in all the languages (90 KB, the rest of the files is the page's). Why: they were read
 when the first alert was raised, on the event loop, and they are in the image of the

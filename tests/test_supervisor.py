@@ -2414,6 +2414,26 @@ async def test_a_pwm_test_cancelled_as_it_begins_gives_its_output_back(
     await supervisor.stop()
 
 
+async def test_a_pwm_test_cancelled_as_an_output_ends(setup: tuple[Supervisor, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    """The cancel comes just then (a drive got hot, the stop): it counts, and the next output is not tested to its end."""
+    supervisor, _ = setup
+    other = PWM1.replace("pwm1", "pwm2")
+
+    async def test_one(path: str, _log: Any) -> None:
+        supervisor.test.results[path] = {"status": "done" if path == other else "running"}
+        assert supervisor._test_task is not None
+        if path == other:
+            asyncio.get_running_loop().call_soon(supervisor._test_task.cancel)
+        else:
+            await asyncio.sleep(60)
+
+    monkeypatch.setattr(supervisor, "_test_one", test_one)
+    await supervisor.start_pwm_test([other, PWM1])
+    await wait_for(lambda: not supervisor.test.running)
+    assert [supervisor.test.results[path]["status"] for path in (other, PWM1)] == ["done", "cancelled"]
+    await supervisor.stop()
+
+
 async def test_a_pwm_test_goes_on_after_an_output_that_fails(
     setup: tuple[Supervisor, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:

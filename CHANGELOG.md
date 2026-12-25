@@ -68,6 +68,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **A backup that is refused no longer leaves fans without control.** An import first looks
   for the fan chips. When one had just come back, or changed its hwmon number, and the
   backup was then refused, its fans stayed without control until the next restart.
+- **A PWM test can be cancelled at any moment with Python 3.11** too (bare metal on
+  Debian 12, Proxmox VE 8 or OpenMediaVault 7). When a drive got too hot, the web UI was
+  stopped or you pressed **Cancel test** just as the test of a fan ended, it went on with
+  the next fan. The Docker image has a newer Python and never had this problem.
 - **A PWM test cancelled as it begins gives its fan back.** Before it takes the fan the web
   UI saves how it found it, which can last seconds on a slow disk. A test cancelled
   meanwhile gave the fan back first and took it after that: it stayed at its last speed,
