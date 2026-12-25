@@ -2266,3 +2266,164 @@ async def test_cancel_while_the_pwm_test_ends(setup: tuple[Supervisor, Path], mo
     await supervisor.cancel_pwm_test()
     await wait_for(lambda: not supervisor.test.running and supervisor.fans.active)
     await supervisor.stop()
+
+
+@pytest.mark.parametrize("change", ["chip", "page", "test"])
+async def test_a_restart_that_fails_with_nobody_there_is_tried_again(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """The web UI also restarts by itself: a chip that moved, a page that was closed, the end of a PWM test.
+
+    When that fails, by an error that nobody expects, the fans must not stay
+    without control until somebody presses Restart.
+    """
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "calls.log"))
+    store = SettingsStore(tmp_path / "config", {})
+    store.save(from_dict(CONFIG))
+    fans = FanController(PwmWriter(fake_sys), lambda: None, lambda text: None)
+    supervisor = Supervisor(
+        store,
+        LogBuffer(echo=False),
+        None,
+        fans,
+        hddfancontrol=make_script("hddfancontrol", FAKE_HDDFANCONTROL),
+        hdidle=make_script("hd-idle", "time.sleep(60)"),
+        hardware=Hardware(fake_dev, fake_sys),
+        manual_timeout=0.1,
+        manual_watch_period=0.02,
+        place_period=0.1,
+    )
+    start, failures = supervisor._start_measuring, 0
+
+    async def failing(settings: Any) -> None:
+        nonlocal failures
+        if failures < 2:
+            failures += 1
+            raise RuntimeError("can't start new thread")
+        await start(settings)
+
+    await supervisor.start()
+    try:
+        path = PWM1
+        if change == "page":
+            await supervisor.set_manual(True)
+        elif change == "test":
+            await supervisor.start_pwm_test([PWM1])
+        monkeypatch.setattr(supervisor, "_start_measuring", failing)
+        if change == "chip":
+            await wait_for(lambda: PWM1 in fans.writer.values)
+            (fake_sys / "class/hwmon/hwmon2").rename(fake_sys / "class/hwmon/hwmon7")
+            fans._write_failed(PWM1, OSError(2, "No such file or directory"))
+            path = "/sys/class/hwmon/hwmon7/pwm1"
+        await wait_for(lambda: failures == 2 and fans.mode == "curve" and path in fans.writer.values)
+        assert supervisor.mode == "running" and not supervisor.test.running and not supervisor.manual
+        assert len(running("fan-control")) == 1 and len(running("daemon-hddfancontrol")) == 1
+        texts = [line["text"] for line in supervisor.logs.since(0)]
+        # Said by whoever asked for the start, once by the look that tries again, and when it works.
+        assert sum("can't start new thread" in text for text in texts) == (1 if change == "chip" else 2)
+        assert texts.count("The start of fan control works again") == 1
+    finally:
+        await supervisor.stop()
+
+
+async def test_a_pwm_test_is_over_whatever_its_end_meets(
+    setup: tuple[Supervisor, Path], fake_sys: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The outputs cannot be given back at once: the test must not count as running for good, which refuses every change."""
+    supervisor, _ = setup
+    restore, failed = supervisor.fans.writer.restore, []
+
+    def failing() -> None:
+        if not failed:
+            failed.append(True)
+            raise RuntimeError("can't start new thread")
+        restore()
+
+    await supervisor.start_pwm_test([PWM1])
+    monkeypatch.setattr(supervisor.fans.writer, "restore", failing)
+    await wait_for(lambda: bool(failed) and not supervisor.test.running)
+    assert supervisor.test.finished_at and supervisor.test.current is None
+    assert read(fake_sys / "class/hwmon/hwmon2/pwm1_enable") == "1\n"
+    assert await supervisor.recheck_fans()  # the next look: it gives the output back, and starts the control
+    assert supervisor.fans.active and supervisor.mode == "running"
+    await supervisor.stop()
+    assert read(fake_sys / "class/hwmon/hwmon2/pwm1_enable") == "5\n"
+
+
+async def test_a_pwm_test_goes_on_after_an_output_that_fails(
+    setup: tuple[Supervisor, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An error that nobody expects fails the test of one output, which does not stay "running", and not that of the others."""
+    supervisor, _ = setup
+    take = supervisor.fans.writer.take
+
+    def failing(path: str) -> None:
+        if path != PWM1:
+            raise RuntimeError("can't start new thread")
+        take(path)
+
+    monkeypatch.setattr(supervisor.fans.writer, "take", failing)
+    other = PWM1.replace("pwm1", "pwm2")
+    await supervisor.start_pwm_test([other, PWM1])
+    await wait_for(lambda: not supervisor.test.running)
+    assert supervisor.test.results[other] == {"status": "failed", "error": 'RuntimeError("can\'t start new thread")'}
+    assert supervisor.test.results[PWM1]["status"] == "done"
+    assert any(f"the test of {other} failed" in line["text"] for line in supervisor.logs.since(0))
+    await supervisor.stop()
+
+
+@pytest.mark.parametrize("failed", ["watch", "test", "daemon"])
+async def test_the_fans_are_given_back_at_the_stop_whatever_failed_before(
+    setup: tuple[Supervisor, Path], fake_sys: Path, monkeypatch: pytest.MonkeyPatch, failed: str
+) -> None:
+    """An error of the rest does not leave the fans in manual mode at their last value, with nobody to drive them."""
+    supervisor, _ = setup
+    mode = fake_sys / "class/hwmon/hwmon2/pwm1_enable"
+    await supervisor.start()
+    await supervisor.set_manual(True)
+    supervisor.set_pwm(PWM1, 40)
+
+    async def failing() -> None:
+        raise RuntimeError("broken")
+
+    with monkeypatch.context() as broken:
+        if failed == "watch":
+            await supervisor._stop_watches()
+            supervisor._manual_watch = asyncio.create_task(failing())
+            await asyncio.sleep(0)
+        elif failed == "test":
+            broken.setattr(supervisor, "cancel_pwm_test", failing)
+        else:
+            await supervisor.hdidle.stop()
+            broken.setattr(supervisor.hdidle, "stop", failing)
+        with pytest.raises(RuntimeError, match="broken"):
+            await (supervisor.stop() if failed == "daemon" else supervisor.release_fans())
+        assert read(mode) == "5\n"
+        with pytest.raises(RuntimeError, match="broken"):
+            await supervisor.stop()
+    await wait_for(lambda: not running("daemon-hddfancontrol"))
+    assert read(mode) == "5\n"
+
+
+async def test_a_daemon_is_tried_again_after_any_error(make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Not only one of the system: with Python 3.11, no thread for the watcher of the process is a RuntimeError."""
+    real, spawn, failures = asyncio.sleep, asyncio.create_subprocess_exec, []
+
+    async def quick(_: float) -> None:
+        await real(0.01)
+
+    async def failing(*args: Any, **options: Any) -> Any:
+        if len(failures) < 2:
+            failures.append(True)
+            raise RuntimeError("can't start new thread")
+        return await spawn(*args, **options)
+
+    logs = LogBuffer(echo=False)
+    daemon = Daemon("x", make_script("steady", "time.sleep(60)"), logs)
+    monkeypatch.setattr(supervisor_module.asyncio, "sleep", quick)
+    monkeypatch.setattr(supervisor_module.asyncio, "create_subprocess_exec", failing)
+    daemon.start([])
+    await wait_for(lambda: daemon.pid is not None)
+    assert daemon.state == "running" and daemon.restarts == 2
+    assert any("can't start new thread" in line["text"] for line in logs.since(0))
+    await daemon.stop()

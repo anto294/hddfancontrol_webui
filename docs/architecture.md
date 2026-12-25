@@ -204,7 +204,10 @@ cancelled at the stop; `checks` in the status is empty until they end.
    does. A start that fails is logged and tried again after `START_RETRY_S` (5 s),
    doubling up to `START_RETRY_MAX_S` (60 s), until it works; step 4 does not wait. A
    new try leaves alone what a save, Restart or manual control got to work meanwhile,
-   and does nothing once the fans were given back at the stop.
+   and does nothing once the fans were given back at the stop. Later the supervisor also
+   restarts by itself: when a chip is back, when the last page of manual control is
+   closed, at the end of a PWM test. When such a restart fails, or that of a save, the
+   look of every `PLACE_PERIOD` (60 s) starts everything again (`_up`, `recheck_fans`).
 4. `Monitor.start`: recording, SMART, alerts.
 
 Stop (SIGTERM or SIGINT):
@@ -212,6 +215,7 @@ Stop (SIGTERM or SIGINT):
 1. `Supervisor.release_fans`: cancels a PWM test, ends manual control, gives every fan
    back (`fans.stop(final=True)`), and those that a killed run left too when the start,
    which does it, has not come yet; from then on nothing starts and changes answer `Busy`.
+   An error of the test or of a watch is raised only after that.
 2. The gateway stops, then the daemons.
 
 ## Read only

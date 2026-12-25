@@ -219,7 +219,13 @@ stayed with the chip, mode "stopped", until somebody opened the page and pressed
 Restart. On a NAS that boots by itself nobody may look for weeks. No limit on the number
 of tries: one a minute costs nothing, and giving up is the failure this is about. A try
 never stops fans that Restart or a save got going since: it could fail again, and leave
-them without control. (2026-12-17)
+them without control. (2026-12-17) The restarts that come later are tried again too, by
+the look of every `PLACE_PERIOD` (60 s). Why: the web UI also restarts by itself, when a
+chip is back, when the page of manual control is closed or at the end of a PWM test, and
+an error there left the fans with their chips until somebody pressed Restart. After a PWM
+test it was worse: the test counted as running for good, which refuses every change, with
+the fan maybe stopped. No such error was seen on a real host; the simulated one makes them
+up (no thread for a while, as in a container at its limit of processes). (2026-12-25)
 
 **The temperature samples of an earlier run of hddfancontrol are fenced off.** Before
 each start of hddfancontrol, `TempLog.fence` records where the file ends, and nothing

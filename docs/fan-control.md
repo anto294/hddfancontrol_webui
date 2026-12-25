@@ -248,6 +248,7 @@ These hold in every mode, whatever the settings. They must never be weakened.
 | hddfancontrol stops | Full speed until another sample; in manual control, every fan at 255 until it ends |
 | An unexpected error in the control or manual loop | Every fan at 255, `error` in the status, the loop goes on |
 | Control ends (stop, apply, exit) | Every output gets its previous mode back, later if its chip is gone at that moment |
+| Control cannot start again: after a save, manual control or a PWM test, or when a chip is back | It is tried again every `PLACE_PERIOD` (60 s) until it works; meanwhile the fans have the mode of their chips |
 | The chip of a chosen fan is missing, also while the web UI runs | Only that fan is left alone (its old path may belong to another chip); the others are controlled and the drives watched |
 | The path of an output is another chip's now | It is not written there, not even for full speed, which goes where its chip is now; the chip is looked for within a minute, and at every start |
 | A fan under control is not in manual mode any more: its chip, or another program, took it back | It is taken again before the next value, which its driver might ignore otherwise |
@@ -256,7 +257,9 @@ These hold in every mode, whatever the settings. They must never be weakened.
 The fans are always written before the line that says so is logged, and a log that
 fails is dropped (`FanController._log`): a full or broken stdout must never come
 between a failure and full speed. `stop()` gives the outputs back in a `finally`, even
-when the loop it cancels ended with an error. `LogBuffer` echoes to stdout from a
+when the loop it cancels ended with an error, and so do the parts of the supervisor that
+lead to it (`_stop_daemons`, `release_fans`) after an error of a daemon, of a watch or of
+the PWM test. `LogBuffer` echoes to stdout from a
 thread of its own, through a queue of `ECHO_QUEUE` (1000) lines that drops what does
 not fit, so `add()` never waits on the event loop.
 
@@ -276,7 +279,11 @@ hot drive would go unseen. Whatever ends the test, `_after_test` always runs: an
 the watch is logged in the `finally` of `_run_pwm_test`, never raised past it, and a
 second cancel that comes while the watch is being stopped does not skip it, so the
 outputs are given back, the test stops counting as running and the daemons start again.
-Each output is cut at `PWM_TEST_MAX_S` (600 s). Other changes answer `Busy` during a test.
+An error in `_after_test` itself is logged, and the test is over all the same: still
+running, it would refuse every change for good. The next look (`recheck_fans`) gives back
+what is left and starts the daemons. Each output is cut at `PWM_TEST_MAX_S` (600 s). One
+that is cut, or whose test meets an error that nobody expects, counts as failed, and the
+next one is tested. Other changes answer `Busy` during a test.
 
 ## Spin-down
 
