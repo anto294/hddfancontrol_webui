@@ -1017,11 +1017,12 @@ def test_writer_takes_the_output_again_after_a_refused_value(fake_sys: Path, tmp
 def test_writer_takes_an_output_again_that_something_else_took_back(fake_sys: Path) -> None:
     """A chip loaded again, or a program that stops, puts the output in automatic mode: a value would be ignored there."""
     writer = PwmWriter(fake_sys)
-    assert not writer.write(PWM1, 90) and not writer.write(PWM1, 95)
+    taken_back = [writer.write(PWM1, 90), writer.write(PWM1, 95)]
     (fake_sys / "class/hwmon/hwmon2/pwm1_enable").write_text("2\n")
-    assert writer.write(PWM1, 255)
+    taken_back.append(writer.write(PWM1, 255))
     assert (read(fake_sys, "pwm1_enable"), read(fake_sys, "pwm1")) == ("1", "255")
-    assert not writer.write(PWM1, 80)
+    taken_back.append(writer.write(PWM1, 80))
+    assert taken_back == [False, False, True, False]
     writer.restore()
     assert read(fake_sys, "pwm1_enable") == "5"  # the mode it was found in, not the one of meanwhile
 
@@ -1039,10 +1040,11 @@ def test_mode_0_next_to_full_speed_is_still_manual(fake_sys: Path, full: int) ->
     writer.write(PWM1, full)
     for value, mode in ((full, "0"), (full, "0"), (200, "1")):
         enable.write_text("0\n")
-        assert not writer.write(PWM1, value)
-        assert (read(fake_sys, "pwm1_enable"), read(fake_sys, "pwm1")) == (mode, str(value))
+        taken_back = writer.write(PWM1, value)
+        assert not taken_back and (read(fake_sys, "pwm1_enable"), read(fake_sys, "pwm1")) == (mode, str(value))
     enable.write_text("0\n")
-    assert writer.write(PWM1, 200) and read(fake_sys, "pwm1_enable") == "1"
+    taken_back = writer.write(PWM1, 200)
+    assert taken_back and read(fake_sys, "pwm1_enable") == "1"
 
 
 async def test_a_fan_that_something_else_takes_back_is_told_once(fake_sys: Path, fast: None) -> None:

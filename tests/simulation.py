@@ -320,7 +320,7 @@ class Host:
         for file in (output.file, f"{output.file}_enable"):
             if file in CHIPS[output.chip][1]:
                 refused = refuse and (file != output.file or not only_mode)
-                os.chmod(f"{self.folder(output.chip)}/{file}", 0o444 if refused else 0o644)
+                os.chmod(f"{self.folder(output.chip)}/{file}", 0o400 if refused else 0o600)
         chip.refusing = chip.refusing | {output.file} if refuse else chip.refusing - {output.file}
         chip.since = self.clock.now
 
@@ -483,7 +483,7 @@ class Program:
             else:  # hd-idle, which does nothing here
                 await asyncio.Event().wait()
         except asyncio.CancelledError:
-            pass
+            pass  # a signal ended it: the code says so
         except OSError as err:
             self.stdout.feed_data(f"Error: {err}\n".encode())
             code = 1
@@ -1660,7 +1660,7 @@ def _live_here(seed: int, hours: float, broken: str | None, verbose: bool, repor
         life.rules.wanted = broken
     try:
         life.live(hours)
-    except BaseException:  # said here: as Python closes, every task that was left would complain after it
+    except Exception:  # said here: as Python closes, every task that was left would complain after it
         print(life.story.last(), traceback.format_exc(), sep="\n", file=sys.stderr, flush=True)
         os._exit(1)
     rules = life.rules
