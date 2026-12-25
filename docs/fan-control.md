@@ -250,7 +250,7 @@ These hold in every mode, whatever the settings. They must never be weakened.
 | hddfancontrol stops | Full speed until another sample; in manual control, every fan at 255 until it ends |
 | An unexpected error in the control or manual loop | Every fan at 255, `error` in the status, the loop goes on |
 | Control ends (stop, apply, exit) | Every output gets its previous mode back, later if its chip is gone at that moment |
-| The disk of `/config` does not answer | The control goes on without it. hddfancontrol, whose log is there, hangs, so no sample comes: every fan at 255, as above. A stop gives the fans back all the same |
+| The disk of `/config` does not answer | The control goes on without it. hddfancontrol, whose log is there, hangs, so no sample comes: every fan at 255, as above, and the alert goes out ([monitoring.md](monitoring.md#history)). A stop gives the fans back all the same |
 | Control cannot start again: after a save, manual control or a PWM test, or when a chip is back | It is tried again every `PLACE_PERIOD` (60 s) until it works; meanwhile the fans have the mode of their chips |
 | The chip of a chosen fan is missing, also while the web UI runs | Only that fan is left alone (its old path may belong to another chip); the others are controlled and the drives watched |
 | The path of an output is another chip's now | It is not written there, not even for full speed, which goes where its chip is now; the chip is looked for within a minute, and at every start |

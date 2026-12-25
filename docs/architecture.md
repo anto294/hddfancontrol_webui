@@ -72,6 +72,12 @@ is `storage.DiskThread`: a thread for each, waited for `READ_PATIENCE_S` (1 s) a
 `STATE_PATIENCE_S` (5 s) at most. The status of the page reads the sample in the same
 way ([why](decisions.md#fan-control)).
 
+The database has a `DiskThread` too, the only thread that uses it (`_on_disk` of
+`history.py`), and whoever asks waits `PATIENCE_S` (30 s) at most. When a call is late
+the next ones are refused at once, with an `sqlite3.OperationalError`, until it ends. So
+the alerts go on without the history, and the page is told that it cannot be read (503
+`history_unavailable`; [why](decisions.md#data)).
+
 ## Where the data lives
 
 Everything is in `/config` (`CONFIG_DIR`), written with mode 0600 through

@@ -32,10 +32,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from functools import cache
+from functools import cache, partial
 from pathlib import Path
 from typing import Any
 
@@ -192,6 +193,7 @@ class Alerts:
         # The first HELD_LINES messages of the quiet hours, and how many there were in all.
         self._held: list[str] = []
         self._held_count = 0
+        self._store_failed = False
         # When each kind of alert started, for the summary: kept RAISED_KEEP_S, in the store across restarts.
         self.raised: list[tuple[float, str]] = []
         if store is not None:
@@ -266,7 +268,7 @@ class Alerts:
         for key in dropped:
             del self.acks[key]
         if dropped and self._store is not None:
-            await asyncio.to_thread(self._store.delete_notes, dropped)
+            await self._keep(partial(self._store.delete_notes, dropped))
         for key in [k for k in self.active if k not in conditions]:
             alert = self.active.pop(key)
             self._log("Over: " + render("en", f"alert.{alert['kind']}", alert["params"]))
@@ -280,7 +282,18 @@ class Alerts:
         changed = len(self.raised) != count or len(kept) != len(self.raised)
         self.raised = kept
         if changed and self._store is not None:
-            await asyncio.to_thread(self._store.set_meta, RAISED_KEY, json.dumps(self.raised))
+            await self._keep(partial(self._store.set_meta, RAISED_KEY, json.dumps(self.raised)))
+
+    async def _keep(self, write: Callable[[], None]) -> None:
+        """Write to the store. A failure is logged, once until it works again: what starts and ends is told all the same."""
+        try:
+            await asyncio.to_thread(write)
+        except sqlite3.Error as err:
+            if not self._store_failed:
+                self._log(f"WARNING: cannot keep the notes and the count of the alerts: {err}")
+            self._store_failed = True
+        else:
+            self._store_failed = False
 
     def _remind(self, settings: Settings, now: float) -> None:
         """Send again the alerts still on after notify_repeat_h hours, unless taken note of."""

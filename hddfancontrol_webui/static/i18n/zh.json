@@ -534,6 +534,7 @@
   "error.wrong_setup_code": "设置码错误。请从容器日志中重新复制：每次启动设置码都会变化。",
   "error.already_set_up": "用户名和密码已设置：请登录。",
   "error.core_unavailable": "风扇控制服务没有响应。请稍后重试；如果问题持续，请查看容器日志。",
+  "error.history_unavailable": "无法读取 /config 中的历史和 SMART 数据：所在的硬盘可能没有响应。详情请查看日志。",
   "error.forbidden": "不允许。",
   "support.title": "硬件不受支持？",
   "support.text": "没有可选的风扇、风扇接口没有反应、服务器风扇由 BMC 控制、硬盘没有温度：从这台主机准备一份支持请求。发送前你可以看到全部内容。",

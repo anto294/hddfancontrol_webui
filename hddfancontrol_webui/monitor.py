@@ -189,8 +189,10 @@ class Monitor:
         # Fans turning slower than their baseline: {path: drop}, checked daily.
         self.wear: dict[str, float] = {}
         self._wear_at = -WEAR_PERIOD
-        # The last error of each loop, logged once until the loop works again.
+        # The last error of each job of the loops, logged once until the job works again.
         self._errors: dict[str, str] = {}
+        # The SMART data that smart() read last: they count on while the database cannot be read.
+        self._smart_known: dict[str, dict[str, Any]] = {}
         # The names of each monitored drive last kept in history.db (remember_ids).
         self._known_ids: dict[str, list[str]] = {}
 
@@ -224,7 +226,20 @@ class Monitor:
         return min(drive.ids, key=lambda i: (not os.path.basename(i).startswith("wwn-"), i))
 
     def record_once(self) -> int:
-        """Store the newest temperatures, if new, and the fan speeds. Return how many values."""
+        """Store the newest temperatures, if new, and the fan speeds. Return how many values.
+
+        The fans are read first: the alerts need them, whatever becomes of
+        the database.
+        """
+        fans: list[tuple[str, str, float]] = []
+        self._fans = {}
+        for device in self.hardware.hwmons(temps=False):
+            for pwm in device.pwms:
+                self._fans[pwm.path] = (None if pwm.value is None else pwm.value * 100 / 255, pwm.rpm)
+                if pwm.value is not None:
+                    fans.append(("pwm", pwm.path, round(pwm.value * 100 / 255, 1)))
+                if pwm.rpm is not None:
+                    fans.append(("rpm", pwm.path, float(pwm.rpm)))
         values: list[tuple[str, str, float]] = []
         latest = self.temp_log.latest()
         if latest is not None and latest["time"] != self._last_sample:
@@ -237,15 +252,6 @@ class Monitor:
             ]
             if values:
                 self.history.record(ts, values)
-        fans: list[tuple[str, str, float]] = []
-        self._fans = {}
-        for device in self.hardware.hwmons(temps=False):
-            for pwm in device.pwms:
-                self._fans[pwm.path] = (None if pwm.value is None else pwm.value * 100 / 255, pwm.rpm)
-                if pwm.value is not None:
-                    fans.append(("pwm", pwm.path, round(pwm.value * 100 / 255, 1)))
-                if pwm.rpm is not None:
-                    fans.append(("rpm", pwm.path, float(pwm.rpm)))
         if fans:
             self.history.record(int(time.time()), fans)
         return len(values) + len(fans)
@@ -289,7 +295,7 @@ class Monitor:
         # temperature is the one of the last SMART read.
         only_monitored = [d for d in settings.monitor_drives if d not in settings.drives]
         if only_monitored:
-            smart = self.history.smart()
+            smart = self.smart()
             items = []
             for device in only_monitored:
                 name = os.path.basename(os.path.realpath(device))
@@ -312,19 +318,19 @@ class Monitor:
             self._logged_key = key
             self._logged_at = now
 
-    def _failed(self, loop: str, err: Exception) -> None:
-        """Log an error of a loop, once until it changes or the loop works again."""
+    def _failed(self, job: str, err: Exception) -> None:
+        """Log an error of a job of the loops, once until it changes or the job works again."""
         text = f"{type(err).__name__}: {err}"
-        if self._errors.get(loop) != text:
-            self._errors[loop] = text
-            _LOGGER.error("The %s loop failed", loop, exc_info=err)
+        if self._errors.get(job) != text:
+            self._errors[job] = text
+            _LOGGER.error("Failed: %s", job, exc_info=err)
             if self._log is not None:
-                self._log(f"ERROR: {loop} failed, trying again: {text}")
+                self._log(f"ERROR: {job} failed, trying again: {text}")
 
-    def _worked(self, loop: str) -> None:
-        """A loop worked: say so if it had failed."""
-        if self._errors.pop(loop, None) is not None and self._log is not None:
-            self._log(f"{loop} works again")
+    def _worked(self, job: str) -> None:
+        """A job worked: say so if it had failed."""
+        if self._errors.pop(job, None) is not None and self._log is not None:
+            self._log(f"{job} works again")
 
     async def _record_loop(self) -> None:
         """Record every RECORD_PERIOD seconds, log the temperatures, send the summary, check fan wear and purge.
@@ -610,19 +616,26 @@ class Monitor:
         may be another fan, without a sensor), but not while settings.json is
         broken and the environment stands in, nor while the chip of a fan is
         not known: with the fans set by the environment, it is found at each
-        start, and later when its driver loads late. A failed write (a full
-        disk) is logged once and tried again at the next look: it never
-        keeps the alerts from being updated.
+        start, and later when its driver loads late. A read or a write that
+        fails (a full disk, or one that does not answer) is logged once and
+        tried again at the next look: it never keeps the alerts from being
+        updated.
         """
+        turning = {_fan_key(pwm) for pwm in settings.pwms if self._reading(pwm)[1]}
         if self._spun is None:
-            saved = self.history.get_meta(SPUN_KEY)
+            try:
+                saved = self.history.get_meta(SPUN_KEY)
+                self._worked("reading the fans seen turning")
+            except sqlite3.Error as err:  # nothing is saved over those of the runs before
+                self._failed("reading the fans seen turning", err)
+                return turning
             try:
                 self._spun_saved = {str(key) for key in json.loads(saved or "[]")}
             except (ValueError, TypeError):  # not a list: written again below
                 self._spun_saved = set()
             self._spun = set(self._spun_saved)
         chosen = {_fan_key(pwm) for pwm in settings.pwms}
-        self._spun |= {_fan_key(pwm) for pwm in settings.pwms if self._reading(pwm)[1]}
+        self._spun |= turning
         if self._settings_ok() and all(pwm.chip for pwm in settings.pwms):
             self._spun &= chosen
         if self._spun != self._spun_saved:
@@ -764,9 +777,19 @@ class Monitor:
         return found
 
     def smart(self) -> dict[str, dict[str, Any]]:
-        """The last SMART data of the monitored drives. Blocking: SQLite."""
+        """The last SMART data of the monitored drives. Blocking: SQLite.
+
+        While the database cannot be read (its disk does not answer, the
+        file is damaged), those it gave last: a drive that was failing still
+        is, and the alerts of everything else go out.
+        """
+        try:
+            self._smart_known = self.history.smart()
+            self._worked("reading the SMART data")
+        except sqlite3.Error as err:
+            self._failed("reading the SMART data", err)
         monitored = self._settings().monitor_drives
-        return {device: data for device, data in self.history.smart().items() if device in monitored}
+        return {device: dict(data) for device, data in self._smart_known.items() if device in monitored}
 
     @property
     def smart_refreshing(self) -> bool:

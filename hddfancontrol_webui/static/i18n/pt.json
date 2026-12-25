@@ -534,6 +534,7 @@
   "error.wrong_setup_code": "Código de configuração incorreto. Copie-o de novo do log do contêiner: ele muda a cada inicialização.",
   "error.already_set_up": "O usuário e a senha já foram definidos: entre.",
   "error.core_unavailable": "O serviço de controle das ventoinhas não respondeu. Tente de novo em instantes; se continuar, veja os logs do contêiner.",
+  "error.history_unavailable": "Não foi possível ler o histórico e os dados SMART em /config: talvez o disco não esteja respondendo. Veja os detalhes nos logs.",
   "error.forbidden": "Não permitido.",
   "support.title": "Hardware não suportado?",
   "support.text": "Nenhuma ventoinha para escolher, conectores que não reagem, um servidor cujas ventoinhas são controladas pelo BMC, um disco sem temperatura: prepare um pedido de suporte a partir deste host. Você verá tudo antes do envio.",

@@ -60,9 +60,8 @@ class Labels:
             self._labels = {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)}
 
     def all(self) -> dict[str, str]:
-        """Return every label."""
-        with self._lock:
-            return dict(self._labels)
+        """Return every label. Never waits for a change that is being written: it puts another dict in place when it is done."""
+        return dict(self._labels)
 
     def move(self, moves: dict[str, str]) -> None:
         """Give each label to its new path ({old: new}), when the PWM files of fans moved to other hwmon numbers.

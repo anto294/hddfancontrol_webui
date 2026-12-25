@@ -396,7 +396,7 @@ class PwmWriter:
         }
         try:
             self._disk.call(partial(write_atomic, self._state_file, json.dumps(document)))
-        except Exception as err:  # with a TimeoutError it is saved when the disk answers
+        except Exception as err:  # what the disk was given and did not take in time, it may still write later
             _LOGGER.error("Cannot save the state of the fans in %s: %s", self._state_file, err)
 
     def _file(self, path: str) -> Path:

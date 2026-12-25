@@ -75,7 +75,6 @@ def test_a_disk_that_does_not_answer_is_waited_for_once() -> None:
             disk.call(lambda: done.append("refused"))
     assert 0.2 <= time.monotonic() - began < 2
     answers.set()
-    while not done:
-        time.sleep(0.01)
-    time.sleep(0.05)
+    assert disk._late is not None
+    disk._late.result(5)
     assert disk.call(lambda: 7) == 7 and done == ["slow"]

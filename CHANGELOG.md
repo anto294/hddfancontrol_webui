@@ -16,6 +16,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   them back to the motherboard. Now the control waits for no disk. The temperatures cannot
   be written there meanwhile, so the fans go to full speed, as whenever there are none for
   two minutes.
+- **The alerts go out also when the disk of `/config` does not answer.** The web UI waited
+  for its database, and no notification left, not even the one that says that the fans are
+  at full speed; the **Drives** and **History** tabs went on loading for ever. Now only the
+  history is missing until the disk is back, and the page says so. The same holds for a
+  database that is damaged while the web UI runs.
 - **Stopping the web UI right after a crash no longer leaves the fans without control.**
   A run that is killed (out of memory, `docker kill`) leaves its fans in manual mode, and
   the next one gives them back once it has looked for the sensors: a few seconds, but

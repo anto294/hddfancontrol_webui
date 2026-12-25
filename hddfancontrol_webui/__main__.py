@@ -9,10 +9,12 @@ to that socket (privsep.py).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import shutil
 import signal
+import sqlite3
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
@@ -236,7 +238,8 @@ def build() -> Core:
         await monitor.stop()
         await alerts.stop()
         await supervisor.stop()
-        history.close()
+        with contextlib.suppress(sqlite3.Error):  # its disk may not answer: SQLite takes up again where it was
+            history.close()
 
     app.cleanup_ctx.append(lifecycle)
     if env_flag(env, "CHECK_UPDATES", True):

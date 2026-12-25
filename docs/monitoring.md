@@ -24,8 +24,16 @@ that it never takes more memory than one series. A day of 8 drives and 6 fans ta
 
 Every hour `purge` drops samples older than `history_days` and empty series, and
 `forget_smart` drops the SMART data of drives no longer monitored; while `settings.json`
-is broken (the environment stands in) neither runs, and the log says so once. A corrupt
-database is set aside and a new one started, so the start never fails on it.
+is broken (the environment stands in) neither runs, and the log says so once. With months
+to drop, because `history_days` was made shorter, `purge` takes a day of samples at a
+time, and nobody waits for the end of it. A corrupt database is set aside and a new one
+started, so the start never fails on it.
+
+While the web UI runs, a database that cannot be used (its disk does not answer or is
+full, the file was damaged since) takes only the history away. The error is logged once,
+until it works again. The alerts go by the temperature log, by the fans as they are read
+at that moment and by the SMART data read last (`Monitor.smart`), and so does
+`GET /metrics`; the page says that the history cannot be read.
 
 The same database keeps the last SMART summary per drive, the notes on alerts and a
 small `meta` table (last summary sent, fan wear baselines, fans seen turning, self-test times).

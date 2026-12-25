@@ -534,6 +534,7 @@
   "error.wrong_setup_code": "Código de configuración incorrecto. Vuelve a copiarlo del registro del contenedor: cambia en cada arranque.",
   "error.already_set_up": "El usuario y la contraseña ya están definidos: inicia sesión.",
   "error.core_unavailable": "El servicio de control de ventiladores no respondió. Vuelve a intentarlo en un momento; si sigue pasando, revisa el registro del contenedor.",
+  "error.history_unavailable": "No se pueden leer el historial ni los datos SMART de /config: puede que el disco no responda. Más detalles en el registro.",
   "error.forbidden": "No permitido.",
   "support.title": "¿Hardware no compatible?",
   "support.text": "Ningún ventilador que elegir, conectores que no responden, un servidor cuyos ventiladores controla su BMC, un disco sin temperatura: prepara una solicitud de soporte desde este host. Lo verás todo antes de enviarlo.",

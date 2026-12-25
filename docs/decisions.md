@@ -500,6 +500,23 @@ killed the core, which drives the fans, because of a download. Now it takes 20 M
 error in the middle can only close the connection, since the answer has begun: the
 browser then reports a download that failed. (2026-12-25)
 
+**The alerts go out without the database.** Its calls are made in a thread of its own
+(`storage.DiskThread`), for which nobody waits longer than `PATIENCE_S` (30 s), and an
+error of the database leaves out only what needs it. Why: the disk of `/config` stops
+answering when drives are in trouble, and that is when an alert matters most. The sample
+that was being written then kept the lock of the history, and everything that reads or
+writes it waited: the page, and the loop that raises the alerts. Seen in a VM whose
+`/config` was made to hang: the fans went to full speed after two minutes, and the
+message that says so left only once the disk was back; now it leaves at the next look. A
+damaged table of SMART data kept every alert from being updated in the same way. Why 30
+s: the drives of a sleeping pool may need 20 s to spin up. A call that is given up too
+early costs a line in the log: what it had to write is written all the same. The longest
+one, to delete a drive with a year of samples, takes under a second on a fast processor,
+and may take `LONG_PATIENCE_S` (120 s). The write of a setting or a name waits for as
+long as the disk does, instead: given up, and then done by the disk hours later, it
+would come into force at the next start, after the page had said that it failed.
+(2026-12-25)
+
 **Drives are recorded under a stable `/dev/disk/by-id` name (`wwn-` first), never
 `sdX`.** Why: `sdX` names can change at a reboot and would mix two drives' histories.
 (2026-11-16)

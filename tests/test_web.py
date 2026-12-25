@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from aiohttp import web
+from aiohttp import ClientPayloadError, web
 from aiohttp.test_utils import TestClient
 from conftest import HangThreads, ScriptMaker
 
@@ -792,7 +792,59 @@ async def test_history_csv_without_samples_or_database(make_client: ClientMaker,
         yield
 
     monkeypatch.setattr(History, "read_series", broken)
-    assert (await client.get("/api/history.csv")).status == 500
+    assert (await client.get("/api/history.csv")).status == 503
+
+
+async def test_history_csv_that_stops_in_the_middle(
+    make_client: ClientMaker, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The database stops answering while it is read: the download fails, and never passes for the whole history."""
+
+    def one(*_: Any) -> Any:
+        yield {"kind": "temp", "name": DRIVE, "points": [[1_800_000_000, 40.0]]}
+        raise sqlite3.OperationalError("the disk does not answer")
+
+    client = await make_client()
+    monkeypatch.setattr(History, "read_series", one)
+    response = await client.get("/api/history.csv")
+    assert response.status == 200
+    with pytest.raises(ClientPayloadError):
+        await response.text()
+    assert "Cannot read the rest of the history: the disk does not answer" in caplog.text
+    assert "Error handling request" not in caplog.text
+    assert (await client.get("/api/status")).status == 200
+
+
+async def test_a_database_that_does_not_answer(
+    make_client: ClientMaker, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The page is told so, whatever it asks of the history; the metrics go on with the SMART data read last."""
+    logged: list[str] = []
+    client = await make_client(env={"MONITOR_DRIVES": DRIVE})
+    monitor = client.app[MONITOR]
+    monitor._log = logged.append
+    monitor.history.save_smart(DRIVE, {"status": "failing", "warnings": []})
+    failing = f'hddfancontrol_smart_ok{{device="{DRIVE}",drive="sda",status="failing"}} 0'
+    assert failing in await (await client.get("/metrics")).text()
+
+    def hangs(*_: Any) -> Any:
+        raise TimeoutError("the disk does not answer")
+
+    monkeypatch.setattr(monitor.history._disk, "call", hangs)
+    for path in ("history", "history.csv", "smart", f"smart/history?device={DRIVE}", "drives/archived"):
+        answer = await client.get(f"/api/{path}")
+        assert answer.status == 503 and (await answer.json())["error"] == "history_unavailable", path
+    assert caplog.text.count("Cannot read history.db: the disk does not answer") == 5
+    refused = await client.post("/api/drives/archive", json={"device": DRIVE}, headers=FETCH)
+    assert refused.status == 503 and (await refused.json())["error"] == "history_unavailable"
+    lines = [line["text"] for line in client.app[SUPERVISOR].logs.since(0) if line["source"] == "audit"]
+    assert lines == ["POST /api/drives/archive by '?' from ?: 503"]
+    metrics = await client.get("/metrics")
+    assert metrics.status == 200 and failing in await metrics.text()
+    assert logged == ["ERROR: reading the SMART data failed, trying again: OperationalError: the disk does not answer"]
+    monkeypatch.undo()
+    assert (await client.get("/api/smart")).status == 200
+    assert logged[1:] == ["reading the SMART data works again"]
 
 
 def test_csv_cells_that_start_a_formula() -> None:

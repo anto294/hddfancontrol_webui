@@ -724,6 +724,7 @@ class Rules:
         """Judge this run from now on, and forget what was seen before it."""
         self.core, self.sup = core, core.sup
         self.host.mode_refused.clear()  # each run tries again
+        self.control: Control | None = None  # that of the last look that found one
         self.quiet = self.host.clock.now  # since when nothing has happened to the host
         self.now = self.host.clock.now  # the time of the look
         self._down: float | None = None  # since when hddfancontrol has not been running
