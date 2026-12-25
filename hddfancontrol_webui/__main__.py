@@ -70,6 +70,7 @@ from .smart import read_smart, start_selftest
 from .supervisor import Daemon, LogBuffer, Supervisor
 from .templog import TempLog
 from .updates import UpdateCheck
+from .watchdog import Watchdog
 from .web import STATE, create_app
 
 # Where the package is imported from (root's): the gateway imports it from there only.
@@ -229,6 +230,8 @@ def build() -> Core:
         )
         updates: UpdateCheck | None = app[STATE].get("updates")
         update_task = asyncio.create_task(updates.run(), name="updates") if updates is not None else None
+        watchdog = Watchdog(fans.writer.full_speed_at_once, lambda text: logs.add(SOURCE_FAN_CONTROL, text))
+        watchdog_task = asyncio.create_task(watchdog.run(), name="watchdog")
         yield
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
@@ -239,6 +242,7 @@ def build() -> Core:
         await monitor.stop()
         await alerts.stop()
         await supervisor.stop()
+        await cancel_and_wait(watchdog_task)
         with contextlib.suppress(sqlite3.Error):  # its disk may not answer: SQLite takes up again where it was
             history.close()
 

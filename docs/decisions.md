@@ -266,6 +266,21 @@ web UI stopped right there, with the fans at the speed of that moment, and told 
 Found by listing every file that the event loop opens (`strace`) while the web UI works.
 (2026-12-25)
 
+**A thread watches the event loop, and puts the fans at full speed when it stands
+still.** (`watchdog.py`, after 30 s.) Why: every safety rule runs on the event loop, so
+none of them can act when something holds it up, and the fans keep their last speed. In
+one day four such things were found (the newest sample, the start of a program, the
+texts of the alerts, the source lines of a traceback): each has its own remedy, but
+there may be a fifth, or a driver that hangs. A thread and not another process, which
+could also outlive a kill: it would need to know the fans, their chips and when they are
+given back, and what kills the core (the container, systemd) starts it again, which
+finds the fans as the run before left them (`pwm-state.json`). It writes full speed
+only, never a mode, and only to the outputs that this run has taken. What it cannot see
+is a process that is stopped whole: `docker pause`, or every thread waiting for the
+disk. The simulated host has the event loop stand still too, and there it was seen that
+the log then blamed another program on an nct6775, which reads as in another mode at
+full speed. (2026-12-25)
+
 **The temperature samples of an earlier run of hddfancontrol are fenced off.** Before
 each start of hddfancontrol, `TempLog.fence` records where the file ends, and nothing
 reads what comes before again. Why: drives and extra sensors are told apart by

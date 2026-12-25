@@ -16,11 +16,16 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   them back to the motherboard. Now the control waits for no disk. The temperatures cannot
   be written there meanwhile, so the fans go to full speed, as whenever there are none for
   two minutes.
-- **The same when the disk of the container's image does not answer.** Docker often keeps
-  the images on the pool of the drives. The web UI stopped altogether at the next program
-  it had to start from there, for a SMART reading for example, at the first alert it had to
-  raise or the first error it had to log: a drive could reach any temperature with the fans
-  at their last speed. Now only what needs the disk waits for it.
+- **The same when the disk of the container's image does not answer.** Docker often
+  keeps the images on the pool of the drives. The web UI stopped altogether at the next
+  program it had to start from there, for a SMART reading for example, at the first
+  alert it had to raise or the first error it had to log: a drive could reach any
+  temperature with the fans at their last speed. Now only what needs the disk waits for
+  it.
+- **The fans go to full speed when the web UI itself hangs.** Should something else that
+  nobody thought of hold it up, a part of it that does nothing else notices within 40
+  seconds, and puts the fans that it controls at full speed until it goes on. The log
+  says when that happened.
 - **The alerts go out also when the disk of `/config` does not answer.** The web UI
   waited for its database, and no notification left, not even the one that says that the
   fans are at full speed; the **Drives** and **History** tabs went on loading for ever.

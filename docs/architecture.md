@@ -60,6 +60,7 @@ and every value that reaches a command line has been checked by `settings.from_d
 | `backup.py` | The settings and the names in one document, exported and imported (`/api/backup`) |
 | `updates.py` | Once a day, the latest release on GitHub, for the footer of the page (`CHECK_UPDATES`) |
 | `privsep.py`, `tls.py`, `auth.py` | The gateway's user and folders, TLS, credentials |
+| `watchdog.py` | A thread that puts the fans at full speed when the event loop stands still all the same |
 | `aio.py`, `storage.py`, `echo.py` | What must not hold the event loop: programs, a disk that does not answer, the lines on stdout and stderr |
 
 Nothing blocks the event loop: file and SQLite work goes through

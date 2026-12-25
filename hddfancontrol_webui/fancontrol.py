@@ -38,6 +38,7 @@ Safety, in every mode:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import errno
 import json
 import logging
@@ -546,6 +547,21 @@ class PwmWriter:
         the mode first, so the PWM test takes the output with this.
         """
         self._take(path, always=False)
+
+    def full_speed_at_once(self) -> None:
+        """Put every output that this run has at full speed, from the thread of the watchdog: the event loop stands still.
+
+        It may stand still anywhere in this object, so nothing changes here
+        but the value noted for each output: some chips read as in another
+        mode at full speed (write). The event loop writes its own values
+        when it goes on. An output given back meanwhile is in the mode of
+        its chip, which takes no value then.
+        """
+        for path in list(self._saved):
+            with contextlib.suppress(Exception):  # the others must still be written
+                if (where := self._where(path)) is not None:
+                    self._file(where).write_text(f"{PWM_MAX}\n", encoding="utf-8")
+                    self.values[path] = PWM_MAX
 
     def forget(self) -> None:
         """Drop what was saved without giving it back: the outputs stay as they are now."""
