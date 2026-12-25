@@ -48,6 +48,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -55,12 +56,14 @@ from .aio import cancel_and_wait
 from .const import BMC_PWM
 from .hardware import Hardware
 from .settings import Hwmon, Pwm, Settings, is_pwm_path
-from .storage import write_atomic
+from .storage import DiskThread, write_atomic
 from .templog import split_sample
 
 _LOGGER = logging.getLogger(__name__)
 
 PWM_MAX = 255
+# An output is at full speed from this value: it87 keeps 7 bits of it on its older chips, and gives 254 back for 255.
+PWM_FULL = 254
 ENABLE_MANUAL = 1
 # Full speed for a drive's fans from these temperatures, whatever the
 # settings: SATA/SAS drives are rated to 60-70 °C, NVMe drives run warmer
@@ -70,8 +73,12 @@ NVME_CEILING = 80.0
 # A sample timed further ahead than this is not trusted (the clock jumped back).
 FUTURE_TOLERANCE_S = 60.0
 _HWMON_NUMBER = re.compile(r"/hwmon([0-9]+)/")
+# Why an output is not written: it is not where it was, and what is there may be another chip's.
+_MOVED = "its chip is not at this path any more"
 # Changes at every boot: the state saved by PwmWriter holds for one boot only.
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
+# How long the control waits for the disk while the state of the fans is saved: a busy one may take seconds.
+STATE_PATIENCE_S = 5.0
 
 # Gains of the PI controller, per °C of error. The proportional part adds 8 %
 # of speed per °C above the target; the integral part adds about 9 % per
@@ -358,11 +365,12 @@ class PwmWriter:
         # The chip of each output of _saved and _original (Hardware.chip_of); None when it cannot be told.
         self._chips: dict[str, str | None] = {}
         self.values: dict[str, int] = {}
-        # Outputs whose value was refused: their mode is written again before the next one.
+        # Outputs whose value was refused, or that something else took back: their mode is written again before the next value.
         self._refused: set[str] = set()
         # Outputs of _original that could not be given back and stay at their last value: restore_owed tries again.
         self._owed: set[str] = set()
         self._state_file = state_file
+        self._disk = DiskThread("pwm-state", STATE_PATIENCE_S)
         try:
             self._boot = boot_id_file.read_text(encoding="utf-8").strip()
         except OSError:
@@ -399,7 +407,7 @@ class PwmWriter:
         return outputs
 
     def _store_state(self) -> None:
-        """Write the saved states, for a run after an unclean exit. Never raises: the fans come first."""
+        """Write the saved states, for a run after an unclean exit. Never raises, nor waits for long: the fans come first."""
         if self._state_file is None or not self._boot:
             return
         document = {
@@ -408,8 +416,8 @@ class PwmWriter:
             "chips": {path: chip for path in self._original if (chip := self._chips.get(path)) is not None},
         }
         try:
-            write_atomic(self._state_file, json.dumps(document))
-        except OSError as err:
+            self._disk.call(partial(write_atomic, self._state_file, json.dumps(document)))
+        except Exception as err:  # with a TimeoutError it is saved when the disk answers
             _LOGGER.error("Cannot save the state of the fans in %s: %s", self._state_file, err)
 
     def _file(self, path: str) -> Path:
@@ -499,13 +507,20 @@ class PwmWriter:
         self._saved[path] = original
         self._owed.discard(path)
 
-    def write(self, path: str, value: int, chip: str | None = None) -> None:
+    def write(self, path: str, value: int, chip: str | None = None) -> bool:
         """Take the output in manual mode, the first time, and set its value.
+
+        Returns whether something else had taken the output back since: its
+        chip, when its module was loaded again, or another program, as
+        fancontrol when it stops. Some drivers then take a value without an
+        error and ignore it (adt7475, amc6821, it87 on its older chips), so
+        the mode is read before every value, and written again when it is
+        not manual any more.
 
         Raises an OSError, writing nothing, when the path is not on the chip
         of the output (it may be another chip's by now): the one it was
-        taken on, or, the first time, chip, the one the settings name
-        (None: whichever is there).
+        taken on, and chip, the one the settings name (None: whichever is
+        there).
         """
         value = max(0, min(PWM_MAX, int(value)))
         if path == BMC_PWM:
@@ -514,12 +529,19 @@ class PwmWriter:
             self.bmc.write(value)
             self._saved[path] = (None, None)
             self.values[path] = value
-            return
-        if path in self._saved:
-            chip = self._chips.get(path)
-        if chip is not None and self._host.locate(path, chip) != path:
+            return False
+        taken = self.taken_on(path)
+        if chip is None:
+            chip = taken
+        if chip is not None and (self._host.locate(path, chip) != path or taken not in (None, chip)):
             self._refused.add(path)  # should the chip come back there, its mode is written again first
-            raise OSError(errno.ENODEV, "its chip is not at this path any more")
+            raise OSError(errno.ENODEV, _MOVED)
+        mode = self._read(f"{path}_enable") if path in self._saved else None
+        # Mode 0 is full speed without control, and nct6775 and it87 answer so for an output in manual mode at full speed
+        # too: next to such a value it is still ours. From there the mode is written again before a lower value, in case.
+        ours = mode in (None, str(ENABLE_MANUAL)) or (mode == "0" and self.values.get(path, 0) >= PWM_FULL)
+        if not ours or (mode == "0" and value < PWM_FULL):
+            self._refused.add(path)  # its mode is written again first
         self._take(path, always=True)
         try:
             self._file(path).write_text(f"{value}\n", encoding="utf-8")
@@ -528,16 +550,21 @@ class PwmWriter:
             raise
         self._refused.discard(path)
         self.values[path] = value
+        return not ours
 
-    def place(self, path: str, chip: str | None = None) -> str:
-        """Where an output is now: elsewhere than at path when its chip changed hwmon number, path when that cannot be told.
+    def taken_on(self, path: str) -> str | None:
+        """The chip of the output taken at a path; None when none was taken there, or its chip cannot be told."""
+        return self._chips.get(path) if path in self._saved else None
 
-        By the chip it was taken on, or, not taken yet, by chip, the one the
-        settings name.
+    def place(self, path: str, chip: str | None) -> str:
+        """Where the output of a chip is now, elsewhere than at path when its hwmon number changed; path without a chip.
+
+        Raises an OSError when the chip is not on the host.
         """
-        if path in self._saved:
-            chip = self._chips.get(path)
-        return path if chip is None else self._host.locate(path, chip) or path
+        where = path if chip is None else self._host.locate(path, chip)
+        if where is None:
+            raise OSError(errno.ENODEV, _MOVED)
+        return where
 
     def take(self, path: str) -> None:
         """Put an output in manual mode without changing its value, saving its state the first time.
@@ -565,7 +592,7 @@ class PwmWriter:
         earlier call could not give back are tried again (restore_owed).
         """
         self.restore_owed()
-        for path, state in self._saved.items():
+        for path, state in {self._entry(path): state for path, state in self._saved.items()}.items():
             if path == BMC_PWM:
                 if self.bmc is not None:
                     self.bmc.release()
@@ -597,7 +624,7 @@ class PwmWriter:
             self._store_state()
         return given
 
-    def restore_leftovers(self) -> list[str]:
+    def restore_leftovers(self, keep_full: bool = False) -> list[str]:
         """Give back the outputs that a killed run of this boot took and this run has not; return their paths.
 
         Called at start, before any output is taken: an output this run does
@@ -605,13 +632,35 @@ class PwmWriter:
         manual control) would otherwise stay in manual mode at the killed
         run's last value until a reboot. One this run drives is taken again
         right after, from the chip's state. One of this run whose chip was
-        gone when it was to be given back is tried again too.
+        gone when it was to be given back is tried again too. With
+        keep_full, one at full speed is left alone, its state still saved:
+        a stop with restore_fan_settings off leaves the fans there.
         """
         leftovers = {path: state for path, state in self._original.items() if path not in self._saved}
+        if keep_full:
+            leftovers = {path: state for path, state in leftovers.items() if not self._at_full_speed(path)}
         given = [where for path, state in leftovers.items() if (where := self._give_back(path, state)) is not None]
         if leftovers:
             self._store_state()
         return given
+
+    def _entry(self, path: str) -> str:
+        """The path under which _original keeps the state of an output taken at path.
+
+        Another one, when the output was looked for where its chip is now
+        (_recall) after it had been taken. What is given back, or owed, is
+        the entry of _original.
+        """
+        if path in self._original or self._chips.get(path) is None:
+            return path
+        output = (self._chips[path], os.path.basename(path))
+        return next((old for old in self._original if (self._chips.get(old), os.path.basename(old)) == output), path)
+
+    def _at_full_speed(self, path: str) -> bool:
+        """Whether an output is at full speed, wherever its chip is now."""
+        where = self._where(path)
+        value = None if where is None else self._read(where)
+        return value is not None and value.isdecimal() and int(value) >= PWM_FULL
 
     def _give_back(self, path: str, state: tuple[str | None, str | None], again: bool = False) -> str | None:
         """Write the saved mode (or value) of one output, where it is now, and forget it. Return that path.
@@ -721,6 +770,8 @@ class FanController:
         # The outputs whose last write failed. Kept over a stop, so that saving the settings
         # does not make a fan that cannot be written look right for a while.
         self._unwritable: dict[str, _WriteFailure] = {}
+        # The outputs that something else took back since the control began (PwmWriter.write): told once each.
+        self._taken_back: set[str] = set()
         self._settings = Settings()
         # The API sets manual values from a worker thread while the safety
         # loop runs in the event loop: checking safety and writing must be one
@@ -759,6 +810,7 @@ class FanController:
         self.auto = _ControlState()
         chosen = {pwm.path for pwm in settings.pwms}
         self._unwritable = {path: failure for path, failure in self._unwritable.items() if path in chosen}
+        self._taken_back = set()
         self._task = asyncio.create_task(self._run_control(settings), name="fan-control")
 
     def start_manual(self, settings: Settings) -> None:
@@ -822,6 +874,11 @@ class FanController:
         with self._manual_lock:
             return self.writer.restore_owed()
 
+    def give_back_leftovers(self, keep_full: bool) -> list[str]:
+        """Give back the outputs that a killed run left (PwmWriter.restore_leftovers); return their paths. As give_back_owed."""
+        with self._manual_lock:
+            return self.writer.restore_leftovers(keep_full)
+
     def _give_back_fans(self, final: bool) -> None:
         """The second half of stop(): restore every output (or full speed at a final stop without restore) and reset."""
         with self._manual_lock:
@@ -861,12 +918,18 @@ class FanController:
         """Set one configured fan to a speed."""
         running = self.writer.values.get(pwm.path, 0) > 0
         try:
-            self.writer.write(pwm.path, speed_to_pwm(speed, pwm, running), pwm.chip)
+            taken_back = self.writer.write(pwm.path, speed_to_pwm(speed, pwm, running), pwm.chip)
         except OSError as err:
             if line := self._write_failed(pwm.path, err):
                 self._log(line)
         else:
             self._write_worked(pwm.path)
+            if taken_back and pwm.path not in self._taken_back:
+                self._taken_back.add(pwm.path)
+                self._log(
+                    f"WARNING: {pwm.path} was not in manual mode any more: its chip, or another program that drives "
+                    "the fans, had taken it back. The web UI takes it again, every time this happens"
+                )
 
     def _full_speed(self, paths: list[str]) -> None:
         """Put these outputs at full speed, whatever fails, then log what failed.
@@ -874,18 +937,24 @@ class FanController:
         Used when the control loop fails, and by the safety rules of manual
         control. An output whose chip changed hwmon number is written where
         it is now: the supervisor would find it later, and one moved by hand
-        that is not in the settings, never.
+        that is not in the settings, never. When two chips have changed
+        places, a path may stand for two outputs, the one that was taken
+        there and the fan that the settings have there: both are written.
         """
         failed: list[str | None] = []
         worked: list[str] = []
-        chips = {pwm.path: pwm.chip for pwm in self._settings.pwms}
+        named = {pwm.path: pwm.chip for pwm in self._settings.pwms}
         for path in dict.fromkeys(paths):
-            try:
-                chip = chips.get(path)
-                self.writer.write(self.writer.place(path, chip), PWM_MAX, chip)
+            error: Exception | None = None
+            for chip in {self.writer.taken_on(path), named.get(path)} - {None} or {None}:
+                try:
+                    self.writer.write(self.writer.place(path, chip), PWM_MAX, chip)
+                except Exception as err:  # the other fans must still be written
+                    error = err
+            if error is None:
                 worked.append(path)
-            except Exception as err:  # the other fans must still be written
-                failed.append(self._write_failed(path, err))
+            else:
+                failed.append(self._write_failed(path, error))
         for path in worked:
             self._write_worked(path)
         for line in filter(None, failed):
@@ -914,10 +983,17 @@ class FanController:
             self._newest = (latest["time"], now)
         return now - self._newest[1] > stale_after or _is_stale(_age_seconds(latest, datetime.now(UTC)), stale_after)
 
-    async def _refresh_names(self) -> None:
-        """Read again the kernel name of every /dev path of a drive, every NAMES_REFRESH_S, in a thread (it reads /dev)."""
+    def _refresh_names(self) -> None:
+        """Read again the kernel name of every /dev path of a drive, every NAMES_REFRESH_S.
+
+        On the event loop: the links of /dev are in memory, some drives take
+        less than a millisecond. The loops below wait for no thread. When
+        /config does not answer (its pool hangs), all those of
+        asyncio.to_thread can wait for it, and a loop that needed one would
+        stop there, with the fans at their last speed whatever the drives do.
+        """
         if time.monotonic() - self._names_at >= NAMES_REFRESH_S:
-            self._names = await asyncio.to_thread(self._drive_names)
+            self._names = self._drive_names()
             self._names_at = time.monotonic()
 
     def _kernel_names(self) -> dict[str, str]:
@@ -994,7 +1070,7 @@ class FanController:
             self._log("WARNING: an extra sensor with a temperature range is missing: fans at full speed until it is back")
         while True:
             try:
-                await self._refresh_names()
+                self._refresh_names()
                 self._control_step(settings, controllers, asked, interval, stale_after, started)
             except Exception as err:  # the loop must outlive any error: full speed
                 self.auto.speed = 1.0
@@ -1082,7 +1158,7 @@ class FanController:
         self._temps = DriveTemps(NULL_HOLD_INTERVALS * float(settings.interval_s))
         while True:
             try:
-                await self._refresh_names()
+                self._refresh_names()
                 self._manual_step(settings, stale_after, started)
             except Exception as err:  # the loop must outlive any error: full speed
                 with self._manual_lock:
@@ -1100,10 +1176,14 @@ class FanController:
         SAFETY_HOT when a drive is at its maximum; SAFETY_STALE when drives
         are set and no sample is newer than stale_after (counted from
         started, on the monotonic clock: one that is set back must not make
-        the wait longer). Blocking (reads the temperature log). Used by
-        manual control and by the watch of the PWM test; temps_state keeps a
-        sleeping drive's last temperature between calls.
+        the wait longer). Without drives nothing is measured, so there is
+        nothing to watch: a sample still in the log is of another day.
+        Blocking (reads the temperature log). Used by manual control and by
+        the watch of the PWM test; temps_state keeps a sleeping drive's last
+        temperature between calls.
         """
+        if not settings.drives:
+            return None, None
         latest = self._latest()
         temps_state.per_drive(latest, len(settings.hwmons))
         names = self._kernel_names()
@@ -1118,16 +1198,16 @@ class FanController:
             return SAFETY_HOT, max(hot)
         stale = self._stale(latest, stale_after)
         waiting = time.monotonic() - started < stale_after
-        if settings.drives and not waiting and stale:
+        if not waiting and stale:
             return SAFETY_STALE, None
         return None, None
 
-    async def watch_drives(
+    def watch_drives(
         self, settings: Settings, temps_state: DriveTemps, started: float, stale_after: float
     ) -> tuple[str | None, float | None]:
-        """drive_danger, with the drive names refreshed first; the blocking part runs in a thread."""
-        await self._refresh_names()
-        return await asyncio.to_thread(self.drive_danger, settings, temps_state, started, stale_after)
+        """drive_danger, with the drive names refreshed first."""
+        self._refresh_names()
+        return self.drive_danger(settings, temps_state, started, stale_after)
 
     def _manual_step(self, settings: Settings, stale_after: float, started: float) -> None:
         """Check the drives once; a drive at its maximum, old temperatures or a stopped hddfancontrol put every fan at full speed."""

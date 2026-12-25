@@ -1,13 +1,16 @@
-"""Atomic writes of the files of /config."""
+"""Atomic writes of the files of /config, and a disk that does not answer."""
 
 from __future__ import annotations
 
+import errno
 import os
+import threading
+import time
 from pathlib import Path
 
 import pytest
 
-from hddfancontrol_webui.storage import write_atomic
+from hddfancontrol_webui.storage import DiskThread, write_atomic
 
 
 def test_a_planted_temporary_name_is_never_followed(tmp_path: Path) -> None:
@@ -32,3 +35,47 @@ def test_a_failed_write_leaves_no_temporary_file(tmp_path: Path, monkeypatch: py
     with pytest.raises(OSError):
         write_atomic(target, "new")
     assert target.read_text() == "old" and sorted(p.name for p in tmp_path.iterdir()) == ["labels.json"]
+
+
+def test_a_disk_thread_gives_the_answer_or_the_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every call is made in the same daemon thread. One that cannot be started is tried again at the next call."""
+    disk, start = DiskThread("disk", 5), threading.Thread.start
+
+    def failing(thread: threading.Thread) -> None:
+        monkeypatch.setattr(threading.Thread, "start", start)
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", failing)
+    with pytest.raises(RuntimeError):
+        disk.call(threading.current_thread)
+    thread = disk.call(threading.current_thread)
+    assert thread.daemon and thread.name == "disk" and disk.call(threading.current_thread) is thread
+
+    def gone() -> None:
+        raise OSError(errno.ETIMEDOUT, "the server is gone")  # a TimeoutError, but the answer of the disk
+
+    for _ in range(2):
+        with pytest.raises(TimeoutError, match="the server is gone"):
+            disk.call(gone)
+
+
+def test_a_disk_that_does_not_answer_is_waited_for_once() -> None:
+    """The calls after the one that hangs are refused at once, until it ends."""
+    disk, answers, done = DiskThread("disk", 0.2), threading.Event(), []
+
+    def slow() -> None:
+        answers.wait(5)
+        done.append("slow")
+
+    began = time.monotonic()
+    with pytest.raises(TimeoutError, match="does not answer"):
+        disk.call(slow)
+    for _ in range(100):
+        with pytest.raises(TimeoutError, match="does not answer"):
+            disk.call(lambda: done.append("refused"))
+    assert 0.2 <= time.monotonic() - began < 2
+    answers.set()
+    while not done:
+        time.sleep(0.01)
+    time.sleep(0.05)
+    assert disk.call(lambda: 7) == 7 and done == ["slow"]

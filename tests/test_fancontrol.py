@@ -7,6 +7,7 @@ import errno
 import json
 import os
 import stat
+import threading
 import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -14,11 +15,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import HangThreads
 
 from hddfancontrol_webui import fancontrol
 from hddfancontrol_webui.const import BMC_PWM
 from hddfancontrol_webui.fancontrol import DriveTemps, FanController, PiController, PwmWriter, speed_to_pwm
 from hddfancontrol_webui.settings import Pwm, from_dict
+from hddfancontrol_webui.storage import write_atomic
 
 PWM1 = "/sys/class/hwmon/hwmon2/pwm1"
 PWM2 = "/sys/class/hwmon/hwmon2/pwm2"
@@ -138,6 +141,31 @@ SETTINGS = from_dict(
         "interval_s": 1,
     }
 )
+
+
+@pytest.mark.parametrize("manual", [False, True])
+async def test_the_control_waits_for_no_thread(
+    fake_sys: Path, fast: None, hang_threads: HangThreads, monkeypatch: pytest.MonkeyPatch, manual: bool
+) -> None:
+    """Next to a drive that gets hot the fans go to full speed also while every shared thread hangs (a disk of /config)."""
+    hang_threads()
+    monkeypatch.setattr(fancontrol, "NAMES_REFRESH_S", 0.0)
+    temps: dict[str, float | None] = {"sda A": 30.0}
+    settings = replace(SETTINGS, hwmons=())
+    fans = FanController(PwmWriter(fake_sys), lambda: sample(temps), lambda text: None, lambda: {"/dev/sda": "sda"})
+    if manual:
+        fans.start_manual(settings)
+        await asyncio.sleep(0.05)
+        fans.set_manual(PWM1, 60)
+    else:
+        fans.start_control(settings)
+    await steps(20)
+    assert int(read(fake_sys, "pwm1")) < 200
+    temps["sda A"] = 70.0
+    await steps(5)
+    assert read(fake_sys, "pwm1") == "255"
+    assert fans.watch_drives(settings, DriveTemps(60), time.monotonic(), 120)[0] == "hot"  # that of the PWM test too
+    await fans.stop()
 
 
 async def test_a_failing_log_never_keeps_the_fans_slow(fake_sys: Path, fast: None) -> None:
@@ -374,6 +402,18 @@ async def test_manual_control_without_recent_temperatures(fake_sys: Path, fast: 
     fans.start_manual(no_drives)
     fans.set_manual(PWM1, 90)
     await asyncio.sleep(0.1)
+    assert not fans.safety and read(fake_sys, "pwm1") == "90"
+    await fans.stop()
+
+
+async def test_manual_control_without_drives_ignores_an_old_sample(fake_sys: Path, fast: None) -> None:
+    """With no drive chosen nothing is measured: a hot drive in the last line of the log is of another day, the sliders work."""
+    old = sample({"sda A": 70.0}, age=86400)
+    fans = FanController(PwmWriter(fake_sys), lambda: old, lambda text: None)
+    fans.start_manual(from_dict({"pwms": [{"path": PWM1, "start": 200, "stop": 75}], "interval_s": 1}))
+    await asyncio.sleep(0.05)
+    fans.set_manual(PWM1, 90)
+    await asyncio.sleep(0.05)
     assert not fans.safety and read(fake_sys, "pwm1") == "90"
     await fans.stop()
 
@@ -863,7 +903,7 @@ async def test_the_own_maximum_of_a_drive_holds_in_manual_control_and_in_the_tes
     for name, expected in (("sda A", None), ("sdb B", "hot")):
         temps = sample({"sda A": 30.0, "sdb B": 30.0, name: 46.0})
         fans = FanController(PwmWriter(fake_sys), lambda temps=temps: temps, lambda text: None, lambda: NAMES)
-        assert (await fans.watch_drives(settings, DriveTemps(60), time.monotonic(), 120))[0] == expected
+        assert fans.watch_drives(settings, DriveTemps(60), time.monotonic(), 120)[0] == expected
         fans = FanController(PwmWriter(fake_sys), lambda temps=temps: temps, lambda text: None, lambda: NAMES)
         fans.start_manual(settings)
         fans.set_manual(PWM1, 80)
@@ -933,23 +973,6 @@ async def test_stop_clears_the_failsafe(fake_sys: Path, fast: None) -> None:
     await fans.stop()
 
 
-async def test_drive_names_are_read_in_a_thread(fake_sys: Path, fast: None) -> None:
-    """Hardware.kernel_names reads /dev: the control loop calls it off the event loop."""
-    import threading
-
-    threads: list[threading.Thread] = []
-
-    def names() -> dict[str, str]:
-        threads.append(threading.current_thread())
-        return NAMES
-
-    fans = FanController(PwmWriter(fake_sys), lambda: sample({"sda A": 30.0}), lambda _: None, names)
-    fans.start_control(from_dict({**SETTINGS.to_dict(), "drives": [A], "hwmons": []}))
-    await steps(3)
-    await fans.stop()
-    assert threads and threading.main_thread() not in threads
-
-
 def test_writer_saves_an_output_only_once_it_is_taken(fake_sys: Path) -> None:
     """A failed write of the mode leaves nothing saved, so the next write fails too instead of writing the value."""
     chip = fake_sys / "class" / "hwmon" / "hwmon2"
@@ -968,13 +991,14 @@ def test_writer_saves_an_output_only_once_it_is_taken(fake_sys: Path) -> None:
 
 
 def test_writer_takes_the_output_again_after_a_refused_value(fake_sys: Path, tmp_path: Path) -> None:
-    """A chip that took its output back and refuses the values is put in manual mode again; its first state is kept."""
+    """After a value that was refused the mode is written again, whatever it reads; the state saved first is kept."""
     chip = fake_sys / "class" / "hwmon" / "hwmon2"
+    enable = chip / "pwm1_enable"
     writer = PwmWriter(fake_sys, tmp_path / "pwm-state.json", boot(tmp_path, "boot-1"))
     writer.write(PWM1, 90)
-    (chip / "pwm1_enable").write_text("2\n")
+    os.utime(enable, (1, 1))
     writer.write(PWM1, 100)
-    assert read(fake_sys, "pwm1_enable") == "2"  # a value that is taken: the mode is not written at every step
+    assert enable.stat().st_mtime == 1  # a value that is taken: the mode is read, and not written at every step
     (chip / "pwm1").rename(chip / "kept")
     (chip / "pwm1").mkdir()  # a write fails, whoever runs the tests
     with pytest.raises(OSError):
@@ -983,11 +1007,58 @@ def test_writer_takes_the_output_again_after_a_refused_value(fake_sys: Path, tmp
     (chip / "pwm1").rmdir()
     (chip / "kept").rename(chip / "pwm1")
     writer.write(PWM1, 120)
-    assert read(fake_sys, "pwm1_enable") == "1" and read(fake_sys, "pwm1") == "120"
-    (chip / "pwm1_enable").write_text("2\n")
+    assert enable.stat().st_mtime > 1 and read(fake_sys, "pwm1_enable") == "1" and read(fake_sys, "pwm1") == "120"
+    os.utime(enable, (1, 1))
     writer.write(PWM1, 130)
-    assert read(fake_sys, "pwm1_enable") == "2"  # once only
+    assert enable.stat().st_mtime == 1  # once only
     writer.restore()
+    assert read(fake_sys, "pwm1_enable") == "5"
+
+
+def test_writer_takes_an_output_again_that_something_else_took_back(fake_sys: Path) -> None:
+    """A chip loaded again, or a program that stops, puts the output in automatic mode: a value would be ignored there."""
+    writer = PwmWriter(fake_sys)
+    assert not writer.write(PWM1, 90) and not writer.write(PWM1, 95)
+    (fake_sys / "class/hwmon/hwmon2/pwm1_enable").write_text("2\n")
+    assert writer.write(PWM1, 255)
+    assert (read(fake_sys, "pwm1_enable"), read(fake_sys, "pwm1")) == ("1", "255")
+    assert not writer.write(PWM1, 80)
+    writer.restore()
+    assert read(fake_sys, "pwm1_enable") == "5"  # the mode it was found in, not the one of meanwhile
+
+
+@pytest.mark.parametrize("full", [255, 254])
+def test_mode_0_next_to_full_speed_is_still_manual(fake_sys: Path, full: int) -> None:
+    """nct6775 and it87 answer 0 for an output in manual mode at full speed: nobody took it, and the mode is left alone there.
+
+    It is written again before a lower value, since on some chips 0 is a
+    mode of its own, where a value changes nothing. Next to a lower value 0
+    is not ours: something switched the control off.
+    """
+    enable = fake_sys / "class/hwmon/hwmon2/pwm1_enable"
+    writer = PwmWriter(fake_sys)
+    writer.write(PWM1, full)
+    for value, mode in ((full, "0"), (full, "0"), (200, "1")):
+        enable.write_text("0\n")
+        assert not writer.write(PWM1, value)
+        assert (read(fake_sys, "pwm1_enable"), read(fake_sys, "pwm1")) == (mode, str(value))
+    enable.write_text("0\n")
+    assert writer.write(PWM1, 200) and read(fake_sys, "pwm1_enable") == "1"
+
+
+async def test_a_fan_that_something_else_takes_back_is_told_once(fake_sys: Path, fast: None) -> None:
+    """The control takes the fan again at its next step, every time, and the log says so once until the control starts again."""
+    lines: list[str] = []
+    fans = FanController(PwmWriter(fake_sys), lambda: sample({"sda": 30.0, "coretemp.0/1": 50.0}), lines.append)
+    for told in (1, 2):
+        fans.start_control(SETTINGS)
+        await asyncio.sleep(0.05)
+        for _ in range(3):
+            (fake_sys / "class/hwmon/hwmon2/pwm1_enable").write_text("2\n")
+            await asyncio.sleep(0.05)
+            assert read(fake_sys, "pwm1_enable") == "1"
+        assert sum("not in manual mode any more" in line for line in lines) == told
+        await fans.stop()
     assert read(fake_sys, "pwm1_enable") == "5"
 
 
@@ -1138,15 +1209,18 @@ def test_writer_gives_back_two_chips_that_changed_places(fake_sys: Path) -> None
 def test_writer_writes_the_mode_again_when_the_chip_is_back(fake_sys: Path, tmp_path: Path) -> None:
     """A chip that goes away and comes back at its path may have taken its output back: it is put in manual mode again."""
     chip = fake_sys / "class" / "hwmon" / "hwmon2"
+    enable = chip / "pwm1_enable"
     writer = PwmWriter(fake_sys)
     writer.write(PWM1, 90)
-    chip.rename(tmp_path / "gone")
-    with pytest.raises(OSError):
-        writer.write(PWM1, 100)
-    (tmp_path / "gone").rename(chip)
-    (chip / "pwm1_enable").write_text("2\n")  # its driver started afresh
-    writer.write(PWM1, 110)
-    assert output(chip) == ("1", "110")
+    for mode in ("2", "1"):  # its driver started afresh, or answers as before
+        chip.rename(tmp_path / "gone")
+        with pytest.raises(OSError):
+            writer.write(PWM1, 100)
+        (tmp_path / "gone").rename(chip)
+        enable.write_text(f"{mode}\n")
+        os.utime(enable, (1, 1))
+        writer.write(PWM1, 110)
+        assert output(chip) == ("1", "110") and enable.stat().st_mtime > 1
     writer.restore()
     assert output(chip) == ("5", "110")
 
@@ -1215,6 +1289,73 @@ def test_an_output_moved_by_hand_under_two_paths(fake_sys: Path) -> None:
     assert output(hwmon / "hwmon3") == ("5", "255") and output(hwmon / "hwmon2") == ("2", "100")
 
 
+def test_full_speed_reaches_two_fans_that_changed_places(fake_sys: Path) -> None:
+    """Two fans of the settings change places in manual control: each goes to full speed where it is now, at every step."""
+    hwmon, pwm3 = fake_sys / "class" / "hwmon", "/sys/class/hwmon/hwmon3/pwm1"
+    other = second_chip(fake_sys, 3)
+    fans = FanController(PwmWriter(fake_sys), lambda: None, lambda text: None)
+    chips = {PWM1: NCT, pwm3: "/sys/devices/platform/it87.2624"}
+    fans._settings = replace(SETTINGS, pwms=tuple(Pwm(path, 200, 75, chip) for path, chip in chips.items()))
+    fans.mode = "manual"
+    other.rename(hwmon / "aside")
+    (hwmon / "hwmon2").rename(hwmon / "hwmon3")
+    (hwmon / "aside").rename(hwmon / "hwmon2")
+    for _ in range(2):
+        fans._full_speed(list(fans.writer.values) + list(chips))
+        assert output(hwmon / "hwmon3") == ("1", "255") and output(hwmon / "hwmon2") == ("1", "255")
+        for folder in ("hwmon2", "hwmon3"):
+            (hwmon / folder / "pwm1").write_text("60\n")
+    assert fans.unwritable == []
+    fans.writer.restore()
+    assert output(hwmon / "hwmon3")[0] == "5" and output(hwmon / "hwmon2")[0] == "2"
+
+
+def test_a_fan_at_the_path_of_an_output_moved_by_hand_waits_for_its_chip(fake_sys: Path) -> None:
+    """Two chips change places, and a fan of the settings is now where a slider had taken an output of the other one.
+
+    It is not written under that path, which stands for the other output
+    until the supervisor has looked for the chips: it is told, so that it
+    looks. No fan ever gets the mode of another one.
+    """
+    hwmon, pwm3 = fake_sys / "class" / "hwmon", "/sys/class/hwmon/hwmon3/pwm1"
+    other = second_chip(fake_sys, 3)
+    lines: list[str] = []
+    fans = FanController(PwmWriter(fake_sys), lambda: None, lines.append)
+    fans._settings = replace(SETTINGS, pwms=(Pwm(pwm3, 200, 75, "/sys/devices/platform/it87.2624"),))
+    fans.mode = "manual"
+    fans.set_manual(PWM1, 60)
+    other.rename(hwmon / "aside")
+    (hwmon / "hwmon2").rename(hwmon / "hwmon3")
+    (hwmon / "aside").rename(hwmon / "hwmon2")
+    fans._full_speed([*fans.writer.values, pwm3])
+    assert output(hwmon / "hwmon3") == ("1", "255") and output(hwmon / "hwmon2") == ("2", "100")
+    assert fans.unwritable == [pwm3] and [pwm3 in line and "its chip is not at this path" in line for line in lines] == [True]
+    fans.writer.restore()
+    assert output(hwmon / "hwmon3") == ("5", "255") and output(hwmon / "hwmon2") == ("2", "100")
+
+
+def test_full_speed_reaches_both_outputs_of_a_path(fake_sys: Path) -> None:
+    """After two chips changed places, a slider takes the output that is now at the path of a fan: both go to full speed."""
+    hwmon, pwm3 = fake_sys / "class" / "hwmon", "/sys/class/hwmon/hwmon3/pwm1"
+    other = second_chip(fake_sys, 3)
+    fans = FanController(PwmWriter(fake_sys), lambda: None, lambda text: None)
+    fans._settings = replace(SETTINGS, pwms=(Pwm(pwm3, 200, 75, "/sys/devices/platform/it87.2624"),))
+    fans.mode = "manual"
+    other.rename(hwmon / "aside")
+    (hwmon / "hwmon2").rename(hwmon / "hwmon3")
+    (hwmon / "aside").rename(hwmon / "hwmon2")
+    fans.set_manual(pwm3, 60)
+    assert output(hwmon / "hwmon3") == ("1", "60") and output(hwmon / "hwmon2") == ("2", "100")
+    for _ in range(2):
+        fans._full_speed([*fans.writer.values, pwm3])
+        assert output(hwmon / "hwmon3") == ("1", "255") and output(hwmon / "hwmon2") == ("1", "255")
+    # One that cannot be written does not keep the other slow, and is told.
+    (hwmon / "hwmon3" / "pwm1").write_text("60\n")
+    (hwmon / "hwmon2").rename(hwmon / "gone")
+    fans._full_speed([pwm3])
+    assert output(hwmon / "hwmon3") == ("1", "255") and fans.unwritable == [pwm3]
+
+
 def test_writer_takes_the_state_of_a_chip_that_moved(fake_sys: Path, tmp_path: Path) -> None:
     """Taken again under another hwmon number, an output still in manual mode gets the mode of the chip at the end."""
     hwmon = fake_sys / "class" / "hwmon"
@@ -1233,6 +1374,29 @@ def test_writer_takes_the_state_of_a_chip_that_moved(fake_sys: Path, tmp_path: P
     assert json.loads(state.read_text())["outputs"] == {}
 
 
+def test_a_disk_that_does_not_answer_holds_no_fan(
+    fake_sys: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The state of an output is saved before it is taken, but not waited for longer than STATE_PATIENCE_S."""
+    state, answers = tmp_path / "pwm-state.json", threading.Event()
+
+    def slow(path: Path, text: str) -> None:
+        answers.wait(5)
+        write_atomic(path, text)
+
+    monkeypatch.setattr(fancontrol, "STATE_PATIENCE_S", 0.2)
+    monkeypatch.setattr(fancontrol, "write_atomic", slow)
+    writer = PwmWriter(fake_sys, state, boot(tmp_path, "boot-1"))
+    began = time.monotonic()
+    writer.write(PWM1, 120)
+    writer.restore()
+    assert time.monotonic() - began < 2 and "the disk does not answer" in caplog.text
+    assert read(fake_sys, "pwm1_enable") == "5" and not state.exists()
+    answers.set()
+    while not state.exists():
+        time.sleep(0.01)
+
+
 def test_leftovers_are_given_back_where_their_chip_is(fake_sys: Path, tmp_path: Path) -> None:
     """A killed run, then the modules loaded again in another order: the next run gives the mode to the right chip."""
     hwmon = fake_sys / "class" / "hwmon"
@@ -1244,6 +1408,19 @@ def test_leftovers_are_given_back_where_their_chip_is(fake_sys: Path, tmp_path: 
     assert writer.restore_leftovers() == ["/sys/class/hwmon/hwmon7/pwm1"]
     assert output(hwmon / "hwmon7") == ("5", "40") and output(other) == ("1", "100")
     assert json.loads(state.read_text()) == {"boot": "boot-1", "outputs": {}, "chips": {}}
+
+
+@pytest.mark.parametrize(("value", "left"), [("255", True), ("254", True), ("253", False), ("", False)])
+def test_leftovers_at_full_speed_can_stay_there(fake_sys: Path, tmp_path: Path, value: str, left: bool) -> None:
+    """keep_full leaves alone what a stop without restore_fan_settings left: 255, or the 254 that it87 gives back for it."""
+    chip, state = fake_sys / "class/hwmon/hwmon2", tmp_path / "pwm-state.json"
+    PwmWriter(fake_sys, state, boot(tmp_path, "boot-1")).write(PWM1, 60)
+    (chip / "pwm1").write_text(f"{value}\n")
+    writer = PwmWriter(fake_sys, state, tmp_path / "boot_id")
+    assert writer.restore_leftovers(keep_full=True) == ([] if left else [PWM1])
+    assert read(fake_sys, "pwm1_enable") == ("1" if left else "5") and (PWM1 in writer._original) is left
+    chip.rename(tmp_path / "gone")  # nothing to read there: owed, as at a start
+    assert writer.restore_leftovers(keep_full=True) == [] and writer.owed is left
 
 
 def test_writer_leaves_full_speed_when_the_mode_is_refused(
@@ -1310,6 +1487,26 @@ def test_an_output_that_refuses_every_write_is_tried_again(
         (chip / f"kept_{name}").rename(chip / name)
     writer.restore()  # any later stop does it as well
     assert not writer.owed and output(chip) == ("5", "40")
+
+
+def test_an_output_that_moved_and_refuses_every_write_is_tried_again(fake_sys: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The same when its chip has changed number, and full speed was refused where it is now: it is owed under that path."""
+    hwmon, moved = fake_sys / "class" / "hwmon", "/sys/class/hwmon/hwmon7/pwm1"
+    writer = PwmWriter(fake_sys)
+    writer.write(PWM1, 40)
+    (hwmon / "hwmon2").rename(hwmon / "hwmon7")
+    for name in ("pwm1", "pwm1_enable"):
+        (hwmon / "hwmon7" / name).rename(hwmon / "hwmon7" / f"kept_{name}")
+        (hwmon / "hwmon7" / name).mkdir()
+    with pytest.raises(OSError):
+        writer.write(writer.place(PWM1, NCT), 255)
+    writer.restore()
+    assert writer.owed and writer.restore_owed() == [] and caplog.text.count("left as it is") == 1
+    for name in ("pwm1", "pwm1_enable"):
+        (hwmon / "hwmon7" / name).rmdir()
+        (hwmon / "hwmon7" / f"kept_{name}").rename(hwmon / "hwmon7" / name)
+    assert writer.restore_owed() == [moved] and not writer.owed and writer._original == {}
+    assert output(hwmon / "hwmon7") == ("5", "40")
 
 
 def test_an_output_left_at_full_speed_is_not_owed(fake_sys: Path, caplog: pytest.LogCaptureFixture) -> None:

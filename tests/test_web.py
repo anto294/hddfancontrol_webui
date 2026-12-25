@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient
-from conftest import ScriptMaker
+from conftest import HangThreads, ScriptMaker
 
 from hddfancontrol_webui.alerts import Alerts
 from hddfancontrol_webui.bmc import Bmc
@@ -146,6 +146,14 @@ async def test_status_and_health(make_client: ClientMaker) -> None:
     assert status["mode"] == "waiting"
     assert status["checks"] == []  # filled at start by __main__ (checks.py)
     assert status["update"] is None  # no UpdateCheck (CHECK_UPDATES=false)
+
+
+async def test_status_while_every_thread_hangs(make_client: ClientMaker, hang_threads: HangThreads) -> None:
+    """With a /config that does not answer, the page can still be told what the fans do."""
+    client = await make_client()
+    hang_threads()
+    answer = await asyncio.wait_for(client.get("/api/status"), 3)
+    assert answer.status == 200 and (await answer.json())["mode"]
 
 
 async def test_status_tells_the_sensors_from_the_drives(make_client: ClientMaker) -> None:

@@ -66,6 +66,14 @@ and every value that reaches a command line has been checked by `settings.from_d
 Nothing blocks the event loop: file and SQLite work goes through
 `asyncio.to_thread`, programs through `asyncio.create_subprocess_exec`.
 
+The control of the fans waits for none of those threads. They are few (asyncio starts
+four more than there are processors), and when the disk of `/config` does not answer,
+each request that needs it keeps one until it does. For the two things that the control
+needs of that disk, to read the newest sample and to save the state of the fans, there
+is `storage.DiskThread`: a thread for each, waited for `READ_PATIENCE_S` (1 s) and
+`STATE_PATIENCE_S` (5 s) at most. The status of the page reads the sample in the same
+way ([why](decisions.md#fan-control)).
+
 ## Where the data lives
 
 Everything is in `/config` (`CONFIG_DIR`), written with mode 0600 through
@@ -142,12 +150,14 @@ any other one is what the host has there.
 A backup is of another day, or of another host, so its paths say nothing by themselves.
 `GET /api/backup` writes the chip of each fan and sensor next to it, and that of every
 named fan (`chips`); `POST /api/backup` applies the settings with `apply(backup=True)`,
-the only case in which a chip that comes from outside counts. Each fan and sensor is then
-looked for on its chip, as at a start: found under another number, or missing, never
-another chip's output. The names are placed after them (`place_labels`). The fans in
-force are looked for first, so that their names follow a chip that has just changed
-number; the moves of the backup's paths move none of the names this host has, and no
-form of a page that was drawn before the import follows them.
+the only case in which a chip that comes from outside counts. Each fan and sensor is
+then looked for on its chip, as at a start: found under another number, or missing,
+never another chip's output. The names are placed after them (`place_labels`). The fans
+in force are looked for first, so that their names follow a chip that has just changed
+number, and they start again at once where they are, since the backup may still be
+refused and no later look would find anything new; the moves of the backup's paths move
+none of the names this host has, and no form of a page that was drawn before the import
+follows them.
 
 The extra temperature sensors are kept with their chip in the same way
 (`_placed_sensors`, `missing_hwmons`). One that is not on the host is not written to,
@@ -207,14 +217,19 @@ cancelled at the stop; `checks` in the status is empty until they end.
    does. A start that fails is logged and tried again after `START_RETRY_S` (5 s),
    doubling up to `START_RETRY_MAX_S` (60 s), until it works; step 5 does not wait. A
    new try leaves alone what a save, Restart or manual control got to work meanwhile,
-   and does nothing once the fans were given back at the stop.
+   and does nothing once the fans were given back at the stop. Later the supervisor also
+   restarts by itself: when a chip is back, when the last page of manual control is
+   closed, at the end of a PWM test. When such a restart fails, or that of a save, the
+   look of every `PLACE_PERIOD` (60 s) starts everything again (`_up`, `recheck_fans`).
 5. `Monitor.start`: recording, SMART, alerts.
 
 Stop (SIGTERM or SIGINT):
 
 1. `Supervisor.release_fans`: cancels a PWM test, ends manual control, gives every fan
-   back (`fans.stop(final=True)`); from then on nothing starts and changes answer
-   `Busy`.
+   back (`fans.stop(final=True)`), and those that a killed run left too when the start,
+   which does it, has not come yet; from then on nothing starts and changes answer `Busy`.
+   An error of the test or of a watch is raised only after that, and a change under way,
+   which may be waiting for a disk that does not answer, is given `RELEASE_WAIT_S` (5 s).
 2. The BMC gets its fans back.
 3. The gateway stops, then the daemons.
 

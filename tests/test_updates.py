@@ -102,6 +102,19 @@ async def test_unreachable_server_is_a_failure() -> None:
     assert check.available is None and len(log) == 1
 
 
+async def test_any_error_is_a_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An answer nested too deep, or no thread to look the name up: the daily check goes on, and so does the stop after it."""
+    log: list[str] = []
+    check = UpdateCheck("0.12.0", log.append)
+
+    async def failing() -> str:
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(check, "_latest_tag", failing)
+    await check.check()
+    assert check.available is None and log == ["WARNING: cannot check for a newer release: RecursionError"]
+
+
 async def test_builds_that_are_no_release_never_ask(aiohttp_server: Any) -> None:
     """dev, edge and experimental builds do not check."""
     url, seen = await serve(aiohttp_server, [(200, {"tag_name": "v9.0.0"})])

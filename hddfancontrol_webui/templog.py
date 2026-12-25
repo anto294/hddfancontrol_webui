@@ -28,12 +28,15 @@ from pathlib import Path
 from typing import Any
 
 from .const import TEMP_LOG_KEPT
+from .storage import DiskThread
 
 _LOGGER = logging.getLogger(__name__)
 
 # One sample is a few hundred bytes per drive; this holds a whole line for
 # dozens of drives.
 TAIL_BYTES = 16384
+# How long latest() waits for the disk of the log.
+READ_PATIENCE_S = 1.0
 
 
 # ---------------------------
@@ -122,8 +125,9 @@ class TempLog:
         self._latest: dict[str, Any] | None = None
         # The inode and the size the file had at the last fence(): what comes before belongs to an earlier run.
         self._fence: tuple[int, int] = (0, 0)
-        # The web server and the fan controller read from different threads.
+        # The file is read in a thread of its own, and fence() is called from another.
         self._lock = threading.Lock()
+        self._disk = DiskThread("temp-log", READ_PATIENCE_S)
 
     def latest(self) -> dict[str, Any] | None:
         """Return the newest sample, or None before the first one of this run of hddfancontrol.
@@ -132,9 +136,16 @@ class TempLog:
         previous sample stays, with its own time, so nothing mistakes the
         rotation for a stopped hddfancontrol. A sample from before the
         last fence() is no sample.
+
+        Also for the event loop, where the control of the fans asks for it:
+        a disk that does not answer is waited for READ_PATIENCE_S at most.
+        The sample is then the one read before, and once it is too old the
+        fans run at full speed.
         """
-        with self._lock:
-            return self._newest()
+        try:
+            return self._disk.call(self._read)
+        except TimeoutError:
+            return self._latest
 
     def fence(self) -> None:
         """hddfancontrol starts again: the samples written so far are not read any more.
@@ -156,6 +167,11 @@ class TempLog:
                 self._key, self._fence = None, (0, 0)
                 return
             self._key, self._fence = (info.st_mtime_ns, info.st_size), (info.st_ino, info.st_size)
+
+    def _read(self) -> dict[str, Any] | None:
+        """latest(), for as long as the disk takes."""
+        with self._lock:
+            return self._newest()
 
     def _newest(self) -> dict[str, Any] | None:
         """The newest sample of the file, read again only when it changed. The lock is held."""

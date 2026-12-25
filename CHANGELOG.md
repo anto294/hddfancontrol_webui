@@ -25,6 +25,53 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   off. The hardware support request carries what the web UI knows of the
   BMC: model, firmware, configuration, who drives the fans, every sensor.
 
+### Fixed
+
+- **The fans are controlled, and given back at the stop, also when the disk of `/config`
+  does not answer** (its pool is suspended, for example, or its NFS server is gone). The
+  web UI could end up waiting for that disk with all the rest of its work: the fans kept
+  their last speed, however hot the drives got, and a stop of the container did not give
+  them back to the motherboard. Now the control waits for no disk. The temperatures cannot
+  be written there meanwhile, so the fans go to full speed, as whenever there are none for
+  two minutes.
+- **Stopping the web UI right after a crash no longer leaves the fans without control.**
+  A run that is killed (out of memory, `docker kill`) leaves its fans in manual mode, and
+  the next one gives them back once it has looked for the sensors: a few seconds, but
+  minutes on some hosts. Stopped before that, it left them at their last speed, maybe a
+  low one, with nothing watching them until the next start or a reboot. Now they go back
+  to the motherboard at the stop too.
+- **A fan that another program gives back to the motherboard is taken again.** The web UI
+  put its fans in manual mode once. When `fancontrol` was stopped after that, or the
+  module of the fan chip was loaded again, they went back to automatic mode, and many
+  drivers (adt7475, amc6821 and others) then take every speed without an error and ignore
+  it: the page showed speeds that the fans did not have, and full speed for a hot drive
+  reached none of them. Now the web UI checks the mode before every speed, and the log
+  says when a fan had been taken back.
+- **In manual control, full speed for a hot drive reaches every fan even when two fan
+  chips change places.** When their modules were loaded again and each got the hwmon
+  number of the other, one fan could be put at full speed twice, and another never.
+- **The sliders of manual control work when no drive is chosen**, whatever the last
+  temperatures in the log were. If a drive was over its maximum when the drives were
+  taken out of the settings, even weeks before, manual control took it for hot now: the
+  chosen fans went to full speed and no slider did anything.
+- A fan moved by hand goes back to the motherboard also when its chip changed hwmon number
+  meanwhile and then refused every write for a while.
+- **A backup that is refused no longer leaves fans without control.** An import first looks
+  for the fan chips. When one had just come back, or changed its hwmon number, and the
+  backup was then refused, its fans stayed without control until the next restart.
+- **A PWM test cancelled as it begins gives its fan back.** Before it takes the fan the web
+  UI saves how it found it, which can last seconds on a slow disk. A test cancelled
+  meanwhile gave the fan back first and took it after that: it stayed at its last speed,
+  even stopped, with nobody driving it, until the control started again.
+- **Fan control starts again by itself after an error that nobody expected.** The web UI
+  also restarts it by itself: when a fan chip is back, when the page of manual control is
+  closed, at the end of a PWM test. An error just then (a container at its limit of
+  processes, for example) left the fans to the motherboard until somebody pressed
+  **Restart**. At the end of a PWM test it was worse: the test never counted as over, so
+  the web UI refused every change, and the tested fan could stay stopped. Now it tries
+  again every minute until it works, and a stop gives the fans back whatever went wrong
+  before.
+
 ## [0.17.0] - 2026-12-25
 
 ### Added

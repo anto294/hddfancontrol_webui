@@ -219,7 +219,31 @@ stayed with the chip, mode "stopped", until somebody opened the page and pressed
 Restart. On a NAS that boots by itself nobody may look for weeks. No limit on the number
 of tries: one a minute costs nothing, and giving up is the failure this is about. A try
 never stops fans that Restart or a save got going since: it could fail again, and leave
-them without control. (2026-12-17)
+them without control. (2026-12-17) The restarts that come later are tried again too, by
+the look of every `PLACE_PERIOD` (60 s). Why: the web UI also restarts by itself, when a
+chip is back, when the page of manual control is closed or at the end of a PWM test, and
+an error there left the fans with their chips until somebody pressed Restart. After a PWM
+test it was worse: the test counted as running for good, which refuses every change, with
+the fan maybe stopped. No such error was seen on a real host; the simulated one makes them
+up (no thread for a while, as in a container at its limit of processes). (2026-12-25)
+
+**The control of the fans waits for no disk.** Its loops, the watch of a PWM test and
+the word that hddfancontrol has ended need no thread of `asyncio.to_thread`, and what
+they need of `/config` they ask a `storage.DiskThread`, which they wait for only so
+long; at the stop, `release_fans` gives a change under way `RELEASE_WAIT_S` (5 s). Why:
+when the disk of `/config` does not answer (its ZFS pool is suspended, its NFS server is
+gone), that lasts for as long as nobody repairs it, and it is when drives are in
+trouble. The newest sample was read on the event loop, and even a read of what is in
+memory waits then, because ext4 writes the time of the access. And the names of the
+drives were read once a minute in a thread that the control shared with every request of
+the page: with all of them waiting for the disk, there was none. Either way the fans
+stayed at their last speed, neither the maximum of a drive nor the stale failsafe could
+act, and at the stop nothing gave them back. Seen in a VM, with two real fan drivers and
+a `/config` on ext4 that was made to hang: 0.17.0 left its fan at 43 % for as long as
+the disk hung, also after SIGTERM; now it goes to full speed when the temperatures are
+too old, and back to its chip at the stop. The names of the drives are read on the event
+loop again (they were moved to a thread on 2026-11-17, should `/dev` hang): `/dev` is in
+memory, and they take less than a millisecond. (2026-12-25)
 
 **The temperature samples of an earlier run of hddfancontrol are fenced off.** Before
 each start of hddfancontrol, `TempLog.fence` records where the file ends, and nothing
@@ -283,6 +307,37 @@ fan of the drives stayed at its last speed, and nothing said so; at the end that
 the mode of the other. Refusing full speed too is the rule of a missing fan: writing to
 the wrong output is worse than writing to none. The check only follows links of `/sys`,
 well under a millisecond, and a fan is written once per interval. (2026-12-24)
+
+**A fan that something else takes back is taken again, and the log says so.**
+`PwmWriter.write` reads the mode before every value. Why: the web UI wrote the mode
+once, and again only after a value that was refused. Many drivers take a value in
+automatic mode without an error and ignore it: of those tried on Linux 7.3 with chips
+made by the kernel (`i2c-stub`), all that have such a mode but lm63 (adt7475, amc6821,
+lm85, nct7802 and others). So when fancontrol was stopped (it restores the mode it
+found) or a module was loaded again, the page went on showing speeds that no fan had,
+and full speed for a hot drive reached none of them. Mode 0 at full speed is not a fan
+taken back: nct6775, the driver of most motherboards, answers it for manual mode at 255,
+and the log would say at nearly every start that something else drives the fans.
+Rejected: writing the mode at every step, which might reset the value on some chips
+(fancontrol avoids it for that reason); comparing the value read back, since amc6821
+reads back the one that it ignores. (2026-12-25)
+
+**The safety rules are also tried on a simulated host, with random events.**
+`tests/simulation.py` ([how it works](fan-control.md#the-simulated-host)). Why: the
+tests check the cases that somebody thought of, and what was still wrong in the fan
+control were combinations of them: a chip that goes while its fan leaves the settings, a
+clock set back after a start, a run stopped while it was still starting after a crash. A
+first version, written for the review before 0.17.0, found the first two there; this one
+found the third and seven more, all in releases that passed every test. Its chips behave
+as the drivers do, read in the source of Linux: with chips that took whatever was
+written, two mistakes in the corrections themselves went unseen. The seeds of the tests
+are fixed, so that a change never fails for a defect that was there before it; a search
+with new ones is for whoever changes the fan control. Every rule has a mistake that it
+must notice, since a rule that never applies holds whatever the code does. It does not
+stand for a real host: that a read of `/config` could hold up the event loop was seen
+only in a VM. Rejected: real time, since half a day would last half a day; `hypothesis`,
+one more dependency, which looks for the shortest failure by running the case again and
+again, too slow for lives this long. (2026-12-25)
 
 **An output whose chip refuses its old mode gets full speed.** Why: `restore()` logged the
 error and left the output in manual mode at its last value, however low, with nobody to

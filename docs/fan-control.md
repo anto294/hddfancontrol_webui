@@ -26,7 +26,9 @@ At the first sample of a day hddfancontrol compresses the log of the day before
 start (`drop_old_logs`).
 
 `templog.py` reads only the last line of that log, and only when its size or mtime
-changed; it keeps the last sample across the daily rotation. A line with a temperature
+changed; it keeps the last sample across the daily rotation. It reads in a thread of its
+own, which nobody waits for longer than `READ_PATIENCE_S` (1 s): when the disk does not
+answer, the sample is the one read before, and gets old. A line with a temperature
 that is no finite number (`NaN`, an infinity) is no sample at all (`parse_line`): `NaN`
 would pass every comparison with a maximum, so the line ends in the stale failsafe
 rather than in a drive left out. In a line hddfancontrol
@@ -87,7 +89,11 @@ control.
   taken, `restore_leftovers` gives every output of that file back its mode (logged): one
   this run no longer drives (a fan taken out of the settings, one moved by a slider in
   manual control) would otherwise stay in manual mode at the killed run's last value
-  until a reboot. The outputs this run drives are taken again right after.
+  until a reboot. The outputs this run drives are taken again right after. The start
+  comes after the first sensor scan, which can take minutes: a run that is stopped before
+  it gives them back at its stop (`release_fans`), since nobody would drive them any more.
+  With `RESTORE_FAN_SETTINGS=false` an output at full speed then stays there: the stop of
+  the run before may have left it so.
 - It sets `pwmN_enable` to 1 (manual), then the value. It writes only paths that pass
   `is_pwm_path` (`/sys/class/hwmon/hwmonN/pwmN`) and that are there: nothing is saved
   for an output that is not.
@@ -99,7 +105,9 @@ control.
   output may be another chip's; the write counts as failed, and the supervisor looks for
   the chip at its next look, within `PLACE_PERIOD` (60 s). Full speed for safety follows
   the chip at once (`place`): in manual control nothing else looks for an output that is
-  not in the settings.
+  not in the settings. When two chips have changed places, one path can stand for two
+  outputs, the one that was taken there (`taken_on`) and the fan that the settings have
+  there: both get full speed.
 - The saved mode is given back by chip as well (`_where`): wherever the output is by then,
   and never to the chip that has its old path. When the chip is gone at that moment, or
   refuses every write, the output is owed its mode (`PwmWriter.owed`): nobody drives it
@@ -115,6 +123,16 @@ control.
   until the error changes or a write works; `FanController` keeps how long it has
   lasted, over a save or a restart too, and after 120 s the alert `fan_unwritable` is
   raised ([monitoring](monitoring.md#alerts)).
+- Before every value it reads `pwmN_enable`. An output that is not in manual mode any
+  more was taken back by its chip (its module was loaded again) or by another program
+  (fancontrol gives the fans back when it stops). Many drivers then take a value without
+  an error and ignore it, full speed included; others, such as nct6775, refuse it. So the
+  mode is written again first, at every step if needed, and the log says it once
+  ([why](decisions.md#fan-control)). Mode 0 is another thing: full speed without control,
+  and also what nct6775 and some it87 chips answer for an output in manual mode at full
+  speed. Next to a value of `PWM_FULL` (254, all that is left of 255 on the it87 chips that
+  keep 7 bits of it) or more, the output is still ours; before a lower one the mode is
+  written again, in case.
 - `restore()` gives every output its mode back. An output that was already in manual
   mode gets 255: its old value may be one a killed run left, and full speed is the safe
   one. So does an output whose `pwmN_enable` exists but cannot be read: its mode is
@@ -216,7 +234,9 @@ itself after `MANUAL_IDLE_TIMEOUT` (120 s) without a sign of the page: every ope
 asks for the status every few seconds, also from a background tab while manual control
 is on. A safety loop watches the drives meanwhile: once it has put the fans at full
 speed, it writes 255 again at every check until manual control ends, so a fan whose
-write failed the first time does not stay slow next to a hot drive.
+write failed the first time does not stay slow next to a hot drive. With no drive chosen
+nothing is measured, so there is nothing to watch (`drive_danger`): a hot drive in the
+last line of the log is of a time when drives were chosen, and does not hold the sliders.
 
 ## Safety rules
 
@@ -230,19 +250,60 @@ These hold in every mode, whatever the settings. They must never be weakened.
 | hddfancontrol stops | Full speed until another sample; in manual control, every fan at 255 until it ends |
 | An unexpected error in the control or manual loop | Every fan at 255, `error` in the status, the loop goes on |
 | Control ends (stop, apply, exit) | Every output gets its previous mode back, later if its chip is gone at that moment |
+| The disk of `/config` does not answer | The control goes on without it. hddfancontrol, whose log is there, hangs, so no sample comes: every fan at 255, as above. A stop gives the fans back all the same |
+| Control cannot start again: after a save, manual control or a PWM test, or when a chip is back | It is tried again every `PLACE_PERIOD` (60 s) until it works; meanwhile the fans have the mode of their chips |
 | The chip of a chosen fan is missing, also while the web UI runs | Only that fan is left alone (its old path may belong to another chip); the others are controlled and the drives watched |
 | The path of an output is another chip's now | It is not written there, not even for full speed, which goes where its chip is now; the chip is looked for within a minute, and at every start |
+| A fan under control is not in manual mode any more: its chip, or another program, took it back | It is taken again before the next value, which its driver might ignore otherwise |
 | An extra sensor with a range is not on the host | Curve and auto: every fan at 255 until it is back or taken out of the settings; the drives are measured all the same |
 
 The fans are always written before the line that says so is logged, and a log that
 fails is dropped (`FanController._log`): a full or broken stdout must never come
 between a failure and full speed. `stop()` gives the outputs back in a `finally`, even
-when the loop it cancels ended with an error. `LogBuffer` echoes to stdout from a
+when the loop it cancels ended with an error, and so do the parts of the supervisor that
+lead to it (`_stop_daemons`, `release_fans`) after an error of a daemon, of a watch or of
+the PWM test. `LogBuffer` echoes to stdout from a
 thread of its own, through a queue of `ECHO_QUEUE` (1000) lines that drops what does
 not fit, so `add()` never waits on the event loop.
 
 The settings themselves are capped: drive temperatures up to 80 °C, the limits of one
 SATA/SAS drive up to 70 °C.
+
+## The simulated host
+
+`tests/simulation.py` puts these rules to the test on a host that does not exist: the
+real `Supervisor`, `FanController`, `PwmWriter` and `TempLog`, on a fake `/sys` and
+`/dev`, with fake programs and a clock that jumps from one timer to the next, so that
+half a day lasts a few seconds. The fan chips do what the drivers of Linux do with a
+value and with a mode: one is an nct6775, the other an it87 of the older ones, which
+ignores a value in automatic mode and keeps 7 bits of the others (`DriverFile`). Random
+events follow one another: drives that warm up, fall asleep or are not read, chips that
+go, come back and change hwmon number, outputs that refuse a value or a mode or that
+another program takes back, hddfancontrol that ends or hangs, a clock set to another
+time, a `/config` that is full or whose disk does not answer, a `settings.json` that
+cannot be read, threads that cannot be started, an error in the control loop, settings
+saved, also from a page opened before a chip moved, sliders, PWM tests, some without an
+end and some cancelled as they begin, SMART self-tests, backups, stops, kills and
+reboots.
+
+Every 5 seconds of that clock (`LOOK_PERIOD`) the rules are checked on the files of the
+fans, from what the simulation knows of its host and not from what the code believes:
+those of the table, those of the PWM test, and some that are not about safety. The fans
+do not stay at full speed once all is well, manual control ends with the page, a slider
+moves its fan, a save is for the fans that the page showed, the log says that a fan was
+taken back only when it was, and hd-idle has the right drives.
+
+The tests live the same eight half days at every run, and for each rule one more with a
+mistake put in the code (`BREAKS`), which the rule must notice. After a change to the fan
+control, look further with new seeds:
+
+```bash
+python -m tests.simulation 1000-1200    # some minutes, on every processor
+```
+
+A rule that does not hold is printed with what happened before it. Its seed gives the
+same life again, line by line and on any machine, and `-v` shows it whole (as root the
+lives are others: no file refuses a write).
 
 ## The PWM test
 
@@ -257,7 +318,13 @@ hot drive would go unseen. Whatever ends the test, `_after_test` always runs: an
 the watch is logged in the `finally` of `_run_pwm_test`, never raised past it, and a
 second cancel that comes while the watch is being stopped does not skip it, so the
 outputs are given back, the test stops counting as running and the daemons start again.
-Each output is cut at `PWM_TEST_MAX_S` (600 s). Other changes answer `Busy` during a test.
+An error in `_after_test` itself is logged, and the test is over all the same: still
+running, it would refuse every change for good. The next look (`recheck_fans`) gives back
+what is left and starts the daemons. Each output is cut at `PWM_TEST_MAX_S` (600 s). One
+that is cut, or whose test meets an error that nobody expects, counts as failed, and the
+next one is tested. An output is taken on the event loop, as at every start of the
+control: a thread would go on after a cancel of the test, and could take the output once
+it was given back. Other changes answer `Busy` during a test.
 
 ## Spin-down
 

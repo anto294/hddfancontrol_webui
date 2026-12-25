@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import stat
 import sys
-from collections.abc import AsyncIterator, Callable
+import threading
+from collections.abc import AsyncIterator, Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -13,6 +16,7 @@ import pytest
 from hddfancontrol_webui.supervisor import Daemon
 
 ScriptMaker = Callable[[str, str], str]
+HangThreads = Callable[[], threading.Event]
 
 
 @pytest.fixture(autouse=True)
@@ -128,3 +132,21 @@ async def _stop_programs(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]
     yield
     for daemon in started:
         await daemon.stop()
+
+
+@pytest.fixture
+def hang_threads() -> Iterator[HangThreads]:
+    """Call it in a running loop: from then on every thread that asyncio.to_thread shares waits, until the event it gives is set.
+
+    As when each of them waits for a /config whose disk does not answer.
+    """
+    answers = threading.Event()
+
+    def hang() -> threading.Event:
+        pool = ThreadPoolExecutor(1)
+        pool.submit(answers.wait)
+        asyncio.get_running_loop().set_default_executor(pool)
+        return answers
+
+    yield hang
+    answers.set()

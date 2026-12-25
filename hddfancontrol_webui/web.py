@@ -226,7 +226,8 @@ async def get_status(request: web.Request) -> web.Response:
     bmc = app[BMC]
     # Only the supervisor knows which temperatures are drives: the page must not draw a sensor as one.
     count = len(app[SUPERVISOR].sensors)  # before the sample (Supervisor.sensors)
-    latest = await asyncio.to_thread(app[TEMP_LOG].latest)
+    # Not in a thread of asyncio: when the disk of /config hangs they may all wait for it, and the page must still be told.
+    latest = app[TEMP_LOG].latest()
     if latest is not None:
         _, measured = split_sample(latest, count)
         latest = {"time": latest["time"], "temps": latest["temps"], "sensors": measured}
