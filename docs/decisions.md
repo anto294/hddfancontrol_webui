@@ -517,6 +517,15 @@ long as the disk does, instead: given up, and then done by the disk hours later,
 would come into force at the next start, after the page had said that it failed.
 (2026-12-25)
 
+**What has run counts as run, also when that cannot be saved.** The times of the last
+summary and of the last self-tests are kept in memory until `history.db` takes them.
+Why: they were only written there, after the summary was sent or the test started. With
+a full `/config` the write failed, and at the next look the summary was due again: a
+message every 30 seconds until somebody made room, and one short self-test after the
+other for three hours. Not saved before, instead: then a full disk would mean no summary
+at all, and a sleeping drive, which is tried again every minute, would lose its test. A
+restart with the disk still full sends that summary once more. (2026-12-25)
+
 **Drives are recorded under a stable `/dev/disk/by-id` name (`wwn-` first), never
 `sdX`.** Why: `sdX` names can change at a reboot and would mix two drives' histories.
 (2026-11-16)

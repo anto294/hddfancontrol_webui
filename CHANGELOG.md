@@ -21,6 +21,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   at full speed; the **Drives** and **History** tabs went on loading for ever. Now only the
   history is missing until the disk is back, and the page says so. The same holds for a
   database that is damaged while the web UI runs.
+- **With a full `/config` the summary is sent once.** The web UI could not write down that
+  it had sent it, and sent it again every 30 seconds until there was room. In the same way
+  a scheduled short self-test started again as soon as the one before was over, for three
+  hours.
 - **Stopping the web UI right after a crash no longer leaves the fans without control.**
   A run that is killed (out of memory, `docker kill`) leaves its fans in manual mode, and
   the next one gives them back once it has looked for the sensors: a few seconds, but
