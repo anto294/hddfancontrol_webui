@@ -33,6 +33,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   Spanish, French, German, Portuguese and Russian, in the page and in the notifications.
   The speed of a fan is in U/min in German and in об/мин in Russian, as in their other
   texts. The log, the CSV export and `/metrics` keep the point.
+- **The History tab opens much faster with many days of data.** With 8 drives and 6 fans,
+  30 days took more than a second of a fast processor and a year 17, and the page asks
+  again every minute while the tab is open. They now take 0.1 and 1 second.
 - The bare metal tarball carries multidict 7.3.0.
 
 ### Security

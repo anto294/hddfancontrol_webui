@@ -13,11 +13,14 @@ a user's point of view, is in the [README](../README.md#alerts).
 - the PWM value and RPM of every output every `RECORD_PERIOD` (30 s).
 
 The tables are `series(kind, name)` and `samples(series, ts, value)`. A query averages
-into at most `HISTORY_MAX_POINTS` (600) buckets per series, so a chart of a year costs
-the same as one of an hour. Every hour `purge` drops samples older than `history_days`
-and empty series, and `forget_smart` drops the SMART data of drives no longer
-monitored; while `settings.json` is broken (the environment stands in) neither runs,
-and the log says so once. A corrupt database is set aside and a new one started, so the start never
+into at most `HISTORY_MAX_POINTS` (600) buckets per series, so a chart of a year is as
+light for the page as one of an hour. It reads one series at a time and goes from bucket
+to bucket along the key (`_BUCKETS`), without a sort: a year of 8 drives and 6 fans, 21
+million samples, takes about 1 s on a fast processor, and the recorder waits only for
+the series being read. Every hour `purge` drops samples older than `history_days` and
+empty series, and `forget_smart` drops the SMART data of drives no longer monitored;
+while `settings.json` is broken (the environment stands in) neither runs, and the log
+says so once. A corrupt database is set aside and a new one started, so the start never
 fails on it.
 
 The same database keeps the last SMART summary per drive, the notes on alerts and a
