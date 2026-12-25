@@ -1888,14 +1888,16 @@ def test_log_buffer_from_many_threads() -> None:
     assert logs.last_seq == 160_000 and len(set(seqs)) == 160_000
 
 
+@pytest.mark.parametrize("testing", [False, True])
 async def test_outputs_a_killed_run_left_are_given_back_at_start(
-    tmp_path: Path, fake_sys: Path, make_script: ScriptMaker
+    tmp_path: Path, fake_sys: Path, make_script: ScriptMaker, testing: bool
 ) -> None:
     """An output that a killed run took, and that this run does not drive, gets the chip's mode back at start.
 
     Otherwise it would stay in manual mode at the killed run's last value
     until a reboot: a fan taken out of the settings, or one moved by a
-    slider in manual control.
+    slider in manual control. A PWM test asked for before the start, during
+    the first sensor scan, is left alone by it: they go back at its end.
     """
     pwm2 = "/sys/class/hwmon/hwmon2/pwm2"
     enable2 = fake_sys / "class/hwmon/hwmon2/pwm2_enable"
@@ -1914,14 +1916,54 @@ async def test_outputs_a_killed_run_left_are_given_back_at_start(
         logs,
         None,
         fans,
-        hddfancontrol=make_script("hddfancontrol", "time.sleep(60)"),
+        hddfancontrol=make_script("hddfancontrol", FAKE_HDDFANCONTROL),
         hdidle=make_script("hd-idle", "time.sleep(60)"),
     )
+    if testing:
+        await supervisor.start_pwm_test([PWM1])
     await supervisor.start()
+    await wait_for(lambda: not supervisor.test.running)
     assert enable2.read_text().strip() == "2"
     assert pwm2 not in json.loads(state.read_text())["outputs"]
     assert any(pwm2 in line["text"] for line in logs.since(0))
+    assert not supervisor._leftovers  # the stop has nothing to do for them
     await supervisor.stop()
+
+
+@pytest.mark.parametrize("restore", [True, False])
+@pytest.mark.parametrize("by_hand", [False, True])
+async def test_a_stop_before_the_start_gives_back_what_a_killed_run_left(
+    tmp_path: Path, fake_sys: Path, make_script: ScriptMaker, restore: bool, by_hand: bool
+) -> None:
+    """Killed, started again and stopped during its first sensor scan: no fan stays in manual mode at the killed run's value.
+
+    start() gives those fans back, but it comes after the scan; manual
+    control, which may come before it, does not. With restore_fan_settings
+    off, a fan at full speed stays there, as a stop leaves it, and the next
+    run still finds the mode of its chip.
+    """
+    hwmon, pwm2 = fake_sys / "class/hwmon/hwmon2", "/sys/class/hwmon/hwmon2/pwm2"
+    (hwmon / "pwm2_enable").write_text("2\n")
+    state, boot_id = tmp_path / "config" / "pwm-state.json", tmp_path / "boot_id"
+    boot_id.write_text("boot-1\n")
+    killed = PwmWriter(fake_sys, state, boot_id)
+    killed.write(PWM1, 40)
+    killed.write(pwm2, 254)  # full speed as it87 gives it back; then SIGKILL: no restore
+    store = SettingsStore(tmp_path / "config", {})
+    store.save(from_dict({**CONFIG, "restore_fan_settings": restore}))
+    logs = LogBuffer(echo=False)
+    fans = FanController(PwmWriter(fake_sys, state, boot_id), lambda: None, lambda text: None)
+    program = make_script("program", "time.sleep(60)")
+    supervisor = Supervisor(store, logs, None, fans, hddfancontrol=program, hdidle=program)
+    if by_hand:
+        await supervisor.set_manual(True)
+    await supervisor.release_fans()
+    assert read(hwmon / "pwm1_enable") == "5\n"
+    assert (read(hwmon / "pwm2_enable"), read(hwmon / "pwm2")) == ("2\n" if restore else "1\n", "254\n")
+    assert set(json.loads(state.read_text())["outputs"]) == (set() if restore else {pwm2})
+    assert any("got their mode back" in line["text"] and PWM1 in line["text"] for line in logs.since(0))
+    await supervisor.stop()
+    assert read(hwmon / "pwm1_enable") == "5\n"
 
 
 async def test_monitored_drives_change_without_a_restart(setup: tuple[Supervisor, Path]) -> None:
@@ -2122,7 +2164,7 @@ async def test_a_new_try_leaves_alone_what_was_made_to_work(
     supervisor, _ = setup
     give_back = supervisor._give_back_leftovers
 
-    async def failing() -> None:
+    def failing() -> None:
         raise RuntimeError("no state")
 
     monkeypatch.setattr(supervisor, "_give_back_leftovers", failing)

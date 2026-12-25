@@ -60,6 +60,8 @@ from .templog import split_sample
 _LOGGER = logging.getLogger(__name__)
 
 PWM_MAX = 255
+# An output is at full speed from this value: it87 keeps 7 bits of it on its older chips, and gives 254 back for 255.
+PWM_FULL = 254
 ENABLE_MANUAL = 1
 # Full speed for a drive's fans from these temperatures, whatever the
 # settings: SATA/SAS drives are rated to 60-70 °C, NVMe drives run warmer
@@ -563,7 +565,7 @@ class PwmWriter:
             self._store_state()
         return given
 
-    def restore_leftovers(self) -> list[str]:
+    def restore_leftovers(self, keep_full: bool = False) -> list[str]:
         """Give back the outputs that a killed run of this boot took and this run has not; return their paths.
 
         Called at start, before any output is taken: an output this run does
@@ -571,13 +573,23 @@ class PwmWriter:
         manual control) would otherwise stay in manual mode at the killed
         run's last value until a reboot. One this run drives is taken again
         right after, from the chip's state. One of this run whose chip was
-        gone when it was to be given back is tried again too.
+        gone when it was to be given back is tried again too. With
+        keep_full, one at full speed is left alone, its state still saved:
+        a stop with restore_fan_settings off leaves the fans there.
         """
         leftovers = {path: state for path, state in self._original.items() if path not in self._saved}
+        if keep_full:
+            leftovers = {path: state for path, state in leftovers.items() if not self._at_full_speed(path)}
         given = [where for path, state in leftovers.items() if (where := self._give_back(path, state)) is not None]
         if leftovers:
             self._store_state()
         return given
+
+    def _at_full_speed(self, path: str) -> bool:
+        """Whether an output is at full speed, wherever its chip is now."""
+        where = self._where(path)
+        value = None if where is None else self._read(where)
+        return value is not None and value.isdecimal() and int(value) >= PWM_FULL
 
     def _give_back(self, path: str, state: tuple[str | None, str | None], again: bool = False) -> str | None:
         """Write the saved mode (or value) of one output, where it is now, and forget it. Return that path.
@@ -779,6 +791,11 @@ class FanController:
         """
         with self._manual_lock:
             return self.writer.restore_owed()
+
+    def give_back_leftovers(self, keep_full: bool) -> list[str]:
+        """Give back the outputs that a killed run left (PwmWriter.restore_leftovers); return their paths. As give_back_owed."""
+        with self._manual_lock:
+            return self.writer.restore_leftovers(keep_full)
 
     def _give_back_fans(self, final: bool) -> None:
         """The second half of stop(): restore every output (or full speed at a final stop without restore) and reset."""

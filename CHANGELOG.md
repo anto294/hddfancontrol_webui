@@ -7,6 +7,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- **Stopping the web UI right after a crash no longer leaves the fans without control.**
+  A run that is killed (out of memory, `docker kill`) leaves its fans in manual mode, and
+  the next one gives them back once it has looked for the sensors: a few seconds, but
+  minutes on some hosts. Stopped before that, it left them at their last speed, maybe a
+  low one, with nothing watching them until the next start or a reboot. Now they go back
+  to the motherboard at the stop too.
+
 ## [0.17.0] - 2026-12-25
 
 ### Added

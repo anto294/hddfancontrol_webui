@@ -503,6 +503,8 @@ class Supervisor:
         # Whether everything the settings ask for was started since the last stop, and whether start() failed.
         self._up = False
         self._start_failed = False
+        # Whether the fans that a killed run of this boot left are still to be given back (_give_back_leftovers).
+        self._leftovers = True
         # Set by release_fans at SIGTERM: nothing starts or changes any more.
         self.closing = False
 
@@ -563,24 +565,29 @@ class Supervisor:
                 return
             again, self._start_failed = self._start_failed, True
             if again and self._up:
-                await self._give_back_leftovers()
+                self._give_back_leftovers()
             else:
                 settings, missing, lost = await self._place(self.settings)
                 await self._keep_place(settings)
                 self._put_in_force(self.settings, settings, missing, lost)
                 if not self.test.running:
                     await self._stop_daemons()
-                    await self._give_back_leftovers()
+                    self._give_back_leftovers()
                     await self._start_daemons()
             self._start_failed = False
         if self.hardware is not None and not self.read_only and (self._place_watch is None or self._place_watch.done()):
             self._place_watch = asyncio.create_task(self._watch_place(), name="place-watch")
 
-    async def _give_back_leftovers(self) -> None:
-        """Give back the fans that a killed run of this boot left in manual mode and this run does not drive."""
+    def _give_back_leftovers(self) -> None:
+        """Give back the fans that a killed run of this boot left in manual mode and this run does not drive.
+
+        At the stop with restore_fan_settings off, those at full speed stay
+        so: the stop of the run before may have left them there.
+        """
         if self.read_only:
             return
-        self._say_given(await asyncio.to_thread(self.fans.writer.restore_leftovers))
+        self._say_given(self.fans.give_back_leftovers(self.closing and not self.settings.restore_fan_settings))
+        self._leftovers = False
 
     def _say_given(self, given: list[str]) -> None:
         """Log the fans that got their mode back later than they should have."""
@@ -1039,8 +1046,11 @@ class Supervisor:
         the fans must not wait for them. hddfancontrol only measures
         (--fan-cmd /bin/true), so nothing else writes them meanwhile. A PWM
         test is cancelled first (its outputs given back), and manual control
-        ends; restore_fan_settings is respected as at any final stop. From
-        here on nothing starts again: changes answer Busy.
+        ends; restore_fan_settings is respected as at any final stop. The
+        fans that a killed run left are given back too when start(), which
+        does it, has not come yet: it waits for the first sensor scan, and
+        nobody would drive them any more. From here on nothing starts
+        again: changes answer Busy.
         """
         self.closing = True
         await self.cancel_pwm_test()
@@ -1048,6 +1058,8 @@ class Supervisor:
         async with self._lock:
             left = self.fans.mode in ("curve", "auto") and not self.settings.restore_fan_settings
             await self.fans.stop(final=True)
+            if self._leftovers:
+                self._give_back_leftovers()
         self._log("Stopping: the fans are " + ("left at full speed" if left else "given back"))
 
     async def stop(self) -> None:
@@ -1340,7 +1352,7 @@ class Supervisor:
             # last value: give each one back the mode and value it had.
             await asyncio.to_thread(self.fans.writer.restore)
             # Not done yet when the test began before start() (during the first sensor scan).
-            await self._give_back_leftovers()
+            self._give_back_leftovers()
             await self.hddfancontrol.stop()  # it measured for the watch; _start_daemons starts it again
             self.test.running = False
             self.test.current = None

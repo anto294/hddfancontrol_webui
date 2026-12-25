@@ -208,8 +208,8 @@ cancelled at the stop; `checks` in the status is empty until they end.
 Stop (SIGTERM or SIGINT):
 
 1. `Supervisor.release_fans`: cancels a PWM test, ends manual control, gives every fan
-   back (`fans.stop(final=True)`); from then on nothing starts and changes answer
-   `Busy`.
+   back (`fans.stop(final=True)`), and those that a killed run left too when the start,
+   which does it, has not come yet; from then on nothing starts and changes answer `Busy`.
 2. The gateway stops, then the daemons.
 
 ## Read only

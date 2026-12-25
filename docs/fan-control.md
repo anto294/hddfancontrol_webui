@@ -87,7 +87,11 @@ control.
   taken, `restore_leftovers` gives every output of that file back its mode (logged): one
   this run no longer drives (a fan taken out of the settings, one moved by a slider in
   manual control) would otherwise stay in manual mode at the killed run's last value
-  until a reboot. The outputs this run drives are taken again right after.
+  until a reboot. The outputs this run drives are taken again right after. The start
+  comes after the first sensor scan, which can take minutes: a run that is stopped before
+  it gives them back at its stop (`release_fans`), since nobody would drive them any more.
+  With `RESTORE_FAN_SETTINGS=false` an output at full speed then stays there: the stop of
+  the run before may have left it so.
 - It sets `pwmN_enable` to 1 (manual), then the value. It writes only paths that pass
   `is_pwm_path` (`/sys/class/hwmon/hwmonN/pwmN`) and that are there: nothing is saved
   for an output that is not.

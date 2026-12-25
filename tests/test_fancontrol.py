@@ -1245,6 +1245,19 @@ def test_leftovers_are_given_back_where_their_chip_is(fake_sys: Path, tmp_path: 
     assert json.loads(state.read_text()) == {"boot": "boot-1", "outputs": {}, "chips": {}}
 
 
+@pytest.mark.parametrize(("value", "left"), [("255", True), ("254", True), ("253", False), ("", False)])
+def test_leftovers_at_full_speed_can_stay_there(fake_sys: Path, tmp_path: Path, value: str, left: bool) -> None:
+    """keep_full leaves alone what a stop without restore_fan_settings left: 255, or the 254 that it87 gives back for it."""
+    chip, state = fake_sys / "class/hwmon/hwmon2", tmp_path / "pwm-state.json"
+    PwmWriter(fake_sys, state, boot(tmp_path, "boot-1")).write(PWM1, 60)
+    (chip / "pwm1").write_text(f"{value}\n")
+    writer = PwmWriter(fake_sys, state, tmp_path / "boot_id")
+    assert writer.restore_leftovers(keep_full=True) == ([] if left else [PWM1])
+    assert read(fake_sys, "pwm1_enable") == ("1" if left else "5") and (PWM1 in writer._original) is left
+    chip.rename(tmp_path / "gone")  # nothing to read there: owed, as at a start
+    assert writer.restore_leftovers(keep_full=True) == [] and writer.owed is left
+
+
 def test_writer_leaves_full_speed_when_the_mode_is_refused(
     fake_sys: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
