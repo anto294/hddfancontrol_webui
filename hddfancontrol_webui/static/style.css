@@ -1893,59 +1893,62 @@ input.cron,
   width: 8rem;
 }
 
-/* Bay map: one tile per bay, in the columns of the case. */
+/* Bay map: one tile per bay, in the columns of the case. A tile keeps the room for a temperature or a word of its state:
+   a case with more columns than fit scrolls by itself. */
 .bays {
+  --bay-min: 5.6rem;
   display: grid;
   gap: 0.5rem;
   margin-top: 0.6rem;
+  overflow-x: auto;
 }
 
 .bays.cols-1 {
-  grid-template-columns: repeat(1, minmax(0, 1fr));
+  grid-template-columns: repeat(1, minmax(var(--bay-min), 1fr));
 }
 
 .bays.cols-2 {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(var(--bay-min), 1fr));
 }
 
 .bays.cols-3 {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(var(--bay-min), 1fr));
 }
 
 .bays.cols-4 {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(var(--bay-min), 1fr));
 }
 
 .bays.cols-5 {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(var(--bay-min), 1fr));
 }
 
 .bays.cols-6 {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(var(--bay-min), 1fr));
 }
 
 .bays.cols-7 {
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(var(--bay-min), 1fr));
 }
 
 .bays.cols-8 {
-  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-columns: repeat(8, minmax(var(--bay-min), 1fr));
 }
 
 .bays.cols-9 {
-  grid-template-columns: repeat(9, minmax(0, 1fr));
+  grid-template-columns: repeat(9, minmax(var(--bay-min), 1fr));
 }
 
 .bays.cols-10 {
-  grid-template-columns: repeat(10, minmax(0, 1fr));
+  grid-template-columns: repeat(10, minmax(var(--bay-min), 1fr));
 }
 
 .bays.cols-11 {
-  grid-template-columns: repeat(11, minmax(0, 1fr));
+  grid-template-columns: repeat(11, minmax(var(--bay-min), 1fr));
 }
 
 .bays.cols-12 {
-  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-template-columns: repeat(12, minmax(var(--bay-min), 1fr));
 }
 
 .bay {
@@ -2008,7 +2011,7 @@ input.cron,
 .bay.picked {
   border-color: var(--accent);
   outline: 2px dashed var(--accent);
-  outline-offset: 1px;
+  outline-offset: -3px;
 }
 
 .bay.swapped {
@@ -2030,6 +2033,7 @@ input.cron,
 .bay-temp {
   font-variant-numeric: tabular-nums;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .bay.warm {
@@ -2064,16 +2068,28 @@ input.cron,
   outline-color: var(--danger);
 }
 
-/* A drawing of the drive next to the text of its bay (drives.js driveArt). */
+.bay-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+/* A drawing of the drive next to the text of its bay (drives.js driveArt), or over it where a tile is too narrow for
+   both: many bays in a row, or a phone. 4.4em hold "33.0 °C". */
 .bay.has-art {
-  display: grid;
-  grid-template-columns: 3rem minmax(0, 1fr);
-  column-gap: 0.7rem;
+  flex-flow: row wrap;
   align-items: center;
+  justify-content: center;
+  gap: 0.3rem 0.7rem;
+}
+
+.bay.has-art > .bay-text {
+  flex: 1 1 4.4em;
 }
 
 .bay.has-art > .drive-art {
-  grid-row: 1 / span 4;
+  flex: none;
 }
 
 .drive-art {
@@ -2507,6 +2523,7 @@ input.cron,
 /* Many columns on a phone: the tiles get smaller, the names shorter. */
 @media (max-width: 640px) {
   .bays {
+    --bay-min: 4.6rem;
     gap: 0.3rem;
   }
 
@@ -2516,18 +2533,7 @@ input.cron,
   }
 
   .bay.has-art {
-    grid-template-columns: 1.8rem minmax(0, 1fr);
     column-gap: 0.35rem;
-  }
-
-  /* From four bays in a row the drawing goes over the text, which needs the whole width. */
-  .bays:not(.cols-1, .cols-2, .cols-3) .bay.has-art {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .bays:not(.cols-1, .cols-2, .cols-3) .bay.has-art > .drive-art {
-    grid-row: auto;
-    justify-self: center;
   }
 
   .drive-art {

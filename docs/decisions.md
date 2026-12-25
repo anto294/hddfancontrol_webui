@@ -222,12 +222,19 @@ never stops fans that Restart or a save got going since: it could fail again, an
 them without control. (2026-12-17)
 
 **The temperature samples of an earlier run of hddfancontrol are fenced off.** Before
-each start of hddfancontrol, `TempLog.fence` records the time of the newest sample, and
-nothing reads a sample that old again. Why: drives and extra sensors are told apart by
+each start of hddfancontrol, `TempLog.fence` records where the file ends, and nothing
+reads what comes before again. Why: drives and extra sensors are told apart by
 their place in the line, which depends on the settings; and after a restart fan control
 counted the old sample as fresh. A few seconds without a sample cost full speed; a
 sensor read as a drive costs a false alarm, a drive read as a sensor a missed one.
-(2026-11-20)
+(2026-11-20) The fence used to be the time of the newest sample. With a clock set back,
+or behind after a boot (an empty battery on the motherboard, no network), every new
+sample was older than that and was hidden, and the fans ran at full speed until the clock
+caught up, for good without a network. For the same reason a hddfancontrol that ended is
+back when its last sample is another one, not a newer one, and the time given to the first
+sample is measured on the monotonic clock. The age of a sample is measured on both clocks:
+one taken just before the clock went back is in the future, thus stale, but was fresh again
+when the clock reached it, with a hddfancontrol that had hung meanwhile. (2026-12-25)
 
 **A sample is counted with the sensors of the run that wrote it.** `Supervisor.sensors`
 is what hddfancontrol was last started with, and it changes right after the fence, not
@@ -282,6 +289,18 @@ error and left the output in manual mode at its last value, however low, with no
 drive it. A chip can refuse: tried with two chips made by the kernel (`i2c-stub` in a
 VM), the adt7475 driver takes no automatic mode for an output it finds in manual mode
 when it is loaded. The mode is kept and tried again at the next start. (2026-12-24)
+
+**A fan that could not be given back is given back later.** The chip of a fan can be gone
+just when control lets the fan go: its module is loaded again, a USB fan controller is
+unplugged, during a PWM test or manual control, or before a save without that fan. Its
+state was kept, but looked at again only at the next start of the web UI, after a PWM test,
+or if the fan was driven again; and it was dropped when another chip was driven at its old
+path. The chip came back in manual mode, and its fan stayed at its last value, stopped if
+that was 0, with nobody to drive it. Now such an output is owed its mode, and every look of
+the supervisor and every stop try again. One left at full speed, because its chip refuses
+only the mode, is not tried every minute: it is safe, and its chip would refuse again. Found,
+like the clock of the samples above, by running the supervisor with a clock of its own
+through random faults, for days of its time. (2026-12-25)
 
 **Every start looks for the chips first, and so does the watch when one seems gone.**
 `_start_daemons` calls `_look_again` before it starts anything; and the watch of the
@@ -415,12 +434,29 @@ without it the driver always does. (2026-12-24)
 ## Data
 
 **History and SMART summaries in SQLite.** Why: one file, no server, queries that
-average into a fixed number of points so a chart of a year costs the same as one of an
-hour. (2026-11-16)
+average into a fixed number of points, so a chart of a year is as light for the page as
+one of an hour. (2026-11-16)
+
+**The CSV of the history is sent while it is read, one series at a time.** The gateway
+passes it on in pieces too. Why: both processes built it whole. With 8 drives and 6 fans,
+a month (27 MB of text) took the core from 51 to 255 MB and the gateway from 59 to 109,
+past the 256 MB of `docker-compose.yml` and the 192 MB of the systemd unit: the kernel
+killed the core, which drives the fans, because of a download. Now it takes 20 MB. An
+error in the middle can only close the connection, since the answer has begun: the
+browser then reports a download that failed. (2026-12-25)
 
 **Drives are recorded under a stable `/dev/disk/by-id` name (`wwn-` first), never
 `sdX`.** Why: `sdX` names can change at a reboot and would mix two drives' histories.
 (2026-11-16)
+
+**hddfancontrol keeps one old temperature log.** (`--temp-log-max-files 1`; the older ones
+are deleted.) Why: without a limit it kept one file for each day, for ever, and nobody reads
+them: the history is in SQLite. And it numbers them from the newest: at each change of day it
+renames them all, one by one, and exits when a number is missing, because one was deleted by
+hand or the power went out in the middle. It then exits at every new start too, before it
+writes a sample, so the fans stay at full speed until somebody empties the folder (seen with
+hddfancontrol 2.1.2). With one file it renames nothing. The option is as old as `--temp-log`
+(2.1.0). (2026-12-25)
 
 **SMART with `-n standby`.** Why: reading SMART must never be the reason a drive spins
 up. A sleeping drive keeps its previous data. (2026-11-16)

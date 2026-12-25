@@ -360,7 +360,7 @@ def test_a_restart_of_fan_control_does_not_end_the_hot_alert(
     assert monitor.alerts is not None
     monitor.temp_log.fence()
     assert HOT not in monitor.conditions({}, now=0.0)  # nothing was hot before: nothing is held
-    monitor.temp_log._fence = None
+    monitor.temp_log._fence, monitor.temp_log._key = (0, 0), None
     kind, params = monitor.conditions({}, now=0.0)[HOT]
     monitor.alerts.active[HOT] = {"kind": kind, "params": params, "since": 0}
     monitor.alerts.active["safety"] = {"kind": "safety", "params": {}, "since": 0}
@@ -820,6 +820,13 @@ async def test_raised_alerts_are_kept_for_a_month_across_restarts(tmp_path: Path
     await again.update({})
     assert again.raised == []
     assert Alerts(Settings, lambda _: None, store=store).raised == []
+    # A start timed by a clock that was a year ahead would count in every summary until then.
+    ahead = clock["now"] + 365 * 86400
+    store.set_meta("alerts_raised", json.dumps([[clock["now"], "drive_hot"], [ahead, "drive_hot"]]))
+    third = Alerts(Settings, lambda _: None, store=store, clock=lambda: clock["now"])
+    await third.update({})
+    assert third.raised == [(clock["now"], "drive_hot")]
+    await third.stop()
     store.set_meta("alerts_raised", "not json")
     assert Alerts(Settings, lambda _: None, store=store).raised == []
     await alerts.stop()

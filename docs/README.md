@@ -22,5 +22,5 @@ protections in short), [CHANGELOG.md](../CHANGELOG.md).
 These pages are part of the code. A change that alters how something works, a safety
 rule, a default or a design choice updates the page that describes it in the same pull
 request, and a new choice gets an entry in [decisions.md](decisions.md). Numbers quoted
-here name the constant they come from (`CURVE_COOLDOWN`, `STALE_S`…), so they can be
+here name the constant they come from (`CURVE_COOLDOWN`, `PLACE_PERIOD`…), so they can be
 checked against the code.

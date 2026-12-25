@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 import sqlite3
 import time
 from pathlib import Path
@@ -28,6 +29,47 @@ def test_record_and_query(tmp_path: Path) -> None:
     assert set(series) == {("temp", "sda"), ("rpm", "/sys/p1")}
     assert len(series[("temp", "sda")]) <= HISTORY_MAX_POINTS + 1
     assert all(p[1] == 40.5 for p in series[("temp", "sda")])
+    history.close()
+
+
+def test_query_averages_the_samples_of_each_bucket(tmp_path: Path) -> None:
+    """Whatever the window, the buckets hold what counting by hand gives: each sample once, no empty bucket, the edges in."""
+    history = History(tmp_path / "history.db")
+    chance = random.Random(7)
+    samples: dict[str, dict[int, float]] = {"sda": {}, "sdb": {}, "old": {NOW - 90 * 86400: 20.0}}
+    for name, mean in (("sda", 20), ("sdb", 7000)):  # one often, one with long gaps
+        ts = NOW - 86400
+        while ts <= NOW + 100:
+            samples[name][ts] = chance.randrange(300, 500) / 10
+            ts += chance.randrange(1, 2 * mean)
+    samples["sdb"][NOW - 3600] = samples["sdb"][NOW] = 1.0  # at both ends of the hour
+    for name, values in samples.items():
+        for ts, value in values.items():
+            history.record(ts, [("temp", name, value)])
+    for hours, points in ((24, 600), (24, 7), (1, 600), (1, 1), (0.01, 600), (24 * 365, 600)):
+        data = history.query(hours, now=NOW, max_points=points)
+        start, bucket = NOW - int(hours * 3600), data["bucket"]
+        assert (data["start"], data["end"]) == (start, NOW) and bucket * points >= NOW - start
+        expected: dict[str, dict[int, list[float]]] = {}
+        for name in sorted(samples):
+            for ts in sorted(ts for ts in samples[name] if start <= ts <= NOW):
+                expected.setdefault(name, {}).setdefault(ts // bucket * bucket, []).append(samples[name][ts])
+        assert [s["name"] for s in data["series"]] == list(expected)
+        for series in data["series"]:
+            means = [[at, pytest.approx(sum(v) / len(v), abs=0.006)] for at, v in expected[series["name"]].items()]
+            assert series["points"] == means
+    history.close()
+
+
+def test_read_series_reads_one_at_a_time(tmp_path: Path) -> None:
+    """A series is read when it is asked for, not before: the CSV of a year is never whole in memory."""
+    history = History(tmp_path / "history.db")
+    history.record(NOW, [("temp", "sda", 40.0), ("temp", "sdb", 41.0)])
+    series = history.read_series(NOW - 60, NOW, 1)
+    assert next(series) == {"kind": "temp", "name": "sda", "points": [[NOW, 40.0]]}
+    history.record(NOW - 1, [("temp", "sda", 30.0), ("temp", "sdb", 31.0)])  # the lock is free between two series
+    assert next(series) == {"kind": "temp", "name": "sdb", "points": [[NOW - 1, 31.0], [NOW, 41.0]]}
+    assert next(series, None) is None
     history.close()
 
 

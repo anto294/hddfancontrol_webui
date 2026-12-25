@@ -49,6 +49,9 @@ SETTINGS_FILE = "settings.json"
 PWM_STATE_FILE = "pwm-state.json"
 TEMP_LOG_DIR = "templog"
 TEMP_LOG_FILE = "temps.jsonl"
+# The logs of days gone that hddfancontrol keeps next to it: nobody reads them, the history is in HISTORY_DB. With
+# more than one it renames them all at each change of day, and exits, at every try, when one of the numbers is missing.
+TEMP_LOG_KEPT = 1
 
 DEFAULT_PORT = 28462
 
@@ -63,6 +66,11 @@ FAN_CMD_NOOP = "/bin/true"
 HISTORY_DB = "history.db"
 # How often the recorder stores fan speeds and the newest temperatures.
 RECORD_PERIOD = 30.0
+
+# A time saved further ahead than this comes from a clock that was wrong (a boot with an empty battery and no
+# network, a wrong date in the BIOS) and has been set since: it is not trusted, or nothing would run before that
+# date. A day: a clock that takes local time for UTC stays within.
+AHEAD_MAX_S = 86400.0
 
 # Names of the processes, as they appear in the logs and in the API.
 SOURCE_HDDFANCONTROL = "hddfancontrol"

@@ -48,6 +48,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   Spanish, French, German, Portuguese and Russian, in the page and in the notifications.
   The speed of a fan is in U/min in German and in об/мин in Russian, as in their other
   texts. The log, the CSV export and `/metrics` keep the point.
+- **The History tab opens much faster with many days of data.** With 8 drives and 6 fans,
+  30 days took more than a second of a fast processor and a year 17, and the page asks
+  again every minute while the tab is open. They now take 0.1 and 1 second.
 - The bare metal tarball carries multidict 7.3.0.
 
 ### Security
@@ -71,6 +74,18 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   Gigabyte motherboard, often those of SYS_FAN4 to SYS_FAN6, shut the machine down, unplug
   it for a minute and start it again.** On bare metal do not run `sensors-detect` by hand
   there either: the README says what to do instead.
+- **Downloading the history as CSV can no longer stop the web UI.** The file was built
+  whole in memory. With 8 drives, 6 fans and a week of data or more, that took over 250 MB,
+  more than the limit of the example `docker-compose.yml` (256 MB for everything) and of
+  the bare metal service (192 MB): the system then killed the web UI, and the fans stayed
+  at their last speed until it had started again. The file is now sent while it is read,
+  with 20 MB of memory, and the download starts at once.
+- **hddfancontrol's old temperature logs no longer pile up, nor stop it.** It kept a file
+  for each day in `/config/templog`, for ever, and nothing reads them: the **History** tab
+  has its own database. Worse, when one of them was missing, deleted by hand or lost in a
+  power cut, hddfancontrol stopped at midnight (UTC) and at every new start, and the fans
+  ran at full speed until the folder was emptied. Now only the log of the day before is
+  kept, and the older ones are deleted at the first start.
 - **Spin-down works for a drive that a virtual machine or LVM uses whole.** hd-idle 1.21
   looks only at the partitions of a drive, or at the first volume on it. A drive with
   partitions passed whole to a virtual machine (on Proxmox VE for example), or a whole
@@ -104,9 +119,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   language of the page.
 - **Words are no longer cut in two.** The last page of the guided setup split
   "Temperatures" at any width; on a phone, so did the titles of a drive's attributes and
-  of other tables. On a phone, too, the text of a bay no longer leaves its tile when there
-  are four in a row or more, nor a sleeping drive its card in the languages that need more
-  words for "asleep".
+  of other tables. A sleeping drive no longer leaves its card in the languages that need
+  more words for "asleep".
+- **The bays are readable however many there are in a row.** With nine or more in a row on
+  a wide screen, or four on a phone, the temperature left its tile and the name was cut to
+  a letter or two. The text now goes under the drawing of the drive when a tile is too
+  narrow for both, and a row that does not fit the screen scrolls sideways.
 - **Arabic:** the labels of the charts are no longer cut or drawn over the lines, a path
   keeps its first slash and "48 °C" its order inside a sentence, a name too long for its
   place loses its end instead of its beginning, and the log reads from left to right.
@@ -118,11 +136,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   message said only that they do (the other two said it already).
 - **A count of one reads right:** no more "1 restarts", "1 drives with their own limits"
   or "1 days".
+- With more than 26 drives, the lists put them in the order of their names: sdaa comes
+  after sdz, no longer between sda and sdb.
 - The log writes the limits of a single drive in words ("max 48 °C"), no longer as Python
-  data ("{'max': 48.0}").
+  data ("{'max': 48.0}"). With `RESTORE_FAN_SETTINGS=false`, it says at the stop that the
+  fans are left at full speed, no longer that they are given back.
 - **`install.sh` prints the address with `https://`.** It printed `http://`, though
   HTTPS is on unless `ENABLE_TLS=false`: the page opened with a warning that the
-  password would cross the network in clear text.
+  password would cross the network in clear text. Where the `hostname` program is not
+  installed, as often on Arch, the address had no name in it.
 - **A page left open no longer saves a fan or a sensor where it was before.** The page
   read the settings only when it was loaded. Opened while the chip of a fan or of a
   temperature sensor was missing (its module not loaded yet, for example), it kept the
@@ -142,6 +164,20 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   each fan gets the mode it had before. A chip can refuse it (the adt7475 driver does
   after its module is loaded again), and the fan then stayed at its last speed, however
   low, with nobody driving it.
+- **A fan goes back to its chip even when the chip was away at that moment.** The chip of a
+  fan can go away for a while: its module is loaded again, a USB fan controller is
+  unplugged. If meanwhile the fan left the settings, or manual control or a PWM test ended,
+  the fan came back at its last speed, or stopped, and nobody drove it until the web UI
+  started again. It now gets its own mode back within a minute. In manual control, full
+  speed for a hot drive also reaches a fan whose chip changed its number.
+- **A wrong clock no longer keeps the fans at full speed.** When the clock was set back, or
+  was behind after a boot (an empty battery on the motherboard and no network), the new
+  temperatures looked older than the last ones and were ignored, until the clock caught
+  up. Nor can an old temperature pass for a new one any more after the clock was set back.
+- **Self-tests, summaries and SMART readings run again after a start with a wrong date.**
+  When the date of the machine was ahead and was set right later, the scheduled self-tests
+  and summaries waited, without a word, until that date came, and so did the SMART readings
+  until the next start.
 - **A chip that goes away or changes number is found without restarting the
   container.** Only a new start of the container found it; **Restart** did not. The web
   UI now looks for it within a minute, and at every restart, save, manual control and

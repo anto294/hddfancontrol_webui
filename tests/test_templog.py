@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 
-from hddfancontrol_webui.templog import TAIL_BYTES, TempLog, parse_line, split_sample
+from hddfancontrol_webui.templog import TAIL_BYTES, TempLog, drop_old_logs, parse_line, split_sample
 
 
 def line(time: str, *temps: tuple[str, float | None]) -> str:
@@ -27,6 +27,23 @@ def test_parse_line() -> None:
     assert parse_line('{"time_utc": "2026-02-13T12:50:01"}') is None
     naive = parse_line(line("2026-02-13T12:50:01", ("a", 1)))
     assert naive is not None and naive["time"].endswith("+00:00")
+
+
+def test_drop_old_logs(tmp_path: Path) -> None:
+    """Only the logs of hddfancontrol past the one of the day before are deleted, whatever numbers are missing."""
+    old = ["temps_00000002.jsonl.gz", "temps_00000005.jsonl.gz", "temps_00000400.jsonl.gz"]
+    kept = [
+        "temps.jsonl",
+        "temps_00000001.jsonl.gz",
+        "temps_00000002.jsonl.gz.bak",
+        "temps_2.jsonl.gz",
+        "mine_00000002.jsonl.gz",
+    ]
+    for name in old + kept:
+        (tmp_path / name).touch()
+    assert drop_old_logs(tmp_path / "temps.jsonl") == 3
+    assert sorted(file.name for file in tmp_path.iterdir()) == sorted(kept)
+    assert drop_old_logs(tmp_path / "temps.jsonl") == 0
 
 
 def test_split_sample_counts_the_measures() -> None:
@@ -87,6 +104,35 @@ def test_garbage_only(tmp_path: Path) -> None:
     path = tmp_path / "temps.jsonl"
     path.write_text("garbage\n\n")
     assert TempLog(path).latest() is None
+
+
+def test_fence_is_a_place_in_the_file_not_a_time(tmp_path: Path) -> None:
+    """A clock behind after a boot (no battery, no network) or set back: the samples of the new run are read all the same."""
+    path = tmp_path / "temps.jsonl"
+    path.write_text(line("2026-12-24T22:00:00Z", ("sda", 40.0), ("cpu", 72.0)) + '{"time_utc": "2026-12-24T22:00:2')
+    log = TempLog(path)
+    log.fence()  # the last line was cut by a kill
+    assert log.latest() is None
+    with path.open("a") as handle:
+        handle.write(line("2020-01-01T00:01:00Z", ("sda", 41.0)))
+    latest = log.latest()
+    assert latest is not None and latest["temps"] == {"sda": 41.0}
+    os.utime(path, (1, 1))  # touched, with nothing new
+    log.fence()
+    os.utime(path)
+    assert log.latest() is None
+
+
+def test_fence_after_a_new_file_of_any_size(tmp_path: Path) -> None:
+    """hddfancontrol starts another file each day: it is read from its beginning, though longer than the fence."""
+    path = tmp_path / "temps.jsonl"
+    path.write_text(line("2026-02-13T23:59:50Z", ("sda", 39.0)))
+    log = TempLog(path)
+    log.fence()
+    (tmp_path / "new").write_text(line("2026-02-14T00:00:10Z", ("sda A LONGER NAME", 41.0)))
+    (tmp_path / "new").rename(path)
+    latest = log.latest()
+    assert latest is not None and latest["temps"] == {"sda A LONGER NAME": 41.0}
 
 
 def test_fence_hides_the_samples_of_the_run_before(tmp_path: Path) -> None:

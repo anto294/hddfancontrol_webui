@@ -572,10 +572,14 @@ function bayTile(index, id, kind) {
   const tile = el("div", { "data-key": `${index}:${id}`, "data-kind": kind });
   if (kind !== "none") tile.append(driveArt(kind));
   tile.append(
-    el("span", { class: "bay-number muted", text: String(index + 1) }),
-    el("strong", { class: "bay-name", dir: "auto" }),
-    el("small", { class: "muted bay-kernel", dir: "auto" }),
-    el("span", { class: "bay-temp" }),
+    el(
+      "div",
+      { class: "bay-text" },
+      el("span", { class: "bay-number muted", text: String(index + 1) }),
+      el("strong", { class: "bay-name", dir: "auto" }),
+      el("small", { class: "muted bay-kernel", dir: "auto" }),
+      el("span", { class: "bay-temp" }),
+    ),
   );
   return tile;
 }

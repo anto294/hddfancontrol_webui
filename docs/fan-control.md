@@ -11,7 +11,7 @@ hddfancontrol does the measuring and only that. The web UI starts it as
 
 ```
 hddfancontrol -v INFO daemon --drives … --fan-cmd /bin/true --interval 20s
-              --temp-log /config/templog/temps.jsonl …
+              --temp-log /config/templog/temps.jsonl --temp-log-max-files 1 …
 ```
 
 `--fan-cmd /bin/true` keeps it away from the fans; it still probes the drives the way
@@ -19,6 +19,11 @@ it always has, without waking a sleeping drive, and writes one JSON line per int
 to the temperature log. It runs whenever drives are chosen, even with no fan chosen yet
 or with the chip of every fan missing: the alerts and the history need the
 temperatures, and a fan that comes back finds them.
+
+At the first sample of a day hddfancontrol compresses the log of the day before
+(`temps_00000001.jsonl.gz`) and begins another. It keeps that one alone (`TEMP_LOG_KEPT`,
+[why](decisions.md#data)); the ones that releases up to 0.16.0 left are deleted at the next
+start (`drop_old_logs`).
 
 `templog.py` reads only the last line of that log, and only when its size or mtime
 changed; it keeps the last sample across the daily rotation. A line with a temperature
@@ -36,11 +41,14 @@ be taken for the second.
 
 Since that split depends on the settings a line was written with, the samples of an
 earlier run are never read with new ones: before each start of hddfancontrol the
-supervisor calls `TempLog.fence`, and `latest()` gives nothing until a newer sample
+supervisor calls `TempLog.fence`, and `latest()` gives nothing until another sample
 comes. Fan control treats that as waiting (full speed), and the alerts, the `[temps]`
 line, `/metrics` and the page see no sample either. Without the fence, dropping an
 extra sensor made the processor a drive (full speed, a false "drive hot" alert), and
-adding one made the last drive a sensor for up to an interval.
+adding one made the last drive a sensor for up to an interval. The fence is a place in
+the file, never a time: hddfancontrol only appends to it (at the first sample of a day it
+compresses the file and starts another), while by a clock that was set back, or is behind
+after a boot, every new sample is older than the last one of the run before.
 
 The count changes at the fence, not when the settings do. New settings are in force
 while hddfancontrol is still being stopped, and its last sample is readable until the
@@ -60,7 +68,7 @@ last `average` samples of each drive (the `--average` of hddfancontrol has no ef
 since hddfancontrol drives no fan).
 
 When hddfancontrol stops (it crashed, or it is being restarted), the `on_exit` hook of
-its `Daemon` tells the fan controller (`measuring_lost`): full speed until a newer
+its `Daemon` tells the fan controller (`measuring_lost`): full speed until another
 sample arrives. In manual control too: `_manual_step` takes it as stale temperatures
 (`safety_reason` "stale"), so every fan goes to full speed at once instead of after the
 stale limit, and stays there until manual control ends, like any safety of manual
@@ -87,11 +95,19 @@ control.
   runs: a module loaded again, a USB fan controller plugged in again. So every write
   first checks that the path is still on the chip the output was taken on
   (`Hardware.locate`), and the first one that it is on the chip of the settings
-  (`Pwm.chip`). When it is not, nothing is written, full speed included, since the
-  output there may be another chip's; the write counts as failed, and the supervisor
-  looks for the chip at its next look, within `PLACE_PERIOD` (60 s). The saved mode is
-  given back by chip as well (`_where`): wherever the output is by then, or later if its
-  chip is gone at that moment (`_recall`), and never to the chip that has its old path.
+  (`Pwm.chip`). When it is not, nothing is written there, full speed included, since the
+  output may be another chip's; the write counts as failed, and the supervisor looks for
+  the chip at its next look, within `PLACE_PERIOD` (60 s). Full speed for safety follows
+  the chip at once (`place`): in manual control nothing else looks for an output that is
+  not in the settings.
+- The saved mode is given back by chip as well (`_where`): wherever the output is by then,
+  and never to the chip that has its old path. When the chip is gone at that moment, or
+  refuses every write, the output is owed its mode (`PwmWriter.owed`): nobody drives it
+  any more, and it comes back with its chip in manual mode, at its last value, which can
+  be 0. `restore_owed` tries again at every stop of the control and at every look of the
+  supervisor (`recheck_fans`, which runs every `PLACE_PERIOD` while something is owed).
+  When another chip is taken at its old path meanwhile, its state waits under a hwmon
+  number that nothing has (`_recall`).
 - A write that fails (the driver answers an error) leaves the other fans alone and is
   tried again at every step. `pwmN_enable` is then written again too (the state saved
   first is kept): a chip that took its output back, such as one whose module was loaded
@@ -141,8 +157,10 @@ drives ask. Two margins keep it calm:
 One PI controller per fan, on the largest error among its drives (temperature minus
 target). `KP` 0.08 adds 8 % of speed per °C above the target; `KI` 0.0015 adds about
 9 % a minute for each °C that stays above it. Drive temperatures move over minutes, so
-these gains stay calm. Slowing down is limited to 10 % per step, speeding up is not. A
-drive at its maximum puts its fans at full speed whatever the controller says.
+these gains stay calm. While the speed is at a limit the controller does not add up the
+error any further: after hours of cool drives the fan speeds up as soon as they warm.
+Slowing down is limited to 10 % per step, speeding up is not. A drive at its maximum
+puts its fans at full speed whatever the controller says.
 
 ### Extra sensors
 
@@ -208,12 +226,12 @@ These hold in every mode, whatever the settings. They must never be weakened.
 | --- | --- |
 | A drive at its maximum (its last reading, never the average) | Its fans at 255; in manual control, every fan |
 | A drive at `DRIVE_CEILING` 65 °C (`NVME_CEILING` 80 °C for NVMe), whatever its maximum | The same; the hot alert uses the same ceiling |
-| No sample newer than `max(3 × interval, 120 s)` | Every fan at 255 (manual control: only when drives are chosen) |
-| hddfancontrol stops | Full speed until a newer sample; in manual control, every fan at 255 until it ends |
+| No sample newer than `max(3 × interval, 120 s)`, by its own time (one more than `FUTURE_TOLERANCE_S`, 60 s, ahead is no sample either) and by how long it has been the newest | Every fan at 255 (manual control: only when drives are chosen) |
+| hddfancontrol stops | Full speed until another sample; in manual control, every fan at 255 until it ends |
 | An unexpected error in the control or manual loop | Every fan at 255, `error` in the status, the loop goes on |
-| Control ends (stop, apply, exit) | Every output gets its previous mode back |
+| Control ends (stop, apply, exit) | Every output gets its previous mode back, later if its chip is gone at that moment |
 | The chip of a chosen fan is missing, also while the web UI runs | Only that fan is left alone (its old path may belong to another chip); the others are controlled and the drives watched |
-| The path of an output is another chip's now | It is not written, not even for full speed; its chip is looked for within a minute, and at every start |
+| The path of an output is another chip's now | It is not written there, not even for full speed, which goes where its chip is now; the chip is looked for within a minute, and at every start |
 | An extra sensor with a range is not on the host | Curve and auto: every fan at 255 until it is back or taken out of the settings; the drives are measured all the same |
 
 The fans are always written before the line that says so is logged, and a log that

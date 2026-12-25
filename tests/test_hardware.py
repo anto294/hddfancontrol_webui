@@ -29,6 +29,17 @@ def test_drives(fake_sys: Path, fake_dev: Path) -> None:
     assert drives[0].rotational is False
 
 
+def test_drives_in_the_order_of_the_kernel(tmp_path: Path) -> None:
+    """After sdz comes sdaa, not between sda and sdb, and nvme2n1 before nvme10n1."""
+    names = ["nvme0n1", "nvme2n1", "nvme10n1", "sda", "sdb", "sdz", "sdaa", "sdab"]
+    by_id = tmp_path / "dev/disk/by-id"
+    by_id.mkdir(parents=True)
+    for name in sorted(names):
+        (tmp_path / "dev" / name).touch()
+        (by_id / f"ata-{name}").symlink_to(f"../../{name}")
+    assert [drive.name for drive in Hardware(tmp_path / "dev", tmp_path / "sys").drives()] == names
+
+
 def test_hwmons(fake_sys: Path, fake_dev: Path) -> None:
     """PWM outputs with their fan speed, temperatures in °C, natural order."""
     hardware = Hardware(fake_dev, fake_sys)

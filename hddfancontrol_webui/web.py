@@ -15,6 +15,7 @@ goes to PWM files that the host really has.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import csv
 import io
 import logging
@@ -24,7 +25,7 @@ import socket
 import sqlite3
 import struct
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -49,7 +50,7 @@ from .const import (
 )
 from .cron import CronError, parse, windows
 from .hardware import Hardware
-from .history import History
+from .history import History, time_window
 from .httputil import json_error as _json_error
 from .httputil import read_json as _read_json
 from .labels import LabelError, Labels
@@ -317,17 +318,21 @@ def _csv_cell(value: Any) -> Any:
 # ---------------------------
 #   _history_csv
 # ---------------------------
-def _history_csv(data: dict[str, Any], labels: dict[str, str]) -> str:
-    """The rows of the history as CSV text: time (UTC), kind, name, label, value. Blocking (CPU)."""
+def _history_csv(series: Iterable[dict[str, Any]], labels: dict[str, str]) -> Iterator[bytes]:
+    """The history as CSV text in pieces, one for each series: time (UTC), kind, name, label, value. Blocking (disk, CPU)."""
     buffer = io.StringIO()
     writer = csv.writer(buffer)
     writer.writerow(["time_utc", "kind", "name", "label", "value"])
-    for series in data["series"]:
-        label = labels.get(series["name"], "")
-        for ts, value in series["points"]:
+    for one in series:
+        label = labels.get(one["name"], "")
+        for ts, value in one["points"]:
             when = datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-            writer.writerow([_csv_cell(cell) for cell in (when, series["kind"], series["name"], label, value)])
-    return buffer.getvalue()
+            writer.writerow([_csv_cell(cell) for cell in (when, one["kind"], one["name"], label, value)])
+        yield buffer.getvalue().encode()
+        buffer.seek(0)
+        buffer.truncate()
+    if buffer.tell():  # no series at all: the names of the columns alone
+        yield buffer.getvalue().encode()
 
 
 # ---------------------------
@@ -339,24 +344,37 @@ CSV_MAX_POINTS = 20000
 CRON_PREVIEW = 3
 
 
-async def get_history_csv(request: web.Request) -> web.Response:
-    """The history of the last hours as CSV: time (UTC), kind, name, label, value."""
+async def get_history_csv(request: web.Request) -> web.StreamResponse:
+    """The history of the last hours as CSV: time (UTC), kind, name, label, value.
+
+    Sent while it is read, one series at a time: a month of 8 drives and 6
+    fans is 27 MB of text, and built whole it took this process, which
+    drives the fans, past the memory that docker-compose.yml and the systemd
+    unit give it.
+    """
     try:
         hours = float(request.query.get("hours", "24"))
     except ValueError:
         return _json_error(400, "invalid_number")
     if not 0 < hours <= HISTORY_MAX_HOURS:
         return _json_error(400, "out_of_range")
-    data = await asyncio.to_thread(request.app[HISTORY].query, hours, None, CSV_MAX_POINTS)
-    # Up to CSV_MAX_POINTS rows per series: built in a thread, never on the event loop.
-    text = await asyncio.to_thread(_history_csv, data, request.app[LABELS].all())
+    series = request.app[HISTORY].read_series(*time_window(hours, None, CSV_MAX_POINTS))
+    pieces = _history_csv(series, request.app[LABELS].all())
+    # Up to CSV_MAX_POINTS rows each: read and written in a thread, never on the event loop. The first one before the
+    # answer begins: a database that cannot be read is still a 500.
+    piece = await asyncio.to_thread(next, pieces, None)
     name = f"hddfancontrol-history-{hours:g}h.csv"
-    return web.Response(
-        text=text,
-        content_type="text/csv",
-        charset="utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    response = web.StreamResponse(
+        headers={"Content-Type": "text/csv; charset=utf-8", "Content-Disposition": f'attachment; filename="{name}"'}
     )
+    await response.prepare(request)
+    if request.method == "HEAD":  # aiohttp would write the pieces after the headers all the same
+        return response
+    with contextlib.suppress(ConnectionResetError):  # whoever asked went away: there is nobody left to send the rest to
+        while piece is not None:
+            await response.write(piece)
+            piece = await asyncio.to_thread(next, pieces, None)
+    return response
 
 
 # ---------------------------

@@ -1,9 +1,9 @@
 """Settings of hddfancontrol and hd-idle.
 
 The settings come from the environment variables of the container until the
-web UI saves them to
-``settings.json`` in the config directory. From then on the file wins, and
-deleting it (Reset in the web UI) goes back to the environment.
+web UI saves them to ``settings.json`` in the config directory. From then on
+the file wins, and deleting it (Reset in the web UI) goes back to the
+environment.
 
 Every value is checked here before it reaches a command line. The daemons are
 started without a shell, so a value cannot run a command, but a path that is
@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from .const import BMC_PWM, FAN_CMD_NOOP, SETTINGS_FILE, TRUE_WORDS
+from .const import BMC_PWM, FAN_CMD_NOOP, SETTINGS_FILE, TEMP_LOG_KEPT, TRUE_WORDS
 from .cron import CronError, parse
 from .notify import forbidden_host
 from .storage import write_atomic
@@ -39,11 +39,11 @@ NOTIFY_FORMATS = ("ntfy", "gotify", "json")
 NOTIFY_LANGUAGES = ("en", "it", "es", "fr", "de", "pt", "ru", "ja", "zh", "hi", "ar")
 MAX_REPEAT_H = 168
 MAX_URL_LENGTH = 500
-# The host, then nothing or a path, query or fragment: no overlap, so no slow backtracking.
 # What replaces the secrets of notify_url in every answer of the API (mask_notify_url).
 NOTIFY_MASK = "•••"
 # Every pattern of a path or a name is used with fullmatch (or ends in \Z): "$" would
 # also match before a final newline, and "/dev/sda\n" would reach a command line.
+# The host, then nothing or a path, query or fragment: no overlap, so no slow backtracking.
 _URL = re.compile(r"https?://[^\s/?#]+(?:[/?#]\S*)?")
 
 SOURCE_ENV = "environment"
@@ -595,8 +595,8 @@ def mask_notify_url(url: str, fmt: str) -> str:
     the path), which anyone who knows it can read, and for a JSON webhook
     the whole path, where Slack and Discord keep their token. Shown: the
     scheme, host and port, and the path of ntfy before its topic and of
-    Gotify (/message). The same address and format
-    always give the same mask, so restore_notify_url can recognise it.
+    Gotify (/message). The same address and format always give the same
+    mask, so restore_notify_url can recognise it.
     """
     if not url:
         return ""
@@ -782,7 +782,7 @@ def hddfancontrol_args(settings: Settings, temp_log: Path | None, measure_only: 
     if settings.restore_fan_settings:
         args.append("--restore-fan-settings")
     if temp_log is not None:
-        args += ["--temp-log", str(temp_log)]
+        args += ["--temp-log", str(temp_log), "--temp-log-max-files", str(TEMP_LOG_KEPT)]
     return args
 
 
