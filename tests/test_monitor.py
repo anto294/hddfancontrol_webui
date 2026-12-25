@@ -549,6 +549,82 @@ async def test_selftests_follow_their_schedule(tmp_path: Path, fake_sys: Path, f
     monitor.history.close()
 
 
+async def test_schedules_after_a_clock_that_was_a_year_ahead(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """What ran by a wrong clock does not keep the self-tests and the summaries from running until that date."""
+    started: list[str] = []
+
+    async def selftest(device: str, kind: str) -> dict[str, Any]:
+        started.append(kind)
+        return {"status": "started"}
+
+    schedules = {"selftest_short": "0 3 * * *", "selftest_long": "0 4 * * *", "notify_summary": "0 9 * * *"}
+    settings = from_dict({"drives": [DRIVE], "notify_url": "https://x.example/", **schedules})
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, settings)
+    monitor._selftest = selftest
+
+    def local(year: int, day: int, hour: int) -> float:
+        return time.mktime((year, 11, day, hour, 30, 0, 0, 0, -1))
+
+    assert monitor.summary_due(local(2027, 18, 9)) is None  # the first look only records it
+    assert await monitor.run_selftests(local(2027, 18, 4)) == [(DRIVE, "long")]
+    # The network sets the clock: a year back.
+    assert monitor.summary_due(local(2026, 18, 9)) is None and monitor.summary_due(local(2026, 19, 8)) is None
+    assert monitor.summary_due(local(2026, 19, 9)) == local(2026, 19, 9) - 1800
+    started.clear()
+    assert await monitor.run_selftests(local(2026, 18, 3)) == [(DRIVE, "short")]
+    assert await monitor.run_selftests(local(2026, 18, 3) + 60) == []
+    # A clock set back by hours (local time taken for UTC) starts nothing twice, nor a short test over the long one.
+    assert await monitor.run_selftests(local(2026, 20, 4)) == [(DRIVE, "long")]
+    started.clear()
+    assert await monitor.run_selftests(local(2026, 20, 4) - 7200) == [] and started == []
+    assert await monitor.run_selftests(local(2026, 20, 4) - 3600) == [] and started == []
+    # A test seen under way by the wrong clock does not keep its drive awake for a year.
+    monitor._under_test[DRIVE] = (local(2027, 18, 4), 0.0)
+    monitor._note_test(DRIVE, {"status": "ok", "testing": True}, local(2026, 18, 4))
+    assert monitor._under_test[DRIVE][0] == local(2026, 18, 4)
+    monitor.history.close()
+
+
+async def test_smart_is_read_again_after_the_clock_was_set_back(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first reading was made by a clock a year ahead: the next ones come at the runs of the schedule all the same."""
+    day = time.mktime((2026, 11, 18, 0, 0, 0, 0, 0, -1))
+    hours = iter([365 * 24 + 1.0, 365 * 24 + 2.0, 1.0, 2.0, 5.0, 6.5, 7.0, 11.0, 12.5])  # of the clock, at each look
+    read_at: list[float] = []
+
+    class Clock:
+        """The time module of the monitor."""
+
+        now = 0.0
+        monotonic = staticmethod(time.monotonic)
+
+        @classmethod
+        def time(cls) -> float:
+            """The clock of the host."""
+            return day + cls.now * 3600
+
+    async def tick(seconds: float) -> None:
+        try:
+            Clock.now = next(hours)
+        except StopIteration:
+            raise asyncio.CancelledError from None
+
+    async def refresh() -> dict[str, Any]:
+        read_at.append(Clock.now)
+        return {}
+
+    settings = from_dict({"drives": [DRIVE], "smart_schedule": "0 */6 * * *"})
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, settings)
+    monkeypatch.setattr(monitor_module, "time", Clock)
+    monkeypatch.setattr(monitor_module.asyncio, "sleep", tick)
+    monkeypatch.setattr(monitor, "refresh_smart", refresh)
+    with pytest.raises(asyncio.CancelledError):
+        await monitor._smart_loop()
+    assert read_at == [365 * 24 + 1.0, 6.5, 12.5]
+    monitor.history.close()
+
+
 def test_fan_wear(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     """A chosen fan that turns slower at the same PWM than in its first week is reported; the baseline is kept."""
     pwm = "/sys/class/hwmon/hwmon2/pwm1"

@@ -29,7 +29,7 @@ from .alerts import (
     Condition,
     render,
 )
-from .const import RECORD_PERIOD
+from .const import AHEAD_MAX_S, RECORD_PERIOD
 from .cron import parse
 from .fancontrol import NULL_HOLD_INTERVALS, DriveTemps, drive_ceiling
 from .hardware import Drive, Hardware
@@ -511,8 +511,9 @@ class Monitor:
     def summary_due(self, now: float | None = None) -> float | None:
         """The time of the summary to send now, or None. Blocking: SQLite.
 
-        The first time (or after the expression changed) nothing is sent:
-        the time is only recorded, and the first summary comes at the next run.
+        The first time (or after the expression changed, or with a last time
+        saved by a clock that was ahead) nothing is sent: the time is only
+        recorded, and the first summary comes at the next run.
         """
         settings = self._settings()
         if not settings.notify_summary or not settings.notify_url:
@@ -522,7 +523,7 @@ class Monitor:
         if due is None:
             return None
         expression, _, last = (self.history.get_meta(SUMMARY_KEY) or "").rpartition("|")
-        if expression != settings.notify_summary:
+        if expression != settings.notify_summary or float(last) - now > AHEAD_MAX_S:
             self.history.set_meta(SUMMARY_KEY, f"{settings.notify_summary}|{due}")
             return None
         return due if due > float(last) else None
@@ -811,7 +812,7 @@ class Monitor:
 
     def _note_test(self, device: str, data: dict[str, Any], now: float) -> None:
         """Whether the drive runs a self-test, from a reading of it: one that failed says nothing, for up to LONG_TEST_GUARD."""
-        since = self._under_test.get(device, (now, now))[0]
+        since = min(self._under_test.get(device, (now, now))[0], now)  # now: the clock was set back since
         unknown = data.get("status") == STATUS_ERROR and device in self._under_test and now - since < LONG_TEST_GUARD
         if data.get("testing") or unknown:
             self._under_test[device] = (since, now)
@@ -857,7 +858,7 @@ class Monitor:
         """Start the self-tests that are due by their cron expressions; return (device, kind) of those started.
 
         A test is due from the last run of its expression for SELFTEST_GRACE,
-        once per drive. A drive asleep is left alone and tried again a
+        once per drive (AHEAD_MAX_S: a time saved by a clock that was ahead does not count). A drive asleep is left alone and tried again a
         minute later. No test starts on a drive whose long test started less
         than LONG_TEST_GUARD ago (it would abort it); the long test goes first.
         The drives of the tests started are kept from spinning down (follow_selftests).
@@ -874,10 +875,10 @@ class Monitor:
             for device in settings.monitor_drives:
                 key = f"selftest_{kind}_{device}"
                 last = await asyncio.to_thread(self.history.get_meta, key)
-                if last is not None and float(last) >= due:
+                if last is not None and due <= float(last) <= now + AHEAD_MAX_S:
                     continue
                 long_last = await asyncio.to_thread(self.history.get_meta, f"selftest_long_started_{device}")
-                if long_last is not None and now - float(long_last) < LONG_TEST_GUARD:
+                if long_last is not None and -AHEAD_MAX_S <= now - float(long_last) < LONG_TEST_GUARD:
                     continue
                 result = await self._selftest(device, kind)
                 if result.get("status") == STATUS_STANDBY:
@@ -925,6 +926,7 @@ class Monitor:
             if not expression:
                 continue
             if last is not None:
+                last = min(last, now)  # in the future: the clock was set back since, and the next run counts from now
                 due = parse(expression).previous(now)
                 if due is None or due <= last:
                     continue

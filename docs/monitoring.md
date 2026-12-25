@@ -224,6 +224,12 @@ errors with a code and parameters like the other settings. `GET /api/cron?expr=`
 the next runs as the server's clock sees them, for the preview under each field; the
 **Compose** button of each field builds the expression from a small form.
 
+What ran last is kept in `history.db`, as a time of the host's clock. One saved more than
+`AHEAD_MAX_S` (a day) ahead is not trusted: the host started with a wrong date, which was
+set since, and nothing would run again before that date. Within a day it is, so that a
+clock an hour or two ahead (local time taken for UTC) starts no self-test twice, nor a
+short one over a long one.
+
 In a container the local time is that of `TZ`, UTC without it. The image carries
 `tzdata` for this: without it a zone such as `Europe/Rome` is silently UTC (so it was
 until 0.14.3). `build.yml` starts the image with a `TZ` and reads the zone back from

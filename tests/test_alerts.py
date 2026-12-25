@@ -820,6 +820,13 @@ async def test_raised_alerts_are_kept_for_a_month_across_restarts(tmp_path: Path
     await again.update({})
     assert again.raised == []
     assert Alerts(Settings, lambda _: None, store=store).raised == []
+    # A start timed by a clock that was a year ahead would count in every summary until then.
+    ahead = clock["now"] + 365 * 86400
+    store.set_meta("alerts_raised", json.dumps([[clock["now"], "drive_hot"], [ahead, "drive_hot"]]))
+    third = Alerts(Settings, lambda _: None, store=store, clock=lambda: clock["now"])
+    await third.update({})
+    assert third.raised == [(clock["now"], "drive_hot")]
+    await third.stop()
     store.set_meta("alerts_raised", "not json")
     assert Alerts(Settings, lambda _: None, store=store).raised == []
     await alerts.stop()

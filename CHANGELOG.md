@@ -138,6 +138,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   was behind after a boot (an empty battery on the motherboard and no network), the new
   temperatures looked older than the last ones and were ignored, until the clock caught
   up. Nor can an old temperature pass for a new one any more after the clock was set back.
+- **Self-tests, summaries and SMART readings run again after a start with a wrong date.**
+  When the date of the machine was ahead and was set right later, the scheduled self-tests
+  and summaries waited, without a word, until that date came, and so did the SMART readings
+  until the next start.
 - **A chip that goes away or changes number is found without restarting the
   container.** Only a new start of the container found it; **Restart** did not. The web
   UI now looks for it within a minute, and at every restart, save, manual control and

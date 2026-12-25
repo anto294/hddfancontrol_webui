@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from .aio import cancel_and_wait
+from .const import AHEAD_MAX_S
 from .cron import parse
 from .history import History
 from .notify import NotifyError, send
@@ -274,8 +275,8 @@ class Alerts:
         self._remind(settings, now)
         if self._held_count and not in_quiet_hours(settings, now):
             self._send_held(settings)
-        # A summary covers MAX_SUMMARY_DAYS at most.
-        kept = [(ts, kind) for ts, kind in self.raised if now - ts < RAISED_KEEP_S][-RAISED_MAX:]
+        # A summary covers MAX_SUMMARY_DAYS at most; a start timed by a clock that was ahead would count in all of them.
+        kept = [(ts, kind) for ts, kind in self.raised if -AHEAD_MAX_S <= now - ts < RAISED_KEEP_S][-RAISED_MAX:]
         changed = len(self.raised) != count or len(kept) != len(self.raised)
         self.raised = kept
         if changed and self._store is not None:
