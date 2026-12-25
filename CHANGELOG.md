@@ -98,9 +98,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   language of the page.
 - **Words are no longer cut in two.** The last page of the guided setup split
   "Temperatures" at any width; on a phone, so did the titles of a drive's attributes and
-  of other tables. On a phone, too, the text of a bay no longer leaves its tile when there
-  are four in a row or more, nor a sleeping drive its card in the languages that need more
-  words for "asleep".
+  of other tables. A sleeping drive no longer leaves its card in the languages that need
+  more words for "asleep".
+- **The bays are readable however many there are in a row.** With nine or more in a row on
+  a wide screen, or four on a phone, the temperature left its tile and the name was cut to
+  a letter or two. The text now goes under the drawing of the drive when a tile is too
+  narrow for both, and a row that does not fit the screen scrolls sideways.
 - **Arabic:** the labels of the charts are no longer cut or drawn over the lines, a path
   keeps its first slash and "48 °C" its order inside a sentence, a name too long for its
   place loses its end instead of its beginning, and the log reads from left to right.

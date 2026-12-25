@@ -151,6 +151,12 @@ which goes 5 °C under it.
 Names (`labels.json`) and the bay map (`bays.json`) are saved on their own endpoints and
 never restart fan control.
 
+A tile of the bay map (up to 12 in a row) holds the drawing of its drive and the text beside
+it, or under it where it is too narrow for both: the text wraps by itself (`.bay-text`,
+`flex: 1 1 4.4em`), whatever the number of columns and the width of the screen. No tile gets
+narrower than `--bay-min`, the room for a temperature or a word of its state: a row that
+does not fit scrolls sideways, in the editor too.
+
 In the bay map editor (Drives tab) the bays move like blocks: drag one by its grip onto
 another and the two swap their drives, or press one grip and then the other (the way for a
 keyboard). It uses pointer events, not HTML drag and drop, which touch screens lack. Nothing
