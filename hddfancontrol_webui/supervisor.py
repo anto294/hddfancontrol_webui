@@ -1039,8 +1039,9 @@ class Supervisor:
         await self.cancel_pwm_test()
         await self._stop_watches()
         async with self._lock:
+            left = self.fans.mode in ("curve", "auto") and not self.settings.restore_fan_settings
             await self.fans.stop(final=True)
-        self._log("Stopping: the fans are given back")
+        self._log("Stopping: the fans are " + ("left at full speed" if left else "given back"))
 
     async def stop(self) -> None:
         """Stop everything, the PWM test too. Used when the container stops."""

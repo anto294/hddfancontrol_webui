@@ -852,6 +852,7 @@ async def test_release_fans_gives_them_back_before_anything_else(
     monkeypatch.setattr(supervisor_module, "STOP_TIMEOUT", 30.0)
     await asyncio.wait_for(supervisor.release_fans(), 2)  # never waits for the daemons
     assert read(fake_sys / "class/hwmon/hwmon2/pwm1_enable") == "5\n"  # the chip drives it again
+    assert logs.since(0)[-1]["text"] == "Stopping: the fans are given back"
     with pytest.raises(Busy):
         await supervisor.set_manual(False)
     with pytest.raises(Busy):
@@ -2032,6 +2033,7 @@ async def test_start_after_the_fans_were_given_back_does_nothing(setup: tuple[Su
     await supervisor.apply(from_dict({**CONFIG, "restore_fan_settings": False}))
     await wait_for(lambda: PWM1 in supervisor.fans.writer.values)
     await supervisor.release_fans()
+    assert supervisor.logs.since(0)[-1]["text"] == "Stopping: the fans are left at full speed"
     chip = fake_sys / "class/hwmon/hwmon2"
     assert (chip / "pwm1").read_text().strip() == "255" and (chip / "pwm1_enable").read_text().strip() == "1"
     await supervisor.start()

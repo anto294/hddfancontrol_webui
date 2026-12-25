@@ -104,7 +104,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **A count of one reads right:** no more "1 restarts", "1 drives with their own limits"
   or "1 days".
 - The log writes the limits of a single drive in words ("max 48 °C"), no longer as Python
-  data ("{'max': 48.0}").
+  data ("{'max': 48.0}"). With `RESTORE_FAN_SETTINGS=false`, it says at the stop that the
+  fans are left at full speed, no longer that they are given back.
 - **`install.sh` prints the address with `https://`.** It printed `http://`, though
   HTTPS is on unless `ENABLE_TLS=false`: the page opened with a warning that the
   password would cross the network in clear text. Where the `hostname` program is not
