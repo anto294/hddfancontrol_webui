@@ -659,7 +659,8 @@ async def get_support(request: web.Request) -> web.Response:
     report: SensorReport = app[STATE]["sensors"]
     host = f"== sensors-detect\n{report.describe_chips()}\n{await asyncio.to_thread(app[HARDWARE].report)}"
     names = await asyncio.to_thread(app[HARDWARE].kernel_names)
-    runs_in = "Docker image" if any(mark.exists() for mark in CONTAINER_MARKS) else "bare metal"
+    in_container = await asyncio.to_thread(lambda: any(mark.exists() for mark in CONTAINER_MARKS))
+    runs_in = "Docker image" if in_container else "bare metal"
     lines = [line for line in app[SUPERVISOR].logs.since(0) if line["source"] in SUPPORT_SOURCES]
     logs = "\n".join(f"[{line['source']}] {line['text']}" for line in lines[-SUPPORT_LOG_LINES:])
     return web.json_response(

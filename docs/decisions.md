@@ -258,6 +258,14 @@ no program behind: it is killed as soon as it has started. With Python 3.11 prog
 started without `vfork`, because its first releases (Debian 12 has 3.11.2) hold every
 thread for that long. (2026-12-25)
 
+**What the alerts say is read at the start.** `Alerts` loads the texts of the messages
+in all the languages (90 KB, the rest of the files is the page's). Why: they were read
+when the first alert was raised, on the event loop, and they are in the image of the
+container. A drive that disappears from a pool that does not answer raises an alert: the
+web UI stopped right there, with the fans at the speed of that moment, and told nobody.
+Found by listing every file that the event loop opens (`strace`) while the web UI works.
+(2026-12-25)
+
 **The temperature samples of an earlier run of hddfancontrol are fenced off.** Before
 each start of hddfancontrol, `TempLog.fence` records where the file ends, and nothing
 reads what comes before again. Why: drives and extra sensors are told apart by

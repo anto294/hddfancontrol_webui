@@ -16,6 +16,7 @@ from aiohttp import web
 from aiohttp.abc import AbstractResolver, ResolveResult
 from aiohttp.test_utils import TestServer
 
+from hddfancontrol_webui import alerts as alerts_module
 from hddfancontrol_webui import fancontrol
 from hddfancontrol_webui import notify as notify_module
 from hddfancontrol_webui.alerts import NOTE_GRACE_S, RAISED_KEY, URGENT_KINDS, Alerts, render
@@ -23,7 +24,7 @@ from hddfancontrol_webui.hardware import Hardware
 from hddfancontrol_webui.history import History
 from hddfancontrol_webui.monitor import FAN_STALL_SECONDS, FAN_WRITE_SECONDS, SPUN_KEY, Monitor
 from hddfancontrol_webui.notify import NotifyError, send
-from hddfancontrol_webui.settings import Settings, from_dict
+from hddfancontrol_webui.settings import NOTIFY_LANGUAGES, Settings, from_dict
 
 from .test_monitor import DRIVE, RECENT, make_monitor
 
@@ -475,6 +476,17 @@ def test_the_fan_of_another_chip_is_not_the_chosen_one(tmp_path: Path, fake_sys:
     assert "stalled:" + PWM1 not in monitor.conditions(status, now=FAN_STALL_SECONDS)
     assert "it87" in (monitor.history.get_meta(SPUN_KEY) or "")  # still chosen: not forgotten
     monitor.history.close()
+
+
+def test_the_texts_are_read_at_the_start(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """When there is something to say, their disk may not answer: from then on nobody opens them again."""
+    before = {lang: render(lang, "alert.drive_missing", {"drive": "sda"}) for lang in NOTIFY_LANGUAGES}
+    assert len(set(before.values())) == len(NOTIFY_LANGUAGES)
+    alerts_module.texts.cache_clear()
+    Alerts(Settings, lambda _: None)
+    monkeypatch.setattr(alerts_module, "I18N_DIR", tmp_path)
+    assert {lang: render(lang, "alert.drive_missing", {"drive": "sda"}) for lang in NOTIFY_LANGUAGES} == before
+    assert not any(key.startswith("tab.") for key in alerts_module.texts("it"))  # only what the messages are made of
 
 
 async def test_the_alerts_go_out_while_the_database_does_not_answer(

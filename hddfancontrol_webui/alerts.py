@@ -45,7 +45,7 @@ from .const import AHEAD_MAX_S
 from .cron import parse
 from .history import History
 from .notify import NotifyError, send
-from .settings import Settings
+from .settings import NOTIFY_LANGUAGES, Settings
 
 I18N_DIR = Path(__file__).parent / "static" / "i18n"
 
@@ -110,6 +110,8 @@ URGENT_KINDS = (
 )
 # At most this many held messages go in the message sent after the quiet hours.
 HELD_LINES = 20
+# The texts of static/i18n that the messages are made of: the others are the page's.
+MESSAGE_KEYS = ("alert.", "summary.", "smart.warn.")
 
 Condition = tuple[str, dict[str, Any]]
 Sender = Callable[[str, str, str, bool], Awaitable[None]]
@@ -121,12 +123,10 @@ Message = tuple[str, str, str, bool]
 # ---------------------------
 @cache
 def texts(lang: str) -> dict[str, str]:
-    """The texts of the web UI in lang, over the English ones."""
-    english: dict[str, str] = json.loads((I18N_DIR / "en.json").read_text(encoding="utf-8"))
-    if lang == "en":
-        return english
-    other: dict[str, str] = json.loads((I18N_DIR / f"{lang}.json").read_text(encoding="utf-8"))
-    return {**english, **other}
+    """The texts of the messages (MESSAGE_KEYS) in lang, over the English ones."""
+    data: dict[str, str] = json.loads((I18N_DIR / f"{lang}.json").read_text(encoding="utf-8"))
+    own = {key: text for key, text in data.items() if key.startswith(MESSAGE_KEYS)}
+    return own if lang == "en" else {**texts("en"), **own}
 
 
 # ---------------------------
@@ -174,7 +174,13 @@ class Alerts:
 
         With store, the notes taken survive a restart in its database.
         uptime times NOTE_GRACE_S: the clock can jump just after a boot.
+        The texts are read now: an alert is raised on the event loop, which
+        controls the fans, maybe because the disk that holds them, with the
+        image of the container, does not answer any more.
         """
+        for lang in NOTIFY_LANGUAGES:
+            with suppress(OSError, ValueError):  # raised again by whoever uses it: a broken file keeps nothing from starting
+                texts(lang)
         self._settings = settings
         self._log = log
         self._send = sender
