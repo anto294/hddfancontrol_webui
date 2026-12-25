@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -609,6 +610,79 @@ async def test_what_has_run_does_not_run_again_on_a_full_disk(
     monitor.forget_drive(DRIVE)
     assert monitor._last_run(f"selftest_short_{DRIVE}") is None
     await monitor.alerts.stop()
+    history.close()
+
+
+async def test_smart_data_that_cannot_be_saved_count(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """On a full disk every drive is read all the same: one that fails raises its alert, and the page shows it."""
+    other = "/dev/disk/by-id/nvme-Samsung_980_S64"
+    ok = {"status": "ok", "warnings": [], "reallocated_sectors": 0}
+    answers = {DRIVE: ok, other: ok}
+    lines: list[str] = []
+
+    async def reader(device: str) -> dict[str, Any]:
+        return dict(answers[device])
+
+    settings = from_dict({"monitor_drives": [DRIVE, other]})
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, settings, reader)
+    monitor._log = lines.append
+    history = monitor.history
+    before = (await monitor.refresh_smart())[other]["time"]
+
+    def full(state: str) -> None:
+        history._disk.call(lambda: history._db.execute(f"PRAGMA query_only={state}"))
+
+    full("ON")
+    answers.update({DRIVE: {"status": "failing", "warnings": [], "reallocated_sectors": 9}, other: {"status": "standby"}})
+    for _ in range(2):
+        data = await monitor.refresh_smart()
+    assert data[DRIVE]["status"] == "failing" and data[DRIVE]["time"] >= before
+    assert (data[other]["status"], data[other]["asleep"], data[other]["time"]) == ("ok", True, before)
+    assert monitor.conditions({})[f"smart:{DRIVE}"][0] == "smart_failing"
+    view = monitor.smart_view()
+    assert view[DRIVE]["reallocated_sectors"] == 9 and view[DRIVE]["health"]["risk"] == "high"
+    assert "missing" not in monitor.smart()[DRIVE] and "health" not in monitor.smart()[DRIVE]
+    assert len(lines) == 1 and lines[0].startswith("ERROR: saving the SMART data failed, trying again: ")
+    assert history.smart()[DRIVE]["status"] == "ok" and history.smart_history(DRIVE)["reallocated_sectors"][0][1] == 0
+    # Room again: the next reading is saved, with its counters in the trend.
+    full("OFF")
+    await monitor.refresh_smart()
+    assert monitor._smart_unsaved == {} and lines[1:] == ["saving the SMART data works again"]
+    assert history.smart()[DRIVE]["status"] == "failing" and history.smart_history(DRIVE)["reallocated_sectors"][0][1] == 9
+    assert history.smart()[other]["asleep"] is True
+    # Those of a drive that is deleted, or not monitored any more, go with it.
+    monitor._smart_unsaved[DRIVE] = monitor._smart_unsaved["/dev/sdz"] = {"time": 0}
+    monitor.forget_drive(DRIVE)
+    monitor.tidy()
+    assert monitor._smart_unsaved == {}
+    history.close()
+
+
+async def test_a_sleeping_drive_keeps_the_data_that_could_not_be_read(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The database did not answer since the start: that the drive sleeps is not written over what may be there."""
+    answers = {"status": "standby"}
+
+    async def reader(device: str) -> dict[str, Any]:
+        return dict(answers)
+
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, from_dict({"monitor_drives": [DRIVE]}), reader)
+    history = monitor.history
+    history.save_smart(DRIVE, {"status": "warning", "warnings": ["pending"]}, ts=1000)
+
+    def unreadable() -> Any:
+        raise sqlite3.OperationalError("the disk does not answer")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(history, "smart", unreadable)
+        assert await monitor.refresh_smart() == {}
+    assert history.smart()[DRIVE] == {"time": 1000, "status": "warning", "warnings": ["pending"]}
+    # Read again, it is known; and a drive without any data is shown asleep.
+    assert (await monitor.refresh_smart())[DRIVE]["asleep"] is True
+    history.forget_smart(set())
+    monitor._smart_unsaved.clear()
+    assert (await monitor.refresh_smart())[DRIVE]["status"] == "standby"
     history.close()
 
 

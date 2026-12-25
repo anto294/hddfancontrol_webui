@@ -191,8 +191,10 @@ class Monitor:
         self._wear_at = -WEAR_PERIOD
         # The last error of each job of the loops, logged once until the job works again.
         self._errors: dict[str, str] = {}
-        # The SMART data that smart() read last: they count on while the database cannot be read.
-        self._smart_known: dict[str, dict[str, Any]] = {}
+        # The SMART data that smart() read last from the database (None: not read yet): they count on while it cannot be read.
+        self._smart_known: dict[str, dict[str, Any]] | None = None
+        # Those that the drives gave since, and the database could not take (_save_smart).
+        self._smart_unsaved: dict[str, dict[str, Any]] = {}
         # The names of each monitored drive last kept in history.db (remember_ids).
         self._known_ids: dict[str, list[str]] = {}
         # When the summary and the self-tests last ran, under their keys of meta: the times that could not be saved there.
@@ -394,6 +396,8 @@ class Monitor:
             self._tidy_held = True
             return
         self._tidy_held = False
+        for device in set(self._smart_unsaved) - set(settings.monitor_drives):
+            self._smart_unsaved.pop(device, None)
         self.history.purge(settings.history_days)
         self.history.forget_smart(set(settings.monitor_drives) | set(self.history.archived()))
 
@@ -423,6 +427,7 @@ class Monitor:
         names = self.drive_names(device)
         self.history.forget_drive(device, names)
         self._known_ids.pop(device, None)
+        self._smart_unsaved.pop(device, None)
         for pattern in DRIVE_META_KEYS:
             self._runs_unsaved.pop(pattern.format(device), None)
         return names
@@ -807,7 +812,8 @@ class Monitor:
 
         While the database cannot be read (its disk does not answer, the
         file is damaged), those it gave last: a drive that was failing still
-        is, and the alerts of everything else go out.
+        is, and the alerts of everything else go out. With those that it
+        could not take (a full disk): a drive that fails now is told.
         """
         try:
             self._smart_known = self.history.smart()
@@ -815,7 +821,20 @@ class Monitor:
         except sqlite3.Error as err:
             self._failed("reading the SMART data", err)
         monitored = self._settings().monitor_drives
-        return {device: dict(data) for device, data in self._smart_known.items() if device in monitored}
+        newest = {**(self._smart_known or {}), **self._smart_unsaved}
+        return {device: dict(data) for device, data in newest.items() if device in monitored}
+
+    def _save_smart(self, device: str, data: dict[str, Any], ts: int, trend: dict[str, float]) -> None:
+        """Keep a reading of a drive, and its counters in the trend; in memory while it cannot be saved. Blocking: SQLite."""
+        self._smart_unsaved[device] = {"time": ts, **data}
+        try:
+            self.history.save_smart(device, data, ts)
+            self._smart_unsaved.pop(device, None)
+            self.history.record_smart(device, trend, ts)
+        except sqlite3.Error as err:
+            self._failed("saving the SMART data", err)
+        else:
+            self._worked("saving the SMART data")
 
     @property
     def smart_refreshing(self) -> bool:
@@ -844,19 +863,20 @@ class Monitor:
 
     async def _read_drives(self, devices: Iterable[str], now: float) -> None:
         """Read the SMART data of these drives and keep it, and note which run a self-test. _smart_lock is held."""
-        previous = await asyncio.to_thread(self.history.smart)
+        previous = await asyncio.to_thread(self.smart)
         for device in devices:
             data = await self._smart_reader(device)
             self._note_test(device, data, now)
             if data.get("status") == STATUS_STANDBY and device in previous:
-                old = dict(previous[device])
-                old.pop("time", None)
+                old = previous[device]
+                ts = old.pop("time")
                 old.update(asleep=True, testing=False)
-                await asyncio.to_thread(self.history.save_smart, device, old, previous[device]["time"])
+                await asyncio.to_thread(self._save_smart, device, old, ts, {})
                 continue
-            await asyncio.to_thread(self.history.save_smart, device, data)
-            if data.get("status") not in (STATUS_STANDBY, STATUS_ERROR):
-                await asyncio.to_thread(self.history.record_smart, device, trend_values(data))
+            if data.get("status") == STATUS_STANDBY and self._smart_known is None:
+                continue  # the database may have data of this drive, and could not be read: they are not written over
+            fresh = data.get("status") not in (STATUS_STANDBY, STATUS_ERROR)
+            await asyncio.to_thread(self._save_smart, device, data, int(time.time()), trend_values(data) if fresh else {})
         await self._tell_tests(now)
 
     def _note_test(self, device: str, data: dict[str, Any], now: float) -> None:

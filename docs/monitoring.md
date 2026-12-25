@@ -33,7 +33,9 @@ While the web UI runs, a database that cannot be used (its disk does not answer 
 full, the file was damaged since) takes only the history away. The error is logged once,
 until it works again. The alerts go by the temperature log, by the fans as they are read
 at that moment and by the SMART data read last (`Monitor.smart`), and so does
-`GET /metrics`; the page says that the history cannot be read.
+`GET /metrics`; the page says that the history cannot be read. The drives are read at the
+runs of `smart_schedule` all the same: a reading that cannot be saved stays in memory
+until the next one (`_save_smart`), and the alerts and the page go by it.
 
 The same database keeps the last SMART summary per drive, the notes on alerts and a
 small `meta` table (last summary sent, fan wear baselines, fans seen turning, self-test times).

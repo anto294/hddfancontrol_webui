@@ -517,6 +517,12 @@ long as the disk does, instead: given up, and then done by the disk hours later,
 would come into force at the next start, after the page had said that it failed.
 (2026-12-25)
 
+**A SMART reading counts also when it cannot be saved.** It is kept in memory until the
+next one. Why: the alerts and the page went by `history.db` alone. With a full `/config`
+the first drive whose reading could not be saved ended the round: the others were not
+read, and a drive that began to fail raised no alert, for as long as the disk was full.
+(2026-12-25)
+
 **What has run counts as run, also when that cannot be saved.** The times of the last
 summary and of the last self-tests are kept in memory until `history.db` takes them.
 Why: they were only written there, after the summary was sent or the test started. With
