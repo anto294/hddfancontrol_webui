@@ -896,7 +896,10 @@ async def test_a_failing_job_does_not_stop_the_purge(
     monkeypatch.setattr(monitor, "_send_summary", broken_summary)
     monkeypatch.setattr(monitor.history, "purge", lambda days, now=None: purges.append(days))
     monitor.start()
-    await real(0.1)
+    for _ in range(500):
+        if len(purges) > 1:
+            break
+        await real(0.01)
     await monitor.stop()
     assert len(purges) > 1
     assert sum("fan wear check failed" in line for line in lines) == 1

@@ -2492,15 +2492,19 @@ async def test_the_fans_are_given_back_at_the_stop_whatever_failed_before(
 def test_a_loop_that_closes_as_a_daemon_starts_leaves_no_program(make_script: ScriptMaker) -> None:
     """As that of a test that fails then: it cancels every task at once, and must still end."""
     logs, pids = LogBuffer(echo=False), []
+    # Written once: the one before may still be starting, and a program that starts cannot be written.
+    steady = make_script("steady", "time.sleep(60)")
 
-    async def fails(turns: int) -> None:
-        daemon = Daemon("x", make_script("steady", "time.sleep(60)"), logs)
+    async def fails(turns: int | None) -> None:
+        daemon = Daemon("x", steady, logs)
         daemon.start([])
-        for _ in range(turns):
+        if turns is None:
+            await wait_for(lambda: daemon.pid is not None)
+        for _ in range(turns or 0):
             await asyncio.sleep(0.005)
         pids.append(daemon.pid)
 
-    for turns in range(6):
+    for turns in (0, 1, 2, 3, 4, 5, None):
         asyncio.run(fails(turns))
     for thread in threading.enumerate():
         if thread.name == "program":

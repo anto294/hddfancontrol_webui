@@ -164,10 +164,11 @@ async def test_a_program_given_up_as_it_starts_is_killed(monkeypatch: pytest.Mon
     tell = loop.call_soon_threadsafe
 
     def tell_and_cancel(callback: Any, *args: Any) -> Any:
-        handle = tell(callback, *args)
-        if callback.__name__ == "settle":
-            tell(start.cancel)
-        return handle
+        def settle_and_cancel() -> None:
+            callback(*args)
+            start.cancel()  # at once: the task has its result, and has not had its turn yet
+
+        return tell(settle_and_cancel) if callback.__name__ == "settle" else tell(callback, *args)
 
     monkeypatch.setattr(loop, "call_soon_threadsafe", tell_and_cancel)
     start = asyncio.create_task(start_program("sleep", "60", stdout=subprocess.PIPE))
@@ -218,7 +219,7 @@ async def test_run_program(monkeypatch: pytest.MonkeyPatch) -> None:
     running = SlowDisk(monkeypatch)
     running.answers.set()
     with pytest.raises(TimeoutError):
-        await run_program("sleep", "60", limit_s=0.05)
+        await run_program("sleep", "60", limit_s=0.3)  # enough to start it on a busy machine
     assert running.started[0].returncode == -signal.SIGKILL  # already gone: what comes next has the drive for itself
     unread = SlowDisk(monkeypatch)
     with pytest.raises(TimeoutError):
