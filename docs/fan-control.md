@@ -283,7 +283,9 @@ An error in `_after_test` itself is logged, and the test is over all the same: s
 running, it would refuse every change for good. The next look (`recheck_fans`) gives back
 what is left and starts the daemons. Each output is cut at `PWM_TEST_MAX_S` (600 s). One
 that is cut, or whose test meets an error that nobody expects, counts as failed, and the
-next one is tested. Other changes answer `Busy` during a test.
+next one is tested. An output is taken on the event loop, as at every start of the
+control: a thread would go on after a cancel of the test, and could take the output once
+it was given back. Other changes answer `Busy` during a test.
 
 ## Spin-down
 

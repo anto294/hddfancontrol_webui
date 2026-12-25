@@ -1265,7 +1265,9 @@ class Supervisor:
         result: dict[str, Any] = {"status": "running"}
         self.test.results[path] = result
         try:
-            await asyncio.to_thread(self.fans.writer.take, path)
+            # On the event loop, as at every start of the control: in a thread, which no cancel can stop, it could come
+            # after the outputs of a test cancelled now were given back.
+            self.fans.writer.take(path)
         except OSError as err:
             log(f"Cannot put {path} in manual mode: {err}")
             result.update(status="failed", error=str(err))

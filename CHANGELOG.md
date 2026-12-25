@@ -34,6 +34,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **A backup that is refused no longer leaves fans without control.** An import first looks
   for the fan chips. When one had just come back, or changed its hwmon number, and the
   backup was then refused, its fans stayed without control until the next restart.
+- **A PWM test cancelled as it begins gives its fan back.** Before it takes the fan the web
+  UI saves how it found it, which can last seconds on a slow disk. A test cancelled
+  meanwhile gave the fan back first and took it after that: it stayed at its last speed,
+  even stopped, with nobody driving it, until the control started again.
 - **Fan control starts again by itself after an error that nobody expected.** The web UI
   also restarts it by itself: when a fan chip is back, when the page of manual control is
   closed, at the end of a PWM test. An error just then (a container at its limit of

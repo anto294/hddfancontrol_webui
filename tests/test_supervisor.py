@@ -2350,6 +2350,34 @@ async def test_a_pwm_test_is_over_whatever_its_end_meets(
     assert read(fake_sys / "class/hwmon/hwmon2/pwm1_enable") == "5\n"
 
 
+async def test_a_pwm_test_cancelled_as_it_begins_gives_its_output_back(
+    setup: tuple[Supervisor, Path], fake_sys: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Taking the output writes on the disk of /config, which may be slow: a cancel meanwhile must not come before its end.
+
+    Given back first and taken after that, the output would stay in manual
+    mode at its last value, with nobody to drive it.
+    """
+    supervisor, _ = setup
+    take = supervisor.fans.writer.take
+
+    def slow(path: str) -> None:
+        time.sleep(0.3)
+        take(path)
+
+    monkeypatch.setattr(supervisor.fans.writer, "take", slow)
+    pwm2 = PWM1.replace("pwm1", "pwm2")  # not one of the settings, whose control would take it anyway
+    enable = fake_sys / "class/hwmon/hwmon2/pwm2_enable"
+    enable.write_text("2\n")
+    await supervisor.start_pwm_test([pwm2])
+    await asyncio.sleep(0.1)
+    await supervisor.cancel_pwm_test()
+    await asyncio.sleep(0.4)
+    assert read(enable) == "2\n" and pwm2 not in supervisor.fans.writer._saved
+    assert supervisor.test.results[pwm2]["status"] == "cancelled" and supervisor.fans.active
+    await supervisor.stop()
+
+
 async def test_a_pwm_test_goes_on_after_an_output_that_fails(
     setup: tuple[Supervisor, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
