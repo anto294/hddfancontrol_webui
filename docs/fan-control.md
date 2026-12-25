@@ -119,6 +119,16 @@ control.
   until the error changes or a write works; `FanController` keeps how long it has
   lasted, over a save or a restart too, and after 120 s the alert `fan_unwritable` is
   raised ([monitoring](monitoring.md#alerts)).
+- Before every value it reads `pwmN_enable`. An output that is not in manual mode any
+  more was taken back by its chip (its module was loaded again) or by another program
+  (fancontrol gives the fans back when it stops). Many drivers then take a value without
+  an error and ignore it, full speed included; others, such as nct6775, refuse it. So the
+  mode is written again first, at every step if needed, and the log says it once
+  ([why](decisions.md#fan-control)). Mode 0 is another thing: full speed without control,
+  and also what nct6775 and some it87 chips answer for an output in manual mode at full
+  speed. Next to a value of `PWM_FULL` (254, all that is left of 255 on the it87 chips that
+  keep 7 bits of it) or more, the output is still ours; before a lower one the mode is
+  written again, in case.
 - `restore()` gives every output its mode back. An output that was already in manual
   mode gets 255: its old value may be one a killed run left, and full speed is the safe
   one. So does an output whose `pwmN_enable` exists but cannot be read: its mode is
@@ -236,6 +246,7 @@ These hold in every mode, whatever the settings. They must never be weakened.
 | Control ends (stop, apply, exit) | Every output gets its previous mode back, later if its chip is gone at that moment |
 | The chip of a chosen fan is missing, also while the web UI runs | Only that fan is left alone (its old path may belong to another chip); the others are controlled and the drives watched |
 | The path of an output is another chip's now | It is not written there, not even for full speed, which goes where its chip is now; the chip is looked for within a minute, and at every start |
+| A fan under control is not in manual mode any more: its chip, or another program, took it back | It is taken again before the next value, which its driver might ignore otherwise |
 | An extra sensor with a range is not on the host | Curve and auto: every fan at 255 until it is back or taken out of the settings; the drives are measured all the same |
 
 The fans are always written before the line that says so is logged, and a log that

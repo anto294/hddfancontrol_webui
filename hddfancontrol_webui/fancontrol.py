@@ -339,7 +339,7 @@ class PwmWriter:
         # The chip of each output of _saved and _original (Hardware.chip_of); None when it cannot be told.
         self._chips: dict[str, str | None] = {}
         self.values: dict[str, int] = {}
-        # Outputs whose value was refused: their mode is written again before the next one.
+        # Outputs whose value was refused, or that something else took back: their mode is written again before the next value.
         self._refused: set[str] = set()
         # Outputs of _original that could not be given back and stay at their last value: restore_owed tries again.
         self._owed: set[str] = set()
@@ -480,8 +480,15 @@ class PwmWriter:
         self._saved[path] = original
         self._owed.discard(path)
 
-    def write(self, path: str, value: int, chip: str | None = None) -> None:
+    def write(self, path: str, value: int, chip: str | None = None) -> bool:
         """Take the output in manual mode, the first time, and set its value.
+
+        Returns whether something else had taken the output back since: its
+        chip, when its module was loaded again, or another program, as
+        fancontrol when it stops. Some drivers then take a value without an
+        error and ignore it (adt7475, amc6821, it87 on its older chips), so
+        the mode is read before every value, and written again when it is
+        not manual any more.
 
         Raises an OSError, writing nothing, when the path is not on the chip
         of the output (it may be another chip's by now): the one it was
@@ -494,6 +501,12 @@ class PwmWriter:
         if chip is not None and self._host.locate(path, chip) != path:
             self._refused.add(path)  # should the chip come back there, its mode is written again first
             raise OSError(errno.ENODEV, "its chip is not at this path any more")
+        mode = self._read(f"{path}_enable") if path in self._saved else None
+        # Mode 0 is full speed without control, and nct6775 and it87 answer so for an output in manual mode at full speed
+        # too: next to such a value it is still ours. From there the mode is written again before a lower value, in case.
+        ours = mode in (None, str(ENABLE_MANUAL)) or (mode == "0" and self.values.get(path, 0) >= PWM_FULL)
+        if not ours or (mode == "0" and value < PWM_FULL):
+            self._refused.add(path)  # its mode is written again first
         self._take(path, always=True)
         try:
             self._file(path).write_text(f"{value}\n", encoding="utf-8")
@@ -502,6 +515,7 @@ class PwmWriter:
             raise
         self._refused.discard(path)
         self.values[path] = value
+        return not ours
 
     def place(self, path: str, chip: str | None = None) -> str:
         """Where an output is now: elsewhere than at path when its chip changed hwmon number, path when that cannot be told.
@@ -691,6 +705,8 @@ class FanController:
         # The outputs whose last write failed. Kept over a stop, so that saving the settings
         # does not make a fan that cannot be written look right for a while.
         self._unwritable: dict[str, _WriteFailure] = {}
+        # The outputs that something else took back since the control began (PwmWriter.write): told once each.
+        self._taken_back: set[str] = set()
         self._settings = Settings()
         # The API sets manual values from a worker thread while the safety
         # loop runs in the event loop: checking safety and writing must be one
@@ -729,6 +745,7 @@ class FanController:
         self.auto = _ControlState()
         chosen = {pwm.path for pwm in settings.pwms}
         self._unwritable = {path: failure for path, failure in self._unwritable.items() if path in chosen}
+        self._taken_back = set()
         self._task = asyncio.create_task(self._run_control(settings), name="fan-control")
 
     def start_manual(self, settings: Settings) -> None:
@@ -836,12 +853,18 @@ class FanController:
         """Set one configured fan to a speed."""
         running = self.writer.values.get(pwm.path, 0) > 0
         try:
-            self.writer.write(pwm.path, speed_to_pwm(speed, pwm, running), pwm.chip)
+            taken_back = self.writer.write(pwm.path, speed_to_pwm(speed, pwm, running), pwm.chip)
         except OSError as err:
             if line := self._write_failed(pwm.path, err):
                 self._log(line)
         else:
             self._write_worked(pwm.path)
+            if taken_back and pwm.path not in self._taken_back:
+                self._taken_back.add(pwm.path)
+                self._log(
+                    f"WARNING: {pwm.path} was not in manual mode any more: its chip, or another program that drives "
+                    "the fans, had taken it back. The web UI takes it again, every time this happens"
+                )
 
     def _full_speed(self, paths: list[str]) -> None:
         """Put these outputs at full speed, whatever fails, then log what failed.

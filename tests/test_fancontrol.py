@@ -967,13 +967,14 @@ def test_writer_saves_an_output_only_once_it_is_taken(fake_sys: Path) -> None:
 
 
 def test_writer_takes_the_output_again_after_a_refused_value(fake_sys: Path, tmp_path: Path) -> None:
-    """A chip that took its output back and refuses the values is put in manual mode again; its first state is kept."""
+    """After a value that was refused the mode is written again, whatever it reads; the state saved first is kept."""
     chip = fake_sys / "class" / "hwmon" / "hwmon2"
+    enable = chip / "pwm1_enable"
     writer = PwmWriter(fake_sys, tmp_path / "pwm-state.json", boot(tmp_path, "boot-1"))
     writer.write(PWM1, 90)
-    (chip / "pwm1_enable").write_text("2\n")
+    os.utime(enable, (1, 1))
     writer.write(PWM1, 100)
-    assert read(fake_sys, "pwm1_enable") == "2"  # a value that is taken: the mode is not written at every step
+    assert enable.stat().st_mtime == 1  # a value that is taken: the mode is read, and not written at every step
     (chip / "pwm1").rename(chip / "kept")
     (chip / "pwm1").mkdir()  # a write fails, whoever runs the tests
     with pytest.raises(OSError):
@@ -982,11 +983,58 @@ def test_writer_takes_the_output_again_after_a_refused_value(fake_sys: Path, tmp
     (chip / "pwm1").rmdir()
     (chip / "kept").rename(chip / "pwm1")
     writer.write(PWM1, 120)
-    assert read(fake_sys, "pwm1_enable") == "1" and read(fake_sys, "pwm1") == "120"
-    (chip / "pwm1_enable").write_text("2\n")
+    assert enable.stat().st_mtime > 1 and read(fake_sys, "pwm1_enable") == "1" and read(fake_sys, "pwm1") == "120"
+    os.utime(enable, (1, 1))
     writer.write(PWM1, 130)
-    assert read(fake_sys, "pwm1_enable") == "2"  # once only
+    assert enable.stat().st_mtime == 1  # once only
     writer.restore()
+    assert read(fake_sys, "pwm1_enable") == "5"
+
+
+def test_writer_takes_an_output_again_that_something_else_took_back(fake_sys: Path) -> None:
+    """A chip loaded again, or a program that stops, puts the output in automatic mode: a value would be ignored there."""
+    writer = PwmWriter(fake_sys)
+    assert not writer.write(PWM1, 90) and not writer.write(PWM1, 95)
+    (fake_sys / "class/hwmon/hwmon2/pwm1_enable").write_text("2\n")
+    assert writer.write(PWM1, 255)
+    assert (read(fake_sys, "pwm1_enable"), read(fake_sys, "pwm1")) == ("1", "255")
+    assert not writer.write(PWM1, 80)
+    writer.restore()
+    assert read(fake_sys, "pwm1_enable") == "5"  # the mode it was found in, not the one of meanwhile
+
+
+@pytest.mark.parametrize("full", [255, 254])
+def test_mode_0_next_to_full_speed_is_still_manual(fake_sys: Path, full: int) -> None:
+    """nct6775 and it87 answer 0 for an output in manual mode at full speed: nobody took it, and the mode is left alone there.
+
+    It is written again before a lower value, since on some chips 0 is a
+    mode of its own, where a value changes nothing. Next to a lower value 0
+    is not ours: something switched the control off.
+    """
+    enable = fake_sys / "class/hwmon/hwmon2/pwm1_enable"
+    writer = PwmWriter(fake_sys)
+    writer.write(PWM1, full)
+    for value, mode in ((full, "0"), (full, "0"), (200, "1")):
+        enable.write_text("0\n")
+        assert not writer.write(PWM1, value)
+        assert (read(fake_sys, "pwm1_enable"), read(fake_sys, "pwm1")) == (mode, str(value))
+    enable.write_text("0\n")
+    assert writer.write(PWM1, 200) and read(fake_sys, "pwm1_enable") == "1"
+
+
+async def test_a_fan_that_something_else_takes_back_is_told_once(fake_sys: Path, fast: None) -> None:
+    """The control takes the fan again at its next step, every time, and the log says so once until the control starts again."""
+    lines: list[str] = []
+    fans = FanController(PwmWriter(fake_sys), lambda: sample({"sda": 30.0, "coretemp.0/1": 50.0}), lines.append)
+    for told in (1, 2):
+        fans.start_control(SETTINGS)
+        await asyncio.sleep(0.05)
+        for _ in range(3):
+            (fake_sys / "class/hwmon/hwmon2/pwm1_enable").write_text("2\n")
+            await asyncio.sleep(0.05)
+            assert read(fake_sys, "pwm1_enable") == "1"
+        assert sum("not in manual mode any more" in line for line in lines) == told
+        await fans.stop()
     assert read(fake_sys, "pwm1_enable") == "5"
 
 
@@ -1137,15 +1185,18 @@ def test_writer_gives_back_two_chips_that_changed_places(fake_sys: Path) -> None
 def test_writer_writes_the_mode_again_when_the_chip_is_back(fake_sys: Path, tmp_path: Path) -> None:
     """A chip that goes away and comes back at its path may have taken its output back: it is put in manual mode again."""
     chip = fake_sys / "class" / "hwmon" / "hwmon2"
+    enable = chip / "pwm1_enable"
     writer = PwmWriter(fake_sys)
     writer.write(PWM1, 90)
-    chip.rename(tmp_path / "gone")
-    with pytest.raises(OSError):
-        writer.write(PWM1, 100)
-    (tmp_path / "gone").rename(chip)
-    (chip / "pwm1_enable").write_text("2\n")  # its driver started afresh
-    writer.write(PWM1, 110)
-    assert output(chip) == ("1", "110")
+    for mode in ("2", "1"):  # its driver started afresh, or answers as before
+        chip.rename(tmp_path / "gone")
+        with pytest.raises(OSError):
+            writer.write(PWM1, 100)
+        (tmp_path / "gone").rename(chip)
+        enable.write_text(f"{mode}\n")
+        os.utime(enable, (1, 1))
+        writer.write(PWM1, 110)
+        assert output(chip) == ("1", "110") and enable.stat().st_mtime > 1
     writer.restore()
     assert output(chip) == ("5", "110")
 

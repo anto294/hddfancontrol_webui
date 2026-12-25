@@ -284,6 +284,20 @@ the mode of the other. Refusing full speed too is the rule of a missing fan: wri
 the wrong output is worse than writing to none. The check only follows links of `/sys`,
 well under a millisecond, and a fan is written once per interval. (2026-12-24)
 
+**A fan that something else takes back is taken again, and the log says so.**
+`PwmWriter.write` reads the mode before every value. Why: the web UI wrote the mode
+once, and again only after a value that was refused. Many drivers take a value in
+automatic mode without an error and ignore it: of those tried on Linux 7.3 with chips
+made by the kernel (`i2c-stub`), all that have such a mode but lm63 (adt7475, amc6821,
+lm85, nct7802 and others). So when fancontrol was stopped (it restores the mode it
+found) or a module was loaded again, the page went on showing speeds that no fan had,
+and full speed for a hot drive reached none of them. Mode 0 at full speed is not a fan
+taken back: nct6775, the driver of most motherboards, answers it for manual mode at 255,
+and the log would say at nearly every start that something else drives the fans.
+Rejected: writing the mode at every step, which might reset the value on some chips
+(fancontrol avoids it for that reason); comparing the value read back, since amc6821
+reads back the one that it ignores. (2026-12-25)
+
 **An output whose chip refuses its old mode gets full speed.** Why: `restore()` logged the
 error and left the output in manual mode at its last value, however low, with nobody to
 drive it. A chip can refuse: tried with two chips made by the kernel (`i2c-stub` in a

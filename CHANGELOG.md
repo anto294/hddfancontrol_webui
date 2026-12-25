@@ -15,6 +15,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   minutes on some hosts. Stopped before that, it left them at their last speed, maybe a
   low one, with nothing watching them until the next start or a reboot. Now they go back
   to the motherboard at the stop too.
+- **A fan that another program gives back to the motherboard is taken again.** The web UI
+  put its fans in manual mode once. When `fancontrol` was stopped after that, or the
+  module of the fan chip was loaded again, they went back to automatic mode, and many
+  drivers (adt7475, amc6821 and others) then take every speed without an error and ignore
+  it: the page showed speeds that the fans did not have, and full speed for a hot drive
+  reached none of them. Now the web UI checks the mode before every speed, and the log
+  says when a fan had been taken back.
 
 ## [0.17.0] - 2026-12-25
 
