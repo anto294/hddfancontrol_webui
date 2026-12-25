@@ -322,6 +322,23 @@ Rejected: writing the mode at every step, which might reset the value on some ch
 (fancontrol avoids it for that reason); comparing the value read back, since amc6821
 reads back the one that it ignores. (2026-12-25)
 
+**The safety rules are also tried on a simulated host, with random events.**
+`tests/simulation.py` ([how it works](fan-control.md#the-simulated-host)). Why: the
+tests check the cases that somebody thought of, and what was still wrong in the fan
+control were combinations of them: a chip that goes while its fan leaves the settings, a
+clock set back after a start, a run stopped while it was still starting after a crash. A
+first version, written for the review before 0.17.0, found the first two there; this one
+found the third and seven more, all in releases that passed every test. Its chips behave
+as the drivers do, read in the source of Linux: with chips that took whatever was
+written, two mistakes in the corrections themselves went unseen. The seeds of the tests
+are fixed, so that a change never fails for a defect that was there before it; a search
+with new ones is for whoever changes the fan control. Every rule has a mistake that it
+must notice, since a rule that never applies holds whatever the code does. It does not
+stand for a real host: that a read of `/config` could hold up the event loop was seen
+only in a VM. Rejected: real time, since half a day would last half a day; `hypothesis`,
+one more dependency, which looks for the shortest failure by running the case again and
+again, too slow for lives this long. (2026-12-25)
+
 **An output whose chip refuses its old mode gets full speed.** Why: `restore()` logged the
 error and left the output in manual mode at its last value, however low, with nobody to
 drive it. A chip can refuse: tried with two chips made by the kernel (`i2c-stub` in a

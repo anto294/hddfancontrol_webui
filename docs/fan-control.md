@@ -269,6 +269,42 @@ not fit, so `add()` never waits on the event loop.
 The settings themselves are capped: drive temperatures up to 80 °C, the limits of one
 SATA/SAS drive up to 70 °C.
 
+## The simulated host
+
+`tests/simulation.py` puts these rules to the test on a host that does not exist: the
+real `Supervisor`, `FanController`, `PwmWriter` and `TempLog`, on a fake `/sys` and
+`/dev`, with fake programs and a clock that jumps from one timer to the next, so that
+half a day lasts a few seconds. The fan chips do what the drivers of Linux do with a
+value and with a mode: one is an nct6775, the other an it87 of the older ones, which
+ignores a value in automatic mode and keeps 7 bits of the others (`DriverFile`). Random
+events follow one another: drives that warm up, fall asleep or are not read, chips that
+go, come back and change hwmon number, outputs that refuse a value or a mode or that
+another program takes back, hddfancontrol that ends or hangs, a clock set to another
+time, a `/config` that is full or whose disk does not answer, a `settings.json` that
+cannot be read, threads that cannot be started, an error in the control loop, settings
+saved, also from a page opened before a chip moved, sliders, PWM tests, some without an
+end and some cancelled as they begin, SMART self-tests, backups, stops, kills and
+reboots.
+
+Every 5 seconds of that clock (`LOOK_PERIOD`) the rules are checked on the files of the
+fans, from what the simulation knows of its host and not from what the code believes:
+those of the table, those of the PWM test, and some that are not about safety. The fans
+do not stay at full speed once all is well, manual control ends with the page, a slider
+moves its fan, a save is for the fans that the page showed, the log says that a fan was
+taken back only when it was, and hd-idle has the right drives.
+
+The tests live the same eight half days at every run, and for each rule one more with a
+mistake put in the code (`BREAKS`), which the rule must notice. After a change to the fan
+control, look further with new seeds:
+
+```bash
+python -m tests.simulation 1000-1200    # some minutes, on every processor
+```
+
+A rule that does not hold is printed with what happened before it. Its seed gives the
+same life again, line by line and on any machine, and `-v` shows it whole (as root the
+lives are others: no file refuses a write).
+
 ## The PWM test
 
 `hddfancontrol pwm-test` finds the start and stop values of each fan. The supervisor
