@@ -21,10 +21,13 @@ import json
 import logging
 import math
 import os
+import re
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from .const import TEMP_LOG_KEPT
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -85,6 +88,25 @@ def split_sample(sample: dict[str, Any], sensors: int) -> tuple[dict[str, float 
     measures = [(name, temp) for name, temp in sample.get("measures") or sample["temps"].items()]
     cut = max(0, len(measures) - sensors)
     return dict(measures[:cut]), measures[cut:]
+
+
+# ---------------------------
+#   drop_old_logs
+# ---------------------------
+def drop_old_logs(path: Path) -> int:
+    """Delete the logs of days gone past the TEMP_LOG_KEPT that hddfancontrol keeps from now on; return how many. Blocking.
+
+    Up to 0.16.0 it kept one for each day, for ever: temps_00000001.jsonl.gz
+    is the day before, and so on. With a limit it leaves alone those past it.
+    """
+    old = re.compile(rf"{re.escape(path.stem)}_([0-9]{{8}})\.jsonl\.gz")
+    dropped = 0
+    for file in path.parent.iterdir():
+        match = old.fullmatch(file.name)
+        if match is not None and int(match.group(1)) > TEMP_LOG_KEPT:
+            file.unlink(missing_ok=True)
+            dropped += 1
+    return dropped
 
 
 # ---------------------------

@@ -65,6 +65,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   the bare metal service (192 MB): the system then killed the web UI, and the fans stayed
   at their last speed until it had started again. The file is now sent while it is read,
   with 20 MB of memory, and the download starts at once.
+- **hddfancontrol's old temperature logs no longer pile up, nor stop it.** It kept a file
+  for each day in `/config/templog`, for ever, and nothing reads them: the **History** tab
+  has its own database. Worse, when one of them was missing, deleted by hand or lost in a
+  power cut, hddfancontrol stopped at midnight (UTC) and at every new start, and the fans
+  ran at full speed until the folder was emptied. Now only the log of the day before is
+  kept, and the older ones are deleted at the first start.
 - **Spin-down works for a drive that a virtual machine or LVM uses whole.** hd-idle 1.21
   looks only at the partitions of a drive, or at the first volume on it. A drive with
   partitions passed whole to a virtual machine (on Proxmox VE for example), or a whole

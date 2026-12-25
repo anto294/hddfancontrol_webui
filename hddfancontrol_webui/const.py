@@ -49,6 +49,9 @@ SETTINGS_FILE = "settings.json"
 PWM_STATE_FILE = "pwm-state.json"
 TEMP_LOG_DIR = "templog"
 TEMP_LOG_FILE = "temps.jsonl"
+# The logs of days gone that hddfancontrol keeps next to it: nobody reads them, the history is in HISTORY_DB. With
+# more than one it renames them all at each change of day, and exits, at every try, when one of the numbers is missing.
+TEMP_LOG_KEPT = 1
 
 DEFAULT_PORT = 28462
 

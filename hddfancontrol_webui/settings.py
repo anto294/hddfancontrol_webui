@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from .const import FAN_CMD_NOOP, SETTINGS_FILE, TRUE_WORDS
+from .const import FAN_CMD_NOOP, SETTINGS_FILE, TEMP_LOG_KEPT, TRUE_WORDS
 from .cron import CronError, parse
 from .notify import forbidden_host
 from .storage import write_atomic
@@ -781,7 +781,7 @@ def hddfancontrol_args(settings: Settings, temp_log: Path | None, measure_only: 
     if settings.restore_fan_settings:
         args.append("--restore-fan-settings")
     if temp_log is not None:
-        args += ["--temp-log", str(temp_log)]
+        args += ["--temp-log", str(temp_log), "--temp-log-max-files", str(TEMP_LOG_KEPT)]
     return args
 
 

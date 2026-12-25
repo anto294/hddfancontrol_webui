@@ -144,6 +144,31 @@ async def test_curve_mode(setup: tuple[Supervisor, Path]) -> None:
     assert supervisor.hddfancontrol.pid is None
 
 
+async def test_old_temperature_logs_are_deleted_at_the_start(
+    setup: tuple[Supervisor, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Those of days long gone, said in the log; when they cannot be, hddfancontrol starts all the same."""
+    supervisor, calls = setup
+    assert supervisor.temp_log is not None
+    supervisor.temp_log.parent.mkdir(parents=True)
+    for number in (1, 2, 4):
+        (supervisor.temp_log.parent / f"temps_0000000{number}.jsonl.gz").touch()
+    await supervisor.start()
+    await wait_for(lambda: "--temp-log-max-files 1" in read(calls))
+    assert [file.name for file in supervisor.temp_log.parent.iterdir()] == ["temps_00000001.jsonl.gz"]
+    assert any(line["text"].startswith("Deleted 2 old temperature logs") for line in supervisor.logs.since(0))
+    calls.write_text("")
+
+    def refused(_: Path) -> int:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(supervisor_module, "drop_old_logs", refused)
+    await supervisor.restart()
+    await wait_for(lambda: "--temp-log-max-files 1" in read(calls))
+    assert any("Cannot delete the old temperature logs" in line["text"] for line in supervisor.logs.since(0))
+    await supervisor.stop()
+
+
 async def test_hd_idle_leaves_a_drive_under_test_alone(
     tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker
 ) -> None:

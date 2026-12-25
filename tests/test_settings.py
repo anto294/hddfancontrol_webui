@@ -80,7 +80,8 @@ def test_upstream_environment() -> None:
     assert args[args.index("--interval") + 1] == "10s"
     assert args[args.index("--hwmons") + 1].endswith("temp1_input:60:85")
     assert "--restore-fan-settings" in args
-    assert args[-2:] == ["--temp-log", "/config/templog/temps.jsonl"]
+    # One old log only: with more, hddfancontrol renames them at each change of day and stops when a number is missing.
+    assert args[-4:] == ["--temp-log", "/config/templog/temps.jsonl", "--temp-log-max-files", "1"]
 
 
 @pytest.mark.parametrize(

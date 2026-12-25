@@ -449,6 +449,15 @@ browser then reports a download that failed. (2026-12-25)
 `sdX`.** Why: `sdX` names can change at a reboot and would mix two drives' histories.
 (2026-11-16)
 
+**hddfancontrol keeps one old temperature log.** (`--temp-log-max-files 1`; the older ones
+are deleted.) Why: without a limit it kept one file for each day, for ever, and nobody reads
+them: the history is in SQLite. And it numbers them from the newest: at each change of day it
+renames them all, one by one, and exits when a number is missing, because one was deleted by
+hand or the power went out in the middle. It then exits at every new start too, before it
+writes a sample, so the fans stay at full speed until somebody empties the folder (seen with
+hddfancontrol 2.1.2). With one file it renames nothing. The option is as old as `--temp-log`
+(2.1.0). (2026-12-25)
+
 **SMART with `-n standby`.** Why: reading SMART must never be the reason a drive spins
 up. A sleeping drive keeps its previous data. (2026-11-16)
 

@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 
-from hddfancontrol_webui.templog import TAIL_BYTES, TempLog, parse_line, split_sample
+from hddfancontrol_webui.templog import TAIL_BYTES, TempLog, drop_old_logs, parse_line, split_sample
 
 
 def line(time: str, *temps: tuple[str, float | None]) -> str:
@@ -27,6 +27,23 @@ def test_parse_line() -> None:
     assert parse_line('{"time_utc": "2026-02-13T12:50:01"}') is None
     naive = parse_line(line("2026-02-13T12:50:01", ("a", 1)))
     assert naive is not None and naive["time"].endswith("+00:00")
+
+
+def test_drop_old_logs(tmp_path: Path) -> None:
+    """Only the logs of hddfancontrol past the one of the day before are deleted, whatever numbers are missing."""
+    old = ["temps_00000002.jsonl.gz", "temps_00000005.jsonl.gz", "temps_00000400.jsonl.gz"]
+    kept = [
+        "temps.jsonl",
+        "temps_00000001.jsonl.gz",
+        "temps_00000002.jsonl.gz.bak",
+        "temps_2.jsonl.gz",
+        "mine_00000002.jsonl.gz",
+    ]
+    for name in old + kept:
+        (tmp_path / name).touch()
+    assert drop_old_logs(tmp_path / "temps.jsonl") == 3
+    assert sorted(file.name for file in tmp_path.iterdir()) == sorted(kept)
+    assert drop_old_logs(tmp_path / "temps.jsonl") == 0
 
 
 def test_split_sample_counts_the_measures() -> None:

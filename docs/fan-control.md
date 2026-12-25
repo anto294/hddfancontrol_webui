@@ -11,7 +11,7 @@ hddfancontrol does the measuring and only that. The web UI starts it as
 
 ```
 hddfancontrol -v INFO daemon --drives … --fan-cmd /bin/true --interval 20s
-              --temp-log /config/templog/temps.jsonl …
+              --temp-log /config/templog/temps.jsonl --temp-log-max-files 1 …
 ```
 
 `--fan-cmd /bin/true` keeps it away from the fans; it still probes the drives the way
@@ -19,6 +19,11 @@ it always has, without waking a sleeping drive, and writes one JSON line per int
 to the temperature log. It runs whenever drives are chosen, even with no fan chosen yet
 or with the chip of every fan missing: the alerts and the history need the
 temperatures, and a fan that comes back finds them.
+
+At the first sample of a day hddfancontrol compresses the log of the day before
+(`temps_00000001.jsonl.gz`) and begins another. It keeps that one alone (`TEMP_LOG_KEPT`,
+[why](decisions.md#data)); the ones that releases up to 0.16.0 left are deleted at the next
+start (`drop_old_logs`).
 
 `templog.py` reads only the last line of that log, and only when its size or mtime
 changed; it keeps the last sample across the daily rotation. A line with a temperature

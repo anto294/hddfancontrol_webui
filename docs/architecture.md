@@ -76,7 +76,7 @@ cut never leaves an empty file. The core runs with umask 077.
 | `labels.json`, `bays.json` | core | Names of drives and fans, the bay map |
 | `pwm-state.json` | core | The original mode of each PWM output and its chip, with the boot id |
 | `history.db` | core | SQLite (WAL): samples, SMART summaries, alert notes, `meta` |
-| `templog/temps.jsonl` | hddfancontrol | Its temperature log, rotated daily |
+| `templog/temps.jsonl` | hddfancontrol | Its temperature log of today; the one of the day before is next to it, compressed |
 | `web/` | gateway | `auth.json` (scrypt), the self-signed certificate |
 | `web-tls/` | core | Copies of `TLS_CERT`/`TLS_KEY`, readable by the gateway's group |
 

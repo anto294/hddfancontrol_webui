@@ -58,6 +58,7 @@ from .settings import (
     hdidle_args,
     is_chip_path,
 )
+from .templog import drop_old_logs
 
 _THRESHOLDS = re.compile(r"start/stop thresholds: (\d+)/(\d+)")
 _TEST_FAILED = re.compile(r"test failed: (.*)$")
@@ -881,7 +882,7 @@ class Supervisor:
         self.fans.measuring_lost()
 
     def _temp_log(self) -> Path | None:
-        """The temperature log path, if its directory can be created."""
+        """The temperature log path, if its directory can be created, with the logs of days long gone deleted. Blocking."""
         if self.temp_log is None:
             return None
         try:
@@ -889,6 +890,11 @@ class Supervisor:
         except OSError as err:
             self._log(f"Cannot create {self.temp_log.parent}, temperatures are not recorded: {err}")
             return None
+        try:
+            if dropped := drop_old_logs(self.temp_log):
+                self._log(f"Deleted {dropped} old temperature logs of hddfancontrol in {self.temp_log.parent}")
+        except OSError as err:  # they only take room
+            self._log(f"Cannot delete the old temperature logs in {self.temp_log.parent}: {err}")
         return self.temp_log
 
     async def _start_measuring(self, settings: Settings) -> None:
@@ -906,7 +912,8 @@ class Supervisor:
             await asyncio.to_thread(self._fence_samples)
         # The count of sensors changes with the fence, not before: nothing reads a sample of the run before any more.
         self._started_with = measured.hwmons
-        self.hddfancontrol.start(hddfancontrol_args(measured, self._temp_log(), measure_only=True))
+        temp_log = await asyncio.to_thread(self._temp_log)
+        self.hddfancontrol.start(hddfancontrol_args(measured, temp_log, measure_only=True))
 
     async def _start_daemons(self) -> None:
         """Start what the settings and the mode ask for, once the chips were looked for. Everything must be stopped.
