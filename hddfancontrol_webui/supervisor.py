@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import re
-import subprocess
+import subprocess  # nosec B404  # only its constants: aio.start_program starts the programs
 import threading
 import time
 from collections import deque

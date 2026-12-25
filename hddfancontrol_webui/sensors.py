@@ -24,7 +24,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
-import subprocess
+import subprocess  # nosec B404  # only its constants: aio.run_program starts the programs
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime

@@ -66,6 +66,7 @@ Web UI and process supervisor for [hddfancontrol](https://github.com/desbma/hddf
 pip install -e . pytest pytest-aiohttp pytest-asyncio pytest-cov black flake8 ruff mypy bandit
 black .
 ruff check hddfancontrol_webui --select E,F,B,ASYNC,S,I --ignore E501
+bandit -q -r hddfancontrol_webui
 mypy
 python -m pytest --cov --cov-report=term-missing
 docker build -t hddfancontrol_webui:dev .

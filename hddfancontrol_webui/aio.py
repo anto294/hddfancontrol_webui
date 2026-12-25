@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import subprocess
+import subprocess  # nosec B404  # the programs of the core, never a shell
 import sys
 import threading
 from collections.abc import Callable
