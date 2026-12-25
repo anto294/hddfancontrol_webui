@@ -103,7 +103,9 @@ control.
   output may be another chip's; the write counts as failed, and the supervisor looks for
   the chip at its next look, within `PLACE_PERIOD` (60 s). Full speed for safety follows
   the chip at once (`place`): in manual control nothing else looks for an output that is
-  not in the settings.
+  not in the settings. When two chips have changed places, one path can stand for two
+  outputs, the one that was taken there (`taken_on`) and the fan that the settings have
+  there: both get full speed.
 - The saved mode is given back by chip as well (`_where`): wherever the output is by then,
   and never to the chip that has its old path. When the chip is gone at that moment, or
   refuses every write, the output is owed its mode (`PwmWriter.owed`): nobody drives it

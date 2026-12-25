@@ -71,6 +71,8 @@ NVME_CEILING = 80.0
 # A sample timed further ahead than this is not trusted (the clock jumped back).
 FUTURE_TOLERANCE_S = 60.0
 _HWMON_NUMBER = re.compile(r"/hwmon([0-9]+)/")
+# Why an output is not written: it is not where it was, and what is there may be another chip's.
+_MOVED = "its chip is not at this path any more"
 # Changes at every boot: the state saved by PwmWriter holds for one boot only.
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
 
@@ -492,15 +494,16 @@ class PwmWriter:
 
         Raises an OSError, writing nothing, when the path is not on the chip
         of the output (it may be another chip's by now): the one it was
-        taken on, or, the first time, chip, the one the settings name
-        (None: whichever is there).
+        taken on, and chip, the one the settings name (None: whichever is
+        there).
         """
         value = max(0, min(PWM_MAX, int(value)))
-        if path in self._saved:
-            chip = self._chips.get(path)
-        if chip is not None and self._host.locate(path, chip) != path:
+        taken = self.taken_on(path)
+        if chip is None:
+            chip = taken
+        if chip is not None and (self._host.locate(path, chip) != path or taken not in (None, chip)):
             self._refused.add(path)  # should the chip come back there, its mode is written again first
-            raise OSError(errno.ENODEV, "its chip is not at this path any more")
+            raise OSError(errno.ENODEV, _MOVED)
         mode = self._read(f"{path}_enable") if path in self._saved else None
         # Mode 0 is full speed without control, and nct6775 and it87 answer so for an output in manual mode at full speed
         # too: next to such a value it is still ours. From there the mode is written again before a lower value, in case.
@@ -517,15 +520,19 @@ class PwmWriter:
         self.values[path] = value
         return not ours
 
-    def place(self, path: str, chip: str | None = None) -> str:
-        """Where an output is now: elsewhere than at path when its chip changed hwmon number, path when that cannot be told.
+    def taken_on(self, path: str) -> str | None:
+        """The chip of the output taken at a path; None when none was taken there, or its chip cannot be told."""
+        return self._chips.get(path) if path in self._saved else None
 
-        By the chip it was taken on, or, not taken yet, by chip, the one the
-        settings name.
+    def place(self, path: str, chip: str | None) -> str:
+        """Where the output of a chip is now, elsewhere than at path when its hwmon number changed; path without a chip.
+
+        Raises an OSError when the chip is not on the host.
         """
-        if path in self._saved:
-            chip = self._chips.get(path)
-        return path if chip is None else self._host.locate(path, chip) or path
+        where = path if chip is None else self._host.locate(path, chip)
+        if where is None:
+            raise OSError(errno.ENODEV, _MOVED)
+        return where
 
     def take(self, path: str) -> None:
         """Put an output in manual mode without changing its value, saving its state the first time.
@@ -872,18 +879,24 @@ class FanController:
         Used when the control loop fails, and by the safety rules of manual
         control. An output whose chip changed hwmon number is written where
         it is now: the supervisor would find it later, and one moved by hand
-        that is not in the settings, never.
+        that is not in the settings, never. When two chips have changed
+        places, a path may stand for two outputs, the one that was taken
+        there and the fan that the settings have there: both are written.
         """
         failed: list[str | None] = []
         worked: list[str] = []
-        chips = {pwm.path: pwm.chip for pwm in self._settings.pwms}
+        named = {pwm.path: pwm.chip for pwm in self._settings.pwms}
         for path in dict.fromkeys(paths):
-            try:
-                chip = chips.get(path)
-                self.writer.write(self.writer.place(path, chip), PWM_MAX, chip)
+            error: Exception | None = None
+            for chip in {self.writer.taken_on(path), named.get(path)} - {None} or {None}:
+                try:
+                    self.writer.write(self.writer.place(path, chip), PWM_MAX, chip)
+                except Exception as err:  # the other fans must still be written
+                    error = err
+            if error is None:
                 worked.append(path)
-            except Exception as err:  # the other fans must still be written
-                failed.append(self._write_failed(path, err))
+            else:
+                failed.append(self._write_failed(path, error))
         for path in worked:
             self._write_worked(path)
         for line in filter(None, failed):

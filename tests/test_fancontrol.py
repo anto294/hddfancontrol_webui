@@ -1265,6 +1265,73 @@ def test_an_output_moved_by_hand_under_two_paths(fake_sys: Path) -> None:
     assert output(hwmon / "hwmon3") == ("5", "255") and output(hwmon / "hwmon2") == ("2", "100")
 
 
+def test_full_speed_reaches_two_fans_that_changed_places(fake_sys: Path) -> None:
+    """Two fans of the settings change places in manual control: each goes to full speed where it is now, at every step."""
+    hwmon, pwm3 = fake_sys / "class" / "hwmon", "/sys/class/hwmon/hwmon3/pwm1"
+    other = second_chip(fake_sys, 3)
+    fans = FanController(PwmWriter(fake_sys), lambda: None, lambda text: None)
+    chips = {PWM1: NCT, pwm3: "/sys/devices/platform/it87.2624"}
+    fans._settings = replace(SETTINGS, pwms=tuple(Pwm(path, 200, 75, chip) for path, chip in chips.items()))
+    fans.mode = "manual"
+    other.rename(hwmon / "aside")
+    (hwmon / "hwmon2").rename(hwmon / "hwmon3")
+    (hwmon / "aside").rename(hwmon / "hwmon2")
+    for _ in range(2):
+        fans._full_speed(list(fans.writer.values) + list(chips))
+        assert output(hwmon / "hwmon3") == ("1", "255") and output(hwmon / "hwmon2") == ("1", "255")
+        for folder in ("hwmon2", "hwmon3"):
+            (hwmon / folder / "pwm1").write_text("60\n")
+    assert fans.unwritable == []
+    fans.writer.restore()
+    assert output(hwmon / "hwmon3")[0] == "5" and output(hwmon / "hwmon2")[0] == "2"
+
+
+def test_a_fan_at_the_path_of_an_output_moved_by_hand_waits_for_its_chip(fake_sys: Path) -> None:
+    """Two chips change places, and a fan of the settings is now where a slider had taken an output of the other one.
+
+    It is not written under that path, which stands for the other output
+    until the supervisor has looked for the chips: it is told, so that it
+    looks. No fan ever gets the mode of another one.
+    """
+    hwmon, pwm3 = fake_sys / "class" / "hwmon", "/sys/class/hwmon/hwmon3/pwm1"
+    other = second_chip(fake_sys, 3)
+    lines: list[str] = []
+    fans = FanController(PwmWriter(fake_sys), lambda: None, lines.append)
+    fans._settings = replace(SETTINGS, pwms=(Pwm(pwm3, 200, 75, "/sys/devices/platform/it87.2624"),))
+    fans.mode = "manual"
+    fans.set_manual(PWM1, 60)
+    other.rename(hwmon / "aside")
+    (hwmon / "hwmon2").rename(hwmon / "hwmon3")
+    (hwmon / "aside").rename(hwmon / "hwmon2")
+    fans._full_speed([*fans.writer.values, pwm3])
+    assert output(hwmon / "hwmon3") == ("1", "255") and output(hwmon / "hwmon2") == ("2", "100")
+    assert fans.unwritable == [pwm3] and [pwm3 in line and "its chip is not at this path" in line for line in lines] == [True]
+    fans.writer.restore()
+    assert output(hwmon / "hwmon3") == ("5", "255") and output(hwmon / "hwmon2") == ("2", "100")
+
+
+def test_full_speed_reaches_both_outputs_of_a_path(fake_sys: Path) -> None:
+    """After two chips changed places, a slider takes the output that is now at the path of a fan: both go to full speed."""
+    hwmon, pwm3 = fake_sys / "class" / "hwmon", "/sys/class/hwmon/hwmon3/pwm1"
+    other = second_chip(fake_sys, 3)
+    fans = FanController(PwmWriter(fake_sys), lambda: None, lambda text: None)
+    fans._settings = replace(SETTINGS, pwms=(Pwm(pwm3, 200, 75, "/sys/devices/platform/it87.2624"),))
+    fans.mode = "manual"
+    other.rename(hwmon / "aside")
+    (hwmon / "hwmon2").rename(hwmon / "hwmon3")
+    (hwmon / "aside").rename(hwmon / "hwmon2")
+    fans.set_manual(pwm3, 60)
+    assert output(hwmon / "hwmon3") == ("1", "60") and output(hwmon / "hwmon2") == ("2", "100")
+    for _ in range(2):
+        fans._full_speed([*fans.writer.values, pwm3])
+        assert output(hwmon / "hwmon3") == ("1", "255") and output(hwmon / "hwmon2") == ("1", "255")
+    # One that cannot be written does not keep the other slow, and is told.
+    (hwmon / "hwmon3" / "pwm1").write_text("60\n")
+    (hwmon / "hwmon2").rename(hwmon / "gone")
+    fans._full_speed([pwm3])
+    assert output(hwmon / "hwmon3") == ("1", "255") and fans.unwritable == [pwm3]
+
+
 def test_writer_takes_the_state_of_a_chip_that_moved(fake_sys: Path, tmp_path: Path) -> None:
     """Taken again under another hwmon number, an output still in manual mode gets the mode of the chip at the end."""
     hwmon = fake_sys / "class" / "hwmon"

@@ -22,6 +22,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   it: the page showed speeds that the fans did not have, and full speed for a hot drive
   reached none of them. Now the web UI checks the mode before every speed, and the log
   says when a fan had been taken back.
+- **In manual control, full speed for a hot drive reaches every fan even when two fan
+  chips change places.** When their modules were loaded again and each got the hwmon
+  number of the other, one fan could be put at full speed twice, and another never.
 
 ## [0.17.0] - 2026-12-25
 
