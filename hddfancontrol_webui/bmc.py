@@ -46,14 +46,16 @@ import asyncio
 import contextlib
 import json
 import shutil
+import subprocess  # nosec B404  # ipmitool, never a shell
 import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
-from .aio import cancel_and_wait
+from .aio import cancel_and_wait, in_daemon_thread
 from .const import BMC_PWM, BMC_TEMP_PREFIX
 from .hardware import HwmonDevice, PwmOutput, TempInput
 from .storage import write_atomic
@@ -151,6 +153,13 @@ MODELS: dict[str, Model] = {
 # ---------------------------
 class BmcError(Exception):
     """ipmitool failed, timed out or is missing."""
+
+
+# ---------------------------
+#   NoAnswerError
+# ---------------------------
+class NoAnswerError(BmcError):
+    """ipmitool was started and did not end in time: the BMC may have done what it was asked all the same."""
 
 
 # ---------------------------
@@ -461,6 +470,10 @@ class Bmc:
         """
         self._program = program
         self._device = device
+        # The last ipmitool started by _run, the last thread of give_back_at_once, and the last of those that _apply knows of.
+        self._call: asyncio.Future[subprocess.CompletedProcess[bytes]] | None = None
+        self._back: threading.Thread | None = None
+        self._back_seen: threading.Thread | None = None
         self._log = log or (lambda _text: None)
         self._path = config_dir / BMC_FILE if config_dir is not None else None
         self.host_cpu_temp = cpu_temp or (lambda: None)
@@ -524,30 +537,62 @@ class Bmc:
         return config
 
     async def _run(self, *args: str) -> str:
-        """Run ipmitool with args and return its output; BmcError on failure."""
+        """Run ipmitool with args and return its output; BmcError on failure.
+
+        In a thread, its start too: on the event loop, which controls the
+        other fans, a program whose disk does not answer would stop all the
+        core does (aio.start_program). One at a time: until that one has
+        ended no other is started, they would only pile up.
+        """
+        command = " ".join((self._program, *args))
+        if (before := self._call) is not None and not before.done():
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                await asyncio.wait_for(asyncio.shield(before), TIMEOUT_S)
+            if not before.done():
+                raise BmcError(f"{command}: the {self._program} before it has not ended yet")
+        call = self._call = asyncio.ensure_future(in_daemon_thread(partial(self._ipmitool, *args), name="ipmitool"))
+        call.add_done_callback(lambda ended: ended.cancelled() or ended.exception())  # maybe nobody waits for it any more
         try:
-            process = await asyncio.create_subprocess_exec(
-                self._program, *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-            )
-        except OSError as err:
-            raise BmcError(f"cannot run {self._program}: {err}") from err
-        try:
-            out, err_out = await asyncio.wait_for(process.communicate(), TIMEOUT_S)
+            done = await asyncio.wait_for(asyncio.shield(call), TIMEOUT_S + 1)
         except asyncio.CancelledError:
             # The request may already be with the BMC: let it end, so that a
             # command sent after this one (DELL_AUTO at close) lands last.
-            with contextlib.suppress(TimeoutError, ProcessLookupError):
-                await asyncio.wait_for(asyncio.shield(process.wait()), TIMEOUT_S)
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                await asyncio.wait_for(asyncio.shield(call), TIMEOUT_S)
             raise
-        except TimeoutError as err:
-            with contextlib.suppress(ProcessLookupError):
-                process.kill()
-            await process.wait()
-            raise BmcError(f"{self._program} {' '.join(args)}: no answer in {TIMEOUT_S:g} s") from err
-        if process.returncode != 0:
-            message = err_out.decode(errors="replace").strip() or f"exit status {process.returncode}"
-            raise BmcError(f"{self._program} {' '.join(args)}: {message}")
-        return out.decode(errors="replace")
+        except (TimeoutError, subprocess.TimeoutExpired) as err:
+            raise NoAnswerError(f"{command}: no answer in {TIMEOUT_S:g} s") from err
+        except OSError as err:
+            raise BmcError(f"cannot run {self._program}: {err}") from err
+        if done.returncode != 0:
+            message = done.stderr.decode(errors="replace").strip() or f"exit status {done.returncode}"
+            raise BmcError(f"{command}: {message}")
+        return done.stdout.decode(errors="replace")
+
+    def _ipmitool(self, *args: str) -> subprocess.CompletedProcess[bytes]:
+        """Run ipmitool and wait for it, TIMEOUT_S at most. Blocking."""
+        # Our own arguments, never a shell.
+        return subprocess.run(  # noqa: S603  # nosec B603
+            [self._program, *args], capture_output=True, timeout=TIMEOUT_S, check=False
+        )
+
+    def give_back_at_once(self) -> None:
+        """Give a Dell its fans back from the thread of the watchdog: the event loop, which drives them, stands still.
+
+        In one more thread, since ipmitool may be what does not answer. It
+        leaves the state alone: the event loop, once it goes on, sees that
+        there was such a thread and starts from scratch (_apply).
+        """
+
+        def give_back() -> None:
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                self._ipmitool(*DELL_AUTO)
+
+        if self.vendor == DELL and self.state.manual and (self._back is None or not self._back.is_alive()):
+            back = threading.Thread(target=give_back, name="ipmitool-back", daemon=True)
+            with contextlib.suppress(RuntimeError):  # no thread to be had now: at the next look
+                back.start()
+                self._back = back
 
     async def start(self) -> None:
         """Find the BMC and the server, give a Dell its fans back and start reading the sensors.
@@ -679,6 +724,12 @@ class Bmc:
 
     async def _apply(self) -> None:
         """Bring the fans to the speed asked, or back to the iDRAC when the rules say so."""
+        if (back := self._back) is not None and back is not self._back_seen:
+            # The event loop stood still, and the watchdog gave them back. No command of ours while its own may still come
+            # after it; then the speed is sent again, whatever was sent before.
+            if back.is_alive():
+                return
+            self._back_seen, self.state.percent = back, None
         with self._lock:
             desired = self._desired
         if self.drives_fans:
@@ -699,9 +750,8 @@ class Bmc:
                 if self.state.manual:
                     await self._auto()
                 return
-            if not self.state.manual:
-                await self._run(*DELL_MANUAL)
-                self.state.manual = True
+            if not self.state.manual or self.state.percent is None:
+                await self._take()
             if percent != self.state.percent:
                 await self._run(*DELL_SPEED, f"0x{percent:02x}")
                 self.state.percent = percent
@@ -709,6 +759,22 @@ class Bmc:
             self._log(f"ERROR: {err}")
             # Unknown state: the next round tries again from scratch.
             self.state.percent = None
+
+    async def _take(self) -> None:
+        """Take the fans from the iDRAC: they are ours before the command is sent, not once it has ended.
+
+        So they are given back whatever cuts it short: a stop, an event loop
+        that stands still, an answer that never comes. Only a command that
+        was refused leaves them as they were.
+        """
+        before, self.state.manual = self.state.manual, True
+        try:
+            await self._run(*DELL_MANUAL)
+        except NoAnswerError:
+            raise
+        except BmcError:
+            self.state.manual = before
+            raise
 
     async def _auto(self) -> None:
         """Give control back to the iDRAC; a failure is logged, never raised."""
@@ -793,7 +859,8 @@ class Bmc:
             + ", ".join(f"{temp:g} °C {percent:g} %" for temp, percent in cfg.points()),
         ]
         if self.state.manual:
-            lines.append(f"now: the web UI drives the fans at {self.state.percent} %")
+            speed = "a speed that is not known" if self.state.percent is None else f"{self.state.percent} %"
+            lines.append(f"now: the web UI drives the fans at {speed}")
         else:
             lines.append(
                 f"now: the {self.name} drives the fans" + (f" ({self.state.handback})" if self.state.handback else "")

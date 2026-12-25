@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import stat
+import subprocess
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +14,7 @@ import pytest
 from conftest import HangThreads
 
 from hddfancontrol_webui import bmc as bmc_module
+from hddfancontrol_webui.aio import cancel_and_wait
 from hddfancontrol_webui.bmc import (
     BMC_PWM,
     DELL,
@@ -102,6 +106,24 @@ class FakeIpmi:
             flag.unlink(missing_ok=True)
 
 
+class Gate:
+    """An ipmitool that waits: begun is set when it is started, it does its work after go, over is set when it has done it."""
+
+    def __init__(self, bmc: Bmc, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Put it in the place of the bmc's."""
+        self.begun, self.go, self.over = threading.Event(), threading.Event(), threading.Event()
+        real = bmc._ipmitool
+
+        def wait(*args: str) -> subprocess.CompletedProcess[bytes]:
+            self.begun.set()
+            self.go.wait(5)
+            done = real(*args)
+            self.over.set()
+            return done
+
+        monkeypatch.setattr(bmc, "_ipmitool", wait)
+
+
 DELL_FRU = """FRU Device Description : Builtin FRU Device (ID 0)
  Board Mfg             : DELL
  Board Product         : PowerEdge R730xd
@@ -109,6 +131,9 @@ DELL_FRU = """FRU Device Description : Builtin FRU Device (ID 0)
  Product Name          : PowerEdge R730xd
 """
 WEBUI = {"control": "webui", "profile": "normal", "min_percent": 20}
+# The commands to a Dell as the fake ipmitool notes them: its fans to us, back to the iDRAC, at the minimum of WEBUI, at 100 %.
+TAKE, BACK = "raw 0x30 0x30 0x01 0x00", "raw 0x30 0x30 0x01 0x01"
+MINIMUM, FULL = "raw 0x30 0x30 0x02 0xff 0x14", "raw 0x30 0x30 0x02 0xff 0x64"
 
 
 def make(
@@ -381,14 +406,54 @@ async def test_dell_commands_that_fail(tmp_path: Path) -> None:
     bmc.write(100)
     await bmc._apply()
     assert "Invalid command" in logged[-1] and bmc.state.percent is None
+    assert not bmc.state.manual  # a firmware that refuses: the iDRAC has had them all the time
     bmc.state.manual = True
     await bmc._auto()
     assert "cannot give the fans back" in logged[-1] and bmc.state.manual
-    fake.fail("raw", failing=False)
     await bmc._apply()
-    assert bmc.state.percent == 39
+    assert "now: the web UI drives the fans at a speed that is not known" in bmc.report() and bmc.state.manual
+    fake.fail("raw", failing=False)
+    fake.take_calls()
+    await bmc._apply()
+    assert bmc.state.percent == 39 and fake.take_calls() == [TAKE, "raw 0x30 0x30 0x02 0xff 0x27"]
     await bmc.close()
     assert not bmc.state.manual
+
+
+async def test_a_stop_while_the_fans_are_taken(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The command that takes them has been sent, and its answer not seen yet: the iDRAC gets them back all the same."""
+    bmc, fake, _ = await started(tmp_path, WEBUI)
+    gate = Gate(bmc, monkeypatch)
+    taking = asyncio.create_task(bmc._apply())
+    assert await asyncio.to_thread(gate.begun.wait, 5)
+    taking.cancel()
+    gate.go.set()
+    await asyncio.gather(taking, return_exceptions=True)
+    await bmc.close()
+    assert fake.take_calls() == [TAKE, BACK] and not bmc.state.manual
+
+
+async def test_no_answer_while_the_fans_are_taken(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The iDRAC may have done it: they are taken again at the next round, or given back."""
+    bmc, fake, logged = await started(tmp_path, WEBUI)
+    real = bmc._ipmitool
+
+    def mute(*args: str) -> subprocess.CompletedProcess[bytes]:
+        real(*args)
+        raise subprocess.TimeoutExpired(args, 10)
+
+    for config, then in ((WEBUI, [TAKE, MINIMUM]), ({**WEBUI, "control": "bmc"}, [BACK])):
+        bmc.set_config(WEBUI)
+        monkeypatch.setattr(bmc, "_ipmitool", mute)
+        await bmc._apply()
+        assert "no answer" in logged[-1] and bmc.state.percent is None and fake.take_calls() == [TAKE]
+        monkeypatch.setattr(bmc, "_ipmitool", real)
+        bmc.set_config(config)
+        await bmc._apply()
+        assert fake.take_calls() == then
+        await bmc._auto()
+        fake.take_calls()
+    await bmc.close()
 
 
 async def test_slow_ipmitool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -398,6 +463,95 @@ async def test_slow_ipmitool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(bmc_module, "TIMEOUT_S", 0.2)
     with pytest.raises(bmc_module.BmcError, match="no answer"):
         await bmc._run("sensor")
+
+
+async def test_an_ipmitool_whose_disk_does_not_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """It holds only the thread that starts it: the event loop goes on, and no other is started until it ends."""
+    bmc, fake, _ = make(tmp_path)
+    answers, begun, real = threading.Event(), [], subprocess.run
+
+    def slow(*args: Any, **options: Any) -> Any:
+        begun.append(args)
+        answers.wait(5)
+        return real(*args, **options)
+
+    monkeypatch.setattr(subprocess, "run", slow)
+    monkeypatch.setattr(bmc_module, "TIMEOUT_S", -0.9)  # it waits for one second more
+    with pytest.raises(bmc_module.BmcError, match="no answer"):
+        await bmc._run("sensor")
+    with pytest.raises(bmc_module.BmcError, match="has not ended yet"):
+        await bmc._run("sensor")
+    assert len(begun) == 1
+    answers.set()
+    monkeypatch.setattr(bmc_module, "TIMEOUT_S", 5.0)
+    assert bmc._call is not None
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        await bmc._call
+    assert await bmc._run("mc", "info") and fake.take_calls()[-1] == "mc info"
+
+
+async def test_the_fans_go_back_when_the_event_loop_stands_still(tmp_path: Path) -> None:
+    """The watchdog gives them back from a thread; the loop takes them again when it goes on."""
+    bmc, fake, _ = await started(tmp_path, WEBUI)
+    bmc.give_back_at_once()  # it has not taken them
+    assert bmc._back is None
+    await bmc._apply()
+    assert fake.take_calls() == [TAKE, MINIMUM]
+    fake.fail("raw")
+    for _ in range(2):  # at every look, whatever came of the one before
+        bmc.give_back_at_once()
+        assert bmc._back is not None
+        bmc._back.join(5)
+        assert fake.take_calls() == [BACK]
+        fake.fail("raw", failing=False)
+    await bmc._apply()
+    assert fake.take_calls() == [TAKE, MINIMUM]
+    await bmc._apply()
+    assert fake.take_calls() == []  # once
+    bmc.give_back_at_once()
+    bmc._back.join(5)
+    bmc.set_config({**WEBUI, "control": "bmc"})
+    await bmc._apply()
+    assert fake.take_calls() == [BACK, BACK]  # nobody knows whether the first one got there
+    await bmc.close()
+
+
+async def test_the_event_loop_stands_still_while_the_fans_are_taken(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The watchdog gives them back also then; what the loop sent meanwhile does not count when it goes on."""
+    bmc, fake, _ = await started(tmp_path, WEBUI)
+    gate = Gate(bmc, monkeypatch)
+    taking = asyncio.create_task(bmc._apply())
+    assert await asyncio.to_thread(gate.begun.wait, 5)
+    gate.go.set()
+    assert gate.over.wait(5)  # here the event loop stands still
+    bmc.give_back_at_once()
+    assert bmc._back is not None
+    bmc._back.join(5)
+    assert fake.take_calls() == [TAKE, BACK]
+    await taking
+    assert fake.take_calls() == [MINIMUM]  # to an iDRAC that drives them itself
+    await bmc._apply()
+    assert fake.take_calls() == [TAKE, MINIMUM]
+    await bmc.close()
+
+
+async def test_the_event_loop_goes_on_while_the_fans_go_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No command is sent before the watchdog's, which would undo it; full speed for a hot drive gets there."""
+    bmc, fake, _ = await started(tmp_path, WEBUI)
+    await bmc._apply()
+    fake.take_calls()
+    gate = Gate(bmc, monkeypatch)
+    bmc.give_back_at_once()
+    bmc.write(255)
+    await bmc._apply()
+    bmc.give_back_at_once()  # one at a time
+    gate.go.set()
+    assert bmc._back is not None
+    bmc._back.join(5)
+    assert fake.take_calls() == [BACK]
+    await bmc._apply()
+    assert fake.take_calls() == [TAKE, FULL]
+    await bmc.close()
 
 
 async def test_hpe_is_read_only(tmp_path: Path) -> None:
@@ -582,13 +736,14 @@ async def test_the_loop_survives_a_bug(tmp_path: Path, monkeypatch: pytest.Monke
         raise RuntimeError("bug")
 
     monkeypatch.setattr(bmc, "_target", broken)
-    task = asyncio.create_task(bmc._loop())
-    for _ in range(100):
-        if failures[0] >= 2:
+    assert bmc._task is not None
+    await cancel_and_wait(bmc._task)  # one loop at a time, as there is
+    bmc._task = asyncio.create_task(bmc._loop())
+    for _ in range(500):
+        if failures[0] >= 2 and not bmc.state.manual:
             break
         await asyncio.sleep(0.02)
-    task.cancel()
-    await asyncio.gather(task, return_exceptions=True)
+    await cancel_and_wait(bmc._task)
     assert failures[0] >= 2 and not bmc.state.manual
     assert "raw 0x30 0x30 0x01 0x01" in fake.take_calls() and "unexpected error" in logged[-1]
     await bmc.close()

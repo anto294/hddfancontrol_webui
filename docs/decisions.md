@@ -923,6 +923,13 @@ processors and the drives; the iDRAC no longer cools anything by itself in manua
 so stale sensors, a missing CPU temperature, a temperature near its limit or the web UI
 stopping hand them back. See [bmc.md](bmc.md). (2026-11-19)
 
+**The server fans count as ours before the command that takes them is sent, and the
+watchdog's thread changes nothing of what the loop knows.** Why: they counted as ours
+once `ipmitool` had ended, so a stop just then, or an answer that never came, left them
+in manual mode with nobody driving them. After the watchdog has given them back, the loop
+cannot know which command came last, its own or the watchdog's: it waits for that one to
+end, then takes them again and sends the speed anew. (2026-12-25)
+
 **The CPU profiles and the minimum speed of each model are cautious starting values of
 ours, not Dell's.** Why: Dell publishes none; they are to be checked on real servers
 and changed here when they are. (2026-11-19)

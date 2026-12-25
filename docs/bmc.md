@@ -87,16 +87,22 @@ iDRAC:
   them again 3 °C lower;
 - when the sensors of the BMC cannot be read for 90 seconds, or no processor
   temperature can be read;
-- on any unexpected error in the web UI's BMC loop, which then goes on.
+- on any unexpected error in the web UI's BMC loop, which then goes on;
+- when the web UI itself stands still for 30 seconds (its watchdog sees it, see
+  [fan-control.md](fan-control.md#safety-rules)), until it goes on.
 
-A command interrupted at exit is allowed to finish first, so the iDRAC always gets the
-last word.
+The fans count as the web UI's from before the command that takes them is sent, so they
+go back also when a stop, or an answer that never comes, cuts it short. A command
+interrupted at exit is allowed to finish first: the iDRAC always gets the last word.
 
 For full speed the fans are not given back: the safety rules of the web UI (a drive at
 its maximum, temperatures that stop coming in) put the fans of the iDRAC at 100 %, which
 cools everything. That holds also while the disk of `/config` does not answer: the loop
 that drives these fans waits neither for it nor for the threads that may be waiting for
-it ([why](decisions.md#fan-control)).
+it ([why](decisions.md#fan-control)). A disk with the image of the container that does not
+answer is another matter: `ipmitool` is there, and without it nobody can tell the iDRAC
+anything. The web UI goes on, starts no other `ipmitool` until that one has ended, and
+drives the other fans.
 
 What it cannot cover: if the whole container is killed while the fans are in manual
 mode, they stay at their speed until the web UI starts again (Docker's restart policy

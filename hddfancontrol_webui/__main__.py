@@ -253,7 +253,13 @@ def build() -> Core:
         task = asyncio.create_task(start_all(), name="startup")
         updates: UpdateCheck | None = app[STATE].get("updates")
         update_task = asyncio.create_task(updates.run(), name="updates") if updates is not None else None
-        watchdog = Watchdog(fans.writer.full_speed_at_once, lambda text: logs.add(SOURCE_FAN_CONTROL, text))
+
+        def full_speed() -> None:
+            fans.writer.full_speed_at_once()
+            if bmc is not None:
+                bmc.give_back_at_once()
+
+        watchdog = Watchdog(full_speed, lambda text: logs.add(SOURCE_FAN_CONTROL, text))
         watchdog_task = asyncio.create_task(watchdog.run(), name="watchdog")
         yield
         task.cancel()
