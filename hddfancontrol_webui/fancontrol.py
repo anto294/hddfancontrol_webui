@@ -558,7 +558,7 @@ class PwmWriter:
         earlier call could not give back are tried again (restore_owed).
         """
         self.restore_owed()
-        for path, state in self._saved.items():
+        for path, state in {self._entry(path): state for path, state in self._saved.items()}.items():
             self._give_back(path, state)
         if self._saved:
             self._store_state()
@@ -605,6 +605,18 @@ class PwmWriter:
         if leftovers:
             self._store_state()
         return given
+
+    def _entry(self, path: str) -> str:
+        """The path under which _original keeps the state of an output taken at path.
+
+        Another one, when the output was looked for where its chip is now
+        (_recall) after it had been taken. What is given back, or owed, is
+        the entry of _original.
+        """
+        if path in self._original or self._chips.get(path) is None:
+            return path
+        output = (self._chips[path], os.path.basename(path))
+        return next((old for old in self._original if (self._chips.get(old), os.path.basename(old)) == output), path)
 
     def _at_full_speed(self, path: str) -> bool:
         """Whether an output is at full speed, wherever its chip is now."""

@@ -1454,6 +1454,26 @@ def test_an_output_that_refuses_every_write_is_tried_again(
     assert not writer.owed and output(chip) == ("5", "40")
 
 
+def test_an_output_that_moved_and_refuses_every_write_is_tried_again(fake_sys: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The same when its chip has changed number, and full speed was refused where it is now: it is owed under that path."""
+    hwmon, moved = fake_sys / "class" / "hwmon", "/sys/class/hwmon/hwmon7/pwm1"
+    writer = PwmWriter(fake_sys)
+    writer.write(PWM1, 40)
+    (hwmon / "hwmon2").rename(hwmon / "hwmon7")
+    for name in ("pwm1", "pwm1_enable"):
+        (hwmon / "hwmon7" / name).rename(hwmon / "hwmon7" / f"kept_{name}")
+        (hwmon / "hwmon7" / name).mkdir()
+    with pytest.raises(OSError):
+        writer.write(writer.place(PWM1, NCT), 255)
+    writer.restore()
+    assert writer.owed and writer.restore_owed() == [] and caplog.text.count("left as it is") == 1
+    for name in ("pwm1", "pwm1_enable"):
+        (hwmon / "hwmon7" / name).rmdir()
+        (hwmon / "hwmon7" / f"kept_{name}").rename(hwmon / "hwmon7" / name)
+    assert writer.restore_owed() == [moved] and not writer.owed and writer._original == {}
+    assert output(hwmon / "hwmon7") == ("5", "40")
+
+
 def test_an_output_left_at_full_speed_is_not_owed(fake_sys: Path, caplog: pytest.LogCaptureFixture) -> None:
     """Its chip takes values again, but not the old mode: it runs at full speed, and is not tried again every minute."""
     chip = fake_sys / "class" / "hwmon" / "hwmon2"

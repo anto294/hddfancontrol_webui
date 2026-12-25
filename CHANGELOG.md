@@ -29,6 +29,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   temperatures in the log were. If a drive was over its maximum when the drives were
   taken out of the settings, even weeks before, manual control took it for hot now: the
   chosen fans went to full speed and no slider did anything.
+- A fan moved by hand goes back to the motherboard also when its chip changed hwmon number
+  meanwhile and then refused every write for a while.
 
 ## [0.17.0] - 2026-12-25
 
