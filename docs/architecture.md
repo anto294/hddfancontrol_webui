@@ -63,10 +63,12 @@ and every value that reaches a command line has been checked by `settings.from_d
 | `watchdog.py` | A thread that puts the fans at full speed when the event loop stands still all the same |
 | `aio.py`, `storage.py`, `echo.py` | What must not hold the event loop: programs, a disk that does not answer, the lines on stdout and stderr |
 
-Nothing blocks the event loop: file and SQLite work goes through
-`asyncio.to_thread`, programs through `aio.start_program`. That one starts each program
-from a thread of its own: asyncio starts them on the event loop, which stands still until
-the kernel has read the program from its disk ([why](decisions.md#fan-control)).
+Nothing blocks the event loop: file and SQLite work goes through `asyncio.to_thread`,
+programs through `aio.start_program`. That one starts each program from a thread of its
+own: asyncio starts them on the event loop, which stands still until the kernel has read
+the program from its disk ([why](decisions.md#fan-control)). A test
+(`tests/test_core.py`) runs the whole core and fails if its event loop opens a file, but
+in `/sys`, `/dev` and `/proc`, or starts a program.
 
 The control of the fans waits for none of those threads. They are few (asyncio starts
 four more than there are processors), and when the disk of `/config` does not answer,
