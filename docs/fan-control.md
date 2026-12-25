@@ -152,8 +152,10 @@ drives ask. Two margins keep it calm:
 One PI controller per fan, on the largest error among its drives (temperature minus
 target). `KP` 0.08 adds 8 % of speed per °C above the target; `KI` 0.0015 adds about
 9 % a minute for each °C that stays above it. Drive temperatures move over minutes, so
-these gains stay calm. Slowing down is limited to 10 % per step, speeding up is not. A
-drive at its maximum puts its fans at full speed whatever the controller says.
+these gains stay calm. While the speed is at a limit the controller does not add up the
+error any further: after hours of cool drives the fan speeds up as soon as they warm.
+Slowing down is limited to 10 % per step, speeding up is not. A drive at its maximum
+puts its fans at full speed whatever the controller says.
 
 ### Extra sensors
 
