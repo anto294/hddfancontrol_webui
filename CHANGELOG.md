@@ -115,6 +115,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   message said only that they do (the other two said it already).
 - **A count of one reads right:** no more "1 restarts", "1 drives with their own limits"
   or "1 days".
+- With more than 26 drives, the lists put them in the order of their names: sdaa comes
+  after sdz, no longer between sda and sdb.
 - The log writes the limits of a single drive in words ("max 48 °C"), no longer as Python
   data ("{'max': 48.0}"). With `RESTORE_FAN_SETTINGS=false`, it says at the stop that the
   fans are left at full speed, no longer that they are given back.

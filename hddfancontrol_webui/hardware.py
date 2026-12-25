@@ -203,6 +203,14 @@ def _natural_key(text: str) -> list[Any]:
 
 
 # ---------------------------
+#   _drive_key
+# ---------------------------
+def _drive_key(name: str) -> tuple[Any, ...]:
+    """Sort drives in the order the kernel names them: sdb, sdz, then sdaa; nvme2n1 before nvme10n1."""
+    return name[:2], len(name) if name.startswith("sd") else 0, _natural_key(name)
+
+
+# ---------------------------
 #   _nvme_device
 # ---------------------------
 def _nvme_device(chip: str) -> str | None:
@@ -276,7 +284,7 @@ class Hardware:
             drive.ids.append(f"/dev/disk/by-id/{entry.name}")
         for drive in found.values():
             drive.ids.sort(key=lambda p: (Path(p).name.startswith(_LOW_PRIORITY), p))
-        return sorted(found.values(), key=lambda d: _natural_key(d.name))
+        return sorted(found.values(), key=lambda d: _drive_key(d.name))
 
     def _drive_name(self, kernel_name: str) -> Drive:
         """A drive with its name and model only (drives(full=False))."""
