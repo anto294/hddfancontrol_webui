@@ -423,8 +423,7 @@ class PwmWriter:
                 self._chips[path] = chip
                 return self._original[path]
             number = 1 + max(int(match.group(1)) for old in self._original if (match := _HWMON_NUMBER.search(old)))
-            self._rename(path, f"/sys/class/hwmon/hwmon{number}/{os.path.basename(path)}")
-            self._store_state()
+            self._rename(path, f"/sys/class/hwmon/hwmon{number}/{os.path.basename(path)}")  # stored below, or by _take
         old = next((old for old in self._original if self._where(old) == path), None)
         if old is not None:
             self._rename(old, path)
