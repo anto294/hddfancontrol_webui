@@ -3,7 +3,8 @@
 They live in /config/labels.json, apart from the settings, because they only
 change what the web UI shows: renaming a fan never restarts fan control.
 A drive is named by its stable /dev/disk/by-id path, never by sdX, which can
-change at the next boot; a fan by its PWM file.
+change at the next boot; a fan by its PWM file, the fans of a BMC
+(experimental) by BMC_PWM.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from collections.abc import Mapping
 from collections.abc import Set as AbstractSet
 from pathlib import Path
 
+from .const import BMC_PWM
 from .settings import is_dev_path, is_sys_path
 from .storage import write_atomic
 
@@ -108,7 +110,7 @@ class Labels:
         """Every label with these changes, checked. The lock is held."""
         labels = dict(self._labels)
         for key, label in changes.items():
-            if not (is_dev_path(key) or is_sys_path(key)):
+            if not (is_dev_path(key) or is_sys_path(key) or key == BMC_PWM):
                 raise LabelError("invalid_label_key")
             label = " ".join(label.split())
             if len(label) > MAX_LABEL_LENGTH or any(unicodedata.category(c).startswith("C") for c in label):

@@ -8,7 +8,11 @@ from pathlib import Path
 import pytest
 
 from hddfancontrol_webui import labels as labels_module
+from hddfancontrol_webui.backup import make_backup, place_labels, read_backup
+from hddfancontrol_webui.const import BMC_PWM
+from hddfancontrol_webui.hardware import Hardware
 from hddfancontrol_webui.labels import LabelError, Labels
+from hddfancontrol_webui.settings import from_dict
 
 DRIVE = "/dev/disk/by-id/ata-ST4000VN006-3CW104_ZW627CWW"
 PWM = "/sys/class/hwmon/hwmon2/pwm1"
@@ -23,6 +27,16 @@ def test_set_and_remove(tmp_path: Path) -> None:
     assert Labels(tmp_path).all() == {DRIVE: "Disco parità", PWM: "Ventola frontale"}
     assert labels.set(PWM, "") == {DRIVE: "Disco parità"}
     assert json.loads((tmp_path / "labels.json").read_text()) == {DRIVE: "Disco parità"}
+
+
+def test_the_fans_of_a_bmc_have_a_name(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """EXPERIMENTAL: the output of a BMC, which is no file of /sys, is named like any fan, and a backup keeps its name."""
+    labels, hardware = Labels(tmp_path), Hardware(fake_dev, fake_sys)
+    assert labels.set(BMC_PWM, "Server") == {BMC_PWM: "Server"}
+    settings = from_dict({"drives": ["/dev/sda"], "pwms": [{"path": BMC_PWM, "start": 38, "stop": 38}]})
+    for current in (settings, from_dict({})):  # driven with the drives, or by the CPU alone
+        backup = read_backup(make_backup(current, labels.all(), hardware), current)
+        assert backup.chips == {} and place_labels(backup, current, hardware) == {BMC_PWM: "Server"}
 
 
 def test_several_at_once_or_none(tmp_path: Path) -> None:
