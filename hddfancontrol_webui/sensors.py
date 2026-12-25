@@ -22,15 +22,16 @@ shows a warning with those steps for each module that is still missing.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import os
 import re
+import subprocess
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .aio import run_program
 from .const import MODPROBE_BIN, SENSORS_DETECT_BIN
 from .hardware import Hardware
 
@@ -272,18 +273,11 @@ async def _run(*argv: str, limit_s: float = RUN_TIMEOUT) -> tuple[int, str]:
     A program that does not finish in time is killed and raises TimeoutError,
     an OSError like a program that cannot start.
     """
-    proc = await asyncio.create_subprocess_exec(
-        *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env={**os.environ, "LC_ALL": "C"}
-    )
     try:
-        output, _ = await asyncio.wait_for(proc.communicate(), limit_s)
+        code, output = await run_program(*argv, stderr=subprocess.STDOUT, env={**os.environ, "LC_ALL": "C"}, limit_s=limit_s)
     except TimeoutError:
-        with contextlib.suppress(ProcessLookupError):
-            proc.kill()
-        with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(proc.wait(), 5)
         raise TimeoutError(f"{argv[0]} did not finish within {limit_s:g} s") from None
-    return proc.returncode or 0, output.decode("utf-8", errors="replace").strip()
+    return code, output.decode("utf-8", errors="replace").strip()
 
 
 # ---------------------------

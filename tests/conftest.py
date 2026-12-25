@@ -7,13 +7,11 @@ import os
 import stat
 import sys
 import threading
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
-
-from hddfancontrol_webui.supervisor import Daemon
 
 ScriptMaker = Callable[[str, str], str]
 HangThreads = Callable[[], threading.Event]
@@ -109,36 +107,13 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
             monkeypatch.delenv(name, raising=False)
 
 
-@pytest.fixture(autouse=True)
-async def _stop_programs(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]:
-    """Stop the programs a test left running, as one that fails before its own stop does.
-
-    The loop of a test is closed by cancelling every task it still has. Up
-    to Python 3.13, a Daemon cancelled that way while its program is being
-    started never ends: asyncio's own task that connects the pipes of the
-    program is cancelled with it, and the wait for the exit of the program
-    is then never woken. pytest hung there instead of reporting the test
-    that failed. Stopped here, one after the other, no Daemon is left for
-    the loop to cancel.
-    """
-    started: list[Daemon] = []
-    start = Daemon.start
-
-    def tracked(daemon: Daemon, args: list[str]) -> None:
-        started.append(daemon)
-        start(daemon, args)
-
-    monkeypatch.setattr(Daemon, "start", tracked)
-    yield
-    for daemon in started:
-        await daemon.stop()
-
-
 @pytest.fixture
-def hang_threads() -> Iterator[HangThreads]:
+async def hang_threads() -> AsyncIterator[HangThreads]:
     """Call it in a running loop: from then on every thread that asyncio.to_thread shares waits, until the event it gives is set.
 
     As when each of them waits for a /config whose disk does not answer.
+    Asynchronous, so that they are let go before the loop of the test is
+    closed, which waits for them.
     """
     answers = threading.Event()
 

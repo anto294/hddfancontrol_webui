@@ -245,6 +245,19 @@ too old, and back to its chip at the stop. The names of the drives are read on t
 loop again (they were moved to a thread on 2026-11-17, should `/dev` hang): `/dev` is in
 memory, and they take less than a millisecond. (2026-12-25)
 
+**Programs are started from a thread.** `aio.start_program` stands in for
+`asyncio.create_subprocess_exec`: a daemon thread for each program starts it and waits
+for its end. Why: asyncio starts a program on the event loop, and that call returns only
+once the kernel has read the program from its disk. The image of a container is often on
+the pool of `/config` or of the drives. When that one did not answer, the next SMART
+reading, or the next start of hddfancontrol or hd-idle, stopped all that the core does,
+with the fans at their last speed. Seen in a VM: a drive at 61 °C with a maximum of 50,
+and a fan that stayed at 43 % until the disk was back; now it goes to full speed at the
+next look, and the page goes on. Whoever gives up meanwhile (a restart, a stop) leaves
+no program behind: it is killed as soon as it has started. With Python 3.11 programs are
+started without `vfork`, because its first releases (Debian 12 has 3.11.2) hold every
+thread for that long. (2026-12-25)
+
 **The temperature samples of an earlier run of hddfancontrol are fenced off.** Before
 each start of hddfancontrol, `TempLog.fence` records where the file ends, and nothing
 reads what comes before again. Why: drives and extra sensors are told apart by

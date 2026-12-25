@@ -492,7 +492,8 @@ async def test_the_alerts_go_out_while_the_database_does_not_answer(
     def sample(minute: int, temp: float) -> None:
         when = f"{RECENT[:10]}T00:{minute:02}:00Z"
         line = {"time_utc": when, "measures": [{"device": "sda", "temp_celcius": temp}]}
-        monitor.temp_log.path.write_text(json.dumps(line) + "\n")
+        with monitor.temp_log.path.open("a") as log:  # as hddfancontrol does: written over, it may look the same as before
+            log.write(json.dumps(line) + "\n")
 
     monitor = conditions_monitor(tmp_path, fake_sys, fake_dev, drive_temp_max=50, notify_url="http://192.0.2.1/x")
     monitor.alerts = Alerts(monitor._settings, logged.append, sender, store=monitor.history)

@@ -40,7 +40,7 @@ Without a usable gateway user (as root: a missing user, root itself or root's gr
 there is no gateway and no web UI, but the core still controls the fans. It never
 falls back to `nobody`.
 
-Every program is started with `asyncio.create_subprocess_exec`, never through a shell,
+Every program of the core is started with `aio.start_program`, never through a shell,
 and every value that reaches a command line has been checked by `settings.from_dict`.
 
 ## Inside the core
@@ -62,7 +62,9 @@ and every value that reaches a command line has been checked by `settings.from_d
 | `privsep.py`, `tls.py`, `auth.py` | The gateway's user and folders, TLS, credentials |
 
 Nothing blocks the event loop: file and SQLite work goes through
-`asyncio.to_thread`, programs through `asyncio.create_subprocess_exec`.
+`asyncio.to_thread`, programs through `aio.start_program`. That one starts each program
+from a thread of its own: asyncio starts them on the event loop, which stands still until
+the kernel has read the program from its disk ([why](decisions.md#fan-control)).
 
 The control of the fans waits for none of those threads. They are few (asyncio starts
 four more than there are processors), and when the disk of `/config` does not answer,

@@ -539,16 +539,13 @@ class Program:
 
     def terminate(self) -> None:
         """SIGTERM."""
-        if self.returncode is not None:
-            raise ProcessLookupError
-        if not self._stubborn:
+        if self.returncode is None and not self._stubborn:
             self._task.cancel()
 
     def kill(self) -> None:
         """SIGKILL."""
-        if self.returncode is not None:
-            raise ProcessLookupError
-        self._task.cancel()
+        if self.returncode is None:
+            self._task.cancel()
 
     async def wait(self) -> int | None:
         """Wait for its end."""
@@ -573,9 +570,9 @@ class Programs:
         self.hangs_until = self.fails_until = 0.0
 
     async def spawn(self, *argv: str, **_options: Any) -> Program:
-        """Stand in for asyncio.create_subprocess_exec."""
+        """Stand in for aio.start_program."""
         await asyncio.sleep(self.rng.choice((0, 0.01, 0.2)))
-        self.host.start_thread(self.rng)  # up to Python 3.11 one waits for each program
+        self.host.start_thread(self.rng)  # one starts each program and waits for its end
         if self.rng.random() < 0.01:
             raise FileNotFoundError(2, "No such file or directory")
         self.running.append(Program(self, argv))
@@ -1513,7 +1510,7 @@ def _install(host: Host, programs: Programs, rng: random.Random, story: Story) -
     steady = types.SimpleNamespace(monotonic=lambda: clock.now)
     for where, name, fake in (
         (asyncio, "to_thread", to_thread),
-        (asyncio, "create_subprocess_exec", programs.spawn),
+        (supervisor, "start_program", programs.spawn),
         (fancontrol, "time", steady),
         (fancontrol, "datetime", Datetime),
         (supervisor, "time", steady),

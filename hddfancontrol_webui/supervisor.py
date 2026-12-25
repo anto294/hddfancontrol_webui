@@ -18,6 +18,7 @@ import asyncio
 import contextlib
 import queue
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -28,7 +29,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .aio import cancel_and_wait
+from .aio import Program, cancel_and_wait, start_program
 from .const import (
     HDDFANCONTROL_BIN,
     HDIDLE_BIN,
@@ -201,24 +202,22 @@ class LogBuffer:
 # ---------------------------
 #   _terminate
 # ---------------------------
-async def _terminate(proc: asyncio.subprocess.Process) -> None:
+async def _terminate(proc: Program) -> None:
     """Ask a process to stop, and kill it if it does not in time."""
     if proc.returncode is not None:
         return
-    with contextlib.suppress(ProcessLookupError):
-        proc.terminate()
+    proc.terminate()
     try:
         await asyncio.wait_for(proc.wait(), STOP_TIMEOUT)
     except TimeoutError:
-        with contextlib.suppress(ProcessLookupError):
-            proc.kill()
+        proc.kill()
         await proc.wait()
 
 
 # ---------------------------
 #   _pump
 # ---------------------------
-async def _pump(proc: asyncio.subprocess.Process, log: Callable[[str], None]) -> None:
+async def _pump(proc: Program, log: Callable[[str], None]) -> None:
     """Pass every line of the output of a process to log, until it closes."""
     if proc.stdout is None:
         return
@@ -306,18 +305,18 @@ class Daemon:
                         "group": self._user[1],
                         "extra_groups": [],
                         "umask": 0o077,
-                        "stdin": asyncio.subprocess.DEVNULL,
+                        "stdin": subprocess.DEVNULL,
                         "start_new_session": True,
                     }
-                proc = await asyncio.create_subprocess_exec(
+                proc = await start_program(
                     self.binary,
                     *args,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.STDOUT,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
                     env=self._env,
                     **extra,
                 )
-            except Exception as err:  # not only an OSError: no thread for its watcher is a RuntimeError (Python 3.11)
+            except Exception as err:  # not only an OSError: no thread for it is a RuntimeError
                 log(f"Cannot start {self.binary}: {err}")
                 self.state = "failed"
             else:
@@ -1286,15 +1285,15 @@ class Supervisor:
                 result.update(status="failed", error=match.group(1))
 
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await start_program(
                 self.hddfancontrol.binary,
                 "-v",
                 "INFO",
                 "pwm-test",
                 "--pwm",
                 path,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
             )
         except OSError as err:
             log(f"Cannot start {self.hddfancontrol.binary}: {err}")

@@ -643,14 +643,14 @@ async def test_a_daemon_run_as_another_user_gets_no_terminal(
     """
     import os
 
-    real = asyncio.create_subprocess_exec
+    real = supervisor_module.start_program
     changes: list[dict[str, Any]] = []
 
     async def as_me(*args: Any, **kwargs: Any) -> Any:
         changes.append({key: kwargs.pop(key) for key in ("user", "group", "extra_groups") if key in kwargs})
         return await real(*args, **kwargs)
 
-    monkeypatch.setattr(supervisor_module.asyncio, "create_subprocess_exec", as_me)
+    monkeypatch.setattr(supervisor_module, "start_program", as_me)
     logs = LogBuffer(echo=False)
     body = (
         "import os\n"
@@ -2496,9 +2496,29 @@ async def test_the_fans_are_given_back_at_the_stop_whatever_failed_before(
     assert read(mode) == "5\n"
 
 
+def test_a_loop_that_closes_as_a_daemon_starts_leaves_no_program(make_script: ScriptMaker) -> None:
+    """As that of a test that fails then: it cancels every task at once, and must still end."""
+    logs, pids = LogBuffer(echo=False), []
+
+    async def fails(turns: int) -> None:
+        daemon = Daemon("x", make_script("steady", "time.sleep(60)"), logs)
+        daemon.start([])
+        for _ in range(turns):
+            await asyncio.sleep(0.005)
+        pids.append(daemon.pid)
+
+    for turns in range(6):
+        asyncio.run(fails(turns))
+    for thread in threading.enumerate():
+        if thread.name == "program":
+            thread.join(10)
+            assert not thread.is_alive()
+    assert pids[0] is None and pids[-1] is not None  # cancelled before, and after, it started
+
+
 async def test_a_daemon_is_tried_again_after_any_error(make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Not only one of the system: with Python 3.11, no thread for the watcher of the process is a RuntimeError."""
-    real, spawn, failures = asyncio.sleep, asyncio.create_subprocess_exec, []
+    """Not only one of the system: no thread to start the program is a RuntimeError."""
+    real, spawn, failures = asyncio.sleep, supervisor_module.start_program, []
 
     async def quick(_: float) -> None:
         await real(0.01)
@@ -2512,7 +2532,7 @@ async def test_a_daemon_is_tried_again_after_any_error(make_script: ScriptMaker,
     logs = LogBuffer(echo=False)
     daemon = Daemon("x", make_script("steady", "time.sleep(60)"), logs)
     monkeypatch.setattr(supervisor_module.asyncio, "sleep", quick)
-    monkeypatch.setattr(supervisor_module.asyncio, "create_subprocess_exec", failing)
+    monkeypatch.setattr(supervisor_module, "start_program", failing)
     daemon.start([])
     await wait_for(lambda: daemon.pid is not None)
     assert daemon.state == "running" and daemon.restarts == 2
