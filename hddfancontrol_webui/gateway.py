@@ -137,8 +137,11 @@ REFUSED_LOG_PERIOD = 3600.0
 REFUSED_LOG_MAX = 20
 # The endpoints the gateway answers itself.
 GATEWAY_API = ("/api/login", "/api/logout", "/api/setup", "/api/auth")
-# Requests to the core: the slowest are a SMART read of every drive and a notification test.
+# How long the core may be silent. The slowest requests are a save or a restart, which wait for the
+# daemons to stop (STOP_TIMEOUT), and a notification test.
 CORE_TIMEOUT_S = 120.0
+# The pieces in which forward passes on an answer without a length.
+PIECE_BYTES = 64 * 1024
 CLIENT_MAX_SIZE = 64 * 1024
 # Headers passed from the client to the core, and back.
 FORWARD_HEADERS = ("Content-Type", "Accept")
@@ -633,6 +636,17 @@ async def security_headers(request: web.Request, handler: Handler) -> web.Stream
         response = await handler(request)
     except web.HTTPException as exc:
         response = exc
+    _add_security_headers(request, response)
+    if isinstance(response, web.HTTPException):
+        raise response
+    return response
+
+
+# ---------------------------
+#   _add_security_headers
+# ---------------------------
+def _add_security_headers(request: web.Request, response: web.StreamResponse) -> None:
+    """The headers of security_headers, on an answer that is not sent yet."""
     headers = response.headers
     headers.setdefault("Content-Security-Policy", CONTENT_SECURITY_POLICY)
     headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -647,9 +661,6 @@ async def security_headers(request: web.Request, handler: Handler) -> web.Stream
         # Keep the pages and static files, but ask every time (a cheap 304):
         # after an update the browser must not run the old app.js.
         headers.setdefault("Cache-Control", "no-cache")
-    if isinstance(response, web.HTTPException):
-        raise response
-    return response
 
 
 # ---------------------------
@@ -937,7 +948,11 @@ async def put_auth(request: web.Request) -> web.Response:
 #   forward
 # ---------------------------
 async def forward(request: web.Request) -> web.StreamResponse:
-    """Pass a request that got through the login to the core, with who sent it, and its answer back."""
+    """Pass a request that got through the login to the core, with who sent it, and its answer back.
+
+    An answer without a length is one that the core sends while it reads it
+    (the CSV of the history): it is passed on in pieces, never held whole.
+    """
     path = request.path
     if not (path.startswith("/api/") or path == "/metrics"):
         raise web.HTTPNotFound()
@@ -950,6 +965,9 @@ async def forward(request: web.Request) -> web.StreamResponse:
     headers[HEADER_CLIENT] = request.remote or ""
     body = await request.read()
     url = "http://core" + request.rel_url.raw_path_qs
+    # The core must not be silent for longer than this. The whole answer may take longer: a big file on a slow network.
+    timeout = aiohttp.ClientTimeout(total=None, connect=CORE_TIMEOUT_S, sock_read=CORE_TIMEOUT_S)
+    begun: web.StreamResponse | None = None
     try:
         async with request.app[CORE].request(
             request.method,
@@ -957,15 +975,29 @@ async def forward(request: web.Request) -> web.StreamResponse:
             data=body or None,
             headers=headers,
             allow_redirects=False,
-            timeout=aiohttp.ClientTimeout(total=CORE_TIMEOUT_S),
+            timeout=timeout,
         ) as answer:
-            content = await answer.read()
             back = {name: answer.headers[name] for name in RETURN_HEADERS if name in answer.headers}
-            return web.Response(status=answer.status, body=content, headers=back)
+            if answer.content_length is not None:
+                return web.Response(status=answer.status, body=await answer.read(), headers=back)
+            begun = web.StreamResponse(status=answer.status, headers=back)
+            _add_security_headers(request, begun)  # now: they leave before security_headers gets the answer
+            await begun.prepare(request)
+            async for piece in answer.content.iter_chunked(PIECE_BYTES):
+                await begun.write(piece)
+            return begun
     except (aiohttp.ClientError, TimeoutError) as err:
-        # Not the path: it comes from the client, and must not write lines of its own in the log.
-        _LOGGER.warning("The core did not answer a request: %s", err)
-        return json_error(502, "core_unavailable")
+        if begun is None:
+            # Not the path: it comes from the client, and must not write lines of its own in the log.
+            _LOGGER.warning("The core did not answer a request: %s", err)
+            return json_error(502, "core_unavailable")
+        if not isinstance(err, aiohttp.ClientConnectionResetError):  # that one is the browser gone, not the core
+            _LOGGER.warning("The core stopped in the middle of an answer: %s", err)
+        # Too late for another answer. The connection closes without the end of this one, or the
+        # browser would take the part of the file that it has for the whole.
+        if request.transport is not None:
+            request.transport.abort()
+        return begun
 
 
 # ---------------------------

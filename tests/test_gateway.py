@@ -41,13 +41,17 @@ Client = TestClient[Any, Any]
 
 
 class Gateway:
-    """A gateway in front of a fake core on a Unix socket, with what the core received and the log."""
+    """A gateway in front of a fake core on a Unix socket, with what the core received and the log.
 
-    def __init__(self, client: Client, seen: list[dict[str, Any]], lines: list[str]) -> None:
+    The fake core sends /api/history.csv in two pieces, the second once go_on is set; csv_end says how it ended.
+    """
+
+    def __init__(self, client: Client, seen: list[dict[str, Any]], lines: list[str], go_on: asyncio.Event) -> None:
         """Keep the client and the records."""
         self.client = client
         self.seen = seen
         self.lines = lines
+        self.go_on = go_on
 
 
 GatewayMaker = Callable[..., Awaitable[Gateway]]
@@ -58,8 +62,26 @@ async def make_gateway(aiohttp_client: Any, tmp_path: Path) -> AsyncIterator[Gat
     """Build a gateway; the fake core answers every path with what it received."""
     runners: list[web.AppRunner] = []
     seen: list[dict[str, Any]] = []
+    go_on = asyncio.Event()
 
-    async def echo(request: web.Request) -> web.Response:
+    async def csv(request: web.Request) -> web.StreamResponse:
+        answer = web.StreamResponse(
+            headers={"Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="h.csv"'}
+        )
+        await answer.prepare(request)
+        if request.method == "HEAD":
+            return answer
+        await answer.write(b"a,b\n")
+        await go_on.wait()
+        if "cut" in request.query:
+            assert request.transport is not None
+            request.transport.abort()
+            return answer
+        with contextlib.suppress(ConnectionResetError):  # as the core does
+            await answer.write(b"1,2\n" * 100_000)
+        return answer
+
+    async def echo(request: web.Request) -> web.StreamResponse:
         body = await request.read()
         record = {
             "method": request.method,
@@ -69,9 +91,9 @@ async def make_gateway(aiohttp_client: Any, tmp_path: Path) -> AsyncIterator[Gat
         }
         seen.append(record)
         if request.path == "/api/history.csv":
-            return web.Response(
-                text="a,b\n", content_type="text/csv", headers={"Content-Disposition": 'attachment; filename="h.csv"'}
-            )
+            return await csv(request)
+        if request.path == "/api/silent":
+            await go_on.wait()
         return web.json_response({"core": True, "path": request.path_qs}, status=418 if request.path == "/api/teapot" else 200)
 
     async def make(
@@ -101,9 +123,10 @@ async def make_gateway(aiohttp_client: Any, tmp_path: Path) -> AsyncIterator[Gat
             hosts=hosts,
         )
         client: Client = await aiohttp_client(app)
-        return Gateway(client, seen, lines)
+        return Gateway(client, seen, lines, go_on)
 
     yield make
+    go_on.set()
     for runner in runners:
         await runner.cleanup()
 
@@ -247,8 +270,6 @@ async def test_login_flow_and_forwarding(make_gateway: GatewayMaker) -> None:
     assert "auth" not in await (await client.get("/api/status")).json()  # the core's answer, as it is
     teapot = await client.get("/api/teapot")
     assert teapot.status == 418
-    csv = await client.get("/api/history.csv")
-    assert csv.content_type == "text/csv" and "h.csv" in csv.headers["Content-Disposition"]
     assert (await client.get("/elsewhere")).status == 404
     assert any("Login of anto" in line for line in gw.lines) and any("Wrong login" in line for line in gw.lines)
     await client.post("/api/logout", headers=FETCH)
@@ -265,6 +286,61 @@ async def test_headers(make_gateway: GatewayMaker) -> None:
         assert "form-action 'none'" in headers["Content-Security-Policy"], path
         assert headers["X-Content-Type-Options"] == "nosniff" and headers["Cross-Origin-Opener-Policy"] == "same-origin"
         assert "camera=()" in headers["Permissions-Policy"] and headers["Server"] == "hddfancontrol-webui"
+
+
+async def test_a_long_answer_is_passed_on_as_it_comes(make_gateway: GatewayMaker) -> None:
+    """The CSV reaches the browser while the core still writes it, never held whole, with the headers of every answer."""
+    gw = await logged_in(make_gateway)
+    response = await asyncio.wait_for(gw.client.get("/api/history.csv"), 5)
+    headers = response.headers
+    assert response.status == 200 and response.content_type == "text/csv" and "h.csv" in headers["Content-Disposition"]
+    assert "Content-Length" not in headers and headers["Cache-Control"] == "no-store"
+    assert "frame-ancestors 'none'" in headers["Content-Security-Policy"] and headers["Server"] == "hddfancontrol-webui"
+    assert headers["X-Content-Type-Options"] == "nosniff"
+    assert await asyncio.wait_for(response.content.readexactly(4), 5) == b"a,b\n"
+    gw.go_on.set()
+    assert await response.read() == b"1,2\n" * 100_000
+    head = await gw.client.head("/api/history.csv")
+    assert head.status == 200 and await head.read() == b"" and "h.csv" in head.headers["Content-Disposition"]
+    assert (await gw.client.get("/api/status")).status == 200
+
+
+async def test_a_long_answer_cut_short_is_not_taken_for_whole(
+    make_gateway: GatewayMaker, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The core stops in the middle: the download fails in the browser too, instead of ending as if nothing was missing."""
+    gw = await logged_in(make_gateway)
+    response = await gw.client.get("/api/history.csv?cut=1")
+    assert response.status == 200
+    gw.go_on.set()
+    with pytest.raises(aiohttp.ClientError):
+        await response.read()
+    assert "The core stopped in the middle of an answer" in caplog.text and "Traceback" not in caplog.text
+    assert (await gw.client.get("/api/status")).status == 200
+
+
+async def test_a_browser_that_leaves_a_download_is_no_error(
+    make_gateway: GatewayMaker, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Whoever asked goes away before the end: nothing in the log, and the gateway goes on."""
+    gw = await logged_in(make_gateway)
+    gw.client.server.handler.handler_cancellation = False  # only the server of the tests cancels the handler then
+    response = await gw.client.get("/api/history.csv")
+    assert await response.content.readexactly(4) == b"a,b\n"
+    response.close()
+    await asyncio.sleep(0.05)
+    gw.go_on.set()
+    await asyncio.sleep(0.1)
+    assert (await gw.client.get("/api/status")).status == 200
+    assert caplog.text == ""
+
+
+async def test_a_silent_core_is_given_up(make_gateway: GatewayMaker, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A core that takes a request and never answers: a 502 after CORE_TIMEOUT_S, not a page that waits for ever."""
+    monkeypatch.setattr(gateway_module, "CORE_TIMEOUT_S", 0.2)
+    gw = await logged_in(make_gateway)
+    response = await asyncio.wait_for(gw.client.get("/api/silent"), 5)
+    assert response.status == 502 and (await response.json())["error"] == "core_unavailable"
 
 
 async def test_csrf(make_gateway: GatewayMaker) -> None:

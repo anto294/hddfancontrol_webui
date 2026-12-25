@@ -59,6 +59,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   Gigabyte motherboard, often those of SYS_FAN4 to SYS_FAN6, shut the machine down, unplug
   it for a minute and start it again.** On bare metal do not run `sensors-detect` by hand
   there either: the README says what to do instead.
+- **Downloading the history as CSV can no longer stop the web UI.** The file was built
+  whole in memory. With 8 drives, 6 fans and a week of data or more, that took over 250 MB,
+  more than the limit of the example `docker-compose.yml` (256 MB for everything) and of
+  the bare metal service (192 MB): the system then killed the web UI, and the fans stayed
+  at their last speed until it had started again. The file is now sent while it is read,
+  with 20 MB of memory, and the download starts at once.
 - **Spin-down works for a drive that a virtual machine or LVM uses whole.** hd-idle 1.21
   looks only at the partitions of a drive, or at the first volume on it. A drive with
   partitions passed whole to a virtual machine (on Proxmox VE for example), or a whole

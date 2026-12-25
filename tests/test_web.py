@@ -732,10 +732,13 @@ async def test_history_csv(make_client: ClientMaker) -> None:
     history = client.app[MONITOR].history
     history.record(int(time.time()) - 60, [("pwm", PWM1, 50.0), ("temp", DRIVE, 41.5)])
     response = await client.get("/api/history.csv?hours=1")
-    assert response.status == 200 and response.content_type == "text/csv"
+    assert response.status == 200 and response.content_type == "text/csv" and response.charset == "utf-8"
+    assert "Content-Length" not in response.headers  # sent while it is read
+    head = await client.head("/api/history.csv?hours=1")  # on the same connection: a body would spoil the next answer
+    assert head.status == 200 and head.headers["Content-Disposition"] == response.headers["Content-Disposition"]
     assert 'filename="hddfancontrol-history-1h.csv"' in response.headers["Content-Disposition"]
     lines = (await response.text()).splitlines()
-    assert lines[0] == "time_utc,kind,name,label,value"
+    assert lines[0] == "time_utc,kind,name,label,value" and len(lines) == len(set(lines)) >= 3
     assert any(line.endswith(f"pwm,{PWM1},Back 1,50.0") for line in lines)
     assert any(f"temp,{DRIVE},,41.5" in line for line in lines)
     assert (await client.get("/api/history.csv?hours=x")).status == 400
@@ -744,6 +747,44 @@ async def test_history_csv(make_client: ClientMaker) -> None:
     await client.put("/api/labels", json={"key": PWM1, "label": "=HYPERLINK(1)"}, headers=FETCH)
     lines = (await (await client.get("/api/history.csv?hours=1")).text()).splitlines()
     assert any(line.endswith(f"pwm,{PWM1},'=HYPERLINK(1),50.0") for line in lines)
+
+
+async def test_history_csv_left_in_the_middle(
+    make_client: ClientMaker, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Whoever downloads it goes away: the rest is not read, and nothing is logged."""
+    read = []
+
+    def many(*_: Any) -> Any:
+        for number in range(200):
+            read.append(number)
+            yield {"kind": "temp", "name": f"/dev/{number}", "points": [[1_800_000_000 + i, 40.0] for i in range(5000)]}
+
+    client = await make_client()
+    client.server.handler.handler_cancellation = False  # only the server of the tests cancels the handler then
+    monkeypatch.setattr(History, "read_series", many)
+    response = await client.get("/api/history.csv")
+    await response.content.readexactly(1000)
+    response.close()
+    before = -1
+    while before != len(read):
+        before = len(read)
+        await asyncio.sleep(0.1)
+    assert 0 < len(read) < 200 and "Error handling request" not in caplog.text
+
+
+async def test_history_csv_without_samples_or_database(make_client: ClientMaker, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nothing recorded: the names of the columns alone. A database that cannot be read is an error, not an empty file."""
+    client = await make_client()
+    monkeypatch.setattr(History, "read_series", lambda *_: iter(()))
+    assert await (await client.get("/api/history.csv")).text() == "time_utc,kind,name,label,value\r\n"
+
+    def broken(*_: Any) -> Any:
+        raise sqlite3.DatabaseError("database disk image is malformed")
+        yield
+
+    monkeypatch.setattr(History, "read_series", broken)
+    assert (await client.get("/api/history.csv")).status == 500
 
 
 def test_csv_cells_that_start_a_formula() -> None:

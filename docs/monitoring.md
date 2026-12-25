@@ -17,11 +17,14 @@ into at most `HISTORY_MAX_POINTS` (600) buckets per series, so a chart of a year
 light for the page as one of an hour. It reads one series at a time and goes from bucket
 to bucket along the key (`_BUCKETS`), without a sort: a year of 8 drives and 6 fans, 21
 million samples, takes about 1 s on a fast processor, and the recorder waits only for
-the series being read. Every hour `purge` drops samples older than `history_days` and
-empty series, and `forget_smart` drops the SMART data of drives no longer monitored;
-while `settings.json` is broken (the environment stands in) neither runs, and the log
-says so once. A corrupt database is set aside and a new one started, so the start never
-fails on it.
+the series being read. `GET /api/history.csv` averages into at most `CSV_MAX_POINTS`
+(20,000) buckets and is sent while it is read, one series at a time (`read_series`), so
+that it never takes more memory than one series.
+
+Every hour `purge` drops samples older than `history_days` and empty series, and
+`forget_smart` drops the SMART data of drives no longer monitored; while `settings.json`
+is broken (the environment stands in) neither runs, and the log says so once. A corrupt
+database is set aside and a new one started, so the start never fails on it.
 
 The same database keeps the last SMART summary per drive, the notes on alerts and a
 small `meta` table (last summary sent, fan wear baselines, fans seen turning, self-test times).

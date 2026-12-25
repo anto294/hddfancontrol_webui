@@ -434,8 +434,16 @@ without it the driver always does. (2026-12-24)
 ## Data
 
 **History and SMART summaries in SQLite.** Why: one file, no server, queries that
-average into a fixed number of points so a chart of a year costs the same as one of an
-hour. (2026-11-16)
+average into a fixed number of points, so a chart of a year is as light for the page as
+one of an hour. (2026-11-16)
+
+**The CSV of the history is sent while it is read, one series at a time.** The gateway
+passes it on in pieces too. Why: both processes built it whole. With 8 drives and 6 fans,
+a month (27 MB of text) took the core from 51 to 255 MB and the gateway from 59 to 109,
+past the 256 MB of `docker-compose.yml` and the 192 MB of the systemd unit: the kernel
+killed the core, which drives the fans, because of a download. Now it takes 20 MB. An
+error in the middle can only close the connection, since the answer has begun: the
+browser then reports a download that failed. (2026-12-25)
 
 **Drives are recorded under a stable `/dev/disk/by-id` name (`wwn-` first), never
 `sdX`.** Why: `sdX` names can change at a reboot and would mix two drives' histories.

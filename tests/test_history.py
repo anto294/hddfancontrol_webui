@@ -61,6 +61,18 @@ def test_query_averages_the_samples_of_each_bucket(tmp_path: Path) -> None:
     history.close()
 
 
+def test_read_series_reads_one_at_a_time(tmp_path: Path) -> None:
+    """A series is read when it is asked for, not before: the CSV of a year is never whole in memory."""
+    history = History(tmp_path / "history.db")
+    history.record(NOW, [("temp", "sda", 40.0), ("temp", "sdb", 41.0)])
+    series = history.read_series(NOW - 60, NOW, 1)
+    assert next(series) == {"kind": "temp", "name": "sda", "points": [[NOW, 40.0]]}
+    history.record(NOW - 1, [("temp", "sda", 30.0), ("temp", "sdb", 31.0)])  # the lock is free between two series
+    assert next(series) == {"kind": "temp", "name": "sdb", "points": [[NOW - 1, 31.0], [NOW, 41.0]]}
+    assert next(series, None) is None
+    history.close()
+
+
 def test_series_survive_reopening(tmp_path: Path) -> None:
     """Series ids are read back, and purge removes old samples."""
     path = tmp_path / "history.db"
