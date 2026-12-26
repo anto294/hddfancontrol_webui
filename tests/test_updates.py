@@ -127,6 +127,24 @@ async def test_builds_that_are_no_release_never_ask(aiohttp_server: Any) -> None
     assert seen == []
 
 
+async def test_github_is_asked_once_a_day(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Not at once at a start, which may be one of many in a row, and then every CHECK_PERIOD, whatever came of it."""
+    done: list[Any] = []
+
+    async def note(what: Any) -> None:
+        """A wait, or a question: enough after five of them."""
+        done.append(what)
+        if len(done) == 5:
+            raise asyncio.CancelledError
+
+    check = UpdateCheck("0.12.0", lambda text: None)
+    monkeypatch.setattr(check, "check", lambda: note("asked"))
+    monkeypatch.setattr(updates.asyncio, "sleep", note)
+    with pytest.raises(asyncio.CancelledError):
+        await check.run()
+    assert done == [60, "asked", 24 * 3600, "asked", 24 * 3600]
+
+
 async def test_run_checks_after_a_delay_then_daily(aiohttp_server: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """run waits FIRST_CHECK_DELAY, then checks every CHECK_PERIOD until cancelled."""
     url, seen = await serve(aiohttp_server, [(200, {"tag_name": "v0.13.0"})] * 3)
