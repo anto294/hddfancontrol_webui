@@ -14,6 +14,7 @@ import json
 import os
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -121,6 +122,24 @@ async def until(what: Callable[[], Any], seconds: float = 20.0) -> Any:
     return found
 
 
+async def page_answers(port: int) -> bool:
+    """Whether the gateway answers on its port, for itself and for the core behind it."""
+    try:
+        async with aiohttp.ClientSession() as session, session.get(f"http://127.0.0.1:{port}/healthz") as answer:
+            return answer.status == 200
+    except aiohttp.ClientError:
+        return False
+
+
+def still_running(folder: Path) -> list[str]:
+    """The command lines of the programs of make_script that run."""
+    found = []
+    for process in Path("/proc").glob("[0-9]*/cmdline"):
+        with contextlib.suppress(OSError):  # it has ended meanwhile
+            found.append(process.read_text(errors="replace").replace("\0", " "))
+    return [line for line in found if f"{folder}/bin/" in line]
+
+
 # Asks the core for something and expects this status, as the gateway does: ask(method, url, body, status).
 Ask = Callable[..., Awaitable[Any]]
 
@@ -130,7 +149,8 @@ async def running_core(tmp_path: Path, make_script: ScriptMaker, short_path: Pat
     """Run the core with its /config in tmp_path: how to ask it for something, its log, and its process.
 
     At the end it is stopped with SIGTERM. The event loop must have opened
-    no file, and every fan is as its chip had it.
+    no file, every fan is as its chip had it, nothing that it started still
+    runs, and no other user can read what is in /config.
     """
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -164,6 +184,7 @@ async def running_core(tmp_path: Path, make_script: ScriptMaker, short_path: Pat
     try:
         path = await until(lambda: next(short_path.glob("*/core.sock"), None) or core.poll() is not None)
         assert isinstance(path, Path), log.read_text()
+        await until(lambda: stat.S_IMODE(path.stat().st_mode) == 0o600)  # nobody else can ask the core for anything
         async with aiohttp.ClientSession(connector=aiohttp.UnixConnector(str(path))) as session:
 
             async def ask(method: str, url: str, body: Any = None, status: int = 200) -> Any:
@@ -173,14 +194,21 @@ async def running_core(tmp_path: Path, make_script: ScriptMaker, short_path: Pat
                     return json.loads(text) if "json" in answer.content_type else text
 
             yield ask, log, core
+        end = time.monotonic() + 20
+        while not await page_answers(port):
+            assert time.monotonic() < end, log.read_text()
+            await asyncio.sleep(0.05)
         core.send_signal(signal.SIGTERM)
         assert await asyncio.to_thread(core.wait, 20) == 0, log.read_text()
+        assert not await page_answers(port) and still_running(tmp_path) == []
+        await until(lambda: not path.parent.exists(), 1)  # the folder of the socket
     finally:
         with contextlib.suppress(ProcessLookupError):  # it has ended, and all that it started
             os.killpg(core.pid, signal.SIGKILL)
         core.wait()
     assert (tmp_path / "sys/class/hwmon/hwmon2/pwm1_enable").read_text() == "5\n"  # the mode of its chip
     assert json.loads((tmp_path / "opened.json").read_text()) == [], log.read_text()
+    assert [path for path in (tmp_path / "config").rglob("*") if path.stat().st_mode & 0o077] == []
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="as root the gateway needs the user of the image")
@@ -232,6 +260,7 @@ async def test_it_starts_whatever_config_is_like(
     config = tmp_path / "config"
     config.mkdir()
     (config / "settings.json").write_text(json.dumps(SETTINGS))
+    (config / "settings.json").chmod(0o644)  # as an older version left it
     before = History(config / "history.db")
     before.record(int(time.time()) - 1800, [("rpm", PWM1, 777.0)])
     before.close()
