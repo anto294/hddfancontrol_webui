@@ -970,6 +970,13 @@ the login page after the right password, without a word, for as long as that coo
 name over HTTPS has the prefix `__Host-`: no other host of the same domain can set it.
 (2026-12-26)
 
+**The self-signed certificate lasts ten years** (`CERT_DAYS`). Why: with each new one every
+browser warns again. Apple wants 825 days at most, but its systems do not check that of a
+certificate that the user has trusted, and of any other they add it to the reasons of a warning
+that can be passed all the same (`SecPolicyCheckOtherTrustValidityPeriod` and
+`SecPolicyChecks.list` in the sources of its Security framework; not tried on an iPhone).
+(2026-12-27)
+
 **The gateway writes the self-signed certificate that `openssl` prints.** Why: on a full
 disk `openssl` ends as if all were well, and leaves two empty files. They were there, so
 they were never made again, and HTTPS was off for good; without their folder the gateway
