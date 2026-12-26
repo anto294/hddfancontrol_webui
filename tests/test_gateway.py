@@ -284,6 +284,48 @@ async def test_login_flow_and_forwarding(make_gateway: GatewayMaker) -> None:
     assert not client.app[AUTH].session_valid(token)
 
 
+async def test_a_body_that_is_no_form_is_refused(make_gateway: GatewayMaker) -> None:
+    """A field that is missing or no text is a 400, never an error of ours with its traceback; and no folder is listed."""
+    setup, gw = await make_gateway(), await logged_in(make_gateway)
+    forms: tuple[tuple[Client, str, str, dict[str, Any]], ...] = (
+        (setup.client, "POST", "/api/setup", {"code": "x", "username": "a", "password": "b"}),
+        (gw.client, "POST", "/api/login", dict(GOOD)),
+        (gw.client, "PUT", "/api/auth", {"username": "a", "password": "b", "current": "c"}),
+    )
+    for client, method, path, form in forms:
+        for body in ([], "text", 5, *({**form, key: value} for key in form for value in (5, None, [], {}))):
+            answer = await client.request(method, path, json=body, headers=FETCH)
+            assert (answer.status, (await answer.json())["error"]) == (400, "invalid_document"), (path, body)
+    for folder in ("/static/", "/static/i18n/"):
+        answer = await gw.client.get(folder)
+        assert answer.status in (403, 404) and "json" not in await answer.text()
+
+
+async def test_every_wrong_guess_waits(make_gateway: GatewayMaker, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A wrong password or code is answered AUTH_FAILURE_DELAY later, wherever it is asked for."""
+    login, setup, stored = await make_gateway(CREDENTIALS), await make_gateway(), await make_gateway()
+    first = {**GOOD, "code": stored.client.app[SETUP].code}
+    assert (await stored.client.post("/api/setup", json=first, headers=FETCH)).status == 200
+    waited: list[float] = []
+    real = asyncio.sleep
+
+    async def sleep(delay: float, result: Any = None) -> Any:
+        waited.append(delay)
+        return await real(0 if delay == 1234.5 else delay, result)
+
+    monkeypatch.setattr(gateway_module, "AUTH_FAILURE_DELAY", 1234.5)
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    wrong = {**GOOD, "password": "not-the-password"}
+    basic = "Basic " + base64.b64encode(b"anto:not-the-password").decode()
+    answers = [
+        await login.client.post("/api/login", json=wrong, headers=FETCH),
+        await login.client.get("/metrics", headers={"Authorization": basic}),
+        await setup.client.post("/api/setup", json={**wrong, "code": "0000"}, headers=FETCH),
+        await stored.client.put("/api/auth", json={**GOOD, "current": "not-the-password"}, headers=FETCH),
+    ]
+    assert [answer.status for answer in answers] == [401, 401, 401, 400] and waited.count(1234.5) == 4
+
+
 async def test_headers(make_gateway: GatewayMaker) -> None:
     """Every answer has the security headers and no server version."""
     gw = await make_gateway(CREDENTIALS)
