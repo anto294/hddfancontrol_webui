@@ -148,6 +148,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   the first start (**Waiting for settings**), or when a drive has a very long name: the title
   and the state are cut, the buttons always fit. Nor does it when an alert names a drive with
   a long name, or on an iPhone in **Settings**, where the menu of the names of a drive did it.
+- On an iPhone the window with the details of a drive stays between the bars of Safari. It was
+  a little higher than the room there is, and its close button could end up under them.
 - On an Android phone the ticks in the tables of **Settings** are under their title, not in the
   middle of the space next to it.
 - The summary tells drives of the same model apart: one without a name of its own has

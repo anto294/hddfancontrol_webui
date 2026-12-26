@@ -391,8 +391,10 @@ dialog.details-dialog {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 1rem;
-  width: min(960px, calc(100vw - 32px));
-  max-height: calc(100vh - 32px);
+  /* Of what is seen of the page. 100vh is more than that on an iPhone, as long as the bars of Safari are there: the
+     window went under them, with its close button. */
+  width: min(960px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
   overflow: auto;
 }
 
@@ -1174,7 +1176,8 @@ details.help p {
 
 /* Login */
 .login-page main {
-  min-height: 100vh;
+  min-height: 100vh; /* for the browsers of before 2022 */
+  min-height: 100dvh;
   display: flex;
   align-items: center;
   justify-content: center;

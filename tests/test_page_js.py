@@ -118,6 +118,13 @@ def test_the_text_is_as_large_as_the_browser_is_set_to() -> None:
     assert fixed and [selector for selector in fixed if not selector.startswith(".chart ")] == []
 
 
+def test_nothing_is_higher_than_what_is_seen() -> None:
+    """100vh is more than the screen of an iPhone as long as the bars of Safari are there: it only stands before 100dvh."""
+    css = re.sub(r"/\*.*?\*/", "", (STATIC / "style.css").read_text(encoding="utf-8"), flags=re.DOTALL)
+    assert re.findall(r"100vh[^\n]*\n\s*([^\n]*)", css) == ["min-height: 100dvh;"]
+    assert "100vw" not in css
+
+
 def test_no_form_can_reach_an_address() -> None:
     """A form that the browser sends by itself, before the scripts run, never puts what was typed in the address."""
     pages = {page.name: page.read_text(encoding="utf-8") for page in STATIC.glob("*.html")}
