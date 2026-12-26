@@ -22,7 +22,6 @@ USE_ENTERPRISE = "enterprise"
 USE_DESKTOP = "desktop"
 USE_SURVEILLANCE = "surveillance"
 USE_SSD = "ssd"
-USES = (USE_NAS, USE_ENTERPRISE, USE_DESKTOP, USE_SURVEILLANCE, USE_SSD)
 
 # Brand from the start of the model name, first match wins.
 _BRANDS: list[tuple[re.Pattern[str], str]] = [
