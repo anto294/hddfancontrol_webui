@@ -88,6 +88,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   What the quiet hours had held, or a summary of many drives, could be longer, above all in
   Russian, Arabic, Hindi or Japanese: it came as a file, and a server of your own that takes
   no files refused it, so it was lost. Now it comes in parts.
+- On a phone the page no longer slides sideways when the state in the header is long, as at
+  the first start (**Waiting for settings**), or when a drive has a very long name: the title
+  and the state are cut, the buttons always fit.
 - The summary tells drives of the same model apart: one without a name of its own has
   `(sda)` after its model, as in the alerts.
 - A drive whose name in `/dev/disk/by-id` has a `#` or a `=` can be chosen: the settings

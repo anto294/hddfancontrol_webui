@@ -623,7 +623,7 @@ function renderHeader() {
   const status = state.status;
   if (!status) return;
   const pill = $("mode");
-  pill.textContent = t(`mode.${status.mode}`);
+  pill.textContent = pill.title = t(`mode.${status.mode}`);  // cut on a narrow page
   pill.dataset.mode = status.mode;
   // Releases are numbers (0.3.0); "dev" and "edge-<commit>" are shown as they are.
   $("version").textContent = /^\d/.test(status.version) ? `v${status.version}` : status.version;
