@@ -25,6 +25,7 @@ which cannot write the fans, read the drives or read the rest of /config.
 from __future__ import annotations
 
 import asyncio
+import errno
 import hmac
 import ipaddress
 import logging
@@ -427,6 +428,8 @@ REFUSED: web.AppKey[dict[str, float]] = web.AppKey("refused", dict)
 HOSTS: web.AppKey[tuple[str, ...] | None] = web.AppKey("hosts")
 REFUSED_HOSTS: web.AppKey[dict[str, float]] = web.AppKey("refused_hosts", dict)
 REFUSAL_LOG: web.AppKey[RefusalLog] = web.AppKey("refusal_log", RefusalLog)
+# What to say once the port is open.
+LISTENING: web.AppKey[str] = web.AppKey("listening", str)
 
 
 # ---------------------------
@@ -1097,19 +1100,54 @@ def create_gateway(
 
 
 # ---------------------------
+#   CannotListen
+# ---------------------------
+class CannotListen(OSError):
+    """The port cannot be opened: its text says why, and what to change."""
+
+    def __init__(self, host: str, port: int, error: OSError) -> None:
+        """Put the reason of the system and a hint together, without the address that Python adds to it."""
+        code = error.errno or 0  # negative when it was the name that could not be resolved
+        reason = os.strerror(code) if code > 0 else (error.strerror or str(error)).split(" (while")[0]
+        hint = {
+            errno.EADDRINUSE: "another program has it: set WEBUI_PORT to a free one",
+            errno.EACCES: "the web UI does not run as root: set WEBUI_PORT to 1024 or more",
+        }.get(code, "look at WEBUI_HOST and WEBUI_PORT")
+        super().__init__(f"cannot listen on {host} port {port}: {reason} ({hint})")
+
+
+# ---------------------------
+#   parse_port
+# ---------------------------
+def parse_port(text: str | None) -> int:
+    """The port of WEBUI_PORT; missing or empty is DEFAULT_PORT. Raises ValueError when it is none."""
+    text = (text or "").strip()
+    if not text:
+        return DEFAULT_PORT
+    if not re.fullmatch(r"[0-9]{1,5}", text) or not 0 < int(text) < 65536:
+        raise ValueError(f"{text[:20]!r}")
+    return int(text)
+
+
+# ---------------------------
 #   build
 # ---------------------------
 def build(env: dict[str, str], log: Callable[[str], None]) -> tuple[web.Application, str, int, ssl.SSLContext | None]:
     """Build the gateway from its environment (as the core gives it): the app, host, port and TLS context.
 
-    A WEBUI_ALLOW that is not valid falls back to the private networks, and
-    a certificate that cannot be read or made leaves HTTPS (and the move to
-    it) off: either way with an error in the log, never a port open wider.
+    A WEBUI_ALLOW that is not valid falls back to the private networks, a
+    WEBUI_PORT to the usual port, and a certificate that cannot be read or
+    made leaves HTTPS (and the move to it) off: with an error in the log,
+    and never a port open wider.
     """
     socket_path = env[CORE_SOCKET_ENV]
     web_dir = Path(env[WEB_DIR_ENV])
-    port = int(env.get("WEBUI_PORT", str(DEFAULT_PORT)))
-    host = env.get("WEBUI_HOST", "0.0.0.0")  # noqa: S104  # nosec B104  # Docker decides what is published
+    host = env.get("WEBUI_HOST", "").strip() or "0.0.0.0"  # noqa: S104  # nosec B104  # Docker decides what is published
+    try:
+        port = parse_port(env.get("WEBUI_PORT"))
+    except ValueError as err:
+        log(f"ERROR: WEBUI_PORT is not a port ({err}); using {DEFAULT_PORT}")
+        port = DEFAULT_PORT
     try:
         allow = parse_allow(env.get("WEBUI_ALLOW"))
     except ValueError as err:
@@ -1142,7 +1180,7 @@ def build(env: dict[str, str], log: Callable[[str], None]) -> tuple[web.Applicat
     )
     scheme = "HTTPS and HTTP" if context else "HTTP"
     moved = ", HTTP moved to HTTPS" if force_https else ""
-    log(f"hddfancontrol-webui {VERSION}: listening on port {port} ({scheme}{moved}) as uid {os.getuid()}")
+    app[LISTENING] = f"hddfancontrol-webui {VERSION}: listening on port {port} ({scheme}{moved}) as uid {os.getuid()}"
     log("Allowed networks: " + ", ".join(str(net) for net in allow))
     if tls_error:
         log(f"ERROR: HTTPS is off: {tls_error}")
@@ -1166,7 +1204,11 @@ def main() -> None:  # pragma: no cover  # the process entry point; build and _s
         print(text, flush=True)
 
     app, host, port, context = build(dict(os.environ), log)
-    asyncio.run(_serve(app, host, port, context, env_flag(os.environ, "WEBUI_ACCESS_LOG")))
+    try:
+        asyncio.run(_serve(app, host, port, context, env_flag(os.environ, "WEBUI_ACCESS_LOG")))
+    except CannotListen as err:  # the core tries again, later each time
+        log(f"ERROR: {err}")
+        sys.exit(1)
 
 
 # ---------------------------
@@ -1197,7 +1239,11 @@ async def _serve(app: web.Application, host: str, port: int, context: ssl.SSLCon
         if server is None:  # setup() made it
             raise RuntimeError("the server was not made")
         listener = DualListener(server, host, port, context, admit=lambda address: admit_address(app, address))
-        await listener.start()
+        try:
+            await listener.start()
+        except OSError as err:
+            raise CannotListen(host, port, err) from err
+        app[LOG](app[LISTENING])
         await stop.wait()
     finally:
         for signum in (signal.SIGINT, signal.SIGTERM):

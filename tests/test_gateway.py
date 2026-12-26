@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import signal
+import socket
 import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -863,13 +864,47 @@ def test_build_from_the_environment(tmp_path: Path) -> None:
     assert not any("FIRST SETUP" in line for line in lines)
 
 
+def test_the_port_falls_back_to_the_usual_one(tmp_path: Path) -> None:
+    """An empty or wrong WEBUI_PORT ended the gateway at each start: no web UI, and a traceback over and over."""
+    env = {"HFC_CORE_SOCKET": str(tmp_path / "s"), "HFC_WEB_DIR": str(tmp_path), "ENABLE_TLS": "false", "WEBUI_HOST": " "}
+    for text, port, wrong in (
+        ("", 28462, False),
+        (" 9999 ", 9999, False),
+        ("65535", 65535, False),
+        *((text, 28462, True) for text in ("abc", "0", "65536", "-1", "99999999999", "80.5", "²", "9" * 5000)),
+    ):
+        lines: list[str] = []
+        assert gateway_module.build({**env, "WEBUI_PORT": text}, lines.append)[1:3] == ("0.0.0.0", port), text
+        assert any("WEBUI_PORT is not a port" in line and "using 28462" in line for line in lines) is wrong, text
+
+
+async def test_a_port_that_cannot_be_opened_is_one_line(tmp_path: Path) -> None:
+    """A port that another program has left a traceback at each try, after a line that said it was listening."""
+    env = {"HFC_CORE_SOCKET": str(tmp_path / "s"), "HFC_WEB_DIR": str(tmp_path), "ENABLE_TLS": "false"}
+    with socket.create_server(("127.0.0.1", 0)) as taken:
+        port = taken.getsockname()[1]
+        for host, why in (
+            ("127.0.0.1", "Address already in use (another program has it: set WEBUI_PORT to a free one)"),
+            ("192.0.2.1", "Cannot assign requested address (look at WEBUI_HOST and WEBUI_PORT)"),
+        ):
+            lines: list[str] = []
+            app, *where, context = gateway_module.build({**env, "WEBUI_HOST": host, "WEBUI_PORT": str(port)}, lines.append)
+            with pytest.raises(gateway_module.CannotListen) as error:
+                await gateway_module._serve(app, *where, context)
+            assert str(error.value) == f"cannot listen on {host} port {port}: {why}"
+            assert not any("listening" in line for line in lines)
+    missing = OSError(-2, "Name or service not known (while attempting to bind on address ('nas', 80))")
+    told = "cannot listen on nas port 80: Name or service not known (look at WEBUI_HOST and WEBUI_PORT)"
+    assert str(gateway_module.CannotListen("nas", 80, missing)) == told
+
+
 def test_https_is_on_by_default(tmp_path: Path) -> None:
     """Without ENABLE_TLS the gateway serves HTTPS too, with a self-signed pair; without openssl, HTTP only and an error."""
     lines: list[str] = []
     env = {"HFC_CORE_SOCKET": str(tmp_path / "s"), "HFC_WEB_DIR": str(tmp_path), **CREDENTIALS}
-    _, _, _, context = gateway_module.build(env, lines.append)
+    app, _, _, context = gateway_module.build(env, lines.append)
     assert context is not None and (tmp_path / "tls" / "cert.pem").exists()
-    assert any("HTTPS and HTTP" in line for line in lines)
+    assert "(HTTPS and HTTP)" in app[gateway_module.LISTENING]
     lines.clear()
     other = tmp_path / "other"
     other.mkdir()
@@ -976,7 +1011,8 @@ async def test_requests_that_are_no_http_leave_one_line(
         text = await answer(request)
         assert b" 400 " in text.split(b"\r\n")[0]
         assert b"Server: hddfancontrol-webui\r\n" in text and b"aiohttp/" not in text
-    assert lines[before:] == ["Refused a request of 127.0.0.1: it is no valid HTTP (BadStatusLine)"]
+    assert "listening on port" in lines[before]
+    assert lines[before + 1 :] == ["Refused a request of 127.0.0.1: it is no valid HTTP (BadStatusLine)"]
     assert not [record for record in caplog.records if record.name == "aiohttp.server"]
     logging.getLogger("aiohttp.server").error("Error handling request from %s", "x", exc_info=ValueError("a bug of ours"))
     assert [record.name for record in caplog.records if record.name == "aiohttp.server"] == ["aiohttp.server"]
