@@ -218,7 +218,7 @@ function labelInput(key, current) {
     value: current || "",
     maxlength: 40,
     placeholder: t("labels.placeholder"),
-    "aria-label": t("labels.placeholder"),
+    "aria-label": `${t("labels.placeholder")} · ${shortPath(key)}`,
   });
   input.addEventListener("change", () => saveLabel(key, input.value));
   return input;

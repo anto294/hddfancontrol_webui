@@ -54,6 +54,17 @@ def test_the_logs_tab_lists_every_source() -> None:
     assert set(re.findall(r"<option>([^<]+)</option>", listed.group(0))) == sources
 
 
+def test_every_field_has_a_name() -> None:
+    """A screen reader says what a field is: its <label>, or its aria-label where there is none, as in the tables."""
+    unnamed = []
+    for path in sorted(STATIC.glob("*.js")):
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            made = re.search(r'numberInput\("|el\("select", |el\("td", {}, el\("input"', line)
+            if made and '"aria-label"' not in line:
+                unnamed.append(f"{path.name}:{number}: {line.strip()[:80]}")
+    assert unnamed == []
+
+
 def test_no_form_can_reach_an_address() -> None:
     """A form that the browser sends by itself, before the scripts run, never puts what was typed in the address."""
     pages = {page.name: page.read_text(encoding="utf-8") for page in STATIC.glob("*.html")}
