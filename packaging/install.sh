@@ -8,6 +8,9 @@
 #
 # Run it from the extracted release tarball.
 set -eu
+# The gateway is not root, and has to read the program: with the strict umask of a hardened host
+# (027, 077) it could not. What is private has a mode of its own below.
+umask 022
 
 PREFIX=/opt/hddfancontrol-webui
 ETC=/etc/hddfancontrol-webui

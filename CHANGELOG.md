@@ -184,6 +184,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   from then on an upgrade needs nothing.
 - `install.sh` takes a newer Python that is installed next to an old one: on RHEL 9, Rocky and
   Alma, whose `python3` is 3.9, install `python3.12`; on Ubuntu 22.04 `python3.11-venv`.
+- On a hardened host, whose `umask` is 027 or 077, `install.sh` made a program that only root
+  could read: the web server, which is not root, could not start.
 - **HTTPS comes back after a first start on a full disk.** The two files of the self-signed
   certificate were left empty there, and nothing made them again: the web UI stayed without
   HTTPS at every start, until somebody deleted them by hand. A power cut right after the

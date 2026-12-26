@@ -129,6 +129,13 @@ def test_a_newer_python_does_not_stop_the_service() -> None:
     assert "ExecStart=/opt/hddfancontrol-webui/venv/bin/python3 -P -m hddfancontrol_webui" in unit
 
 
+def test_the_gateway_can_read_what_is_installed() -> None:
+    """With umask 027 or 077 the program was root's alone: the gateway could not start, and there was no web UI."""
+    script = INSTALL.read_text(encoding="utf-8")
+    assert script.index("\numask 022\n") < script.index("install -d") and script.count("umask 0") == 1
+    assert 'install -m 0600 "$HERE/env.example" "$ETC/env"' in script  # it may hold a password
+
+
 def test_install_takes_a_newer_python_next_to_an_old_one(tmp_path: Path) -> None:
     """RHEL 9 has Python 3.9 as python3, and newer ones as packages of their own: the first that is new enough is used."""
     script = INSTALL.read_text(encoding="utf-8")
