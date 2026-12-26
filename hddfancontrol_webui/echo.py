@@ -10,6 +10,7 @@ from the source files, in the image of the container.
 from __future__ import annotations
 
 import contextlib
+import io
 import logging
 import queue
 import sys
@@ -73,6 +74,21 @@ class Echo:
         with contextlib.suppress(queue.Full):
             self._queue.put(None, timeout=timeout)
         writer.join(timeout)
+
+
+# ---------------------------
+#   write_utf8
+# ---------------------------
+def write_utf8() -> None:
+    """Have stdout and stderr write UTF-8, whatever the language of the system is. For the start of a program.
+
+    journald shows a line in another encoding as "blob data", and a line
+    with a character that such an encoding lacks (the name of a drive, in
+    another alphabet) could not be written at all.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):  # there is none when it was closed before the start
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
 
 
 # ---------------------------

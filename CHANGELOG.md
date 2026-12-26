@@ -161,6 +161,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   temperature of each extra sensor: thousands of lines a day, which pushed the alerts and the
   warnings out of the **Logs** tab in a few hours. The `[temps]` line says it all, when
   something changes.
+- On bare metal, with a system language that is not UTF-8, `journalctl` showed each line with a
+  temperature as "blob data", and a line with a name in another alphabet was lost. The log is
+  always UTF-8 now.
 - **Requests that are no valid HTTP no longer fill the log.** Each left a dozen lines, before
   any login: a scanner of the network, or a device that speaks something else on that port,
   pushed the lines that matter out of the **Logs** tab. Now there is one line an hour for

@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import io
 import logging
+import os
+import subprocess
 import sys
 import threading
 import time
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -147,3 +150,20 @@ def test_a_message_with_the_wrong_arguments(logger: logging.Logger, capsys: pyte
     """A mistake in the code: it is told, never raised."""
     logger.error("One %s and %s", "argument")
     assert "Logging error" in capsys.readouterr().err
+
+
+def test_what_it_writes_is_utf8() -> None:
+    """On a system whose language is another encoding journald showed no temperature, and names in other alphabets were lost."""
+    program = """
+import sys
+from hddfancontrol_webui.echo import Echo, write_utf8
+write_utf8()
+echo = Echo("stdout")
+echo.put(lambda: "диск 38 °C \\udc80")
+echo.close()
+sys.stderr = None
+write_utf8()
+"""
+    environment = {**os.environ, "PYTHONIOENCODING": "latin-1", "PYTHONPATH": str(Path(__file__).parent.parent)}
+    done = subprocess.run([sys.executable, "-c", program], env=environment, capture_output=True, check=True)
+    assert done.stdout.decode("utf-8") == "диск 38 °C \\udc80\n" and done.stderr == b""

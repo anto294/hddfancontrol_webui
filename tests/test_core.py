@@ -165,6 +165,7 @@ async def running_core(
     environment = {
         "PATH": os.environ["PATH"],
         "PYTHONPATH": str(REPO),
+        "PYTHONIOENCODING": "latin-1",  # as on a system whose language is not UTF-8: the log is, all the same
         "CONFIG_DIR": str(tmp_path / "config"),
         "TMPDIR": str(short_path),
         "WEBUI_PORT": str(port),

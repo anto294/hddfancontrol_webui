@@ -55,6 +55,7 @@ from .const import (
     WEB_DIR_ENV,
     env_flag,
 )
+from .echo import write_utf8
 from .httputil import json_error, read_json
 from .tls import DualListener, TlsError, ssl_context
 
@@ -1158,6 +1159,7 @@ def build(env: dict[str, str], log: Callable[[str], None]) -> tuple[web.Applicat
 # ---------------------------
 def main() -> None:  # pragma: no cover  # the process entry point; build and _serve are tested
     """Run the gateway as started by the core: the socket of the core and the web folder come in the environment."""
+    write_utf8()  # what the core reads
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s", stream=sys.stdout)
 
     def log(text: str) -> None:
