@@ -108,6 +108,8 @@ Tried it on other hardware? Please send a [hardware report](https://github.com/a
 | OpenMediaVault | [Docker](#docker-compose) (the compose plugin) or [bare metal](#bare-metal) |
 | Debian, Ubuntu, Fedora, Arch, … | [Bare metal](#bare-metal) or [Docker](#docker-compose) |
 
+Only one program can drive a fan. If something else sets the speed of the same fans, turn it off first: `fancontrol` of lm-sensors (`sudo systemctl disable --now fancontrol`), another hddfancontrol, or the plugin Dynamix System Autofan on Unraid.
+
 ### TrueNAS SCALE
 
 1. Create a dataset for the settings, for example `apps/hddfancontrol`.
@@ -377,7 +379,7 @@ The web UI is two Python processes with aiohttp, the core and the gateway, which
 
 **A fan does not react to its slider.** The header may be in DC mode, or the BIOS may hold it at a fixed speed. Set the header to PWM mode in the BIOS.
 
-**The log says that a fan was not in manual mode any more.** Something else took it back. Often it is another program that drives the fans, such as `fancontrol` of lm-sensors, which gives them back to the motherboard when it stops. The web UI takes the fan again at its next step, but two programs must not drive the same fans: turn the other one off (`sudo systemctl disable --now fancontrol`).
+**A fan goes up and down at every check, or the log says that it was not in manual mode any more.** Something else drives it too: another program sets its speed, or gives it back to the motherboard, as `fancontrol` of lm-sensors does when it stops. The web UI takes the fan again at its next step, but two programs must not drive the same fans: turn the other one off (see [Installation](#installation)). After the host slept, the line in the log is nothing to worry about: at the wake-up the motherboard sets its fan chip up again.
 
 **The BIOS shows the speed of a fan, the web UI shows 0 RPM or no such fan.** The BIOS reads the fan chips of the motherboard by itself, while the web UI sees only those that a driver of the Linux kernel reads. Some boards have two of them, and the kernel may know only one: on a Gigabyte X470 AORUS GAMING 7 WIFI, Linux 6.18 reads the ITE IT8792E but not the ITE IT8686E, which has the CPU fan and most case fans. The outputs you see are then those of the IT8792E, at 0 RPM when nothing is plugged into them. When the web UI finds a chip without a driver, the **Fans** tab and the log name it (on bare metal, only with `LOAD_SENSOR_MODULES=true`); on a Gigabyte motherboard with two chips they say that there is one, without its model. If `sudo modprobe it87` answers `No such device` on a Gigabyte motherboard, your kernel has no driver for its fan chip. No setting of the web UI can add a driver: it comes with a newer kernel (Linux 7.5 for the IT8686E), and the fans of the chip show up as soon as your system has it. Until then, set their curve in the BIOS.
 
