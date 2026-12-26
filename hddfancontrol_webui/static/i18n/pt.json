@@ -427,6 +427,7 @@
   "action.notify_test": "Enviar uma mensagem de teste",
   "alert.fans_missing": "O chip das ventoinhas não é mais encontrado, por isso estas ventoinhas não são controladas: {fans}. Escolha-as de novo em Configurações.",
   "alert.drive_missing": "{drive} não está mais no host: removido, com defeito ou derrubado pela controladora. Verifique-o, ou arquive-o ou exclua-o na aba Discos.",
+  "alert.fan_drive_missing": "{drive}, que comanda as ventoinhas, não está mais no host: removido, com defeito ou derrubado pela controladora. As ventoinhas giram no máximo, e os outros discos continuam sendo medidos. Verifique-o ou, em Configurações, tire-o dos discos que comandam as ventoinhas.",
   "alert.smart_error": "{drive}: não foi possível ler os dados SMART ({error}).",
   "settings.curve_now": "Disco mais quente agora: {temp}",
   "settings.backup": "Backup",

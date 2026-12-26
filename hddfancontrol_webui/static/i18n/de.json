@@ -427,6 +427,7 @@
   "action.notify_test": "Testnachricht senden",
   "alert.fans_missing": "Der Lüfterchip ist nicht mehr zu finden, daher werden diese Lüfter nicht gesteuert: {fans}. Wähle sie in den Einstellungen neu aus.",
   "alert.drive_missing": "{drive} ist nicht mehr auf dem Host: ausgesteckt, defekt oder vom Controller abgemeldet. Prüfe es oder archiviere bzw. lösche es im Tab Laufwerke.",
+  "alert.fan_drive_missing": "{drive} steuert die Lüfter und ist nicht mehr auf dem Host: ausgesteckt, defekt oder vom Controller abgemeldet. Die Lüfter laufen mit voller Drehzahl, die anderen Laufwerke werden weiter gemessen. Prüfe es oder entferne es in den Einstellungen aus den Laufwerken, die die Lüfter steuern.",
   "alert.smart_error": "{drive}: Die SMART-Daten können nicht gelesen werden ({error}).",
   "settings.curve_now": "Wärmstes Laufwerk jetzt: {temp}",
   "settings.backup": "Sicherung",

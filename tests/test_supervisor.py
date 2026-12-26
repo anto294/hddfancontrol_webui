@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
+import signal
 import threading
 import time
 from dataclasses import replace
@@ -25,8 +27,9 @@ from hddfancontrol_webui.supervisor import Busy, Daemon, LogBuffer, ReadOnly, Su
 from hddfancontrol_webui.templog import TempLog, split_sample
 
 PWM1 = "/sys/class/hwmon/hwmon2/pwm1"
+DRIVE = "/dev/disk/by-id/ata-ST4000VN006-3CW104_ZW627CWW"
 CONFIG = {
-    "drives": ["/dev/disk/by-id/ata-X"],
+    "drives": [DRIVE],
     "pwms": [{"path": PWM1, "start": 200, "stop": 75}],
     "interval_s": 1,
 }
@@ -1185,14 +1188,14 @@ async def test_a_full_config_never_stops_the_start(
         hardware=Hardware(fake_dev, fake_sys),
         on_pwm_moved=full,
     )
-    monkeypatch.setattr(store, "save", full)
-    await supervisor.start()
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "save", full)
+        await supervisor.start()
     assert supervisor.settings.pwms[0].path == moved_to
     assert supervisor.hddfancontrol.active and supervisor.fans.active
     texts = [line["text"] for line in logs.since(0)]
     assert any(text.startswith("ERROR") and "label" in text for text in texts)
     assert any(text.startswith("ERROR") and "settings" in text for text in texts)
-    monkeypatch.undo()
     await supervisor.apply(supervisor.settings)  # the label still cannot follow: the apply goes on
     assert supervisor.fans.active
     await supervisor.stop()
@@ -1348,6 +1351,90 @@ async def test_the_stop_goes_by_the_settings_just_saved(
     await save
     await supervisor.stop()
     assert read(hwmon / "pwm1_enable") == ("5\n" if restore else "1\n")
+
+
+async def test_a_drive_that_is_gone_is_not_measured(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A drive that died is left out of every start of hddfancontrol, which would measure no drive at all, until it is back.
+
+    What it would ask of the fans is unknown, so they are at full speed
+    meanwhile, as they were. With every drive gone hddfancontrol gets them
+    all: it cannot start without one.
+    """
+    other, calls = "/dev/nvme0n1", tmp_path / "calls.log"
+    monkeypatch.setenv("FAKE_LOG", str(calls))
+    monkeypatch.setenv("FAKE_SYS", str(fake_sys))
+    supervisor, fans, store = sensor_supervisor(tmp_path, fake_sys, fake_dev, make_script, [], place_period=0.05)
+    store.save(from_dict({**CONFIG, "drives": [DRIVE, "ata", other], "pwms": [{**CONFIG["pwms"][0], "drives": [DRIVE]}]}))
+    supervisor.settings, supervisor.source = store.load()
+    await supervisor.start()
+    chosen = supervisor.settings
+    await wait_for(lambda: f"--drives {DRIVE} ata {other} " in read(calls))
+    assert supervisor.missing_drives == [] and not fans._drive_lost and not supervisor._astray
+    link = fake_dev / DRIVE.removeprefix("/dev/")
+    link.unlink()
+    for restart in (supervisor.restart, partial(supervisor.set_manual, True), partial(supervisor.start_pwm_test, [PWM1])):
+        calls.write_text("")
+        await restart()
+        await wait_for(lambda: "--drives" in read(calls))
+        assert f"--drives ata {other} " in read(calls)
+        assert supervisor.missing_drives == [DRIVE] == supervisor.status()["missing_drives"]
+        assert supervisor.settings == chosen == store.load()[0]  # they keep it, with its group of fans
+    await wait_for(lambda: not supervisor.test.running)
+    await supervisor.set_manual(False)
+    await wait_for(lambda: fans.active and fans.mode == "curve")
+    assert fans._drive_lost and fans._settings.drives == ("ata", other)
+    assert any(DRIVE in entry["text"] and entry["text"].startswith("ERROR") for entry in supervisor.logs.since(0))
+    # Another one goes: only the interface is left, and hddfancontrol looks for its drives itself.
+    (fake_dev / "nvme0n1").rename(tmp_path / "gone")
+    calls.write_text("")
+    await wait_for(lambda: "--drives ata --fan-cmd" in read(calls))
+    # They are back.
+    calls.write_text("")
+    (tmp_path / "gone").rename(fake_dev / "nvme0n1")
+    link.symlink_to("../../sda")
+    await wait_for(lambda: supervisor.missing_drives == [] and f"--drives {DRIVE} ata {other} " in read(calls))
+    await wait_for(lambda: fans.active)
+    assert not fans._drive_lost
+    lines = [entry["text"] for entry in supervisor.logs.since(0)]
+    assert f"WARNING: these drives are gone, they are not measured: {other}" in lines
+    assert any(line.startswith("These drives came back") and DRIVE in line for line in lines)
+    # None is left.
+    await supervisor.apply(replace(supervisor.settings, drives=(DRIVE,)))
+    link.unlink()
+    calls.write_text("")
+    await supervisor.restart()
+    await wait_for(lambda: f"--drives {DRIVE} --fan-cmd" in read(calls))
+    assert supervisor.missing_drives == [DRIVE] and fans._drive_lost and supervisor.mode == "running"
+    await supervisor.stop()
+
+
+async def test_a_drive_that_goes_while_it_is_measured(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """hddfancontrol ends after five probes that failed, and at each new try: the look finds the drive gone, and leaves it out."""
+    calls = tmp_path / "calls.log"
+    monkeypatch.setenv("FAKE_LOG", str(calls))
+    monkeypatch.setattr(supervisor_module, "RESTART_DELAY_MIN", 0.2)
+    supervisor, fans, store = sensor_supervisor(tmp_path, fake_sys, fake_dev, make_script, [], place_period=0.05)
+    store.save(from_dict({**CONFIG, "drives": [DRIVE, "/dev/nvme0n1"]}))
+    supervisor.settings, supervisor.source = store.load()
+    ends = "if not os.path.exists(os.environ['FAKE_DRIVE']) and '%s' in sys.argv: sys.exit(1)\n" % DRIVE
+    supervisor.hddfancontrol.binary = make_script(
+        "dies", ends + FAKE_HDDFANCONTROL.replace("time.sleep(60)", ends + "time.sleep(60)")
+    )
+    link = fake_dev / DRIVE.removeprefix("/dev/")
+    monkeypatch.setenv("FAKE_DRIVE", str(link))
+    await supervisor.start()
+    await wait_for(lambda: supervisor.hddfancontrol.state == "running")
+    link.unlink()
+    pid = supervisor.hddfancontrol.pid
+    assert pid is not None
+    os.kill(pid, signal.SIGKILL)
+    await wait_for(lambda: "--drives /dev/nvme0n1 --fan-cmd" in read(calls))
+    assert supervisor.missing_drives == [DRIVE] and fans._drive_lost
+    await supervisor.stop()
 
 
 async def test_a_missing_sensor_never_shares_a_path(
@@ -1859,7 +1946,7 @@ def test_paths_are_followed_through_every_move(setup: tuple[Supervisor, Path]) -
     def placed(*numbers: int) -> None:
         """The fans in force were found on these hwmon numbers."""
         settings = replace(supervisor.settings, pwms=tuple(Pwm(path(number), 200, 75) for number in numbers))
-        supervisor._put_in_force(supervisor.settings, settings, [], [])
+        supervisor._put_in_force(supervisor.settings, settings, [], [], [])
 
     def followed(revision: int | None, *numbers: int) -> list[str]:
         """The paths of a document with these fans, made from the settings of that revision."""

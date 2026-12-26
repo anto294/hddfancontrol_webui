@@ -16,6 +16,7 @@ from .aio import cancel_and_wait
 from .alerts import (
     KIND_DRIVE_HOT,
     KIND_DRIVE_MISSING,
+    KIND_FAN_DRIVE_MISSING,
     KIND_FAN_STALLED,
     KIND_FAN_UNWRITABLE,
     KIND_FAN_WEAR,
@@ -771,16 +772,21 @@ class Monitor:
             found["safety"] = (KIND_SAFETY, {})
 
         by_id = {i: drive for drive in drives.values() for i in drive.ids}
-        # A monitored drive that is not on the host any more (unplugged, dead,
-        # dropped by its controller). Without any drive listed, /dev is not
-        # readable here: that says nothing about the drives.
+        # A drive that is monitored, or that the fans follow, is not on the host any
+        # more (unplugged, dead, dropped by its controller). For the fans it is full
+        # speed (Supervisor.missing_drives), unless nothing drives them (read_only).
+        # Without any drive listed, /dev is not readable here: that says nothing
+        # about the drives.
         missing = set()
+        follow = settings.complete and mode != "read_only"
+        followed = [drive for drive in settings.drives if follow and drive.startswith("/")]
         if drives:
-            for device in settings.monitor_drives:
+            for device in dict.fromkeys((*settings.monitor_drives, *followed)):
                 if not self.hardware.dev_exists(device):
                     missing.add(device)
                     name = self._drive_name([device], os.path.basename(device))
-                    found[f"missing:{device}"] = (KIND_DRIVE_MISSING, {"drive": name})
+                    about = KIND_FAN_DRIVE_MISSING if device in followed else KIND_DRIVE_MISSING
+                    found[f"missing:{device}"] = (about, {"drive": name})
         for device, data in self.smart().items():
             if device in missing:
                 continue

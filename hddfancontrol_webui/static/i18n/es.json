@@ -427,6 +427,7 @@
   "action.notify_test": "Enviar un mensaje de prueba",
   "alert.fans_missing": "Ya no se encuentra el chip de los ventiladores, así que estos ventiladores no se controlan: {fans}. Vuelve a elegirlos en Ajustes.",
   "alert.drive_missing": "{drive} ya no está en el host: desconectado, averiado o descartado por su controladora. Revísalo, o archívalo o elimínalo en la pestaña Discos.",
+  "alert.fan_drive_missing": "{drive}, que controla los ventiladores, ya no está en el host: desconectado, averiado o descartado por su controladora. Los ventiladores giran a máxima velocidad y los demás discos se siguen midiendo. Revísalo o, en Ajustes, quítalo de los discos que controlan los ventiladores.",
   "alert.smart_error": "{drive}: no se pueden leer los datos SMART ({error}).",
   "settings.curve_now": "Disco más caliente ahora: {temp}",
   "settings.backup": "Copia de seguridad",

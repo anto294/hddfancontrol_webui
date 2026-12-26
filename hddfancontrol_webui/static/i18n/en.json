@@ -427,6 +427,7 @@
   "action.notify_test": "Send a test message",
   "alert.fans_missing": "The fan chip can no longer be found, so these fans are not controlled: {fans}. Choose them again in Settings.",
   "alert.drive_missing": "{drive} is no longer on the host: unplugged, dead, or dropped by its controller. Check it, or archive or delete it in the Drives tab.",
+  "alert.fan_drive_missing": "{drive}, which the fans follow, is no longer on the host: unplugged, dead, or dropped by its controller. The fans run at full speed, and the other drives are still measured. Check it, or remove it in Settings from the drives that control the fans.",
   "alert.smart_error": "{drive}: the SMART data cannot be read ({error}).",
   "settings.curve_now": "Hottest drive now: {temp}",
   "settings.backup": "Backup",

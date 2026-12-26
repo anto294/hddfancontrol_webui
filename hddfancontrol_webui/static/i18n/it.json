@@ -427,6 +427,7 @@
   "action.notify_test": "Invia un messaggio di prova",
   "alert.fans_missing": "Il chip delle ventole non si trova più, quindi queste ventole non sono comandate: {fans}. Sceglile di nuovo in Impostazioni.",
   "alert.drive_missing": "{drive} non è più presente sull'host: scollegato, guasto o escluso dal suo controller. Controllalo, oppure archivialo o eliminalo nella scheda Dischi.",
+  "alert.fan_drive_missing": "{drive}, che comanda le ventole, non è più presente sull'host: scollegato, guasto o escluso dal suo controller. Le ventole vanno al massimo e gli altri dischi vengono ancora misurati. Controllalo, oppure in Impostazioni toglilo dai dischi che comandano le ventole.",
   "alert.smart_error": "{drive}: i dati SMART non si possono leggere ({error}).",
   "settings.curve_now": "Disco più caldo ora: {temp}",
   "settings.backup": "Backup",

@@ -56,6 +56,7 @@ KIND_SMART_WARNING = "smart_warning"
 KIND_SAFETY = "safety"
 KIND_FANS_MISSING = "fans_missing"
 KIND_DRIVE_MISSING = "drive_missing"
+KIND_FAN_DRIVE_MISSING = "fan_drive_missing"
 KIND_SMART_ERROR = "smart_error"
 KIND_FAN_WEAR = "fan_wear"
 KIND_FAN_UNWRITABLE = "fan_unwritable"
@@ -68,6 +69,7 @@ KINDS = (
     KIND_SAFETY,
     KIND_FANS_MISSING,
     KIND_DRIVE_MISSING,
+    KIND_FAN_DRIVE_MISSING,
     KIND_SMART_ERROR,
     KIND_FAN_WEAR,
     KIND_FAN_UNWRITABLE,
@@ -107,6 +109,7 @@ URGENT_KINDS = (
     KIND_FANS_MISSING,
     KIND_FAN_UNWRITABLE,
     KIND_DRIVE_MISSING,
+    KIND_FAN_DRIVE_MISSING,
 )
 # At most this many held messages go in the message sent after the quiet hours.
 HELD_LINES = 20

@@ -42,6 +42,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **A drive that begins to fail raises its alert also when `/config` is full.** The
   first SMART reading that could not be saved ended the round: the other drives were not
   read, and neither the alerts nor the page knew of anything new.
+- **When a drive disappears, the others are still measured.** hddfancontrol does not start
+  with a drive that is not there. So when one that the fans follow was unplugged, dead or
+  dropped by its controller, no drive had a temperature any more, until somebody took it out
+  in **Settings**: no alert for another one that got hot, no history, an empty page. Now the
+  others are measured, and an alert of its own names the drive and says what to do. The
+  fans stay at full speed meanwhile, as before, since nobody knows how hot that drive gets;
+  they follow the drives again by themselves when it is back. A drive that is still there but
+  does not answer any more stops hddfancontrol as before: every fan at full speed, with an
+  alert, and the **Logs** tab says which drive to take out.
 - **The choice between giving the fans back and leaving them at full speed at the stop
   counts at once.** Saved just before a stop, while the web UI was still restarting, the
   old one was used, and the log said the opposite of what it did.

@@ -427,6 +427,7 @@
   "action.notify_test": "发送测试消息",
   "alert.fans_missing": "找不到风扇芯片，以下风扇不再受控制：{fans}。请在“设置”中重新选择。",
   "alert.drive_missing": "{drive} 已从主机上消失：可能被拔出、已损坏或被控制器移除。请检查该硬盘，或在“硬盘”页中将其归档或删除。",
+  "alert.fan_drive_missing": "用于控制风扇的 {drive} 已从主机上消失：可能被拔出、已损坏或被控制器移除。风扇全速运转，其他硬盘仍在测量。请检查该硬盘，或在“设置”中将它从控制风扇的硬盘中移除。",
   "alert.smart_error": "{drive}：无法读取 SMART 数据（{error}）。",
   "settings.curve_now": "当前最热硬盘：{temp}",
   "settings.backup": "备份",

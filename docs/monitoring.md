@@ -188,6 +188,7 @@ now fails is sent as failing, and shows even if the warning was taken note of.
 | `fan_wear` | At the same PWM, the RPM of a chosen fan over the last week dropped by `WEAR_DROP` (15 %) from its baseline (the first week of its history, taken once that history is two weeks old (`WEAR_BASELINE_AGE`) and then kept, so a slow drop over months still shows); checked daily. The history is kept by path: `_fan_since` keeps in `meta` the chip found at each one (`fan_at_<path>`), and another chip there (two swapped their hwmon numbers at a boot) starts a new baseline. With `history_days` under 14 the purge never lets a history get that old, so the check never starts: the settings page says so under the field |
 | `smart_failing`, `smart_warning`, `smart_error` | The SMART verdict, worrying attributes, or SMART that cannot be read |
 | `drive_missing` | A monitored drive gone from `/dev` |
+| `fan_drive_missing` | The same for a drive that the fans follow, monitored or not: they are at full speed ([fan control](fan-control.md#a-drive-that-is-gone)), and it has to be taken out of their drives before it can be archived. Not with `/sys` read only, where nobody drives them |
 | `fans_missing` | The chip of a chosen fan is gone (often a kernel update) |
 | `sensors_missing` | An extra temperature sensor of the settings is not on the host (`missing_hwmons`): it is not measured, and while it has a range the fans run at full speed. Not urgent: nothing is left without cooling |
 | `fan_unwritable` | The PWM file of a chosen fan could not be written for `FAN_WRITE_SECONDS` (120 s), with no write that worked: the driver refuses it. A chip that went away, or changed its hwmon number, fails too, but the supervisor looks for it within a minute (`recheck_fans`): the fan is then followed, or reported by `fans_missing`. The time is counted between failed writes (`unwritable` in the status of the fan controller), so one failed write never raises it |
@@ -232,7 +233,8 @@ networks (`10/8`, `192.168/16`, `fc00::/7`…) stay allowed.
   alerts is not kept, only the notes are. One taken note of, and no worse, is sent again
   only when its kind is urgent (the kinds below).
 - **Quiet hours** (`notify_quiet`, local time): only the urgent kinds (`drive_hot`,
-  `safety`, `smart_failing`, `fans_missing`, `fan_unwritable`, `drive_missing`) go out;
+  `safety`, `smart_failing`, `fans_missing`, `fan_unwritable`, `drive_missing`,
+  `fan_drive_missing`) go out;
   the rest is held and sent as one message when the quiet hours end.
 - **Summary** (`notify_summary`): the drives and fans in one message. The time of the
   last one is kept in `meta`, and in memory while it cannot be saved, like those of the

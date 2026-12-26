@@ -756,8 +756,8 @@ class FanController:
         self._lost: str | None = None
         # The time of the newest sample, and when it was first seen here (monotonic): see _stale.
         self._newest: tuple[str, float] = ("", 0.0)
-        # An extra sensor with a range is not measured (start_control): full speed.
-        self._sensor_lost = False
+        # An extra sensor with a range, or a drive of the settings, is not measured (start_control): full speed.
+        self._sensor_lost = self._drive_lost = False
 
     @property
     def active(self) -> bool:
@@ -769,15 +769,17 @@ class FanController:
         """The outputs whose last write failed: their chip may be gone, or elsewhere (Supervisor.recheck_fans)."""
         return list(self._unwritable)
 
-    def start_control(self, settings: Settings, sensor_lost: bool = False) -> None:
+    def start_control(self, settings: Settings, sensor_lost: bool = False, drive_lost: bool = False) -> None:
         """Drive the configured fans in the mode of the settings (curve or auto).
 
         With sensor_lost, an extra sensor with a range is not in the samples
         (its chip is gone, so the settings given here are without it): what
         it would ask for is unknown, and it counts as asking for full speed.
+        So does a drive of the settings that is not on the host (drive_lost):
+        one that its controller dropped may go on turning, and get hot.
         """
         self._settings = settings
-        self._sensor_lost = sensor_lost
+        self._sensor_lost, self._drive_lost = sensor_lost, drive_lost
         self.mode = settings.control_mode
         self.error = None
         self._lost = None
@@ -1043,6 +1045,8 @@ class FanController:
             self._log(f"WARNING: fan control uses only the sensors with a range; without one: {', '.join(unranged)}")
         if self._sensor_lost:
             self._log("WARNING: an extra sensor with a temperature range is missing: fans at full speed until it is back")
+        if self._drive_lost:
+            self._log("WARNING: a drive that the fans follow is missing: fans at full speed until it is back")
         while True:
             try:
                 self._refresh_names()
@@ -1084,7 +1088,7 @@ class FanController:
                 self._log("Drive temperatures are back, fan control resumes")
             self.auto.failsafe = False
             temps = self._temps.per_drive(latest, len(settings.hwmons))
-            sensor = 1.0 if self._sensor_lost else _sensor_speed(latest, settings.hwmons)
+            sensor = 1.0 if self._sensor_lost or self._drive_lost else _sensor_speed(latest, settings.hwmons)
             min_speed = settings.min_fan_speed_prct / 100
             follows, covered = self._followed(settings)
             # Curve mode: what each drive asks for, with the cool-down margin.

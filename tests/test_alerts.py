@@ -676,6 +676,17 @@ def test_conditions_missing_drive_and_unreadable_smart(tmp_path: Path, fake_sys:
     monitor.history.save_smart(nvme, {"status": "error", "messages": ["Smartctl open device failed"]})
     found = monitor.conditions({})
     assert found["missing:" + gone] == ("drive_missing", {"drive": "ata-Gone_123"})
+    # The fans follow it: they are at full speed, and it cannot be archived before it is taken out of their drives.
+    fans = {"pwms": [{"path": PWM1, "start": 200, "stop": 60}]}
+    followed = from_dict({"drives": [DRIVE, gone, "ata"], "monitor_drives": [DRIVE], **fans})
+    monitor._settings = lambda: followed
+    assert monitor.conditions({})["missing:" + gone] == ("fan_drive_missing", {"drive": "ata-Gone_123"})
+    assert "fan_drive_missing" in URGENT_KINDS
+    # With /sys read only nobody drives the fans: only a monitored drive is told of, and not of full speed.
+    assert "missing:" + gone not in monitor.conditions({"mode": "read_only"})
+    without_fans = from_dict({"drives": [DRIVE, gone], "monitor_drives": [DRIVE, gone]})
+    monitor._settings = lambda: without_fans
+    assert monitor.conditions({})["missing:" + gone][0] == "drive_missing"
     assert "smart_error:" + gone not in found  # missing says it all
     assert found["smart_error:" + nvme] == (
         "smart_error",

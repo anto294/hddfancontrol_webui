@@ -420,6 +420,17 @@ sensor that went away left the drives without a temperature, and the fans at ful
 until then. Now a chip is found within a minute, and one that goes away is reported missing.
 (2026-12-24)
 
+**A drive that is gone is left out of the measuring, and counts as full speed.** Why:
+hddfancontrol does not start with a drive that is not there, so when one of eight died the
+other seven had no temperature either: no hot alert, no history, an empty page, just when a
+drive had failed. It took somebody to take the dead one out of the settings. The fans went to
+full speed, for want of any temperature, and they still do: what a drive that nobody can
+measure would ask for is unknown, as for a sensor that is not there (2026-12-18), and one
+that its controller dropped may go on turning. Rejected: letting the fans follow the drives
+that are left. It would be quieter until the new drive arrives, but it slows the fans down
+when less is known than before; whoever takes the drive out in **Settings** says so. The
+simulated host had no drive that goes: two rules more look at it now. (2026-12-26)
+
 **Whether the fans stay at full speed at the stop is up to the settings in force.** The
 supervisor tells the fan controller (`stop(leave=…)`), which went by the settings it had been
 started with. Why: `RESTORE_FAN_SETTINGS` saved while hddfancontrol was slow to end, and a

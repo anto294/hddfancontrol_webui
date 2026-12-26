@@ -301,8 +301,9 @@ async def test_auto_mode_follows_a_hot_sensor(fake_sys: Path, fast: None) -> Non
 
 
 @pytest.mark.parametrize("mode", ["curve", "auto"])
-async def test_a_lost_sensor_asks_for_full_speed(fake_sys: Path, fast: None, mode: str) -> None:
-    """With sensor_lost, cool drives do not slow the fans: what the missing sensor would ask for is unknown."""
+@pytest.mark.parametrize("lost", ["sensor", "drive"])
+async def test_a_lost_sensor_or_drive_asks_for_full_speed(fake_sys: Path, fast: None, mode: str, lost: str) -> None:
+    """With sensor_lost or drive_lost, cool drives do not slow the fans: what the missing one would ask for is unknown."""
     settings = from_dict(
         {
             "drives": ["/dev/sda"],
@@ -314,18 +315,18 @@ async def test_a_lost_sensor_asks_for_full_speed(fake_sys: Path, fast: None, mod
     lines: list[str] = []
     latest = sample({"sda A": 30.0})
     fans = FanController(PwmWriter(fake_sys), lambda: latest, lines.append)
-    fans.start_control(settings, sensor_lost=True)
+    fans.start_control(settings, **{f"{lost}_lost": True})
     await asyncio.sleep(0.2)
     # Not the failsafe: the drives are measured, and their temperature is shown.
     assert fans.auto.hottest == 30.0 and fans.auto.speed == 1.0 and not fans.auto.failsafe
     assert read(fake_sys, "pwm1") == "255"
-    assert any("sensor" in line and "full speed" in line for line in lines)
+    assert any(lost in line and "missing" in line and "full speed" in line for line in lines)
     await fans.stop()
     # The same drives without it: the fans slow down.
     fans.start_control(settings)
     await asyncio.sleep(0.2)
     assert fans.auto.speed is not None and fans.auto.speed < 1.0
-    assert len([line for line in lines if "sensor" in line]) == 1
+    assert len([line for line in lines if "missing" in line]) == 1
     await fans.stop()
 
 

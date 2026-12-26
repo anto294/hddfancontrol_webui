@@ -78,6 +78,27 @@ sample arrives. In manual control too: `_manual_step` takes it as stale temperat
 stale limit, and stays there until manual control ends, like any safety of manual
 control.
 
+### A drive that is gone
+
+hddfancontrol (2.1.2, `setup_drives` in its `main.rs`) does not start when one of its
+drives is not there, and ends when one has not answered five probes in a row. So a drive
+whose path leads nowhere (`Supervisor._away`: unplugged, dead, or dropped by its controller)
+is listed in `missing_drives` and left out of the command line (`_measured`), and the others
+are measured, with their ceiling, their alerts and their history. Meanwhile curve and auto
+run every fan at full speed (`start_control(drive_lost=True)`): one that was dropped may go
+on turning, and nobody knows how hot it gets ([why](decisions.md#fan-control)). The look of
+every `PLACE_PERIOD` finds both, a drive that went, since hddfancontrol does not stay up
+(`_astray`), and one that is back, and starts again. The settings keep the drive, and the
+alert `fan_drive_missing` says to take it out if it is gone for good. With every drive gone
+hddfancontrol gets them all: it needs one, and ends until one is there. A drive given by the
+name of an interface (`ata`) is not looked for: hddfancontrol takes those that are there.
+
+A dead drive that is still in `/dev` is not left out. hddfancontrol ends with it, and at each
+new start too, so no drive is measured, every fan is at full speed and the alert is `safety`.
+Its last words in the log name the drive as a rule (`Unable to get drive "/dev/sdb" model
+name`), and so does the alert `smart_error` after the next SMART reading, if it is monitored.
+Tried with 2.1.2 and a drive of `scsi_debug` set offline.
+
 ## Writing the PWM files
 
 `fancontrol.PwmWriter` is the only code that writes a PWM file.
@@ -155,8 +176,7 @@ and at least the start value for a fan that stands still (`speed_to_pwm`).
 Every `interval` seconds, `FanController._control_step` works out a speed per fan.
 
 **Fan groups.** Each fan follows the drives of its group (`Pwm.drives`), or every
-drive when its group is empty. A drive outside every group belongs to every fan. A fan
-whose drives are all gone follows every drive.
+drive when its group is empty. A drive outside every group belongs to every fan.
 
 **Limits.** Each drive has the common minimum, target and maximum, or its own
 (`Settings.limits_of`).
@@ -263,6 +283,7 @@ These hold in every mode, whatever the settings. They must never be weakened.
 | The path of an output is another chip's now | It is not written there, not even for full speed, which goes where its chip is now; the chip is looked for within a minute, and at every start |
 | A fan under control is not in manual mode any more: its chip, or another program, took it back | It is taken again before the next value, which its driver might ignore otherwise |
 | An extra sensor with a range is not on the host | Curve and auto: every fan at 255 until it is back or taken out of the settings; the drives are measured all the same |
+| A drive that the fans follow is not on the host | The same; the other drives are measured |
 
 The fans are always written before the line that says so is logged, and a log that
 fails is dropped (`FanController._log`): a full or broken stdout must never come
@@ -279,20 +300,20 @@ SATA/SAS drive up to 70 °C.
 
 ## The simulated host
 
-`tests/simulation.py` puts these rules to the test on a host that does not exist: the
-real `Supervisor`, `FanController`, `PwmWriter` and `TempLog`, on a fake `/sys` and
-`/dev`, with fake programs and a clock that jumps from one timer to the next, so that
-half a day lasts a few seconds. The fan chips do what the drivers of Linux do with a
-value and with a mode: one is an nct6775, the other an it87 of the older ones, which
-ignores a value in automatic mode and keeps 7 bits of the others (`DriverFile`). Random
-events follow one another: drives that warm up, fall asleep or are not read, chips that
-go, come back and change hwmon number, outputs that refuse a value or a mode or that
-another program takes back, hddfancontrol that ends or hangs, a clock set to another
-time, a `/config` that is full or whose disk does not answer, a `settings.json` that
-cannot be read, threads that cannot be started, an error in the control loop, an event
-loop that stands still, settings saved, also from a page opened before a chip moved,
-sliders, PWM tests, some without an end and some cancelled as they begin, SMART
-self-tests, backups, stops, kills and reboots.
+`tests/simulation.py` puts these rules to the test on a host that does not exist: the real
+`Supervisor`, `FanController`, `PwmWriter` and `TempLog`, on a fake `/sys` and `/dev`,
+with fake programs and a clock that jumps from one timer to the next, so that half a day
+lasts a few seconds. The fan chips do what the drivers of Linux do with a value and with a
+mode: one is an nct6775, the other an it87 of the older ones, which ignores a value in
+automatic mode and keeps 7 bits of the others (`DriverFile`). Random events follow one
+another: drives that warm up, fall asleep, are not read, go and come back, chips that go,
+come back and change hwmon number, outputs that refuse a value or a mode or that another
+program takes back, hddfancontrol that ends or hangs, a clock set to another time, a
+`/config` that is full or whose disk does not answer, a `settings.json` that cannot be
+read, threads that cannot be started, an error in the control loop, an event loop that
+stands still, settings saved, also from a page opened before a chip moved, sliders, PWM
+tests, some without an end and some cancelled as they begin, SMART self-tests, backups,
+stops, kills and reboots.
 
 Every 5 seconds of that clock (`LOOK_PERIOD`) the rules are checked on the files of the
 fans, from what the simulation knows of its host and not from what the code believes:

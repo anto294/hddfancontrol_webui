@@ -427,6 +427,7 @@
   "action.notify_test": "Envoyer un message de test",
   "alert.fans_missing": "La puce des ventilateurs est introuvable, ces ventilateurs ne sont donc plus pilotés : {fans}. Choisissez-les à nouveau dans Paramètres.",
   "alert.drive_missing": "{drive} n’est plus présent sur l’hôte : débranché, en panne ou abandonné par son contrôleur. Vérifiez-le, ou archivez-le ou supprimez-le dans l’onglet Disques.",
+  "alert.fan_drive_missing": "{drive}, qui pilote les ventilateurs, n’est plus présent sur l’hôte : débranché, en panne ou abandonné par son contrôleur. Les ventilateurs tournent à plein régime et les autres disques sont toujours mesurés. Vérifiez-le ou, dans Paramètres, retirez-le des disques qui pilotent les ventilateurs.",
   "alert.smart_error": "{drive} : impossible de lire les données SMART ({error}).",
   "settings.curve_now": "Disque le plus chaud actuellement : {temp}",
   "settings.backup": "Sauvegarde",
