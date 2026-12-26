@@ -588,13 +588,23 @@ class Supervisor:
         """Whether a chip or a drive may not be where the settings say: one is missing, or went since the start.
 
         A fan then cannot be written, and hddfancontrol, which exits when it
-        cannot read an extra sensor, does not stay up. A drive is looked for:
-        hddfancontrol gives up only at the fifth probe that fails, hours
-        later with a long interval.
+        cannot read an extra sensor, does not stay up. But nobody may write
+        to a fan for long (in manual control, or with a long interval),
+        another chip may have the path of a sensor by now, and hddfancontrol
+        misses a drive only at the fifth probe that fails. So their places
+        are looked at too: all in /sys and /dev, in memory.
         """
         unread = self.hddfancontrol.state == STATE_RESTARTING
         lost = bool(self.missing_pwms or self.missing_hwmons or self.missing_drives or self.fans.unwritable)
-        return lost or unread or bool(self._away(self.settings))
+        return lost or unread or bool(self._away(self.settings)) or self._chip_moved()
+
+    def _chip_moved(self) -> bool:
+        """Whether the chip of a fan or of an extra sensor of the settings is not at its path."""
+        hardware = self.hardware
+        chosen: list[Pwm | Hwmon] = [*self.settings.pwms, *self.settings.hwmons]
+        return hardware is not None and any(
+            one.chip is not None and hardware.locate(one.path, one.chip) != one.path for one in chosen
+        )
 
     async def recheck_fans(self) -> bool:
         """Look again for the chips of the fans and extra sensors, and for the drives; restart when something changed.

@@ -59,6 +59,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   critical temperature of the sensor, and ends when its chip gives none, as that of most AMD
   processors and many of those of a motherboard: no drive was measured, and the fans ran at
   full speed until the sensor was taken out or got a range.
+- **A chip that changes hwmon number while the web UI runs is found within a minute, also
+  when nobody writes to its fans.** In manual control a drive that got hot could find one of
+  them still slow, for a minute at most, and another temperature sensor was read at its old
+  path, which may be another chip's.
 - **The choice between giving the fans back and leaving them at full speed at the stop
   counts at once.** Saved just before a stop, while the web UI was still restarting, the
   old one was used, and the log said the opposite of what it did.

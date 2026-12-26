@@ -437,6 +437,13 @@ end, at the fifth probe that failed: with an interval of ten minutes the fans we
 most of an hour by the last temperature of a drive that was gone, while the alert said from
 the first minute that they were at full speed. (2026-12-26)
 
+**The look of every minute checks where the chips are, not only what failed.** Why: a chip that
+changed number was found when a write to one of its fans failed. In manual control the next
+write may be the one for a drive at its maximum: that fan stayed slow until the look after
+it. And hddfancontrol went on reading the old path of an extra sensor, which may be another
+chip's. It costs a few links read in `/sys`. Found by the simulated host, which has a rule for
+the sensors too now. (2026-12-26)
+
 **hddfancontrol gets a range for every extra sensor.** One without a minimum and a maximum is
 only shown and recorded, and hddfancontrol, which only measures, was given its path alone. It
 then works a range out from `tempN_crit`, and ends when the chip has none: the drives were not

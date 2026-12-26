@@ -1276,6 +1276,34 @@ async def test_an_extra_sensor_follows_its_chip(
     await again.stop()
 
 
+async def test_a_chip_that_moves_is_found_though_nothing_fails(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hwmon numbers change while the web UI runs: the look finds the fans and the sensors where they are now.
+
+    In manual control nobody writes to a fan until a slider moves or a drive
+    is hot, and hddfancontrol goes on reading the path of a sensor, which may
+    be another chip's by then.
+    """
+    calls, hwmon = tmp_path / "calls.log", fake_sys / "class" / "hwmon"
+    monkeypatch.setenv("FAKE_LOG", str(calls))
+    add_chip(fake_sys, 5, "it87.2624", name="it8688", temp1_input="45000")
+    chosen = [{"path": SENSOR, "temp_min": 40, "temp_max": 80}]
+    supervisor, fans, _ = sensor_supervisor(tmp_path, fake_sys, fake_dev, make_script, chosen, place_period=0.05)
+    await supervisor.start()
+    await supervisor.set_manual(True)
+    await wait_for(lambda: supervisor.hddfancontrol.state == "running")
+    assert not supervisor._astray and not fans.writer.values
+    (hwmon / "hwmon2").rename(hwmon / "hwmon8")
+    await wait_for(lambda: supervisor.settings.pwms[0].path == "/sys/class/hwmon/hwmon8/pwm1")
+    (hwmon / "hwmon5").rename(hwmon / "hwmon9")
+    add_chip(fake_sys, 5, "k10temp.0", name="k10temp", temp1_input="71000")
+    await wait_for(lambda: "--hwmons /sys/class/hwmon/hwmon9/temp1_input:40:80" in read(calls))
+    assert supervisor.manual and not any("Exited" in entry["text"] for entry in supervisor.logs.since(0))
+    await wait_for(lambda: not supervisor._astray)
+    await supervisor.stop()
+
+
 async def test_a_missing_sensor_is_not_measured(
     tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -386,6 +386,12 @@ class Host:
         number = self.chips[output.chip].number
         return None if number is None else f"/sys/class/hwmon/hwmon{number}/{output.file}"
 
+    def owner(self, path: str) -> str | None:
+        """The chip that has the hwmon folder of this /sys path now."""
+        return next(
+            (name for name in self.here() if path.startswith(f"/sys/class/hwmon/hwmon{self.chips[name].number}/")), None
+        )
+
     def at(self, path: str) -> Output | None:
         """The output that has this /sys path now."""
         return next((output for output in OWN if self.path(output) == path), None)
@@ -473,6 +479,7 @@ class Sample(NamedTuple):
     at: float
     pid: int
     drives: dict[str, float | None]
+    owners: tuple[str | None, ...]  # the chip that each extra sensor was read from
 
 
 # ---------------------------
@@ -559,7 +566,8 @@ class Program:
         silent = host.asleep | host.away
         temps = {kernel: None if kernel in silent else float(round(host.temps[kernel])) for kernel in drives}
         measures = [{"device": f"{kernel} MODEL", "temp_celcius": temp} for kernel, temp in temps.items()]
-        for path in (value.split(":")[0] for value in self._option("--hwmons")):  # one that is not there ends it
+        inputs = [value.split(":")[0] for value in self._option("--hwmons")]
+        for path in inputs:  # one that is not there ends it
             if not (text := host.file(path).read_text().strip()).isdigit():
                 raise OSError(f"Failed to get hwmon temp: {text}")  # it reads no sign: a temperature below zero ends it too
             measures.append({"device": f"input {path}", "temp_celcius": int(text) / 1000})
@@ -569,7 +577,7 @@ class Program:
             programs.day = time.date()
         with log.open("a") as file:
             file.write(json.dumps({"time_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ"), "measures": measures}) + "\n")
-        programs.samples.append(Sample(host.clock.now, self.pid, temps))
+        programs.samples.append(Sample(host.clock.now, self.pid, temps, tuple(map(host.owner, inputs))))
 
     async def _test_fan(self) -> None:
         """Stop and start a fan several times, by its path, without a look at its mode. Now and then it never ends."""
@@ -986,6 +994,20 @@ class Rules:
             last = {kernel for sample in programs.samples if sample.at > self.now - reaction for kernel in sample.drives}
             yield f"{sorted(here - last)} not measured, with {sorted(self._away())} gone" if here - last else None
 
+    def own(self) -> Iterator[str | None]:
+        """An extra sensor is read from its own chip: another one may have got its path."""
+        moved = max(chip.since for chip in self.host.chips.values())
+        since = max(moved, self.core.started, self.host.threads_end) + PLACE_PERIOD + 3 * STOP_TIMEOUT + MARGIN_S
+        for sample in self.programs.samples:
+            if (
+                not self.core.busy
+                and sample.pid == self.sup.hddfancontrol.pid
+                and sample.at > max(since, self.now - LOOK_PERIOD)
+            ):
+                for sensor, name in zip(self.sup.sensors, sample.owners, strict=True):
+                    right = sensor.chip is None or (name is not None and sensor.chip == f"/sys/devices/{CHIPS[name][0]}")
+                    yield None if right else f"{sensor.path}, of {sensor.chip}, was read from {name}"
+
     def foreign(self) -> Iterator[str | None]:
         """An output that nobody drives keeps its value: what is written goes to the chip it is for."""
         before, self._held = self._held, {}
@@ -1113,7 +1135,7 @@ class Rules:
 
 
 CONTROL_RULES = ("hot", "stale", "stopped", "failed", "sensor", "drive", "calm", "taken")
-LOOK_RULES = ("followed", "measured", "foreign", "given_back", "pwm_test", "manual_ends", "spin_down", "told", "error")
+LOOK_RULES = ("followed", "measured", "own", "foreign", "given_back", "pwm_test", "manual_ends", "spin_down", "told", "error")
 RULES = (*CONTROL_RULES, *LOOK_RULES, "still", "slider", "saved", "stop")
 
 
@@ -1715,6 +1737,7 @@ BREAKS: dict[str, tuple[Any, str, Any]] = {
     "taken": (fancontrol.PwmWriter, "_take", _without_mode),
     "followed": (supervisor.Supervisor, "recheck_fans", _nothing),
     "measured": (supervisor.Supervisor, "_away", _none_away),
+    "own": (supervisor.Supervisor, "_chip_moved", lambda self: False),
     "foreign": (hardware.Hardware, "locate", lambda self, path, chip: path),
     "given_back": (fancontrol.PwmWriter, "restore_owed", lambda self: []),
     "pwm_test": (supervisor.Supervisor, "_watch_test", _nothing),

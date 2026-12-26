@@ -127,7 +127,9 @@ Tried with 2.1.2 and a drive of `scsi_debug` set offline.
   (`Hardware.locate`), and the first one that it is on the chip of the settings
   (`Pwm.chip`). When it is not, nothing is written there, full speed included, since the
   output may be another chip's; the write counts as failed, and the supervisor looks for
-  the chip at its next look, within `PLACE_PERIOD` (60 s). Full speed for safety follows
+  the chip at its next look, within `PLACE_PERIOD` (60 s). That look also checks where the
+  chips are (`_chip_moved`), since the next write may be far off: with a long interval, or
+  in manual control, where it may be the one for a hot drive. Full speed for safety follows
   the chip at once (`place`): in manual control nothing else looks for an output that is
   not in the settings. When two chips have changed places, one path can stand for two
   outputs, the one that was taken there (`taken_on`) and the fan that the settings have
@@ -225,8 +227,10 @@ A sensor is kept with the `/sys/devices/…` path of its chip (`Hwmon.chip`), li
 the fan controller (`_look_again`, and before a save): when the hwmon number of the chip
 changed, it corrects the path (`Hardware.locate`) and the settings are saved. Its old
 path may be the input of another chip by then, which hddfancontrol would read with this
-sensor's range. The chip is recorded only from a file that is there: the folder of a
-missing one may belong to any chip.
+sensor's range. While hddfancontrol runs, the look of every `PLACE_PERIOD` notices such a
+change (`_chip_moved`): a path that another chip has got gives a temperature all the same.
+The chip is recorded only from a file that is there: the folder of a missing one may belong
+to any chip.
 
 The chip of an NVMe drive's sensor is its controller (`…/0000:01:00.0/nvme/nvme0`),
 whose number the kernel gives in the order in which the drives answer: with two drives,
@@ -327,7 +331,8 @@ fans, from what the simulation knows of its host and not from what the code beli
 those of the table, those of the PWM test, and some that are not about safety. The fans
 do not stay at full speed once all is well, manual control ends with the page, a slider
 moves its fan, a save is for the fans that the page showed, the log says that a fan was
-taken back only when it was, and hd-idle has the right drives.
+taken back only when it was, hd-idle has the right drives, and an extra sensor is read from
+its own chip.
 
 The tests live the same eight half days at every run, and for each rule one more with a
 mistake put in the code (`BREAKS`), which the rule must notice. After a change to the fan
