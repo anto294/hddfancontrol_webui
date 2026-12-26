@@ -137,8 +137,9 @@ DEFAULT_ALLOW = (
 # by anyone (DNS rebinding): a page of theirs would then talk to the web UI
 # from the browser of someone on the LAN.
 LOCAL_SUFFIXES = (".local", ".lan", ".home.arpa", ".internal", ".localdomain", ".fritz.box", ".home", ".ts.net")
-# A Host header: a name (letters, digits, dots, hyphens) or an IPv6 address in brackets, then maybe a port.
-_HOST = re.compile(r"^(?:\[(?P<v6>[0-9A-Fa-f:.]+)\]|(?P<name>[A-Za-z0-9.-]{1,253}))(?::[0-9]{1,5})?$")
+# A Host header: a name or an IPv6 address in brackets, then maybe a port. A name may have an underscore, against the rules
+# of DNS: those of the containers often do, and nginx puts the one in its proxy_pass there.
+_HOST = re.compile(r"^(?:\[(?P<v6>[0-9A-Fa-f:.]+)\]|(?P<name>[A-Za-z0-9._-]{1,253}))(?::[0-9]{1,5})?$")
 REFUSED_LOG_PERIOD = 3600.0
 # Lines about refused addresses and host names in all, per REFUSED_LOG_PERIOD: past it they
 # are counted, and the count is logged once the period is over (RefusalLog).
@@ -656,7 +657,7 @@ def admit_address(app: web.Application, address: str) -> bool:
 # ---------------------------
 @web.middleware
 async def host_check(request: web.Request, handler: Handler) -> web.StreamResponse:
-    """Answer only the host names of host_allowed: a bare 403 for others (logged once an hour per name), 400 without one.
+    """Answer only the host names of host_allowed: a bare 403 for others, 400 for what is no name (each logged once an hour).
 
     Against DNS rebinding: a page of a site whose name was pointed at the
     NAS reaches it from the browser with that name in the Host header.
@@ -664,8 +665,12 @@ async def host_check(request: web.Request, handler: Handler) -> web.StreamRespon
     """
     if request.path == "/healthz":
         return await handler(request)
-    host = host_of(request.headers.get("Host"))
+    header = request.headers.get("Host", "")
+    host = host_of(header)
     if host is None:
+        name = header[:100]
+        if name and first_this_hour(request.app[REFUSED_HOSTS], name):
+            request.app[REFUSAL_LOG].write(f"Refused a request for {name!r}: not a valid host name")
         return web.Response(status=400, text="Bad Request")
     if host_allowed(host, request.app[HOSTS]):
         return await handler(request)

@@ -74,7 +74,9 @@ The gateway's middlewares run in this order:
    for each address.
 2. **`host_check`**: the `Host` header must be an IP address, `localhost`, a dotless
    name, a name under `LOCAL_SUFFIXES` (`.lan`, `.local`, `.home.arpa`, `.ts.net`…) or
-   one of `WEBUI_HOSTS`. This stops DNS rebinding. `/healthz` answers any name.
+   one of `WEBUI_HOSTS`. This stops DNS rebinding. An underscore is let in, though DNS has
+   none in a host name: the containers do, and nginx passes theirs on. `/healthz` answers
+   any name.
 3. **`security_headers`**: a strict CSP (`script-src 'self'`, `style-src 'self'`, no
    inline code), `frame-ancestors 'none'`, COOP and CORP same-origin, a
    `Permissions-Policy` that turns off devices, and `Server` without a version (also in

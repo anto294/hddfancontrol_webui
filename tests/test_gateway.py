@@ -809,6 +809,8 @@ async def test_web_app_manifest(make_gateway: GatewayMaker) -> None:
         "[::1]",
         "localhost:8080",
         "truenas",
+        "hddfancontrol_webui:28462",  # the name of a container, which nginx passes on
+        "my_nas.lan",
         "truenas.local",
         "nas.lan",
         "nas.home.arpa",
@@ -855,7 +857,11 @@ async def test_other_host_names_are_refused(make_gateway: GatewayMaker) -> None:
     assert (await gw.client.get("/api/login", headers={"Host": "nas.example.org"})).status == 403
     assert (await gw.client.get("/healthz", headers={"Host": "rebind.attacker.example"})).status != 403
     for bad in ("", "a b", "[zz::1]", "x" * 300, "user@host"):
-        assert (await gw.client.get("/login", headers={"Host": bad})).status == 400, bad
+        for _ in range(2):
+            assert (await gw.client.get("/login", headers={"Host": bad})).status == 400, bad
+    assert [line for line in gw.lines if "not a valid host name" in line] == [
+        f"Refused a request for {bad!r}: not a valid host name" for bad in ("a b", "[zz::1]", "x" * 100, "user@host")
+    ]
 
 
 async def test_refusals_logged_are_capped_per_hour(make_gateway: GatewayMaker, monkeypatch: pytest.MonkeyPatch) -> None:
