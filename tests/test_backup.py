@@ -75,6 +75,20 @@ def test_the_names_follow_their_chip(fake_sys: Path, fake_dev: Path) -> None:
     assert place_labels(backup, backup.settings, hardware) == {f"{HWMON}/hwmon2/pwm1": "Front", DRIVE: "Parity"}
 
 
+def test_the_names_follow_their_chip_without_a_chosen_fan(fake_sys: Path, fake_dev: Path) -> None:
+    """Before any fan is chosen the chips come from the backup alone, which has them since version 2."""
+    hardware, none = Hardware(fake_dev, fake_sys), from_dict({})
+    data = make_backup(none, LABELS, hardware)
+    (fake_sys / "class/hwmon/hwmon2").rename(fake_sys / "class/hwmon/hwmon7")
+    backup = read_backup(data, none)
+    assert backup.chips == {f"{HWMON}/hwmon2": CHIP}
+    assert place_labels(backup, none, hardware) == {
+        f"{HWMON}/hwmon7/pwm1": "Front",
+        f"{HWMON}/hwmon7/pwm2": "Rear",
+        DRIVE: "Parity",
+    }
+
+
 def test_a_folder_of_two_chips_tells_nothing(fake_sys: Path, fake_dev: Path) -> None:
     """A missing fan can be at a path that is another chip's: then the path does not say whose a name is, and it stays."""
     pwms = [

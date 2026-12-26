@@ -58,6 +58,10 @@ def test_stored_credentials(tmp_path: Path) -> None:
         auth.set_credentials("a:b", "longenough", "")
     with pytest.raises(AuthError, match="invalid_username"):
         auth.set_credentials("a\nb", "longenough", "")
+    for name in ("", "  ", "x" * (auth_module.MAX_FIELD_LENGTH + 1)):
+        with pytest.raises(AuthError, match="invalid_username"):
+            auth.set_credentials(name, "longenough", "")
+    assert not auth.enabled and not (tmp_path / "auth.json").exists()
     auth.set_credentials(" anto ", "first-password", "")
     stored = (tmp_path / "auth.json").read_text()
     assert "first-password" not in stored and json.loads(stored)["username"] == "anto"
@@ -79,8 +83,9 @@ def test_stored_credentials(tmp_path: Path) -> None:
 
 def test_broken_file(tmp_path: Path) -> None:
     """A broken auth.json counts as none (the setup code is asked again), and a bad hash never matches."""
-    (tmp_path / "auth.json").write_text("{nope")
-    assert not AuthStore(tmp_path, {}).enabled
+    for text in ("{nope", "[]", '"admin"', '{"username": "a", "salt": 1, "hash": "00"}'):
+        (tmp_path / "auth.json").write_text(text)
+        assert not AuthStore(tmp_path, {}).enabled, text
     (tmp_path / "auth.json").write_text(json.dumps({"username": "a", "salt": "zz", "hash": "zz"}))
     auth = AuthStore(tmp_path, {})
     assert auth.enabled and not auth.check("a", "anything")

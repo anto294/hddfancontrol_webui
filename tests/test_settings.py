@@ -192,6 +192,9 @@ def test_temperature_order() -> None:
     """The maximum is above the minimum, and the target below the maximum."""
     assert problems({"drive_temp_min": 50, "drive_temp_max": 40, "target_temp": 35})["drive_temp_max"] == "range_order"
     assert problems({"target_temp": 55}) == {"target_temp": "target_order"}
+    # Two equal ones leave no room between them.
+    assert problems({"drive_temp_min": 45, "drive_temp_max": 45, "target_temp": 40}) == {"drive_temp_max": "range_order"}
+    assert problems({"drive_temp_max": 45, "target_temp": 45}) == {"target_temp": "target_order"}
     assert problems({"drive_temp_max": 500}) == {"drive_temp_max": "out_of_range"}
     assert problems({"drive_temp_max": [1]}) == {"drive_temp_max": "invalid_number"}
 
@@ -206,6 +209,7 @@ def test_hwmon_ranges() -> None:
                 {"path": "/tmp/c"},
                 7,
                 {"path": "/sys/block/sda/device/delete"},
+                {"path": TEMP_A, "temp_min": 50, "temp_max": 50},
             ]
         }
     )
@@ -215,6 +219,7 @@ def test_hwmon_ranges() -> None:
         "hwmons.2.path": "invalid_temp_path",
         "hwmons.3": "invalid_document",
         "hwmons.4.path": "invalid_temp_path",
+        "hwmons.5.temp_max": "range_order",
     }
     assert from_dict({"hwmons": [{"path": TEMP_A}]}).hwmons == (Hwmon(TEMP_A),)
 
@@ -495,6 +500,8 @@ def test_fan_groups_and_drive_limits() -> None:
     assert (f"drive_limits.{a}.target", "target_order") in fields
     assert ("drive_limits./dev/x", "unknown_drive") in fields
     assert ("drive_limits.ata", "unknown_drive") in fields
+    equal = problems({**doc, "drive_limits": {b: {"max": 30}, a: {"target": 50}}})  # the common minimum and maximum
+    assert equal == {f"drive_limits.{b}.max": "range_order", f"drive_limits.{a}.target": "target_order"}
     for broken in ({"drive_limits": []}, {"drives": [a], "drive_limits": {a: 5}}):
         with pytest.raises(SettingsError):
             from_dict(broken)

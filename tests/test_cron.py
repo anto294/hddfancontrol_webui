@@ -78,6 +78,24 @@ def test_invalid(expression: str, code: str) -> None:
     assert err.value.code == code
 
 
+def test_the_ends_of_each_field_are_in_it() -> None:
+    """The lowest and the highest value of a field are taken, alone and as a range of one; the values next to them are not."""
+    names = [set(range(60)), set(range(24)), set(range(1, 32)), set(range(1, 13)), set(range(7))]
+    for index, (low, high) in enumerate(((0, 59), (0, 23), (1, 31), (1, 12), (0, 7))):
+
+        def one(value: object, index: int = index) -> str:
+            return " ".join(str(value) if n == index else "*" for n in range(5))
+
+        for value in (low, high):
+            assert parse(one(value)) == parse(one(f"{value}-{value}"))
+        cron = parse(one(f"{low}-{high}"))
+        assert (cron.minutes, cron.hours, cron.days, cron.months, cron.weekdays)[index] == names[index]
+        for value in (high + 1, *([0] if low else [])):
+            with pytest.raises(CronError) as err:
+                parse(one(value))
+            assert err.value.code == "cron_range"
+
+
 def test_range_error_names_the_field() -> None:
     """The parameters say which field and which limits."""
     with pytest.raises(CronError) as err:
