@@ -126,7 +126,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   The guided setup went back to the alerts at each step.
 - The alerts at the top of the page are no longer drawn again every 3 seconds when nothing
   changed: a screen reader read them out each time, the keyboard lost the button it was on,
-  and their text could not be selected to copy it. The same for the fans of the **PWM test**.
+  and their text could not be selected to copy it. The same for the fans of the **PWM test**
+  and for the **Overview**, where the icons of the fans began to turn anew each time.
 - In **Settings**, a screen reader now says what the fields in the tables are: the start and
   stop value of a fan, the range of a sensor, the name of a drive.
 - A bay map with too many rows or columns said "Must be between {min} and {max}.", with no

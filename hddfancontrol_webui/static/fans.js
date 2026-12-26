@@ -155,7 +155,7 @@ function renderPwmTestList() {
     list,
     allPwms().map((pwm) => {
       const row = rows.get(pwm.path) || el("label", { class: "check" }, el("input", { type: "checkbox", value: pwm.path }), el("span"));
-      row.querySelector("span").textContent = `${pwmLabel(pwm.path)} — ${fmtRpm(pwm.rpm)}`;
+      setText(row.querySelector("span"), `${pwmLabel(pwm.path)} — ${fmtRpm(pwm.rpm)}`);
       return row;
     }),
   );

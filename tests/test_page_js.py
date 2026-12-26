@@ -248,6 +248,20 @@ process.stdout.write(JSON.stringify(out));
     ]
 
 
+def test_the_overview_leaves_its_lines_where_they_are() -> None:
+    """Taken out of the page and put back at every poll, the icon of a fan began to turn again every 3 seconds."""
+    source = function_source("app.js", "renderOverview")
+    assert "replaceChildren" not in source and ".append(" not in source
+    boxes = re.findall(r"putNodes\(\s*(?:\$\(\"([\w-]+)\"\)|(\w+)),", source)
+    assert [name or variable for name, variable in boxes] == [
+        "drive-temps",
+        "fans",
+        "control-fans",
+        "control-services",
+        "control-host",
+    ]
+
+
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_a_tab_that_was_tapped_comes_into_sight() -> None:
     """Below many alerts, or with the page scrolled past its beginning, it would seem that nothing happened."""

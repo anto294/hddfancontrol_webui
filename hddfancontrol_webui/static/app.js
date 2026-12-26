@@ -122,6 +122,11 @@ function putNodes(box, nodes) {
   });
 }
 
+// Write a text only when it is another one: writing the same again takes away what was selected of it.
+function setText(node, text) {
+  if (node.textContent !== text) node.textContent = text;
+}
+
 function row(...cells) {
   return el("tr", {}, ...cells.map((cell) => el("td", {}, cell)));
 }
@@ -446,7 +451,7 @@ function spinClass(pwm) {
 
 function setStat(id, value, level = "") {
   const node = $(id);
-  node.querySelector(".stat-value").textContent = value;
+  setText(node.querySelector(".stat-value"), value);
   node.className = `stat ${level}`.trim();
 }
 
@@ -514,8 +519,7 @@ function renderOverview() {
   const status = state.status;
   if (!status) return;
 
-  const temps = $("drive-temps");
-  temps.replaceChildren();
+  const temps = [];
   const values = [];
   let asleep = 0;
   if (status.latest) {
@@ -530,17 +534,18 @@ function renderOverview() {
       const label = el("span", { class: "meter-name" }, el("span", { class: "meter-title", dir: "auto", text: title.name, title: title.name }), el("small", { class: "muted", dir: "auto", text: title.sub }));
       if (value === null) {
         asleep += 1;
-        temps.append(el("div", { class: "meter drive asleep" }, icon("moon"), label, bar(0, "cool"), el("span"), el("span", { class: "meter-value muted", text: t("state.asleep") })));
+        temps.push(el("div", { class: "meter drive asleep" }, icon("moon"), label, bar(0, "cool"), el("span"), el("span", { class: "meter-value muted", text: t("state.asleep") })));
         continue;
       }
       values.push(value);
       const level = tempLevel(value, name.split(" ")[0]);
-      temps.append(el("div", { class: `meter drive ${level}` }, icon("drive"), label, bar((value - from) / (to - from), level), trendMark(name.split(" ")[0]), el("span", { class: "meter-value", text: fmtTemp(value) })));
+      temps.push(el("div", { class: `meter drive ${level}` }, icon("drive"), label, bar((value - from) / (to - from), level), trendMark(name.split(" ")[0]), el("span", { class: "meter-value", text: fmtTemp(value) })));
     }
-    (status.latest.sensors || []).forEach(([name, value], index) => temps.append(sensorLine(index, name, value)));
+    (status.latest.sensors || []).forEach(([name, value], index) => temps.push(sensorLine(index, name, value)));
   } else {
     $("latest-time").textContent = t("overview.no_temps");
   }
+  putNodes($("drive-temps"), temps);
   if (values.length) {
     const hottest = Math.max(...values);
     // The tile takes the worst level of any drive, each against its own limits.
@@ -582,48 +587,49 @@ function renderOverview() {
     const fan = line.querySelector(".icon");
     const spin = `icon icon-fan ${spinClass(pwm)}`;
     if (fan.getAttribute("class") !== spin) fan.setAttribute("class", spin);
-    line.querySelector(".meter-name").textContent = pwmLabel(pwm.path);
+    setText(line.querySelector(".meter-name"), pwmLabel(pwm.path));
     line.querySelector(".bar").replaceWith(bar(pwm.value === null ? 0 : pwm.value / 255, "fan"));
-    line.querySelector(".pct").textContent = fmtPct(pwm.value);
-    line.querySelector(".rpm").textContent = fmtRpm(pwm.rpm);
+    setText(line.querySelector(".pct"), fmtPct(pwm.value));
+    setText(line.querySelector(".rpm"), fmtRpm(pwm.rpm));
     order.push(line);
   }
-  fans.replaceChildren(...order);
+  putNodes(fans, order);  // moving a line out of the page and back would restart its icon too
   const known = shown.filter((pwm) => pwm.value !== null);
   setStat("stat-fans", known.length ? fmtPct(known.reduce((sum, pwm) => sum + pwm.value, 0) / known.length) : "–");
 
   // Fan control: the state, the mode, and what it decided.
-  const control = $("control-fans");
-  control.replaceChildren(row(t("overview.mode"), t(`mode.${status.mode}`)), row(t("settings.control_mode"), t(`mode.${status.control_mode}`)));
+  const control = [row(t("overview.mode"), t(`mode.${status.mode}`)), row(t("settings.control_mode"), t(`mode.${status.control_mode}`))];
   if ((status.fans.mode === "auto" || status.fans.mode === "curve") && status.fans.auto.speed !== null) {
-    control.append(row(t("overview.hottest"), fmtTemp(status.fans.auto.hottest)));
+    control.push(row(t("overview.hottest"), fmtTemp(status.fans.auto.hottest)));
     // With fan groups each fan has its own speed.
     for (const [path, speed] of Object.entries(status.fans.auto.speeds || {})) {
-      control.append(row(t("overview.fan_speed", { fan: pwmLabel(path) }), ltr(`${Math.round(speed * 100)} %`)));
+      control.push(row(t("overview.fan_speed", { fan: pwmLabel(path) }), ltr(`${Math.round(speed * 100)} %`)));
     }
   }
+  putNodes($("control-fans"), control);
   // The programs, next to the button that restarts them.
-  $("control-services").replaceChildren(
-    ...Object.entries(status.daemons).map(([name, daemon]) =>
+  putNodes(
+    $("control-services"),
+    Object.entries(status.daemons).map(([name, daemon]) =>
       row(name, t(`daemon.${daemon.state}`) + (daemon.restarts ? ` · ${t("overview.restarts", { count: daemon.restarts })}` : "")),
     ),
   );
   // The host: processor time, load, temperature.
-  const host = $("control-host");
-  host.replaceChildren();
+  const host = [];
   const cpu = state.hardware.cpu;
   if (cpu) {
     if (state.cpuUsage !== null) {
       const usage = state.cpuUsage;
-      host.append(row(t("overview.cpu_usage"), el("span", { class: "cpu-usage" }, bar(usage, usage < 0.5 ? "cool" : usage < 0.85 ? "warm" : "hot"), ltr(`${Math.round(usage * 100)} %`))));
+      host.push(row(t("overview.cpu_usage"), el("span", { class: "cpu-usage" }, bar(usage, usage < 0.5 ? "cool" : usage < 0.85 ? "warm" : "hot"), ltr(`${Math.round(usage * 100)} %`))));
     }
     if (cpu.load.length === 3) {
       const text = cpu.load.map((value) => fmtNumber(value, 2)).join(" · ") + (cpu.count ? ` (${t("overview.cpu_count", { count: cpu.count })})` : "");
-      host.append(row(t("overview.cpu_load"), text));
+      host.push(row(t("overview.cpu_load"), text));
     }
-    if (cpu.temp !== null) host.append(row(t("overview.cpu_temp"), el("span", { title: cpu.temp_path, text: fmtTemp(cpu.temp) })));
+    if (cpu.temp !== null) host.push(row(t("overview.cpu_temp"), el("span", { title: cpu.temp_path, text: fmtTemp(cpu.temp) })));
   }
-  $("control-host-group").hidden = !host.children.length;
+  putNodes($("control-host"), host);
+  $("control-host-group").hidden = !host.length;
 }
 
 // An arrow when a drive got warmer or cooler by TREND_MIN_DELTA in TREND_SECONDS.

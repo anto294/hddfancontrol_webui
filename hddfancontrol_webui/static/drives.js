@@ -618,9 +618,9 @@ function renderBays() {
     const className = `bay${kind === "none" ? "" : " has-art"} ${level}${smart === "failing" || smart === "warning" ? ` smart-${smart}` : ""}`;
     if (tile.className !== className) tile.className = className;
     tile.title = io ? `${id}\n${t("bays.io", { busy: Math.round(io.busy * 100), read: fmtRate(io.read), write: fmtRate(io.write) })}` : id;
-    tile.querySelector(".bay-name").textContent = drive ? driveTitle(logName).name : shortPath(id);
-    tile.querySelector(".bay-kernel").textContent = drive ? drive.name : "";
-    tile.querySelector(".bay-temp").textContent = !drive ? t("bays.missing") : temp === null ? t("state.asleep") : temp === undefined ? "—" : fromSmart ? `${fmtTemp(temp)} · SMART` : fmtTemp(temp);
+    setText(tile.querySelector(".bay-name"), drive ? driveTitle(logName).name : shortPath(id));
+    setText(tile.querySelector(".bay-kernel"), drive ? drive.name : "");
+    setText(tile.querySelector(".bay-temp"), !drive ? t("bays.missing") : temp === null ? t("state.asleep") : temp === undefined ? "—" : fromSmart ? `${fmtTemp(temp)} · SMART` : fmtTemp(temp));
     const art = tile.querySelector(".drive-art");
     if (art) {
       // The platters turn while the drive is awake: it has a temperature, or it works.
