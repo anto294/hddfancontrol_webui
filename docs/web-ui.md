@@ -85,6 +85,9 @@ The footer shows the running version and, when `status.update` names a newer rel
   and Safari. They do not agree: WebKit counts the longest option of a menu (`contain` on
   `select`), and Chrome stretches a tick over its cell. A change of the layout is tried in
   all three.
+- **The text is as large as the browser is set to.** Its sizes are in `rem`, that of the body
+  too, so all of them grow together. In the charts alone they are in pixels, like the room
+  that the labels have there.
 - **Rates in the page.** The hardware snapshot carries raw counters (I/O sectors, CPU
   ticks) and a monotonic `clock`; `updateRates` turns two snapshots into rates, so the
   server keeps no state per client.

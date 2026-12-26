@@ -133,6 +133,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   numbers.
 - On the Dell laptops whose fan mode Linux can write but not read (`dell_smm`), the fans go
   back to the BIOS at the stop. They stayed at full speed until a reboot.
+- With larger text chosen in the browser, all of the page grows. Most of it stayed as it was:
+  only the titles and the notes grew, and the names were smaller than the notes under them.
 - **The page says when the server no longer answers.** When the NAS was switched off or the
   network went away, it could go on showing the last temperatures for minutes as if they
   were those of now. Now it says so within about 20 seconds. The same when a proxy in front

@@ -121,7 +121,8 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-size: 15px;
+  /* 15 px, unless the browser is set to larger text: like the other sizes, it follows that. */
+  font-size: 0.9375rem;
   line-height: 1.45;
 }
 

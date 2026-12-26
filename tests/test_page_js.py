@@ -100,6 +100,14 @@ def test_every_text_can_be_read_on_its_background() -> None:
     assert faint == []
 
 
+def test_the_text_is_as_large_as_the_browser_is_set_to() -> None:
+    """No size of text is in pixels, but in the charts: that of the body was, and stayed small while the notes under it grew."""
+    css = re.sub(r"/\*.*?\*/", "", (STATIC / "style.css").read_text(encoding="utf-8"), flags=re.DOTALL)
+    rules = re.findall(r"([^{}]+)\{([^{}]*)\}", css)
+    fixed = [selector.strip() for selector, rule in rules if re.search(r"font(?:-size)?:[^;]*\dpx", rule)]
+    assert fixed and [selector for selector in fixed if not selector.startswith(".chart ")] == []
+
+
 def test_no_form_can_reach_an_address() -> None:
     """A form that the browser sends by itself, before the scripts run, never puts what was typed in the address."""
     pages = {page.name: page.read_text(encoding="utf-8") for page in STATIC.glob("*.html")}
