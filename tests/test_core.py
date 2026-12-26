@@ -122,6 +122,11 @@ async def until(what: Callable[[], Any], seconds: float = 20.0) -> Any:
     return found
 
 
+def speed(fan: Path) -> int:
+    """The value of a fan, 0 at the instant when the core writes it: a file of these trees is empty then, never in /sys."""
+    return int(fan.read_text() or 0)
+
+
 async def page_answers(port: int) -> bool:
     """Whether the gateway answers on its port, for itself and for the core behind it."""
     try:
@@ -220,7 +225,7 @@ async def test_the_event_loop_opens_no_file(
     fan = fake_sys / "class/hwmon/hwmon2/pwm1"
     async with running_core(tmp_path, make_script, short_path) as (ask, log, core):
         await ask("PUT", "settings", SETTINGS | {"selftest_short": "* * * * *", "notify_summary": "* * * * *"})
-        await until(lambda: 0 < int(fan.read_text()) < 255)
+        await until(lambda: 0 < speed(fan) < 255)
         for url in ("status", "hardware", "history?hours=1", "history.csv", "smart", f"smart/history?device={DRIVE}", "logs"):
             await ask("GET", url)
         for url in ("drives/archived", "labels", "bays", "settings", "support", "cron?expr=0+3+*+*+*"):
@@ -241,10 +246,10 @@ async def test_the_event_loop_opens_no_file(
         await until(lambda: "start/stop thresholds" in log.read_text())
         await ask("DELETE", "pwm-test")
         await ask("POST", "restart")
-        await until(lambda: 0 < int(fan.read_text() or 0) < 255)
+        await until(lambda: 0 < speed(fan) < 255)
         core.send_signal(signal.SIGUSR1)
-        await until(lambda: fan.read_text() == "255\n")
-        await until(lambda: "The web UI goes on" in log.read_text() and 0 < int(fan.read_text() or 0) < 255)
+        await until(lambda: speed(fan) == 255)
+        await until(lambda: "The web UI goes on" in log.read_text() and 0 < speed(fan) < 255)
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes in a folder whatever its mode")
@@ -269,14 +274,14 @@ async def test_it_starts_whatever_config_is_like(
     config.chmod(0o500)
     try:
         async with running_core(tmp_path, make_script, short_path) as (ask, log, _core):
-            await until(lambda: fan.read_text() == "255\n" and fan.with_name("pwm1_enable").read_text() == "1\n")
+            await until(lambda: speed(fan) == 255 and fan.with_name("pwm1_enable").read_text() == "1\n")
             await until(lambda: "ERROR: recording failed" in log.read_text())
             status = await ask("GET", "status")
             assert status["mode"] == "running" and "config_not_writable" in [check["code"] for check in status["checks"]]
             assert (await ask("GET", "history?hours=1", status=503))["error"] == "history_unavailable"
-            assert fan.read_text() == "255\n"
+            await until(lambda: speed(fan) == 255, 1)  # still
             config.chmod(0o700)
-            await until(lambda: 0 < int(fan.read_text() or 0) < 255)  # hddfancontrol measures: the fans follow the drives
+            await until(lambda: 0 < speed(fan) < 255)  # hddfancontrol measures: the fans follow the drives
             await until(lambda: "recording works again" in log.read_text())
             points = {s["name"]: s["points"] for s in (await ask("GET", "history?hours=1"))["series"] if s["kind"] == "rpm"}
             assert points[PWM1][0][1] == 777.0 and len(points[PWM1]) > 1  # the history of the runs before goes on
