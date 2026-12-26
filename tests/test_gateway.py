@@ -930,7 +930,7 @@ async def test_requests_that_are_no_http_leave_one_line(
             await asyncio.sleep(0.02)
         raise AssertionError("no answer")
 
-    for request in (b"GET / HTTP/9.9\r\n\r\n", b"GET /" + b"a" * 9000 + b" HTTP/1.1\r\n\r\n", b"GET /\r\n\r\n"):
+    for request in (b"GET / HTTP/x\r\n\r\n", b"GET /" + b"a" * 9000 + b" HTTP/1.1\r\n\r\n", b"GET /\r\n\r\n"):
         text = await answer(request)
         assert b" 400 " in text.split(b"\r\n")[0]
         assert b"Server: hddfancontrol-webui\r\n" in text and b"aiohttp/" not in text

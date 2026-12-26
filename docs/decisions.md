@@ -1070,6 +1070,11 @@ GitHub gives a status badge per workflow, not per job; with one `ci.yml` the REA
 could show only one light for everything, and a failing lint looked like a broken build.
 (2026-12-10)
 
+**The tests of Python 3.11 run on the wheels of the bare metal tarball.** Why: those of
+aiohttp and of what it needs are all in Python there, while a plain `pip install`, like the
+image, brings the ones with parts in C. The two read an odd request in different ways, and
+the tests had never run on what the users of the tarball have. (2026-12-26)
+
 **Every change is reviewed line by line, however small.** Documentation, workflows and
 Dependabot's updates too: the whole diff is reread, what it leaves out of date elsewhere
 is looked for, and the new hash or commit of a dependency is checked against its source.
