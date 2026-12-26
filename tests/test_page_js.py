@@ -196,6 +196,41 @@ process.stdout.write(JSON.stringify([chosenDrives().map((d) => [d.key, d.id, d.n
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_a_drive_that_is_gone_can_be_taken_out() -> None:
+    """The alert of a drive that is gone says to take it out in Settings: it has a row there, like a fan that is not found."""
+    names = ("driveRows", "chosenDrives", "otherDrives", "optionalNumber", "collectSettings")
+    program = "".join(function_source("settings.js", name) for name in names)
+    program += "".join(function_source("app.js", name) for name in ("shortPath", "shortModel", "driveLabelById")) + """
+const [here, gone, watched] = ["ata-HERE", "ata-GONE", "ata-WATCHED"].map((name) => `/dev/disk/by-id/${name}`);
+const settings = { drives: [here, gone, "/dev/disk/by-path/pci-1", "ata"], monitor_drives: [gone, watched, here], spin_down_drives: { [gone]: 900 } };
+const state = { settings, labels: {}, hardware: { drives: [{ name: "sda", model: "ATA X1", ids: [here] }] } };
+const CRON_FIELDS = [];
+const rows = driveRows(settings);
+const empty = { querySelectorAll: () => [] };
+const save = (use, monitor) => {
+  const line = (drive) => {
+    const cells = { drive_id: { value: drive.ids[0] }, drive_use: { checked: use || !drive.gone }, drive_monitor: { checked: monitor || !drive.gone }, drive_spin: { value: drive.gone ? "900" : "" } };
+    return { dataset: { drive: drive.name }, querySelector: (query) => cells[query.slice(6, -1)] };
+  };
+  const nodes = { "drive-list": { querySelectorAll: () => rows.map(line) }, "other-drives": { value: "ata" }, "settings-form": new Proxy({}, { get: () => ({ value: "" }) }) };
+  globalThis.$ = (id) => nodes[id] || empty;
+  const doc = collectSettings();
+  return [doc.drives, doc.monitor_drives, doc.spin_down_drives, chosenDrives().map((drive) => [drive.key, drive.kernel, drive.name])];
+};
+process.stdout.write(JSON.stringify([rows.map((drive) => [drive.name, Boolean(drive.gone)]), save(true, true), save(false, true), save(false, false)]));
+"""
+    here, gone, watched = (f"/dev/disk/by-id/ata-{name}" for name in ("HERE", "GONE", "WATCHED"))
+    present = ["sda", "sda", "X1"]
+    assert run_node(program) == [
+        [["sda", False], [gone, True]],
+        # One that is watched only is taken out in the Drives tab: it stays.
+        [[here, gone, "ata"], [watched, here, gone], {gone: 900}, [present, [gone, "", "ata-GONE"]]],
+        [[here, "ata"], [watched, here, gone], {}, [present]],
+        [[here, "ata"], [watched, here], {}, [present]],
+    ]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_bay_editor_keeps_a_drive_that_is_away() -> None:
     """The bay of a drive that is not on the host still shows it, so saving the map does not empty it."""
     names = (("app.js", "shortPath"), ("app.js", "shortModel"), ("app.js", "driveLabelById"), ("drives.js", "renderBayEditor"))

@@ -142,10 +142,14 @@ selects it all, so typing replaces it. A backup (`/api/backup`, written and read
 server, see [architecture.md](architecture.md)) holds it masked too, and importing one
 keeps the address in force.
 
-The fan groups and the limits per drive list the drives ticked in the drive table and the
-paths under **Other drives** (`chosenDrives`): a controlled drive that is not on the host
-shows there, so a save while it is away keeps its group and its own limits. An interface
-name (`ata`) is many drives and has neither; `from_dict` refuses it there too.
+The drive table has the drives of the host, then those that control the fans and are not on
+it now (`driveRows`), as **Not found**: so a dead one can be taken out, and the save made
+meanwhile keeps it. One that is only monitored is archived or deleted in the Drives tab.
+
+The fan groups and the limits per drive list the drives ticked in the drive table, those
+that are not found too, and the paths under **Other drives** (`chosenDrives`), so a save
+while a drive is away keeps its group and its own limits. An interface name (`ata`) is many
+drives and has neither; `from_dict` refuses it there too.
 
 The **guided setup** opens by itself while the settings come from the environment with
 no drive and no fan, until it is closed once (`localStorage` `setupSkipped`). It builds
