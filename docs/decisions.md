@@ -1044,7 +1044,9 @@ versions. (2026-12-26)
 Why: a new release of `build` or `setuptools` (taken unpinned before) ran in the job
 that holds `contents: write`; it could change the wheel that `install.sh` runs as root,
 and the provenance attestation would have signed the changed tarball all the same.
-Dependabot proposes the updates of the pinned tools. (2026-11-20)
+Dependabot proposes the updates of the pinned tools. (2026-11-20) Since 2026-12-26 the
+checkout leaves its token behind in no other workflow either: none of them uses it, and
+that of the image may write packages.
 
 **The bare metal tarball carries its Python dependencies, hashed, as pure Python
 wheels.** Why: `install.sh` ran `pip install` as root against PyPI, taking the latest

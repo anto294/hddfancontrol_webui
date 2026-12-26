@@ -186,8 +186,8 @@ workflow (`release.yml`) builds it only from tools pinned with their hashes:
 `packaging/build-requirements.txt` (`build`, `packaging`, `pyproject-hooks`,
 `setuptools`), installed with `--require-hashes --only-binary :all:`, then
 `python -m build --no-isolation`, which fetches nothing more. The checkout keeps no
-token (`persist-credentials: false`), and the write token (`GH_TOKEN`) is given to the
-upload step alone.
+token (`persist-credentials: false`, as in every workflow), and the write token
+(`GH_TOKEN`) is given to the upload step alone.
 
 The Python dependencies are in the tarball too: `packaging/requirements.txt` pins
 aiohttp and everything it needs at exact versions with the hash of their pure Python

@@ -64,6 +64,17 @@ def test_release_builds_without_fetching_and_keeps_the_token_to_the_upload() -> 
     assert "GH_TOKEN" not in jobs_header
 
 
+def test_no_checkout_leaves_a_token_to_the_steps_after_it() -> None:
+    """No workflow needs git with a token: a tool that a later step runs finds none in the working tree."""
+    checkouts = {}
+    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        for number, step in enumerate(re.split(r"^      - ", path.read_text(encoding="utf-8"), flags=re.MULTILINE)):
+            if "uses: actions/checkout@" in step:
+                checkouts[f"{path.name}, step {number}"] = "\n          persist-credentials: false\n" in step
+    assert len(checkouts) >= 9
+    assert [where for where, closed in checkouts.items() if not closed] == []
+
+
 def test_runtime_dependencies_are_pinned_with_hashes_within_pyproject() -> None:
     """Every runtime dependency of the bare metal package has an exact version and a hash; aiohttp stays in pyproject's range."""
     from packaging.requirements import Requirement
