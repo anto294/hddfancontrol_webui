@@ -75,6 +75,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   come back. Now it is tried for up to a day, at once with the next message or when you put
   the address right, and one that arrives late says when it was written. Only an answer
   that will be the same tomorrow (a wrong address or token) ends the tries.
+- **A long notification arrives as text, and arrives.** ntfy takes 4096 bytes in a message.
+  What the quiet hours had held, or a summary of many drives, could be longer, above all in
+  Russian, Arabic, Hindi or Japanese: it came as a file, and a server of your own that takes
+  no files refused it, so it was lost. Now it comes in parts.
 - **Requests that are no valid HTTP no longer fill the log.** Each left a dozen lines, before
   any login: a scanner of the network, or a device that speaks something else on that port,
   pushed the lines that matter out of the **Logs** tab. Now there is one line an hour for

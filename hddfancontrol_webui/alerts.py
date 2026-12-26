@@ -122,6 +122,9 @@ URGENT_KINDS = (
 )
 # At most this many held messages go in the message sent after the quiet hours.
 HELD_LINES = 20
+# A longer text goes out in parts. ntfy takes 4096 bytes: over that a message arrives as a file, or is refused (HTTP 400) by
+# a server of one's own that takes no files. This leaves room for the time in front of a late one.
+MESSAGE_BYTES = 4000
 # The texts of static/i18n that the messages are made of: the others are the page's.
 MESSAGE_KEYS = ("alert.", "summary.", "smart.warn.")
 
@@ -158,6 +161,24 @@ def render(lang: str, key: str, params: dict[str, Any]) -> str:
             shown = shown.replace(".", ",")
         text = text.replace("{" + name + "}", shown)
     return text
+
+
+# ---------------------------
+#   parts
+# ---------------------------
+def parts(text: str) -> list[str]:
+    """A text in parts of at most MESSAGE_BYTES, cut between two lines, or within one that is longer by itself."""
+    found: list[str] = []
+    for line in text.split("\n"):
+        while len(line.encode()) > MESSAGE_BYTES:
+            piece = line.encode()[:MESSAGE_BYTES].decode(errors="ignore")  # never half a character
+            found.append(piece)
+            line = line[len(piece) :]
+        if found and len(f"{found[-1]}\n{line}".encode()) <= MESSAGE_BYTES:
+            found[-1] += f"\n{line}"
+        else:
+            found.append(line)
+    return found
 
 
 # ---------------------------
@@ -395,11 +416,12 @@ class Alerts:
         self._notify(self._settings(), "summary", text, urgent=False)
 
     def _queue_message(self, text: str, urgent: bool, wakes: bool) -> None:
-        """Put a message in the queue of the sender, starting it if needed."""
+        """Put a message in the queue of the sender, in parts if it is long, starting the sender if needed."""
         if self._worker is None or self._worker.done():
             self._worker = asyncio.create_task(self._send_queued(), name="notify")
         try:
-            self._queue.put_nowait((self._uptime(), text, urgent, wakes))
+            for part in parts(text):
+                self._queue.put_nowait((self._uptime(), part, urgent, wakes))
         except asyncio.QueueFull:
             self._log("WARNING: too many notifications waiting, one is dropped")
         else:
