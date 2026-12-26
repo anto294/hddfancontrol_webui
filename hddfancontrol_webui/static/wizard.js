@@ -56,6 +56,12 @@ function openWizard() {
   renderWizard();
 }
 
+// By hand, from any tab. When it opens by itself, at the first start, the alerts above it come first.
+function startWizard() {
+  openWizard();
+  showTop("setup");
+}
+
 function closeWizard() {
   try {
     localStorage.setItem(WIZARD_SKIP_KEY, "1");
@@ -65,6 +71,7 @@ function closeWizard() {
   stopIdentify();
   showTab("overview");
   renderBanners();
+  showTop("overview");
 }
 
 function wizardNav(canGoOn, nextLabel = t("wizard.next"), onNext = () => goTo(wizard.step + 1)) {
@@ -81,7 +88,7 @@ function goTo(step) {
   stopIdentify();
   wizard.step = Math.max(0, Math.min(STEPS.length - 1, step));
   renderWizard();
-  window.scrollTo(0, 0);
+  showTop("setup");
 }
 
 function renderWizard() {

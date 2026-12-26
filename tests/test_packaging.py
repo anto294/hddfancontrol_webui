@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import re
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -64,6 +66,17 @@ def test_release_builds_without_fetching_and_keeps_the_token_to_the_upload() -> 
     assert "GH_TOKEN" not in jobs_header
 
 
+def test_no_checkout_leaves_a_token_to_the_steps_after_it() -> None:
+    """No workflow needs git with a token: a tool that a later step runs finds none in the working tree."""
+    checkouts = {}
+    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        for number, step in enumerate(re.split(r"^      - ", path.read_text(encoding="utf-8"), flags=re.MULTILINE)):
+            if "uses: actions/checkout@" in step:
+                checkouts[f"{path.name}, step {number}"] = "\n          persist-credentials: false\n" in step
+    assert len(checkouts) >= 9
+    assert [where for where, closed in checkouts.items() if not closed] == []
+
+
 def test_runtime_dependencies_are_pinned_with_hashes_within_pyproject() -> None:
     """Every runtime dependency of the bare metal package has an exact version and a hash; aiohttp stays in pyproject's range."""
     from packaging.requirements import Requirement
@@ -118,6 +131,26 @@ def test_the_user_is_removed_only_with_its_files() -> None:
     assert "userdel" in purge and purge.index('rm -rf "$ETC" "$DATA"') < purge.index("userdel")
     keep = script.split("    --uninstall)", 1)[1].split(";;", 1)[0]
     assert "userdel" not in keep
+
+
+def test_the_health_check_asks_where_the_web_ui_listens(tmp_path: Path) -> None:
+    """With an address of the host in WEBUI_HOST the container was unhealthy for ever: only 127.0.0.1 was asked."""
+    found = re.search(
+        r"^HEALTHCHECK .*\\\n\s*CMD (\[.*\])$", (ROOT / "Dockerfile").read_text(encoding="utf-8"), flags=re.MULTILINE
+    )
+    assert found is not None
+    wget = tmp_path / "wget"
+    wget.write_text('#!/bin/sh\nfor last; do :; done\necho "$last"\n')
+    wget.chmod(0o755)
+    for environment, url in (
+        ({}, "http://127.0.0.1:28462/healthz"),
+        ({"WEBUI_HOST": "0.0.0.0", "WEBUI_PORT": "8080"}, "http://127.0.0.1:8080/healthz"),
+        ({"WEBUI_HOST": "::"}, "http://127.0.0.1:28462/healthz"),
+        ({"WEBUI_HOST": "192.168.1.5"}, "http://192.168.1.5:28462/healthz"),
+        ({"WEBUI_HOST": "fd00::5"}, "http://[fd00::5]:28462/healthz"),
+    ):
+        env = {"PATH": f"{tmp_path}:/usr/bin:/bin", **environment}
+        assert subprocess.run(json.loads(found[1]), env=env, capture_output=True, text=True, check=True).stdout.strip() == url
 
 
 def test_the_patch_of_hd_idle_reaches_the_build() -> None:

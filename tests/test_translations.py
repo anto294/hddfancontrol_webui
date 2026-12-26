@@ -6,6 +6,7 @@ import json
 import re
 from pathlib import Path
 
+from hddfancontrol_webui import drivedb
 from hddfancontrol_webui.alerts import KINDS
 from hddfancontrol_webui.settings import NOTIFY_LANGUAGES
 
@@ -67,7 +68,7 @@ def test_labels_come_from_the_translations() -> None:
 
 
 def test_codes_of_the_server_are_translated() -> None:
-    """Error codes, modes, states, statuses and kinds of alert that the server sends have a text."""
+    """Error codes, modes, states, statuses, startup checks, uses of drives and kinds of alert that the server sends have a text."""
     en = load("en")
     source = "\n".join(p.read_text() for p in (STATIC.parent).glob("*.py"))
     codes = set(re.findall(r'(?:add\([^,]+, |_json_error\(\d+, |AuthError\(|CronError\(|BayError\()"([a-z_]+)"', source))
@@ -76,7 +77,11 @@ def test_codes_of_the_server_are_translated() -> None:
     # A text that names values never goes out without them: the page would show "{min}".
     alone = set(re.findall(r'(?:json_error\(\d+, |AuthError\(|CronError\(|BayError\()"([a-z_]+)"\)', source))
     assert {c for c in alone if "{" in en[f"error.{c}"]} == set()
+    checks = re.findall(r'(?:_problem\(|CONFIG_NOT_WRITABLE = )"([a-z_]+)"', (STATIC.parent / "checks.py").read_text())
+    assert len(checks) >= 7
     for prefix, values in {
+        "check": checks,
+        "drive.use": [use for _pattern, _brand, _line, use, _recording in drivedb._LINES] + [drivedb.USE_SSD],
         "mode": ["running", "waiting", "pwm_test", "stopped", "manual", "read_only", "fans_missing", "curve", "auto"],
         "daemon": ["running", "stopped", "restarting", "failed"],
         "smart.status": ["ok", "warning", "failing", "standby", "error"],

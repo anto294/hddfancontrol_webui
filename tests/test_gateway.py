@@ -186,7 +186,7 @@ def test_refused_hint() -> None:
     """A refused global IPv6 address gets the /64 to allow; others nothing."""
     hint = gateway_module.refused_hint("2a02:1210:2c00:aa00:1:2:3:4")
     assert "WEBUI_ALLOW=private 2a02:1210:2c00:aa00::/64" in hint
-    assert gateway_module.refused_hint("8.8.8.8") == ""
+    assert gateway_module.refused_hint("8.8.8.8") == "" == gateway_module.refused_hint("::ffff:8.8.8.8")
     assert gateway_module.refused_hint("fd00::1") == ""
     assert gateway_module.refused_hint("?") == ""
 
@@ -282,6 +282,48 @@ async def test_login_flow_and_forwarding(make_gateway: GatewayMaker) -> None:
     assert "Max-Age=0" in out.headers["Set-Cookie"] and (await client.get("/api/status")).status == 401
     # The session is over, not only forgotten by this browser: whoever has a copy of the cookie is out too.
     assert not client.app[AUTH].session_valid(token)
+
+
+async def test_a_body_that_is_no_form_is_refused(make_gateway: GatewayMaker) -> None:
+    """A field that is missing or no text is a 400, never an error of ours with its traceback; and no folder is listed."""
+    setup, gw = await make_gateway(), await logged_in(make_gateway)
+    forms: tuple[tuple[Client, str, str, dict[str, Any]], ...] = (
+        (setup.client, "POST", "/api/setup", {"code": "x", "username": "a", "password": "b"}),
+        (gw.client, "POST", "/api/login", dict(GOOD)),
+        (gw.client, "PUT", "/api/auth", {"username": "a", "password": "b", "current": "c"}),
+    )
+    for client, method, path, form in forms:
+        for body in ([], "text", 5, *({**form, key: value} for key in form for value in (5, None, [], {}))):
+            answer = await client.request(method, path, json=body, headers=FETCH)
+            assert (answer.status, (await answer.json())["error"]) == (400, "invalid_document"), (path, body)
+    for folder in ("/static/", "/static/i18n/"):
+        answer = await gw.client.get(folder)
+        assert answer.status in (403, 404) and "json" not in await answer.text()
+
+
+async def test_every_wrong_guess_waits(make_gateway: GatewayMaker, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A wrong password or code is answered AUTH_FAILURE_DELAY later, wherever it is asked for."""
+    login, setup, stored = await make_gateway(CREDENTIALS), await make_gateway(), await make_gateway()
+    first = {**GOOD, "code": stored.client.app[SETUP].code}
+    assert (await stored.client.post("/api/setup", json=first, headers=FETCH)).status == 200
+    waited: list[float] = []
+    real = asyncio.sleep
+
+    async def sleep(delay: float, result: Any = None) -> Any:
+        waited.append(delay)
+        return await real(0 if delay == 1234.5 else delay, result)
+
+    monkeypatch.setattr(gateway_module, "AUTH_FAILURE_DELAY", 1234.5)
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    wrong = {**GOOD, "password": "not-the-password"}
+    basic = "Basic " + base64.b64encode(b"anto:not-the-password").decode()
+    answers = [
+        await login.client.post("/api/login", json=wrong, headers=FETCH),
+        await login.client.get("/metrics", headers={"Authorization": basic}),
+        await setup.client.post("/api/setup", json={**wrong, "code": "0000"}, headers=FETCH),
+        await stored.client.put("/api/auth", json={**GOOD, "current": "not-the-password"}, headers=FETCH),
+    ]
+    assert [answer.status for answer in answers] == [401, 401, 401, 400] and waited.count(1234.5) == 4
 
 
 async def test_headers(make_gateway: GatewayMaker) -> None:
@@ -930,7 +972,7 @@ async def test_requests_that_are_no_http_leave_one_line(
             await asyncio.sleep(0.02)
         raise AssertionError("no answer")
 
-    for request in (b"GET / HTTP/9.9\r\n\r\n", b"GET /" + b"a" * 9000 + b" HTTP/1.1\r\n\r\n", b"GET /\r\n\r\n"):
+    for request in (b"GET / HTTP/x\r\n\r\n", b"GET /" + b"a" * 9000 + b" HTTP/1.1\r\n\r\n", b"GET /\r\n\r\n"):
         text = await answer(request)
         assert b" 400 " in text.split(b"\r\n")[0]
         assert b"Server: hddfancontrol-webui\r\n" in text and b"aiohttp/" not in text

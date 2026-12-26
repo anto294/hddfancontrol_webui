@@ -10,7 +10,7 @@
 [![Build](https://github.com/anto294/hddfancontrol_webui/actions/workflows/build.yml/badge.svg)](https://github.com/anto294/hddfancontrol_webui/actions/workflows/build.yml)
 [![Test](https://github.com/anto294/hddfancontrol_webui/actions/workflows/test.yml/badge.svg)](https://github.com/anto294/hddfancontrol_webui/actions/workflows/test.yml)
 [![Lint](https://github.com/anto294/hddfancontrol_webui/actions/workflows/lint.yml/badge.svg)](https://github.com/anto294/hddfancontrol_webui/actions/workflows/lint.yml)
-[![GitHub stars](https://img.shields.io/github/stars/anto294/hddfancontrol_webui?style=social)](https://github.com/anto294/hddfancontrol_webui/stargazers)
+[![GitHub stars](https://img.shields.io/github/stars/anto294/hddfancontrol_webui?style=social)](https://github.com/anto294/hddfancontrol_webui)
 
 **Website:** [drsprojects.app/hddfancontrol](https://drsprojects.app/hddfancontrol/) · **Docs:** [docs.drsprojects.app/hddfancontrol](https://docs.drsprojects.app/hddfancontrol/)
 
@@ -302,7 +302,7 @@ The variables of **Web UI and access**, the advanced ones and `TZ` are read only
 | `WEBUI_USERNAME` | `admin` | Username, when `WEBUI_PASSWORD` is set |
 | `WEBUI_PASSWORD` | — | Password of the web UI; without it, the first visit creates the credentials with the setup code of the log |
 | `WEBUI_PORT` | `28462` | Port of the web UI (8080 before 0.9.0) |
-| `WEBUI_HOST` | `0.0.0.0` | Address to listen on |
+| `WEBUI_HOST` | `0.0.0.0` | Address to listen on: `0.0.0.0` is every IPv4 address, `::` every address, IPv4 and IPv6 |
 | `WEBUI_ALLOW` | private networks | Networks allowed to connect, as CIDRs separated by commas or spaces; `private` stands for the default networks, `all` for every address; loopback is always allowed. See [Security](#security) |
 | `WEBUI_HOSTS` | names of the LAN | Host names the browser may use besides IP addresses and names of the LAN, separated by commas or spaces; `*.example.com` for subdomains, `any` for every name. Needed behind a reverse proxy with a public domain. See [Security](#security) |
 | `ENABLE_TLS` | `true` | Serve HTTPS (and plain HTTP) on `WEBUI_PORT`; `false` serves plain HTTP only; see [HTTPS](#https) |
@@ -411,6 +411,6 @@ The web UI is free software, made in spare time. If it is useful to you, the sim
 
 - [hddfancontrol](https://github.com/desbma/hddfancontrol) by desbma (GPL-3.0) measures the drive temperatures without waking the drives. It is built with one change, [`packaging/hddfancontrol.patch`](packaging/hddfancontrol.patch), which lets it go on while a SAS drive sleeps.
 - [hd-idle](https://github.com/adelolmo/hd-idle) by adelolmo (GPL-3.0) spins the drives down. It is built with one change, [`packaging/hd-idle.patch`](packaging/hd-idle.patch), which counts all the I/O of a drive.
-- [sdparm](https://sg.danny.cz/sg/sdparm.html) by Douglas Gilbert (BSD) reads the state of SAS drives.
+- [sdparm](https://github.com/doug-gilbert/sdparm) by Douglas Gilbert (BSD) reads the state of SAS drives.
 
 This project is released under the [GNU General Public License v3.0](LICENSE). The image and the release tarballs include the programs above, under their own licenses.

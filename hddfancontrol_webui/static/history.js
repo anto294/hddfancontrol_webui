@@ -260,8 +260,11 @@ async function loadHistory() {
   const hours = $("history-hours").value;
   // The CSV covers the window chosen.
   $("history-csv").setAttribute("href", `/api/history.csv?hours=${encodeURIComponent(hours)}`);
+  // A year takes longer to answer than a day: another window may have been chosen when its answer comes.
+  const late = () => $("history-hours").value !== hours;
   try {
     const data = await api("GET", `/api/history?hours=${encodeURIComponent(hours)}`);
+    if (late()) return;
     clearAlert("history");
     const of = (kind) => data.series.filter((s) => s.kind === kind);
     const settings = state.settings;
@@ -277,6 +280,6 @@ async function loadHistory() {
     drawChart($("chart-pwm"), data, of("pwm"), { unit: "%", labelOf: pwmLabel, kind: "pwm", hiddenByDefault: hidden, title: t("history.pwm") });
   } catch (error) {
     // Without any answer, pollStatus says so.
-    if (error.data !== undefined && state.tab === "history") alertBanner(errorText(error), "history");
+    if (!late() && error.data !== undefined && state.tab === "history") alertBanner(errorText(error), "history");
   }
 }

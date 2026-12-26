@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import re
 import shutil
 import socket
@@ -25,6 +24,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from .aio import cancel_and_wait
+from .storage import write_atomic
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -33,6 +33,8 @@ CERT_FILE = "cert.pem"
 KEY_FILE = "key.pem"
 CERT_DAYS = 3650
 OPENSSL_TIMEOUT_S = 60
+# The two parts that openssl prints: the text of each, and what it is.
+_PEM = re.compile(r"(-----BEGIN (PRIVATE KEY|CERTIFICATE)-----\n.+?\n-----END \2-----\n)", re.DOTALL)
 # The first byte of a TLS record that carries a handshake (the ClientHello).
 TLS_HANDSHAKE = 0x16
 # A connection that sends nothing for this long is closed before it is told apart.
@@ -65,12 +67,12 @@ def make_certificate(cert: Path, key: Path, openssl: str = "openssl") -> None:
 
     The names are the host name, localhost and 127.0.0.1; a browser warns
     once for a self-signed certificate whatever its names, and the user
-    can replace it with TLS_CERT and TLS_KEY.
+    can replace it with TLS_CERT and TLS_KEY. openssl only prints the pair:
+    on a full disk it ends as if all were well and leaves two empty files.
     """
     program = shutil.which(openssl)
     if program is None:
         raise TlsError(f"cannot make a certificate: {openssl} is not installed; set TLS_CERT and TLS_KEY")
-    cert.parent.mkdir(parents=True, exist_ok=True)
     host = socket.gethostname() or "localhost"
     names = ",".join(dict.fromkeys([f"DNS:{host}", "DNS:localhost", "IP:127.0.0.1"]))
     args = [
@@ -89,22 +91,35 @@ def make_certificate(cert: Path, key: Path, openssl: str = "openssl") -> None:
         "-addext",
         f"subjectAltName={names}",
         "-keyout",
-        str(key),
+        "-",
         "-out",
-        str(cert),
+        "-",
     ]
-    old_mask = os.umask(0o077)
     try:
         result = subprocess.run(  # noqa: S603  # nosec B603  # fixed arguments, no shell
             args, capture_output=True, text=True, timeout=OPENSSL_TIMEOUT_S, check=False
         )
     except (OSError, subprocess.TimeoutExpired) as err:
         raise TlsError(f"cannot make a certificate: {err}") from err
-    finally:
-        os.umask(old_mask)
-    if result.returncode != 0:
-        raise TlsError(f"cannot make a certificate: {result.stderr.strip() or result.returncode}")
-    key.chmod(0o600)
+    made = {kind: text for text, kind in _PEM.findall(result.stdout)}
+    if result.returncode != 0 or len(made) != 2:
+        raise TlsError(f"cannot make a certificate: {result.stderr.strip() or f'openssl ended with {result.returncode}'}")
+    try:
+        write_atomic(key, made["PRIVATE KEY"])
+        write_atomic(cert, made["CERTIFICATE"])
+    except OSError as err:
+        raise TlsError(f"cannot write the certificate: {err}") from err
+
+
+# ---------------------------
+#   _filled
+# ---------------------------
+def _filled(path: Path) -> bool:
+    """Whether a file is there and holds something: a full disk or a power cut can leave an empty one."""
+    try:
+        return path.stat().st_size > 0
+    except OSError:
+        return False
 
 
 # ---------------------------
@@ -118,7 +133,7 @@ def ssl_context(config_dir: Path, cert: str = "", key: str = "", openssl: str = 
         cert_path, key_path = Path(cert), Path(key)
     else:
         cert_path, key_path = config_dir / TLS_DIR / CERT_FILE, config_dir / TLS_DIR / KEY_FILE
-        if not cert_path.exists() or not key_path.exists():
+        if not (_filled(cert_path) and _filled(key_path)):
             _LOGGER.info("Making a self-signed certificate in %s", cert_path.parent)
             make_certificate(cert_path, key_path, openssl)
     context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
@@ -126,7 +141,8 @@ def ssl_context(config_dir: Path, cert: str = "", key: str = "", openssl: str = 
     try:
         context.load_cert_chain(cert_path, key_path)
     except (OSError, ssl.SSLError) as err:
-        raise TlsError(f"cannot load {cert_path} and {key_path}: {err}") from err
+        advice = "" if cert else "; delete both to have a new pair made"
+        raise TlsError(f"cannot load {cert_path} and {key_path}: {err}{advice}") from err
     return context
 
 
@@ -353,9 +369,10 @@ class DualListener:
         return sum(self._open.values())
 
     async def start(self) -> None:
-        """Listen, and accept in the background."""
+        """Listen, and accept in the background; "::" is every address, IPv4 too, as for most servers and not for Python."""
         family = socket.AF_INET6 if ":" in self._host else socket.AF_INET
-        self._sock = socket.create_server((self._host, self._port), family=family, backlog=128)
+        both = self._host == "::" and socket.has_dualstack_ipv6()
+        self._sock = socket.create_server((self._host, self._port), family=family, backlog=128, dualstack_ipv6=both)
         self._sock.setblocking(False)
         self._accepting = asyncio.create_task(self._accept(self._sock))
 

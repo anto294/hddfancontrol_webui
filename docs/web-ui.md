@@ -54,12 +54,25 @@ The footer shows the running version and, when `status.update` names a newer rel
   `renderSmartState` (a SMART reading that ends reloads the data the bay map and the
   settings use), `syncIpmi` (the button of the IPMI tab), `wizardOnStatus`,
   `followScan` and `followSettings`.
-- **An error has a place of its own.** `renderBanners` draws the banners of the status
-  again at every poll, every 3 seconds and right after many actions. The error of an
+- **What was asked for is in sight.** The alerts are above every tab, and some of them fill a
+  phone. After a tap on a tab, and at each step of the guided setup, `showTop` scrolls to its
+  beginning, unless that is in the upper half of the screen already. When the page opens,
+  the alerts come first.
+- **What did not change is not drawn again.** `renderBanners` works the banners out anew at
+  every poll, every 3 seconds, and `putNodes` changes only those that differ; the overview
+  and the list of the PWM test do the same with their lines, and `setText` with a text. An
+  alert put there anew would be read out by a screen reader each time, its button would lose
+  the focus of the keyboard, its text could not be copied, and the icon of a fan would begin
+  to turn again.
+- **An error has a place of its own.** The banners are those of the status: anything else
+  among them is gone at the next poll, right after many actions too. The error of an
   action goes above them, in `#errors` (`alertBanner`), and stays for 20 seconds
   (`ERROR_SHOWN_MS`) or until it is hidden. That of something a tab reads and cannot (the
   history, the drives) has a key, and stays until it could be read (`clearAlert`) or the
   tab changes.
+- **A late answer draws nothing.** What may change while the page waits for an answer (the
+  window of the charts, a schedule that is being typed) is looked at again when it comes
+  (`loadHistory`, `previewCron`): that for a year can come after that for a day.
 - **The settings are the server's.** The page keeps the ones it read, with their revision
   (`takeSettings`). When the status names another one (`settings_revision`: a fan or a
   sensor found under another hwmon number, a save from another page), `followSettings`
@@ -71,6 +84,16 @@ The footer shows the running version and, when `status.update` names a newer rel
 - **Words stay whole.** The label column of a table (`.list.labels`) is as wide as its
   longest word, in every language; only names that are not ours (drives, fans, paths,
   smartctl's attributes: `.code`) may break anywhere.
+- **The page never slides sideways**, from 320 pixels up, in the engines of Firefox, Chrome
+  and Safari. They do not agree: WebKit counts the longest option of a menu (`contain` on
+  `select`), and Chrome stretches a tick over its cell. A change of the layout is tried in
+  all three.
+- **Nothing is higher than what is seen.** On an iPhone `100vh` is the height without the bars
+  of Safari, which are there most of the time. A window over the page has a percentage of the
+  screen, a page `100dvh`.
+- **The text is as large as the browser is set to.** Its sizes are in `rem`, that of the body
+  too, so all of them grow together. In the charts alone they are in pixels, like the room
+  that the labels have there.
 - **Rates in the page.** The hardware snapshot carries raw counters (I/O sectors, CPU
   ticks) and a monotonic `clock`; `updateRates` turns two snapshots into rates, so the
   server keeps no state per client.
@@ -80,6 +103,12 @@ The footer shows the running version and, when `status.update` names a newer rel
   answer" only when the request fails; each part of the page is then drawn on its own,
   and a bug in one goes to the console without hiding the others (the banners of the
   safety rules first).
+- **No request waits for ever.** `api()` gives each one a limit: `POLL_LIMIT_MS` (20 s) for
+  the polls of the status, the hardware and the log, `ANSWER_LIMIT_MS` (130 s, more than
+  `CORE_TIMEOUT_S` of the gateway) for the others. A NAS that is switched off, or a network
+  that is gone, sends nothing back, not even an error: browsers wait for minutes, and the
+  page went on showing the last temperatures and said nothing. An answer that is no JSON,
+  such as the login page of a proxy whose session is over, is no answer either.
 
 ## Languages
 
@@ -126,6 +155,11 @@ Light, dark or the system's: `data-theme` on `<html>`, remembered in `localStora
 for `data-theme="dark"`. The colour of a text has a contrast of 4.5 to 1 at least on every
 background of its theme (a test computes it); those of the charts (`--c1` to `--c8`) are
 for lines and marks only.
+
+With forced colours (the high contrast of Windows) the browser puts a few colours of its
+own in place of these, and shows borders that were transparent. What only a colour says has
+a rule under `@media (forced-colors: active)`: the tab that is open, the lines of a legend,
+the steps of the guided setup. SVG keeps its colours by itself.
 
 ## Tabs
 

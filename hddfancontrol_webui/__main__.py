@@ -57,6 +57,7 @@ from .history import History
 from .labels import Labels
 from .monitor import Monitor
 from .privsep import (
+    SOCKET_FILE,
     WebUser,
     gateway_command,
     gateway_env,
@@ -199,7 +200,7 @@ def build() -> Core:
         user = None  # no gateway: /config could not be closed to it, or no usable WEBUI_USER
     if user is not None and web_dir is not None:
         try:
-            socket_path = socket_dir(user) / "core.sock"
+            socket_path = socket_dir(user) / SOCKET_FILE
         except OSError as err:
             log.error("Cannot make the folder of the core's socket: %s: no web UI, the core alone controls the fans", err)
             user = None

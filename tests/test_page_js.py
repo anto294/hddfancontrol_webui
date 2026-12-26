@@ -13,6 +13,7 @@ import pytest
 
 from hddfancontrol_webui import const
 from hddfancontrol_webui.alerts import DECIMAL_COMMA
+from hddfancontrol_webui.gateway import CORE_TIMEOUT_S
 from hddfancontrol_webui.settings import NOTIFY_LANGUAGES, from_dict
 
 STATIC = Path(__file__).parent.parent / "hddfancontrol_webui" / "static"
@@ -99,6 +100,31 @@ def test_every_text_can_be_read_on_its_background() -> None:
     assert faint == []
 
 
+def test_what_a_colour_says_is_seen_with_forced_colours() -> None:
+    """With the high contrast of Windows every tab had the line of the chosen one, and the legends lost their colours."""
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+    block = css.split("@media (forced-colors: active) {")[1]
+    lines = dict(re.findall(r"(\.tabs button[^{]*) \{\s*border-bottom-color: (\w+);", block))
+    assert lines == {".tabs button": "Canvas", '.tabs button[aria-selected="true"]': "Highlight"}
+    kept = re.search(r"([^{}]+)\{\s*forced-color-adjust: none;", block)
+    assert kept is not None and [name.strip() for name in kept[1].split(",")] == [".legend i", ".wizard-steps li"]
+
+
+def test_the_text_is_as_large_as_the_browser_is_set_to() -> None:
+    """No size of text is in pixels, but in the charts: that of the body was, and stayed small while the notes under it grew."""
+    css = re.sub(r"/\*.*?\*/", "", (STATIC / "style.css").read_text(encoding="utf-8"), flags=re.DOTALL)
+    rules = re.findall(r"([^{}]+)\{([^{}]*)\}", css)
+    fixed = [selector.strip() for selector, rule in rules if re.search(r"font(?:-size)?:[^;]*\dpx", rule)]
+    assert fixed and [selector for selector in fixed if not selector.startswith(".chart ")] == []
+
+
+def test_nothing_is_higher_than_what_is_seen() -> None:
+    """100vh is more than the screen of an iPhone as long as the bars of Safari are there: it only stands before 100dvh."""
+    css = re.sub(r"/\*.*?\*/", "", (STATIC / "style.css").read_text(encoding="utf-8"), flags=re.DOTALL)
+    assert re.findall(r"100vh[^\n]*\n\s*([^\n]*)", css) == ["min-height: 100dvh;"]
+    assert "100vw" not in css
+
+
 def test_no_form_can_reach_an_address() -> None:
     """A form that the browser sends by itself, before the scripts run, never puts what was typed in the address."""
     pages = {page.name: page.read_text(encoding="utf-8") for page in STATIC.glob("*.html")}
@@ -148,13 +174,16 @@ const t = (key) => key;
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_an_error_stays_long_enough_to_be_read() -> None:
     """The banners of the status are drawn again at every poll, often right after the error of an action: it is not among them."""
-    program = "".join(function_source("app.js", name) for name in ("alertBanner", "clearAlert", "renderBanners")) + """
+    program = (
+        "".join(function_source("app.js", name) for name in ("alertBanner", "clearAlert", "renderBanners", "fillBanners"))
+        + """
 const ERROR_SHOWN_MS = 20000;
-const box = () => ({ children: [], prepend(node) { node.box = this; this.children.unshift(node); }, append(node) { this.children.push(node); }, replaceChildren(...nodes) { this.children = nodes; } });
+const box = () => ({ children: [], prepend(node) { node.box = this; this.children.unshift(node); } });
+const putNodes = (box, nodes) => { box.children = nodes; };
 const boxes = { errors: box(), banners: box() };
 const $ = (id) => boxes[id];
 const t = (key) => key;
-const el = (tag, attrs = {}, ...children) => ({ ...attrs, children, dataset: {}, remove() { this.box.children = this.box.children.filter((node) => node !== this); } });
+const el = (tag, attrs = {}, ...children) => ({ ...attrs, children, childNodes: children, dataset: {}, append(node) { children.push(node); }, remove() { this.box.children = this.box.children.filter((node) => node !== this); } });
 const banner = (kind, text, ...extra) => ({ ...el("div", {}, ...extra), kind, text });
 const later = [];
 globalThis.setTimeout = (run, ms) => later.push([run, ms]);
@@ -178,6 +207,7 @@ boxes.errors.children[0].children[0].children[0].onclick();   // Hide
 out.push(shown());
 process.stdout.write(JSON.stringify(out));
 """
+    )
     assert run_node(program) == [
         [["busy"], ["banner.failsafe"]],
         ["unreadable", "unreadable", "busy"],
@@ -186,6 +216,75 @@ process.stdout.write(JSON.stringify(out));
         ["unreadable"],
         [],
     ]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_what_does_not_change_is_not_drawn_again() -> None:
+    """putNodes leaves alone the nodes that are there: a screen reader reads them once, and they keep the focus."""
+    program = function_source("app.js", "putNodes") + """
+class Node {
+  constructor(text) { this.text = text; this.box = null; }
+  isEqualNode(other) { return other.text === this.text; }
+  remove() { this.box.childNodes.splice(this.box.childNodes.indexOf(this), 1); moves.push(`- ${this.text}`); }
+}
+const box = {
+  childNodes: [],
+  insertBefore(node, next) {
+    if (this.childNodes.includes(node)) this.childNodes.splice(this.childNodes.indexOf(node), 1);
+    this.childNodes.splice(next ? this.childNodes.indexOf(next) : this.childNodes.length, 0, node);
+    node.box = this;
+    moves.push(`+ ${node.text}`);
+  },
+};
+let moves = [], out = [];
+for (const texts of [["a", "b", "c"], ["a", "b", "c"], ["b", "c", "d"], ["d", "b"], ["b", "b"], []]) {
+  const before = [...box.childNodes];
+  putNodes(box, texts.map((text) => new Node(text)));
+  out.push([box.childNodes.map((node) => node.text).join(""), before.filter((node) => box.childNodes.includes(node)).length, moves.join(" ")]);
+  moves = [];
+}
+process.stdout.write(JSON.stringify(out));
+"""
+    assert run_node(program) == [
+        ["abc", 0, "+ a + b + c"],
+        ["abc", 3, ""],
+        ["bcd", 2, "- a + d"],
+        ["db", 2, "- c + d"],
+        ["bb", 1, "- d + b"],
+        ["", 0, "- b - b"],
+    ]
+
+
+def test_the_overview_leaves_its_lines_where_they_are() -> None:
+    """Taken out of the page and put back at every poll, the icon of a fan began to turn again every 3 seconds."""
+    source = function_source("app.js", "renderOverview")
+    assert "replaceChildren" not in source and ".append(" not in source
+    boxes = re.findall(r"putNodes\(\s*(?:\$\(\"([\w-]+)\"\)|(\w+)),", source)
+    assert [name or variable for name, variable in boxes] == [
+        "drive-temps",
+        "fans",
+        "control-fans",
+        "control-services",
+        "control-host",
+    ]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_a_tab_that_was_tapped_comes_into_sight() -> None:
+    """Below many alerts, or with the page scrolled past its beginning, it would seem that nothing happened."""
+    program = function_source("app.js", "showTop") + """
+const out = [];
+let top = 0;
+globalThis.$ = () => ({ getBoundingClientRect: () => ({ top }) });
+globalThis.document = { querySelector: () => ({ offsetHeight: 90 }) };
+globalThis.window = { innerHeight: 700, scrollBy: (x, y) => out.push(y) };
+for (top of [1120, -650, 0, 90, 200, 350, 351]) {
+  out.push(`${top}:`);
+  showTop("fans");
+}
+process.stdout.write(JSON.stringify(out));
+"""
+    assert run_node(program) == ["1120:", 1020, "-650:", -750, "0:", -100, "90:", "200:", "350:", "351:", 251]
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
@@ -199,6 +298,39 @@ process.stdout.write(JSON.stringify(texts.map(errorText)));
     texts = json.loads((STATIC / "i18n" / "en.json").read_text(encoding="utf-8"))
     network = texts["error.network"]
     assert run_node(program) == ["Must be between 0 and 12.", texts["error.busy"], texts["error.busy"], network, network]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_an_answer_that_never_comes_or_is_none_of_ours() -> None:
+    """Every request has a limit, longer than the gateway's; a page of a proxy in place of the answer is an error, not data."""
+    app = (STATIC / "app.js").read_text(encoding="utf-8")
+    limits = re.findall(r"^const (?:POLL|ANSWER)_LIMIT_MS = .*$", app, re.MULTILINE)
+    program = "\n".join([*limits, function_source("app.js", "api")]) + """
+const limits = [], out = [];
+const answers = [
+  { ok: true, status: 200, json: async () => ({ fine: 1 }) },
+  { ok: true, status: 200, json: async () => JSON.parse("<html>") },
+  { ok: false, status: 502, json: async () => JSON.parse("<html>") },
+  { ok: false, status: 409, json: async () => ({ error: "busy" }) },
+];
+globalThis.fetch = async (url, options) => {
+  limits.push(options.signal ? options.signal.ms : null);
+  return answers.shift();
+};
+(async () => {
+  globalThis.AbortSignal = { timeout: (ms) => ({ ms }) };
+  for (const limit of [POLL_LIMIT_MS, undefined, undefined]) {
+    await api("GET", "/api/status", undefined, limit).then((data) => out.push(data), (error) => out.push([error.name, error.data ?? null]));
+  }
+  globalThis.AbortSignal = {}; // a browser of before 2022
+  await api("PUT", "/api/manual", {}).catch((error) => out.push([error.message, error.data]));
+  process.stdout.write(JSON.stringify({ limits, out }));
+})();
+"""
+    found = run_node(program)
+    poll, answer = found["limits"][:2]
+    assert found["limits"] == [poll, answer, answer, None] and poll < answer and answer > CORE_TIMEOUT_S * 1000
+    assert found["out"] == [{"fine": 1}, ["SyntaxError", None], ["Error", None], ["busy", {"error": "busy"}]]
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
@@ -501,6 +633,43 @@ process.stdout.write(JSON.stringify(names));
 """
     )
     assert run_node(program) == ["nct6798 · SYSTIN", "it87.2624/1", "sdz", "WD40EFRX · sdy", "nct6775.656/1"]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_a_late_answer_draws_no_other_window() -> None:
+    """A year is chosen, then six hours: the answer for the year comes last, and neither it nor its error is shown."""
+    program = function_source("history.js", "loadHistory") + """
+const select = { value: "8760" }, link = { setAttribute() {} };
+globalThis.$ = (id) => (id === "history-hours" ? select : link);
+globalThis.state = { settings: null, tab: "history" };
+globalThis.clearAlert = () => {};
+globalThis.t = (key) => key;
+globalThis.fanHiddenByDefault = globalThis.seriesDriveName = globalThis.pwmLabel = () => {};
+const out = [], waiting = {};
+globalThis.alertBanner = (text) => out.push(text);
+globalThis.errorText = (error) => `error ${error.data.error}`;
+globalThis.drawChart = (_, data) => out.push(data.hours);
+globalThis.api = (_, url) => new Promise((answer, refuse) => (waiting[url.split("=")[1]] = { answer, refuse }));
+const settled = () => new Promise((done) => setTimeout(done));
+(async () => {
+  for (const ending of ["answer", "refuse"]) {
+    select.value = "8760";
+    loadHistory();
+    select.value = "6";
+    loadHistory();
+    waiting[6].answer({ hours: 6, series: [] });
+    await settled();
+    waiting[8760][ending](ending === "answer" ? { hours: 8760, series: [] } : { data: { error: "history_unavailable" } });
+    await settled();
+  }
+  select.value = "24";
+  loadHistory();
+  waiting[24].refuse({ data: { error: "history_unavailable" } });
+  await settled();
+  process.stdout.write(JSON.stringify(out));
+})();
+"""
+    assert run_node(program) == [6, 6, 6, 6, 6, 6, "error history_unavailable"]
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")

@@ -918,6 +918,12 @@ deadline for headers: a client outside the allowed networks could hold thousands
 one-byte connections until the gateway ran out of file descriptors and the container
 turned unhealthy. (2026-11-20)
 
+**`WEBUI_HOST=::` takes IPv4 too, and the health check asks where the web UI listens.**
+Why: most servers on Linux take `::` for every address, but Python opens such a socket for
+IPv6 only: the browsers of the LAN found the port closed, and so did the health check. That
+one asked 127.0.0.1 whatever the setting, so with an address of the host the container was
+unhealthy though all worked. (2026-12-26)
+
 **Refuse an address, only slow down its IPv6 /64.** Why: the /64 was the client before,
 so ten wrong passwords from one host of a SLAAC or ULA LAN (and every `fe80::` address)
 locked out every other host of it, the owner too; and a right password of the owner
@@ -927,6 +933,13 @@ address for every ten tries at full speed. (2026-11-20)
 **HTTPS on by default, self-signed when no certificate is given, no HSTS.** HTTP and
 HTTPS share one port. Why: encrypted by default without any setup; HSTS would lock users
 out of a self-signed certificate for good. (0.7.0/0.9.0, 2026-11-17)
+
+**The gateway writes the self-signed certificate that `openssl` prints.** Why: on a full
+disk `openssl` ends as if all were well, and leaves two empty files. They were there, so
+they were never made again, and HTTPS was off for good; without their folder the gateway
+ended, over and over. Written like the other files of `/config`, they are whole or not
+there. A pair that holds something but cannot be loaded is left alone: whoever put a
+certificate of their own in that folder must not lose its key. (2026-12-26)
 
 **A certificate given as a symbolic link is copied, after a check of every step.** Why:
 certbot gives its certificates as links (`live/` to `archive/`), and refusing a last link
@@ -1032,11 +1045,21 @@ rebase: both branches are published. Why: the testers of `:experimental` must ge
 fix and function of `main` too (the support request first of all), and a branch that
 drifts apart costs more to bring back the longer it waits. (2026-11-19)
 
+**The image takes what Alpine has fixed since its base image.** `apk upgrade` runs before
+`apk add`. Why: only the packages that the Dockerfile names were as new as the build. Ten
+days after Alpine 3.25.1 its busybox had four holes that Alpine had already closed. The
+web UI does not use what they are in, but a scanner of images lists them all the same, and
+whoever sees them cannot tell. The digest of the base image no longer says all that is in
+ours, but it never did for the packages added to it: the SBOM of each image has the
+versions. (2026-12-26)
+
 **The release builds from hashed tools, and only its upload step holds the token.**
 Why: a new release of `build` or `setuptools` (taken unpinned before) ran in the job
 that holds `contents: write`; it could change the wheel that `install.sh` runs as root,
 and the provenance attestation would have signed the changed tarball all the same.
-Dependabot proposes the updates of the pinned tools. (2026-11-20)
+Dependabot proposes the updates of the pinned tools. (2026-11-20) Since 2026-12-26 the
+checkout leaves its token behind in no other workflow either: none of them uses it, and
+that of the image may write packages.
 
 **The bare metal tarball carries its Python dependencies, hashed, as pure Python
 wheels.** Why: `install.sh` ran `pip install` as root against PyPI, taking the latest
@@ -1052,6 +1075,11 @@ built and started), on the same events as before. The jobs keep their names. Why
 GitHub gives a status badge per workflow, not per job; with one `ci.yml` the README
 could show only one light for everything, and a failing lint looked like a broken build.
 (2026-12-10)
+
+**The tests of Python 3.11 run on the wheels of the bare metal tarball.** Why: those of
+aiohttp and of what it needs are all in Python there, while a plain `pip install`, like the
+image, brings the ones with parts in C. The two read an odd request in different ways, and
+the tests had never run on what the users of the tarball have. (2026-12-26)
 
 **Every change is reviewed line by line, however small.** Documentation, workflows and
 Dependabot's updates too: the whole diff is reread, what it leaves out of date elsewhere

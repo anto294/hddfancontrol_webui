@@ -149,13 +149,17 @@ async function toggleManual() {
 
 function renderPwmTestList() {
   const list = $("pwmtest-list");
-  const checked = new Set([...list.querySelectorAll("input:checked")].map((i) => i.value));
-  list.replaceChildren(
-    ...allPwms()
+  // The rows that are there stay, with their tick and the focus: only what they say changes.
+  const rows = new Map([...list.children].map((row) => [row.querySelector("input").value, row]));
+  putNodes(
+    list,
+    allPwms()
       .filter((pwm) => pwm.path !== BMC_PWM)
-      .map((pwm) =>
-      el("label", { class: "check" }, el("input", { type: "checkbox", value: pwm.path, checked: checked.has(pwm.path) }), `${pwmLabel(pwm.path)} — ${fmtRpm(pwm.rpm)}`),
-    ),
+      .map((pwm) => {
+        const row = rows.get(pwm.path) || el("label", { class: "check" }, el("input", { type: "checkbox", value: pwm.path }), el("span"));
+        setText(row.querySelector("span"), `${pwmLabel(pwm.path)} — ${fmtRpm(pwm.rpm)}`);
+        return row;
+      }),
   );
 }
 

@@ -55,6 +55,10 @@ count, aiohttp's keep-alive ends it. aiohttp itself waits for headers and bodies
 ever, so slow connections could run the gateway out of file descriptors, `/healthz`
 included.
 
+It listens on `WEBUI_HOST`, every IPv4 address by default. `::` stands for every address
+of both families: an IPv4 client then appears as `::ffff:192.168.1.5`, and counts as the
+IPv4 address it is in `WEBUI_ALLOW` and for the limits on wrong passwords.
+
 The gateway's middlewares run in this order:
 
 1. **`network_filter`**: the client address must be in `WEBUI_ALLOW` (private, loopback,
@@ -141,6 +145,11 @@ A pair that is not copied is passed as given, and HTTPS stays off unless the gat
 read it as its own user. The copy is made at start, so a renewed certificate needs a
 restart.
 
+The self-signed pair is printed by `openssl` and written by the gateway, each file whole
+or not at all (`write_atomic`). A file that is empty counts as missing, and with one of
+them missing the pair is made again. Two files that hold something are never replaced,
+since they may be the user's: when they cannot be loaded, the log says to delete them.
+
 `DualListener` serves HTTP and HTTPS on the same port: it peeks at the first byte of
 each connection, and `0x16` (a TLS handshake) goes to TLS. There is no HSTS on purpose:
 it would lock users out of a self-signed certificate. A certificate that fails leaves
@@ -176,13 +185,18 @@ whose source the Dockerfile takes from Debian's pool. hd-idle and hddfancontrol 
 change of this project each, `packaging/hd-idle.patch` and `packaging/hddfancontrol.patch`
 ([fan-control.md](fan-control.md#spin-down)).
 
+The image starts from Alpine's, pinned by its digest, which Dependabot updates. Its
+packages and those that the Dockerfile adds are the newest that Alpine has on the day of
+the build (`apk upgrade`, `apk add`), for every image that is published. An image that is
+out does not change: what Alpine fixes later comes with the next release.
+
 The bare metal tarball holds a wheel that `install.sh` runs as root, so the release
 workflow (`release.yml`) builds it only from tools pinned with their hashes:
 `packaging/build-requirements.txt` (`build`, `packaging`, `pyproject-hooks`,
 `setuptools`), installed with `--require-hashes --only-binary :all:`, then
 `python -m build --no-isolation`, which fetches nothing more. The checkout keeps no
-token (`persist-credentials: false`), and the write token (`GH_TOKEN`) is given to the
-upload step alone.
+token (`persist-credentials: false`, as in every workflow), and the write token
+(`GH_TOKEN`) is given to the upload step alone.
 
 The Python dependencies are in the tarball too: `packaging/requirements.txt` pins
 aiohttp and everything it needs at exact versions with the hash of their pure Python

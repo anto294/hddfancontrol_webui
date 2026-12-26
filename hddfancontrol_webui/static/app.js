@@ -47,6 +47,10 @@ const POLL_HARDWARE_SLOW_MS = 15000;
 const POLL_LOGS_MS = 2000;
 const POLL_HISTORY_MS = 60000;
 const ERROR_SHOWN_MS = 20000;
+// How long the page waits for an answer. A server that was switched off, or a network that is gone, can leave a
+// request without an end: the polls would stop there, and the temperatures of before stay on the page.
+const POLL_LIMIT_MS = 20000;
+const ANSWER_LIMIT_MS = 130000; // more than the gateway waits for the core (CORE_TIMEOUT_S, 120 s)
 // The arrow next to a drive compares its temperature with this long ago, and
 // shows from this many degrees of change.
 const TREND_SECONDS = 600;
@@ -65,8 +69,9 @@ const BMC_START_STOP = 38;
 // Helpers
 // ---------------------------------------------------------------------------
 
-async function api(method, url, body) {
+async function api(method, url, body, limit = ANSWER_LIMIT_MS) {
   const options = { method, headers: { "X-Requested-With": "fetch" }, credentials: "same-origin" };
+  if (AbortSignal.timeout) options.signal = AbortSignal.timeout(limit); // not in the browsers of before 2022
   if (body !== undefined) {
     options.headers["Content-Type"] = "application/json";
     options.body = JSON.stringify(body);
@@ -79,8 +84,10 @@ async function api(method, url, body) {
   let data = null;
   try {
     data = await response.json();
-  } catch {
-    data = null;
+  } catch (error) {
+    // An error may come without a body of ours. Anything else is no answer: one cut short, or the login page of a
+    // proxy in between, whose session is over.
+    if (response.ok) throw error;
   }
   if (!response.ok) {
     const error = new Error((data && data.error) || String(response.status));
@@ -104,6 +111,25 @@ function el(tag, attrs = {}, ...children) {
     if (child !== null && child !== undefined) node.append(child);
   }
   return node;
+}
+
+// Put these nodes in a box, and leave alone those that are in it already, with the same text and attributes. Drawn anew
+// at every poll, they would be read out by a screen reader every 3 seconds, and lose the focus and a selected text.
+function putNodes(box, nodes) {
+  const old = [...box.childNodes];
+  const kept = nodes.map((node) => {
+    const index = old.findIndex((one) => one.isEqualNode(node));
+    return index < 0 ? node : old.splice(index, 1)[0];
+  });
+  for (const node of old) node.remove();
+  kept.forEach((node, index) => {
+    if (box.childNodes[index] !== node) box.insertBefore(node, box.childNodes[index] || null);
+  });
+}
+
+// Write a text only when it is another one: writing the same again takes away what was selected of it.
+function setText(node, text) {
+  if (node.textContent !== text) node.textContent = text;
 }
 
 function row(...cells) {
@@ -287,6 +313,14 @@ function showTab(name) {
   if (name === "fans" || name === "overview") pollHardware();
 }
 
+// After a tap on a tab, or a step of the guided setup: with some alerts above it, or with the page scrolled as in the
+// tab before, its beginning may be out of sight, as if nothing had happened.
+function showTop(name) {
+  const top = $(`tab-${name}`).getBoundingClientRect().top;
+  const bar = document.querySelector("header").offsetHeight;
+  if (top < bar || top > window.innerHeight / 2) window.scrollBy(0, top - bar - 10);
+}
+
 // ---------------------------------------------------------------------------
 // Status, banners, overview
 // ---------------------------------------------------------------------------
@@ -325,9 +359,12 @@ function hideCheck(check) {
 
 function renderBanners() {
   const status = state.status;
-  const box = $("banners");
-  box.replaceChildren();
-  if (!status) return;
+  const box = el("div");
+  if (status) fillBanners(box, status);
+  putNodes($("banners"), [...box.childNodes]);
+}
+
+function fillBanners(box, status) {
   // Warnings taken note of are hidden, unless the user asks to see them.
   let hidden = 0;
   const shown = (acked) => {
@@ -380,7 +417,7 @@ function renderBanners() {
     );
   }
   if (status.mode === "waiting" && state.tab !== "setup") {
-    box.append(banner("info", t("banner.waiting"), el("button", { class: "link", text: t("wizard.open"), onclick: openWizard })));
+    box.append(banner("info", t("banner.waiting"), el("button", { class: "link", text: t("wizard.open"), onclick: startWizard })));
   }
   if (status.fans.auto.failsafe) box.append(banner("error", t("banner.failsafe")));
   if (status.fans.error) box.append(banner("error", t("banner.control_error", { error: status.fans.error })));
@@ -426,7 +463,7 @@ function spinClass(pwm) {
 
 function setStat(id, value, level = "") {
   const node = $(id);
-  node.querySelector(".stat-value").textContent = value;
+  setText(node.querySelector(".stat-value"), value);
   node.className = `stat ${level}`.trim();
 }
 
@@ -441,6 +478,7 @@ function alertText(alert) {
 function ackButton(key, acked) {
   const button = el("button", {
     class: "link ack",
+    "data-key": key,
     text: acked ? t("alert.unacknowledge") : t("alert.acknowledge"),
     onclick: async () => {
       try {
@@ -493,8 +531,7 @@ function renderOverview() {
   const status = state.status;
   if (!status) return;
 
-  const temps = $("drive-temps");
-  temps.replaceChildren();
+  const temps = [];
   const values = [];
   let asleep = 0;
   if (status.latest) {
@@ -509,17 +546,18 @@ function renderOverview() {
       const label = el("span", { class: "meter-name" }, el("span", { class: "meter-title", dir: "auto", text: title.name, title: title.name }), el("small", { class: "muted", dir: "auto", text: title.sub }));
       if (value === null) {
         asleep += 1;
-        temps.append(el("div", { class: "meter drive asleep" }, icon("moon"), label, bar(0, "cool"), el("span"), el("span", { class: "meter-value muted", text: t("state.asleep") })));
+        temps.push(el("div", { class: "meter drive asleep" }, icon("moon"), label, bar(0, "cool"), el("span"), el("span", { class: "meter-value muted", text: t("state.asleep") })));
         continue;
       }
       values.push(value);
       const level = tempLevel(value, name.split(" ")[0]);
-      temps.append(el("div", { class: `meter drive ${level}` }, icon("drive"), label, bar((value - from) / (to - from), level), trendMark(name.split(" ")[0]), el("span", { class: "meter-value", text: fmtTemp(value) })));
+      temps.push(el("div", { class: `meter drive ${level}` }, icon("drive"), label, bar((value - from) / (to - from), level), trendMark(name.split(" ")[0]), el("span", { class: "meter-value", text: fmtTemp(value) })));
     }
-    (status.latest.sensors || []).forEach(([name, value], index) => temps.append(sensorLine(index, name, value)));
+    (status.latest.sensors || []).forEach(([name, value], index) => temps.push(sensorLine(index, name, value)));
   } else {
     $("latest-time").textContent = t("overview.no_temps");
   }
+  putNodes($("drive-temps"), temps);
   if (values.length) {
     const hottest = Math.max(...values);
     // The tile takes the worst level of any drive, each against its own limits.
@@ -561,48 +599,49 @@ function renderOverview() {
     const fan = line.querySelector(".icon");
     const spin = `icon icon-fan ${spinClass(pwm)}`;
     if (fan.getAttribute("class") !== spin) fan.setAttribute("class", spin);
-    line.querySelector(".meter-name").textContent = pwmLabel(pwm.path);
+    setText(line.querySelector(".meter-name"), pwmLabel(pwm.path));
     line.querySelector(".bar").replaceWith(bar(pwm.value === null ? 0 : pwm.value / 255, "fan"));
-    line.querySelector(".pct").textContent = fmtPct(pwm.value);
-    line.querySelector(".rpm").textContent = fmtRpm(pwm.rpm);
+    setText(line.querySelector(".pct"), fmtPct(pwm.value));
+    setText(line.querySelector(".rpm"), fmtRpm(pwm.rpm));
     order.push(line);
   }
-  fans.replaceChildren(...order);
+  putNodes(fans, order);  // moving a line out of the page and back would restart its icon too
   const known = shown.filter((pwm) => pwm.value !== null);
   setStat("stat-fans", known.length ? fmtPct(known.reduce((sum, pwm) => sum + pwm.value, 0) / known.length) : "–");
 
   // Fan control: the state, the mode, and what it decided.
-  const control = $("control-fans");
-  control.replaceChildren(row(t("overview.mode"), t(`mode.${status.mode}`)), row(t("settings.control_mode"), t(`mode.${status.control_mode}`)));
+  const control = [row(t("overview.mode"), t(`mode.${status.mode}`)), row(t("settings.control_mode"), t(`mode.${status.control_mode}`))];
   if ((status.fans.mode === "auto" || status.fans.mode === "curve") && status.fans.auto.speed !== null) {
-    control.append(row(t("overview.hottest"), fmtTemp(status.fans.auto.hottest)));
+    control.push(row(t("overview.hottest"), fmtTemp(status.fans.auto.hottest)));
     // With fan groups each fan has its own speed.
     for (const [path, speed] of Object.entries(status.fans.auto.speeds || {})) {
-      control.append(row(t("overview.fan_speed", { fan: pwmLabel(path) }), ltr(`${Math.round(speed * 100)} %`)));
+      control.push(row(t("overview.fan_speed", { fan: pwmLabel(path) }), ltr(`${Math.round(speed * 100)} %`)));
     }
   }
+  putNodes($("control-fans"), control);
   // The programs, next to the button that restarts them.
-  $("control-services").replaceChildren(
-    ...Object.entries(status.daemons).map(([name, daemon]) =>
+  putNodes(
+    $("control-services"),
+    Object.entries(status.daemons).map(([name, daemon]) =>
       row(name, t(`daemon.${daemon.state}`) + (daemon.restarts ? ` · ${t("overview.restarts", { count: daemon.restarts })}` : "")),
     ),
   );
   // The host: processor time, load, temperature.
-  const host = $("control-host");
-  host.replaceChildren();
+  const host = [];
   const cpu = state.hardware.cpu;
   if (cpu) {
     if (state.cpuUsage !== null) {
       const usage = state.cpuUsage;
-      host.append(row(t("overview.cpu_usage"), el("span", { class: "cpu-usage" }, bar(usage, usage < 0.5 ? "cool" : usage < 0.85 ? "warm" : "hot"), ltr(`${Math.round(usage * 100)} %`))));
+      host.push(row(t("overview.cpu_usage"), el("span", { class: "cpu-usage" }, bar(usage, usage < 0.5 ? "cool" : usage < 0.85 ? "warm" : "hot"), ltr(`${Math.round(usage * 100)} %`))));
     }
     if (cpu.load.length === 3) {
       const text = cpu.load.map((value) => fmtNumber(value, 2)).join(" · ") + (cpu.count ? ` (${t("overview.cpu_count", { count: cpu.count })})` : "");
-      host.append(row(t("overview.cpu_load"), text));
+      host.push(row(t("overview.cpu_load"), text));
     }
-    if (cpu.temp !== null) host.append(row(t("overview.cpu_temp"), el("span", { title: cpu.temp_path, text: fmtTemp(cpu.temp) })));
+    if (cpu.temp !== null) host.push(row(t("overview.cpu_temp"), el("span", { title: cpu.temp_path, text: fmtTemp(cpu.temp) })));
   }
-  $("control-host-group").hidden = !host.children.length;
+  putNodes($("control-host"), host);
+  $("control-host-group").hidden = !host.length;
   renderBmc();
 }
 
@@ -665,9 +704,9 @@ function renderHeader() {
 
 async function pollStatus() {
   try {
-    state.status = await api("GET", "/api/status");
+    state.status = await api("GET", "/api/status", undefined, POLL_LIMIT_MS);
   } catch (error) {
-    if (error.message !== "unauthorized") $("banners").replaceChildren(banner("error", t("error.network")));
+    if (error.message !== "unauthorized") putNodes($("banners"), [banner("error", t("error.network"))]);
     return;
   }
   // A bug in one part of the page is no network problem: it goes to the console,
@@ -731,7 +770,7 @@ function updateRates(hardware) {
 
 async function pollHardware() {
   try {
-    state.hardware = await api("GET", "/api/hardware");
+    state.hardware = await api("GET", "/api/hardware", undefined, POLL_LIMIT_MS);
     // The rates need every snapshot; the tabs are drawn only while shown (showTab draws them when opened).
     updateRates(state.hardware);
     if (state.tab === "overview") renderOverview();
@@ -792,7 +831,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   applyIcons(document);
   renderWindows();
   for (const button of document.querySelectorAll("[data-tab]")) {
-    button.addEventListener("click", () => showTab(button.dataset.tab));
+    button.addEventListener("click", () => {
+      showTab(button.dataset.tab);
+      showTop(button.dataset.tab);
+    });
   }
   $("restart").addEventListener("click", async () => {
     try {
@@ -828,7 +870,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("support-copy").addEventListener("click", copySupport);
   $("auth-form").addEventListener("submit", saveCredentials);
   $("logout").addEventListener("click", logout);
-  for (const button of document.querySelectorAll(".open-wizard")) button.addEventListener("click", openWizard);
+  for (const button of document.querySelectorAll(".open-wizard")) button.addEventListener("click", startWizard);
   $("log-source").addEventListener("change", renderLogs);
   window.addEventListener("resize", () => {
     if (state.tab === "history") loadHistory();

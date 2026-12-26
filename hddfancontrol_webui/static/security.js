@@ -74,7 +74,7 @@ function pollLogs() {
 
 async function readLogs() {
   try {
-    const data = await api("GET", `/api/logs?after=${state.logSeq}`);
+    const data = await api("GET", `/api/logs?after=${state.logSeq}`, undefined, POLL_LIMIT_MS);
     if (!data.lines.length) return;
     state.logSeq = data.last;
     state.logLines.push(...data.lines);

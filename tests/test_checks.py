@@ -85,6 +85,14 @@ def test_every_problem_is_found(tmp_path: Path, fake_dev: Path, fake_sys: Path) 
     assert all(message(p) for p in problems)
 
 
+def test_the_programs_of_the_scan_are_needed_only_with_it(tmp_path: Path, fake_dev: Path, fake_sys: Path) -> None:
+    """With LOAD_SENSOR_MODULES=false nobody runs sensors-detect and modprobe: the others are looked for all the same."""
+    hardware, programs = Hardware(fake_dev, fake_sys), {name: f"no-such-{name}" for name in checks.PROGRAM_USES}
+    for scan, missing in ((True, list(programs)), (False, ["hddfancontrol", "hd-idle", "smartctl"])):
+        problems = startup_checks(tmp_path, hardware, from_dict({}), programs, load_modules=scan, euid=1000)
+        assert [p["params"]["program"] for p in problems if p["code"] == "program_missing"] == missing
+
+
 def test_a_full_config_is_noticed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """An empty file can still be made on many a full disk: the check writes, and leaves nothing behind."""
     assert checks.config_problem(tmp_path) is None

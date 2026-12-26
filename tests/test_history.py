@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import random
 import sqlite3
 import threading
@@ -273,7 +274,7 @@ def test_archive_and_forget_a_drive(tmp_path: Path) -> None:
     alias = "/dev/disk/by-id/wwn-0x1"
     history.save_smart(gone, {"status": "ok", "model": "OLD"}, ts=NOW)
     history.save_smart("/dev/keep", {"status": "ok"}, ts=NOW)
-    history.record(NOW, [("temp", alias, 30), ("temp", "/dev/keep", 31)])
+    history.record(NOW, [("temp", "/dev/keep", 31), ("temp", alias, 30)])
     history.save_note(f"smart:{gone}", "x")
     history.save_note("hot:sda", "y")
     history.set_meta(f"selftest_long_{gone}", "1")
@@ -300,9 +301,36 @@ def test_archive_and_forget_a_drive(tmp_path: Path) -> None:
     assert history.get_meta(f"selftest_long_started_{gone}") is None
     assert history.get_meta("selftest_long_/dev/keep") == "1"
     assert history.drive_ids(gone) == []
-    # A new sample of a forgotten name starts a new series.
-    history.record(NOW + 3, [("temp", alias, 32)])
-    assert {s["name"] for s in history.query(1, now=NOW + 3)["series"]} == {alias, "/dev/keep"}
+    # A new series takes the number of the one forgotten, and nothing else of it; a forgotten name starts a new one.
+    history.record(NOW + 3, [("temp", "/dev/new", 32), ("temp", alias, 33)])
+    series = {s["name"]: [value for _, value in s["points"]] for s in history.query(1, now=NOW + 3)["series"]}
+    assert series == {"/dev/keep": [31.0], "/dev/new": [32.0], alias: [33.0]}
+    history.close()
+
+
+def test_a_change_that_fails_half_way_changes_nothing(tmp_path: Path) -> None:
+    """A drive is forgotten, and a reading takes the place of that of the day, whole or not at all; then it works again."""
+    history = History(tmp_path / "history.db")
+    drive = "/dev/a"
+    history.save_smart(drive, {"status": "ok"}, ts=NOW)
+    history.record_smart(drive, {"pending_sectors": 1}, ts=NOW)
+    history.record(NOW, [("temp", drive, 30)])
+    with contextlib.closing(sqlite3.connect(tmp_path / "history.db")) as other:
+        # As a disk that fills up between one statement and the next.
+        other.execute("CREATE TRIGGER a BEFORE DELETE ON series BEGIN SELECT RAISE(ABORT, 'no room'); END")
+        other.execute("CREATE TRIGGER b BEFORE INSERT ON smart_history BEGIN SELECT RAISE(ABORT, 'no room'); END")
+        other.commit()
+        for _ in range(2):  # the second one finds no transaction left open
+            with pytest.raises(sqlite3.IntegrityError, match="no room"):
+                history.forget_drive(drive, {drive})
+            with pytest.raises(sqlite3.IntegrityError, match="no room"):
+                history.record_smart(drive, {"pending_sectors": 9}, ts=NOW + 60)
+        assert set(history.smart()) == {drive} and history.smart_history(drive) == {"pending_sectors": [[NOW, 1.0]]}
+        assert [s["name"] for s in history.query(1, now=NOW)["series"]] == [drive]
+        other.execute("DROP TRIGGER a")
+        other.commit()
+    history.forget_drive(drive, {drive})
+    assert history.smart() == {} == history.smart_history(drive) and history.query(1, now=NOW)["series"] == []
     history.close()
 
 

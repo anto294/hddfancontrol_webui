@@ -133,18 +133,43 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **Settings** and the guided setup now say that the drives that hold `/config` never sleep:
   the web UI writes the temperatures and the history there. On a NAS whose apps are on its
   hard drives nothing told why they were never spun down. An SSD is the place for it.
+- The Docker image has the packages of Alpine as they are on the day it is built, also those
+  of the base image. A scanner found holes in its busybox that Alpine had already closed;
+  the web UI does not use what they are in.
 - The colours of the light theme are a little darker: links, buttons and above all the
   warnings, orange on cream, were hard to read in the sun or for whoever does not see well.
   In the dark theme the text of the buttons was.
+- **A tab that you tap comes into sight.** Below some alerts, above all on a phone, or with
+  the page scrolled down, its beginning stayed off the screen, as if nothing had happened.
+  The guided setup went back to the alerts at each step.
+- The alerts at the top of the page are no longer drawn again every 3 seconds when nothing
+  changed: a screen reader read them out each time, the keyboard lost the button it was on,
+  and their text could not be selected to copy it. The same for the fans of the **PWM test**
+  and for the **Overview**, where the icons of the fans began to turn anew each time.
 - In **Settings**, a screen reader now says what the fields in the tables are: the start and
   stop value of a fan, the range of a sensor, the name of a drive.
 - A bay map with too many rows or columns said "Must be between {min} and {max}.", with no
   numbers.
 - On the Dell laptops whose fan mode Linux can write but not read (`dell_smm`), the fans go
   back to the BIOS at the stop. They stayed at full speed until a reboot.
+- With the high contrast of Windows the open tab can be told from the others, and the legends
+  of the charts have their colours again.
+- With larger text chosen in the browser, all of the page grows. Most of it stayed as it was:
+  only the titles and the notes grew, and the names were smaller than the notes under them.
+- **The page says when the server no longer answers.** When the NAS was switched off or the
+  network went away, it could go on showing the last temperatures for minutes as if they
+  were those of now. Now it says so within about 20 seconds. The same when a proxy in front
+  of the web UI answers with its own login page because its session is over.
+- In the **History** tab the charts are those of the window chosen last. A long one, such as
+  a year, could answer after the one chosen next, and was drawn over it for up to a minute.
 - On a phone the page no longer slides sideways when the state in the header is long, as at
   the first start (**Waiting for settings**), or when a drive has a very long name: the title
-  and the state are cut, the buttons always fit.
+  and the state are cut, the buttons always fit. Nor does it when an alert names a drive with
+  a long name, or on an iPhone in **Settings**, where the menu of the names of a drive did it.
+- On an iPhone the window with the details of a drive stays between the bars of Safari. It was
+  a little higher than the room there is, and its close button could end up under them.
+- On an Android phone the ticks in the tables of **Settings** are under their title, not in the
+  middle of the space next to it.
 - The summary tells drives of the same model apart: one without a name of its own has
   `(sda)` after its model, as in the alerts.
 - A drive whose name in `/dev/disk/by-id` has a `#` or a `=` can be chosen: the settings
@@ -161,6 +186,14 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **The drives are measured at least every minute while you move the fans by hand, and
   during a PWM test**, which could be over before the first measure of a long **Interval**:
   no hot drive would have stopped it.
+- **HTTPS comes back after a first start on a full disk.** The two files of the self-signed
+  certificate were left empty there, and nothing made them again: the web UI stayed without
+  HTTPS at every start, until somebody deleted them by hand. A power cut right after the
+  first start could do the same. Now an empty certificate is made again, and with the disk
+  still full the web UI starts over plain HTTP, as it says in the log.
+- **With an address in `WEBUI_HOST` the container is no longer unhealthy.** Its health check
+  asked 127.0.0.1, where the web UI does not listen then. And `WEBUI_HOST=::` stands for every
+  address now, IPv4 and IPv6: it took IPv6 alone.
 - **With a full `/config` the summary is sent once.** The web UI could not write down
   that it had sent it, and sent it again every 30 seconds until there was room. In the
   same way a scheduled short self-test started again as soon as the one before was over,
