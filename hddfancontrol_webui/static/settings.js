@@ -112,7 +112,7 @@ function renderSettings() {
     const controls = drive.ids.find((id) => settings.drives.includes(id));
     const monitored = drive.ids.find((id) => settings.monitor_drives.includes(id));
     const chosen = controls || monitored;
-    const select = el("select", { name: "drive_id" }, ...drive.ids.map((id) => el("option", { value: id, text: shortPath(id), selected: id === chosen })));
+    const select = el("select", { name: "drive_id", "aria-label": `${t("settings.drive_name")} · ${drive.name}` }, ...drive.ids.map((id) => el("option", { value: id, text: shortPath(id), selected: id === chosen })));
     const own = chosen && chosen in settings.spin_down_drives ? settings.spin_down_drives[chosen] : "";
     drives.append(
       el(
@@ -123,7 +123,7 @@ function renderSettings() {
         el("td", {}, el("strong", { text: shortPath(drive.name) }), " ", el("span", { class: drive.gone ? "error small" : "muted small", text: about })),
         el("td", {}, labelInput(chosen || drive.ids[0], driveLabelById(drive.ids[0]))),
         el("td", {}, select),
-        el("td", {}, numberInput("drive_spin", own, { min: 0, max: 86400, placeholder: settings.spin_down_time_s, "aria-label": t("settings.spin_down_own") })),
+        el("td", {}, numberInput("drive_spin", own, { min: 0, max: 86400, placeholder: settings.spin_down_time_s, "aria-label": `${t("settings.spin_down_own")} · ${drive.name}` })),
       ),
     );
   }
@@ -145,8 +145,8 @@ function renderSettings() {
         { "data-path": item.path },
         el("td", {}, el("input", { type: "checkbox", name: "pwm_use", checked: Boolean(pwm), "aria-label": item.path })),
         el("td", {}, el("strong", { text: item.label }), el("br"), el("small", { class: "muted", text: ltr(item.path) })),
-        el("td", {}, numberInput("pwm_start", pwm ? pwm.start : "", { min: 0, max: 255, placeholder: "200" })),
-        el("td", {}, numberInput("pwm_stop", pwm ? pwm.stop : "", { min: 0, max: 255, placeholder: "75" })),
+        el("td", {}, numberInput("pwm_start", pwm ? pwm.start : "", { min: 0, max: 255, placeholder: "200", "aria-label": `${t("settings.start")} · ${item.label}` })),
+        el("td", {}, numberInput("pwm_stop", pwm ? pwm.stop : "", { min: 0, max: 255, placeholder: "75", "aria-label": `${t("settings.stop")} · ${item.label}` })),
         el("td", { text: fmtRpm(item.rpm) }),
       ),
     );
@@ -183,8 +183,8 @@ function renderSettings() {
         el("td", {}, el("input", { type: "checkbox", name: "hwmon_use", checked: Boolean(hwmon), "aria-label": input.path })),
         el("td", {}, el("strong", { text: input.name }), el("br"), el("small", { class: "muted", text: ltr(input.path) })),
         el("td", { text: fmtTemp(input.celsius) }),
-        el("td", {}, numberInput("hwmon_min", hwmon ? hwmon.temp_min : "", { step: 0.5, min: 0, max: 120 })),
-        el("td", {}, numberInput("hwmon_max", hwmon ? hwmon.temp_max : "", { step: 0.5, min: 0, max: 120 })),
+        el("td", {}, numberInput("hwmon_min", hwmon ? hwmon.temp_min : "", { step: 0.5, min: 0, max: 120, "aria-label": `${t("settings.temp_min")} · ${input.name}` })),
+        el("td", {}, numberInput("hwmon_max", hwmon ? hwmon.temp_max : "", { step: 0.5, min: 0, max: 120, "aria-label": `${t("settings.temp_max")} · ${input.name}` })),
       ),
     );
   }

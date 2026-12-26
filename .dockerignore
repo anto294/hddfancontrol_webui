@@ -1,5 +1,6 @@
 *
 !hddfancontrol_webui
 !packaging/hd-idle.patch
+!packaging/hddfancontrol.patch
 **/__pycache__
 **/*.pyc

@@ -1,0 +1,101 @@
+Measure on while a SAS drive sleeps.
+
+A change to hddfancontrol 2.1.2 (GPL-3.0-only, https://github.com/desbma/hddfancontrol),
+made by the hddfancontrol_webui project on 2026-12-26 and applied by its Dockerfile.
+
+hddfancontrol asks sdparm whether a SAS drive sleeps. sdparm says "Not ready" of one that
+was stopped, with the exit status 2, which hddfancontrol 2.1.2 takes for a failure: it
+ended at the fifth in a row, and could not start again, because smartctl names such a
+drive but fails too. So no drive was measured any more until that one was started. And a
+drive in standby (START STOP UNIT with a power condition, as hd-idle -p 3 does) is ready
+for any command: only the answer to REQUEST SENSE tells, and without it the drive was
+taken for awake, and the reading of its temperature could wake it up.
+
+diff --git a/src/device/drive.rs b/src/device/drive.rs
+index 8832eb7..057e685 100644
+--- a/src/device/drive.rs
++++ b/src/device/drive.rs
+@@ -146,7 +146,8 @@ impl Drive {
+                 .stderr(Stdio::null())
+                 .env("LANG", "C")
+                 .output()?;
+-            if !output.status.success() {
++            // smartctl fails for a SAS drive that is stopped, but only after its name.
++            if !output.status.success() && cmd[0] != "smartctl" {
+                 log::trace!("{}", output.status);
+                 continue;
+             }
+@@ -206,18 +207,31 @@ impl Drive {
+ 
+     /// Get drive runtime state using `sdparm`
+     fn state_sdparm(path: &Path) -> anyhow::Result<State> {
+-        let output = Command::new("sdparm")
+-            .args([
+-                "--command=ready",
+-                path.to_str()
+-                    .ok_or_else(|| anyhow::anyhow!("Invalid device path"))?,
+-            ])
+-            .stdin(Stdio::null())
+-            .stderr(Stdio::null())
+-            .env("LANG", "C")
+-            .output()?;
++        /// Exit status of sdparm when it says "Not ready"
++        const NOT_READY: i32 = 2;
++        let dev = path
++            .to_str()
++            .ok_or_else(|| anyhow::anyhow!("Invalid device path"))?;
++        let sdparm = |command| {
++            Command::new("sdparm")
++                .args([command, dev])
++                .stdin(Stdio::null())
++                .stderr(Stdio::null())
++                .env("LANG", "C")
++                .output()
++        };
++        // A drive in standby is ready for any command, and most of them wake it up. Only its sense data tell.
++        let sense = sdparm("--command=sense")?;
++        if sense.stdout.lines().map_while(Result::ok).any(|l| {
++            let l = l.to_ascii_lowercase();
++            l.contains("additional sense")
++                && (l.contains("standby") || l.contains("low power condition"))
++        }) {
++            return Ok(State::Standby);
++        }
++        let output = sdparm("--command=ready")?;
+         anyhow::ensure!(
+-            output.status.success(),
++            output.status.success() || output.status.code() == Some(NOT_READY),
+             "sdparm failed with code {}",
+             output.status
+         );
+@@ -404,13 +418,29 @@ mod tests {
+             "sdparm",
+             "    /dev/_sdX: SEAGATE   ST2000NM0001      0002\nNot ready\n".as_bytes(),
+             &[],
+-            0,
++            2,
+         )
+         .unwrap();
+         assert!(matches!(
+             Drive::state_sdparm(Path::new("/dev/_sdX")).unwrap(),
+             State::Sleeping
+         ));
++
++        let _sdparm_mock = BinaryMock::new(
++            "sdparm",
++            "    /dev/_sdX: SEAGATE   ST2000NM0001      0002\nAdditional sense: Standby condition activated by command\n"
++                .as_bytes(),
++            &[],
++            0,
++        )
++        .unwrap();
++        assert!(matches!(
++            Drive::state_sdparm(Path::new("/dev/_sdX")).unwrap(),
++            State::Standby
++        ));
++
++        let _sdparm_mock = BinaryMock::new("sdparm", &[], &[], 15).unwrap();
++        assert!(Drive::state_sdparm(Path::new("/dev/_sdX")).is_err());
+     }
+ 
+     #[test]

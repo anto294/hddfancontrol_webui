@@ -26,10 +26,15 @@ def test_not_root_runs_as_the_same_user() -> None:
 
 @pytest.fixture
 def as_root(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int, int]]:
-    """Pretend to be root: chown is recorded instead of done."""
+    """Pretend to be root: chown is recorded instead of done, and never through a link."""
     chowns: list[tuple[str, int, int]] = []
+
+    def chown(path: Any, uid: int, gid: int, *, follow_symlinks: bool = True) -> None:
+        assert not (follow_symlinks and os.path.islink(path)), f"root would give away what {path} leads to"
+        chowns.append((str(path), uid, gid))
+
     monkeypatch.setattr(privsep.os, "geteuid", lambda: 0)
-    monkeypatch.setattr(privsep.os, "chown", lambda path, uid, gid, **_: chowns.append((str(path), uid, gid)))
+    monkeypatch.setattr(privsep.os, "chown", chown)
     return chowns
 
 
@@ -78,8 +83,23 @@ def test_prepare_web_dir(tmp_path: Path, as_root: list[tuple[str, int, int]]) ->
     prepare_web_dir(config, user)
     assert not os.path.lexists(web_dir / "tls" / "given-cert.pem") and not (web_dir / "tls" / "given-key.pem").exists()
     assert secret.read_text() == "elsewhere" and (web_dir / "tls" / "cert.pem").exists()
-    # Again: nothing to move, nothing lost.
+    # Again: nothing to move, nothing lost, and closed to others if it was not.
+    web_dir.chmod(0o755)
     assert prepare_web_dir(config, user) == web_dir and (web_dir / "auth.json").exists()
+    assert stat.S_IMODE(web_dir.stat().st_mode) == 0o700
+
+
+def test_a_linked_folder_of_before_gives_nothing_of_its_place(tmp_path: Path, as_root: list[tuple[str, int, int]]) -> None:
+    """A /config/tls that is a link to a folder elsewhere is moved as a link: what is there stays root's."""
+    config, elsewhere = tmp_path / "config", tmp_path / "elsewhere"
+    config.mkdir()
+    elsewhere.mkdir()
+    (elsewhere / "privkey.pem").write_text("root's")
+    (config / "tls").symlink_to(elsewhere)
+    web_dir = prepare_web_dir(config, WebUser("web", 10001, 10001))
+    assert web_dir is not None and (web_dir / "tls").is_symlink()
+    given = [path for path, uid, _ in as_root if uid == 10001]
+    assert str(web_dir / "tls") in given and not any("privkey.pem" in path for path in given)
 
 
 def test_prepare_web_dir_touches_nothing_the_gateway_put_there(
@@ -111,6 +131,7 @@ def test_prepare_web_dir_touches_nothing_the_gateway_put_there(
     (tmp_path / "tmp").mkdir()
     temporary = prepare_web_dir(config, user)
     assert temporary.is_dir() and temporary.parent == tmp_path / "tmp"
+    assert (str(temporary), user.uid, user.gid) in as_root  # or the gateway could keep nothing there
     # The next failed start replaces it: never one more folder per start.
     (temporary / "auth.json").write_text("{}")
     again = prepare_web_dir(config, user)
@@ -320,8 +341,9 @@ def test_given_tls_follows_the_links_the_gateway_cannot_change(tmp_path: Path, a
     shared.chmod(0o777)
     assert given_tls(config, other, str(cert), str(key)) == (str(cert), str(key))
     assert not (config / "web-tls").exists()
-    shared.chmod(0o755)
-    assert given_tls(config, other, str(cert), str(key)) == copies
+    for mode in (0o755, 0o775):  # writable by a group, but not one of the gateway's
+        shared.chmod(mode)
+        assert given_tls(config, other, str(cert), str(key)) == copies
     # A link to itself ends.
     key.unlink()
     key.symlink_to(key)
@@ -455,6 +477,19 @@ def test_a_config_folder_the_gateway_can_write_is_closed(
     assert any("the gateway could write" in line for line in lines)
     if owner_is_gateway:
         assert (str(config), 0, -1) in as_root
+
+
+def test_a_config_folder_of_another_group_stays_as_it_is(tmp_path: Path, as_root: list[tuple[str, int, int]]) -> None:
+    """The group that may write it is one of the host (the apps of a NAS, whoever makes the backups), not the gateway's."""
+    config = tmp_path / "config"
+    config.mkdir()
+    config.chmod(0o770)
+    lines: list[str] = []
+    log = logging.getLogger("test-config-group")
+    log.addHandler(_ListHandler(lines))
+    assert prepare_web_dir(config, WebUser("web", os.getuid() + 1, os.getgid() + 1), log) == config / "web"
+    assert stat.S_IMODE(config.stat().st_mode) == 0o771 and lines == []  # only the search bit of others
+    assert all(path != str(config) for path, _, _ in as_root)
 
 
 def test_a_config_folder_that_cannot_be_closed_is_not_used(

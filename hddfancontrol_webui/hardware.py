@@ -19,7 +19,7 @@ import os
 import re
 import stat
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -38,6 +38,7 @@ _HWMON = re.compile(r"^hwmon\d+$")
 # The runs of digits of a name, for _natural_key.
 _DIGITS = re.compile(r"(\d+)")
 _ATA_PORT = re.compile(r"^ata\d+$")
+_BRIDGE_PORT = re.compile(r"^(usb|fw)\d")
 _PCI_ADDRESS = re.compile(r"^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-9a-f]$")
 # The end of the chip path of an NVMe drive's sensor: the number of the controller (Hardware.locate).
 _NVME_CONTROLLER = re.compile(r"/nvme/nvme[0-9]+\Z")
@@ -558,6 +559,23 @@ class Hardware:
                 names[f"/dev/disk/{folder}/{entry.name}"] = kernel
                 names[f"/dev/{kernel}"] = kernel
         return names
+
+    def sas_drives(self, paths: Iterable[str]) -> set[str]:
+        """Those of these /dev paths that lead to a drive that speaks SCSI itself, as a SAS drive does.
+
+        Not a SATA drive, whatever it hangs on: the kernel gives it the
+        vendor "ATA". Nor one behind USB or FireWire: its bridge speaks. Only
+        links and small files of sysfs, for the event loop too.
+        """
+        names = self.kernel_names()
+        found = set()
+        for path in paths:
+            block = self._sys / "class" / "block" / names.get(path, "none")
+            with contextlib.suppress(OSError):
+                bridge = any(_BRIDGE_PORT.match(part) for part in block.resolve(strict=True).parts)
+                if not bridge and _read(block / "device" / "vendor") not in (None, "", "ATA"):
+                    found.add(path)
+        return found
 
     def dev_exists(self, path: str) -> bool:
         """Whether a /dev path (a by-id link or a device) leads to something now."""

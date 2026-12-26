@@ -259,6 +259,16 @@ def test_hdidle_off() -> None:
     assert debug == ["-i", "0", "-d", "-a", DRIVE, "-i", "600", "-c", "scsi"]
 
 
+def test_a_sas_drive_goes_in_standby() -> None:
+    """hd-idle would stop it otherwise, and behind most controllers nothing starts it again: every access is an I/O error."""
+    scsi = from_dict({"drives": [DRIVE, DRIVE2], "spin_down_command": "scsi"})
+    one, two = ["-a", DRIVE, "-i", "600", "-c", "scsi"], ["-a", DRIVE2, "-i", "600", "-c", "scsi"]
+    assert hdidle_args(scsi, sas={DRIVE2}) == ["-i", "0", *one, *two, "-p", "3"]
+    assert hdidle_args(scsi) == ["-i", "0", *one, *two]
+    ata = from_dict({"drives": [DRIVE2]})
+    assert hdidle_args(ata, sas={DRIVE2}) == ["-i", "0", "-a", DRIVE2, "-i", "600", "-c", "ata"]
+
+
 def test_measure_only_args() -> None:
     """In auto mode hddfancontrol gets a command that does nothing instead of the PWM files."""
     settings = from_dict({"drives": [DRIVE], "pwms": [{"path": PWM, "start": 200, "stop": 75}], "hwmons": [{"path": TEMP_A}]})

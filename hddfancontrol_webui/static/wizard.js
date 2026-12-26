@@ -338,7 +338,7 @@ function stepSpinDown(body) {
     radio.addEventListener("change", () => (wizard.spinDown = name));
     list.append(el("label", { class: "preset" }, radio, el("strong", { text: t(`wizard.spindown_${name}`) }), el("small", { class: "muted", text: t(`wizard.spindown_${name}_text`) })));
   }
-  body.append(list, wizardNav(true));
+  body.append(list, el("p", { class: "muted small", text: t("settings.spin_down_config") }), wizardNav(true));
   finish(body);
 }
 

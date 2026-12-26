@@ -27,7 +27,10 @@ def test_check_bays() -> None:
     ):
         with pytest.raises(BayError) as err:
             check_bays(bad)
-        assert err.value.code == code
+        assert err.value.code == code == err.value.problems[0]["code"]
+    with pytest.raises(BayError) as wide:
+        check_bays({"rows": 1, "cols": 13, "slots": [""] * 13})
+    assert wide.value.problems == [{"field": "cols", "code": "out_of_range", "params": {"min": 0, "max": 12}}]
 
 
 def test_store(tmp_path: Path) -> None:

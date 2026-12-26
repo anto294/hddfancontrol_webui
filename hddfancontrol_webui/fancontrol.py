@@ -66,6 +66,8 @@ PWM_MAX = 255
 # An output is at full speed from this value: it87 keeps 7 bits of it on its older chips, and gives 254 back for 255.
 PWM_FULL = 254
 ENABLE_MANUAL = 1
+# The mode of a chip that drives its fans by itself, for the drivers that have only one such mode.
+ENABLE_AUTO = 2
 # Full speed for a drive's fans from these temperatures, whatever the
 # settings: SATA/SAS drives are rated to 60-70 °C, NVMe drives run warmer
 # and throttle past 80 °C.
@@ -496,11 +498,15 @@ class PwmWriter:
         enable = self._read(f"{path}_enable")
         original = self._recall(path)
         if original is None:
-            # An enable file that exists but cannot be read: its mode is unknown, so it is
-            # saved as manual, which restore gives back as full speed (never the old value
-            # alone, which would leave the fan at the speed of that moment for good).
-            unknown = enable is None and os.path.lexists(enable_file)
-            original = (str(ENABLE_MANUAL) if unknown else enable, self._read(path))
+            saved = enable
+            if enable is None and os.path.lexists(enable_file):
+                # It is there but cannot be read: its mode is unknown, so it is saved as manual, which
+                # restore gives back as full speed (never the old value alone, which would leave the fan
+                # at the speed of that moment for good). One that can only ever be written is another
+                # thing: the BIOS drives the fans, and takes them back with a 2 (dell_smm).
+                write_only = not enable_file.stat().st_mode & 0o444
+                saved = str(ENABLE_AUTO if write_only else ENABLE_MANUAL)
+            original = (saved, self._read(path))
             self._original[path] = original
             self._store_state()
         if os.path.lexists(enable_file) and (always or enable != str(ENABLE_MANUAL)):
@@ -1109,12 +1115,15 @@ class FanController:
     ) -> None:
         """Read the temperatures once and set the speed of each fan. started is on the monotonic clock."""
         latest = self._latest()
-        waiting = time.monotonic() - started < stale_after
         if self._lost is not None and latest and latest["time"] != self._lost:
             self._lost = None
         lost = self._lost is not None
         if lost or self._stale(latest, stale_after):
-            failsafe = lost or not waiting
+            # A sample may be on its way: the first one, or the next one when the newest looks old by its own time alone.
+            # The host slept since, or its clock was set: nothing is wrong, though the fans run at full speed meanwhile.
+            waiting = time.monotonic() - max(started, self._newest[1]) < stale_after
+            # Once it is a failure, only a sample that is not old ends it.
+            failsafe = self.auto.failsafe or lost or not waiting
             # The fans first, the log after: nothing may come between a failsafe and full speed.
             for pwm in settings.pwms:
                 self._write(pwm, 1.0)

@@ -763,6 +763,29 @@ async def test_a_sleeping_drive_keeps_the_data_that_could_not_be_read(
     history.close()
 
 
+async def test_a_sleeping_drive_is_no_error_any_more(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """Its last reading failed, now it says that it sleeps: that is what it does, and the alert is over. Good data stay."""
+    answer: dict[str, Any] = {"status": "error", "messages": []}
+
+    async def reader(device: str) -> dict[str, Any]:
+        return dict(answer)
+
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, from_dict({"monitor_drives": [DRIVE]}), reader)
+    assert (await monitor.refresh_smart())[DRIVE]["status"] == "error"
+    assert f"smart_error:{DRIVE}" in monitor.conditions({})
+    answer = {"status": "standby"}
+    asleep = (await monitor.refresh_smart())[DRIVE]
+    assert asleep.pop("time") > 0 and asleep == {"status": "standby"}
+    assert not [key for key in monitor.conditions({}) if key.startswith("smart")]
+    answer = {"status": "warning", "warnings": ["pending_sectors"]}
+    await monitor.refresh_smart()
+    answer = {"status": "standby"}
+    asleep = (await monitor.refresh_smart())[DRIVE]
+    assert asleep["status"] == "warning" and asleep["asleep"] is True
+    assert f"smart:{DRIVE}" in monitor.conditions({})
+    monitor.history.close()
+
+
 async def test_schedules_after_a_clock_that_was_a_year_ahead(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     """What ran by a wrong clock does not keep the self-tests and the summaries from running until that date."""
     started: list[str] = []

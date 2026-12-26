@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from conftest import ScriptMaker
 
+from hddfancontrol_webui import smart
 from hddfancontrol_webui.smart import read_smart, start_selftest, summarize, trend_values
 
 ATA = {
@@ -95,6 +96,68 @@ def test_nvme() -> None:
     summary = summarize(data, 0)
     assert summary["warnings"] == ["worn_out", "media_errors"]
     assert summary["percentage_used"] == 93
+    # The drive warns by itself (too hot, spare blocks used up, read only), though its self-assessment passes.
+    log = {"percentage_used": 3, "media_errors": 0, "critical_warning": 1, "available_spare": 100}
+    warned = summarize({**data, "nvme_smart_health_information_log": log}, 0)
+    assert warned["warnings"] == ["critical_warning"] and warned["status"] == "warning"
+
+
+def sas(answer: str) -> dict[str, Any]:
+    """What smartctl 7.5 gives for a SAS drive that does not take its first command, by the line of its text that says it."""
+    lines = ["=== START OF INFORMATION SECTION ===", "Transport protocol:   SAS (SPL-4)", "", answer]
+    lines.append("A mandatory SMART command failed: exiting. To continue, add one or more '-T permissive' options.")
+    return {
+        "smartctl": {"output": lines, "exit_status": 2},
+        "device": {"protocol": "SCSI"},
+        "model_name": "SEAGATE ST8000NM0075",
+    }
+
+
+NOT_READY = "device is NOT READY (e.g. spun down, busy)"
+
+
+@pytest.mark.parametrize(
+    ("said", "reason", "answer"),
+    [
+        (NOT_READY, "Logical unit not ready, initializing command required", {"status": "standby"}),
+        ("device becoming ready (wait)", "Logical unit is in process of becoming ready", {"status": "standby"}),
+        (NOT_READY, "", {"status": "standby"}),  # ready by now
+        (NOT_READY, None, {"status": "standby"}),  # no sdparm
+        (
+            NOT_READY,
+            "Logical unit not ready, manual intervention required",
+            {"status": "error", "messages": ["Logical unit not ready, manual intervention required"]},
+        ),
+    ],
+)
+async def test_a_sas_drive_that_is_not_ready(
+    make_script: ScriptMaker, said: str, reason: str | None, answer: dict[str, Any]
+) -> None:
+    """hd-idle stops a SAS drive: smartctl says only that it is not ready, as of one that cannot start, and sdparm which it is.
+
+    It was an error for smartctl, so each reading of a sleeping drive was an
+    alert without a reason, and a self-test was started on it.
+    """
+    body = "assert '-n' in sys.argv and ('-a' in sys.argv or '-i' in sys.argv), sys.argv\n"
+    smartctl = make_script("smartctl", f"{body}print({json.dumps(sas(said))!r}); sys.exit(2)")
+    sense = f"Fixed format, current; Sense key: Not Ready\\nAdditional sense: {reason}\\nNot ready" if reason else "Ready"
+    sdparm = "/nonexistent/sdparm"
+    if reason is not None:
+        sdparm = make_script(
+            "sdparm",
+            "assert sys.argv[1:] == ['-v', '--command=ready', '/dev/sda'], sys.argv\n"
+            f"print('{sense}', file=sys.stderr); sys.exit({2 if reason else 0})",
+        )
+    assert await read_smart("/dev/sda", smartctl, sdparm=sdparm) == answer
+    assert await start_selftest("/dev/sda", "short", smartctl, sdparm=sdparm) == answer
+
+
+async def test_a_sas_drive_whose_sdparm_hangs(make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch) -> None:
+    """It answered smartctl and does not answer now: that is no sleep."""
+    monkeypatch.setattr(smart, "SDPARM_TIMEOUT", 0.2)
+    smartctl = make_script("smartctl", f"print({json.dumps(sas(NOT_READY))!r}); sys.exit(2)")
+    answer = await read_smart("/dev/sda", smartctl, sdparm=make_script("sdparm", "time.sleep(30)"))
+    assert answer == {"status": "error", "messages": ["sdparm did not answer within 0.2 s"]}
 
 
 def test_standby_and_errors() -> None:
@@ -106,19 +169,31 @@ def test_standby_and_errors() -> None:
     # A device whose type smartctl cannot tell (status 1): nothing was read, so it is not a healthy drive.
     unknown = {"smartctl": {"messages": [{"string": "/dev/sdb: Unknown USB bridge [0x1234:0x5678]", "severity": "error"}]}}
     assert summarize(unknown, 1) == {"status": "error", "messages": ["/dev/sdb: Unknown USB bridge [0x1234:0x5678]"]}
+    # A SAS drive in a low power condition says so in its own words, and what fails on one is in the text alone.
+    for mode in ("LOW POWER", "STANDBY_Y BY TIMER", "STANDBY BY COMMAND"):
+        assert summarize({"smartctl": {"messages": [{"string": f"Device is in {mode} mode, exit(2)"}]}}, 2) == {
+            "status": "standby"
+        }
+    failed = "device Test Unit Ready  [medium or hardware error (serious)]"
+    assert summarize(sas(failed), 2) == {"status": "error", "messages": [failed]}
 
 
 async def test_read_smart(make_script: ScriptMaker) -> None:
     """smartctl runs with -n standby and its JSON is summarized."""
     smartctl = make_script(
         "smartctl",
-        "assert sys.argv[1:7] == ['-j', '-a', '-l', 'scttemp', '-n', 'standby'], sys.argv\n" f"print({json.dumps(ATA)!r})",
+        "assert sys.argv[1:7] == ['--json=o', '-a', '-l', 'scttemp', '-n', 'standby'], sys.argv\n"
+        f"print({json.dumps(ATA)!r})",
     )
     good = await read_smart("/dev/sda", smartctl)
     assert good["model"] == "ST4000VN006-3CW104"
     for program in (make_script("bad", "print('nope')"), make_script("list", "print('[]')"), "/nonexistent/smartctl"):
         result = await read_smart("/dev/sda", program)
         assert result["status"] == "error"
+    # A byte that is no text, in what a drive says of itself, does not hide the rest.
+    text = json.dumps({**ATA, "smartctl": {"output": ["Vendor: ?"]}}).encode().replace(b"?", b"\xff")
+    odd = await read_smart("/dev/sda", make_script("odd", f"sys.stdout.buffer.write({text!r})"))
+    assert odd["status"] == good["status"] and odd["model"] == good["model"]
     hung = await read_smart("/dev/sda", make_script("hung", "time.sleep(30)"), limit_s=0.2)
     assert hung["status"] == "error" and "did not answer" in hung["messages"][0]
 

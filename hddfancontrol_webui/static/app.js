@@ -227,7 +227,7 @@ function labelInput(key, current) {
     value: current || "",
     maxlength: 40,
     placeholder: t("labels.placeholder"),
-    "aria-label": t("labels.placeholder"),
+    "aria-label": `${t("labels.placeholder")} · ${shortPath(key)}`,
   });
   input.addEventListener("change", () => saveLabel(key, input.value));
   return input;
@@ -238,8 +238,11 @@ function allPwms() {
 }
 
 function errorText(error) {
-  if (error && error.data && error.data.error) return t(`error.${error.data.error}`);
-  return t("error.network");
+  const data = (error && error.data) || {};
+  if (!data.error) return t("error.network");
+  // Some texts name values, such as {min} and {max}: they come with the problem.
+  const problem = (data.problems || []).find((one) => one.code === data.error);
+  return t(`error.${data.error}`, (problem && problem.params) || {});
 }
 
 // ---------------------------------------------------------------------------

@@ -29,6 +29,7 @@ from typing import Any
 
 from .aio import Program, cancel_and_wait, start_program
 from .const import (
+    FAN_CMD_NOOP,
     HDDFANCONTROL_BIN,
     HDIDLE_BIN,
     LOG_BUFFER_LINES,
@@ -82,6 +83,9 @@ PWM_TEST_MAX_S = 600.0
 WATCH_INTERVAL_S = 60
 # The temperatures are old, and the PWM test stops, after 3 intervals and at least this.
 PWM_TEST_STALE_MIN_S = 120.0
+# What hddfancontrol says at every measure: the speed of a fan that is only a command that does nothing, and what the
+# [temps] line says when it changes (monitor.py). Thousands of lines a day, they pushed the others out of the log.
+_EVERY_MEASURE = re.compile(rf"\] (?:Fan {FAN_CMD_NOOP} speed set to |Hwmon .+ temperature: |All drives are spun down)")
 # At the stop the fans wait this long at most for a change under way: it may be waiting for a disk that does not answer.
 RELEASE_WAIT_S = 5.0
 # test.stopped_by when the watch itself failed (the others are the safety reasons of fancontrol: hot, stale).
@@ -215,15 +219,18 @@ class Daemon:
         on_exit: Callable[[], None] | None = None,
         user: tuple[int, int] | None = None,
         env: dict[str, str] | None = None,
+        routine: re.Pattern[str] | None = None,
     ) -> None:
         """Name the program for the logs and the API.
 
         on_exit() runs on the event loop when the program ended by itself or
         could not start. With user (uid, gid), root starts it as that user,
         with no other group and umask 077; with env, in that environment only.
+        The lines of the program in which routine is found are not logged.
         """
         self.name = name
         self.binary = binary
+        self._routine = routine
         self._user = user
         self._env = env
         self._logs = logs
@@ -292,7 +299,7 @@ class Daemon:
                 self.pid = proc.pid
                 self.started_at = datetime.now(UTC).isoformat()
                 try:
-                    await _pump(proc, log)
+                    await _pump(proc, self._log_output)
                     self.last_exit = await proc.wait()
                 finally:
                     # Cancelled by stop(): the program must not outlive it.
@@ -315,6 +322,11 @@ class Daemon:
     def _log(self, text: str) -> None:
         """Log a line under the name of this program."""
         self._logs.add(self.name, text)
+
+    def _log_output(self, text: str) -> None:
+        """Log a line that the program wrote, but not one of its routine."""
+        if self._routine is None or not self._routine.search(text):
+            self._log(text)
 
     def status(self) -> dict[str, Any]:
         """Return the state of the program as JSON-ready data."""
@@ -459,7 +471,9 @@ class Supervisor:
         self.revision = 0
         # The fans and sensors that changed path, as (revision that did it, {old: new}): see _renamed.
         self._moved: deque[tuple[int, dict[str, str]]] = deque(maxlen=MOVES_KEPT)
-        self.hddfancontrol = Daemon(SOURCE_HDDFANCONTROL, hddfancontrol, logs, on_exit=self._measuring_lost)
+        self.hddfancontrol = Daemon(
+            SOURCE_HDDFANCONTROL, hddfancontrol, logs, on_exit=self._measuring_lost, routine=_EVERY_MEASURE
+        )
         self.hdidle = Daemon(SOURCE_HDIDLE, hdidle, logs)
         # The drives that run a SMART self-test, which hd-idle must not stop (keep_awake).
         self._awake: frozenset[str] = frozenset()
@@ -1062,7 +1076,10 @@ class Supervisor:
             names = await asyncio.to_thread(self.hardware.kernel_names)
             kernel = {names.get(drive, drive) for drive in awake}
             awake.update(drive for drive in self.settings.drives if names.get(drive, drive) in kernel)
-        return hdidle_args(self.settings, awake)
+        sas: Collection[str] = ()
+        if self.settings.spin_down_command == "scsi" and self.hardware is not None:
+            sas = self.hardware.sas_drives(self.settings.drives)
+        return hdidle_args(self.settings, awake, sas)
 
     async def keep_awake(self, drives: Collection[str]) -> None:
         """Do not spin these drives down until told otherwise: they run a SMART self-test (Monitor.follow_selftests).

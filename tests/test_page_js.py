@@ -54,6 +54,51 @@ def test_the_logs_tab_lists_every_source() -> None:
     assert set(re.findall(r"<option>([^<]+)</option>", listed.group(0))) == sources
 
 
+def test_every_field_has_a_name() -> None:
+    """A screen reader says what a field is: its <label>, or its aria-label where there is none, as in the tables."""
+    unnamed = []
+    for path in sorted(STATIC.glob("*.js")):
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            made = re.search(r'numberInput\("|el\("select", |el\("td", {}, el\("input"', line)
+            if made and '"aria-label"' not in line:
+                unnamed.append(f"{path.name}:{number}: {line.strip()[:80]}")
+    assert unnamed == []
+
+
+def test_every_text_can_be_read_on_its_background() -> None:
+    """In both themes the colours of the texts have a contrast of 4.5 to 1 on every background (WCAG 2, level AA)."""
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+
+    def colours(selector: str) -> dict[str, str]:
+        """The colours that a block of the style sheet sets."""
+        block = css[css.index(f"{selector} {{") :]
+        return dict(re.findall(r"--([\w-]+): (#[0-9a-f]{6});", block[: block.index("}")]))
+
+    def luminance(colour: str) -> float:
+        """How bright a colour is, from 0 to 1."""
+        parts = [int(colour[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+        red, green, blue = (p / 12.92 if p <= 0.04045 else ((p + 0.055) / 1.055) ** 2.4 for p in parts)
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+    def contrast(one: str, other: str) -> float:
+        """From 1, the same colour, to 21, black on white."""
+        dark, bright = sorted((luminance(one), luminance(other)))
+        return (bright + 0.05) / (dark + 0.05)
+
+    light, dark = colours(":root"), colours(':root[data-theme="dark"]')
+    assert dark == colours(':root:not([data-theme="light"])') and dark.keys() == light.keys()
+    texts = ["text", "muted", "accent", "ok", "warn", "danger", *(f"band{number}" for number in range(7))]
+    grounds = ["bg", "surface", "surface-2", "warn-bg", "danger-bg", "info-bg"]
+    pairs = [(text, ground) for text in texts for ground in grounds] + [("button-text", "button")]
+    faint = [
+        f"{text} on {ground}, {name}"
+        for name, theme in (("light", light), ("dark", dark))
+        for text, ground in pairs
+        if contrast(theme[text], theme[ground]) < 4.5
+    ]
+    assert faint == []
+
+
 def test_no_form_can_reach_an_address() -> None:
     """A form that the browser sends by itself, before the scripts run, never puts what was typed in the address."""
     pages = {page.name: page.read_text(encoding="utf-8") for page in STATIC.glob("*.html")}
@@ -141,6 +186,19 @@ process.stdout.write(JSON.stringify(out));
         ["unreadable"],
         [],
     ]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_an_error_says_its_values() -> None:
+    """A map of 50 rows of bays: "Must be between 0 and 12.", never with its placeholders."""
+    program = language_source("en") + function_source("app.js", "errorText") + """
+const answer = (...problems) => ({ data: { error: "out_of_range", problems } });
+const texts = [answer({ field: "rows", code: "out_of_range", params: { min: 0, max: 12 } }), { data: { error: "busy", problems: [] } }, { data: { error: "busy" } }, new TypeError("x"), null];
+process.stdout.write(JSON.stringify(texts.map(errorText)));
+"""
+    texts = json.loads((STATIC / "i18n" / "en.json").read_text(encoding="utf-8"))
+    network = texts["error.network"]
+    assert run_node(program) == ["Must be between 0 and 12.", texts["error.busy"], texts["error.busy"], network, network]
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")

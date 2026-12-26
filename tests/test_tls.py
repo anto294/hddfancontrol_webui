@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import shutil
 import ssl
 import stat
 from pathlib import Path
+from typing import Any
 
 import aiohttp
 import pytest
@@ -29,6 +31,9 @@ def test_self_signed_certificate(tmp_path: Path) -> None:
     made = cert.read_bytes()
     ssl_context(tmp_path)
     assert cert.read_bytes() == made  # kept
+    key.unlink()
+    ssl_context(tmp_path)
+    assert key.exists() and cert.read_bytes() != made  # half a pair is of no use
     # The same pair given by name.
     assert isinstance(ssl_context(tmp_path / "other", str(cert), str(key)), ssl.SSLContext)
 
@@ -188,7 +193,86 @@ async def test_connections_are_limited_per_address_and_in_all(monkeypatch: pytes
         if listener.open_connections() == 0:
             break
         await asyncio.sleep(0.02)
-    assert listener.open_connections() == 0
+    assert listener.open_connections() == 0 and not listener._open  # nothing is kept of an address that left
+    await listener.close()
+    await server.shutdown()
+
+
+async def test_it_goes_on_accepting_after_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Out of file descriptors accept() fails: it is tried again, or nobody would reach the page until the next start."""
+    loop, waits = asyncio.get_running_loop(), []
+    sleep, accept = asyncio.sleep, loop.sock_accept
+
+    async def failing(sock: Any) -> Any:
+        if len(waits) < 2:
+            raise OSError(errno.EMFILE, "Too many open files")
+        return await accept(sock)
+
+    async def quick(seconds: float) -> None:
+        waits.append(seconds)
+        await sleep(0)
+
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response(text="ok")
+
+    monkeypatch.setattr(loop, "sock_accept", failing)
+    monkeypatch.setattr(tls.asyncio, "sleep", quick)
+    server = web.Server(handler)
+    listener = DualListener(server, "127.0.0.1", 0, None)
+    await listener.start()
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as session:
+        async with session.get(f"http://127.0.0.1:{listener.port}/") as response:
+            assert await response.text() == "ok"
+    assert waits == [1, 1]  # not at once, which would keep the processor busy
+    await listener.close()
+    await server.shutdown()
+
+
+async def test_a_slow_reader_holds_the_answer_back() -> None:
+    """An answer waits for whoever reads it: a CSV of the whole history must not pile up in the memory of the gateway."""
+    pieces, sent = 400, []
+
+    async def handler(request: web.Request) -> web.StreamResponse:
+        response = web.StreamResponse()
+        await response.prepare(request)
+        for number in range(pieces):
+            await response.write(bytes(65536))
+            sent.append(number)
+        return response
+
+    server = web.Server(handler)
+    listener = DualListener(server, "127.0.0.1", 0, None)
+    await listener.start()
+    reader, writer = await asyncio.open_connection("127.0.0.1", listener.port)
+    writer.write(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+    for _ in range(100):  # until nothing more is sent
+        before = len(sent)
+        await asyncio.sleep(0.05)
+        if len(sent) == before > 0:
+            break
+    assert 0 < len(sent) < pieces
+    assert len(await asyncio.wait_for(reader.read(), 20)) > pieces * 65536 and len(sent) == pieces  # then it all comes
+    writer.close()
+    await listener.close()
+    await server.shutdown()
+
+
+@needs_openssl
+async def test_silence_after_the_handshake_times_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Over TLS the first request must come in time too: a handshake alone does not hold a place."""
+    monkeypatch.setattr(tls, "REQUEST_TIMEOUT_S", 0.2)
+
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response(text="ok")
+
+    server = web.Server(handler)
+    listener = DualListener(server, "127.0.0.1", 0, ssl_context(tmp_path))
+    await listener.start()
+    trusted = ssl.create_default_context(cafile=str(tmp_path / "tls" / "cert.pem"))
+    reader, writer = await asyncio.open_connection("127.0.0.1", listener.port, ssl=trusted)
+    with contextlib.suppress(ConnectionResetError):
+        assert await asyncio.wait_for(reader.read(), 5) == b""
+    writer.close()
     await listener.close()
     await server.shutdown()
 

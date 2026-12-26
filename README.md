@@ -70,7 +70,7 @@ Open `https://<host>:28462` (the certificate is self-signed: accept it once), ty
 - **Watch the drives.** SMART health, scheduled self-tests, what each drive is (NAS or desktop, CMR or SMR, how it is connected), and a map of the bays of the case with the drives in them.
 - **Know when something is wrong.** A hot drive, a stopped or worn fan, a SMART problem: a banner, a log line and, if you want, a message on your phone through ntfy, Gotify or a webhook.
 
-Also: spin-down of idle drives with hd-idle (nothing in the web UI wakes a sleeping drive), history charts from one hour to a year, names for fans and drives, settings backup, Prometheus metrics, a light and a dark theme, a phone layout, and eleven languages (English, Italian, Spanish, French, German, Brazilian Portuguese, Russian, Japanese, Chinese, Hindi, Arabic).
+Also: spin-down of idle drives with hd-idle (reading their temperature and their SMART data wakes none of them), history charts from one hour to a year, names for fans and drives, settings backup, Prometheus metrics, a light and a dark theme, a phone layout, and eleven languages (English, Italian, Spanish, French, German, Brazilian Portuguese, Russian, Japanese, Chinese, Hindi, Arabic).
 
 <table>
   <tr>
@@ -108,9 +108,11 @@ Tried it on other hardware? Please send a [hardware report](https://github.com/a
 | OpenMediaVault | [Docker](#docker-compose) (the compose plugin) or [bare metal](#bare-metal) |
 | Debian, Ubuntu, Fedora, Arch, … | [Bare metal](#bare-metal) or [Docker](#docker-compose) |
 
+Only one program can drive a fan. If something else sets the speed of the same fans, turn it off first: `fancontrol` of lm-sensors (`sudo systemctl disable --now fancontrol`), another hddfancontrol, or the plugin Dynamix System Autofan on Unraid.
+
 ### TrueNAS SCALE
 
-1. Create a dataset for the settings, for example `apps/hddfancontrol`.
+1. Create a dataset for the settings, for example `apps/hddfancontrol`. If your hard drives have to spin down, create it on a pool of SSDs (see [Spin-down](#spin-down)).
 2. Go to **Apps → Discover Apps → ⋮ → Install via YAML**, name the app `hddfancontrol`, and paste [docker-compose.yml](docker-compose.yml) with the `./config` volume changed to your dataset (`/mnt/tank/apps/hddfancontrol:/config`).
 3. Open `https://<truenas>:28462` and accept the self-signed certificate. The first visit asks for the **setup code**, which is in the logs of the app (**Apps → hddfancontrol → Logs**, the line with `FIRST SETUP`), then for a username and a password.
 
@@ -208,12 +210,14 @@ These hold in every mode, whatever the settings:
 
 ## Spin-down
 
-hd-idle spins the chosen drives down after an idle time. One time applies to every drive, and the drive list of **Settings** can set another per drive, where 0 keeps that drive spinning. Drives that are not chosen are never spun down. Use `scsi` as the command type for SAS drives and for USB enclosures that do not pass ATA commands.
+hd-idle spins the chosen drives down after an idle time. One time applies to every drive, and the drive list of **Settings** can set another per drive, where 0 keeps that drive spinning. Drives that are not chosen are never spun down. Use `scsi` as the command type for SAS drives and for USB enclosures that do not pass ATA commands. A SAS drive goes in standby and wakes up by itself when something uses it, which takes some seconds.
+
+**Keep `/config` off the drives that have to sleep.** The web UI writes the temperatures and the history there two or three times a minute, so the drive that holds it, and with it every drive of its pool, never becomes idle. An SSD or the system drive will do.
 
 ## History, SMART data and names
 
 - **History:** every 30 seconds the web UI stores the drive temperatures that hddfancontrol measured (each drive under its `/dev/disk/by-id` name, since `sda` can be another drive after a reboot), and the PWM and speed of every fan, in `/config/history.db` (SQLite). It keeps 30 days by default; longer windows are averaged, so a chart never has more than 600 points per line.
-- **Logs:** besides the lines of hddfancontrol, hd-idle and the web UI, `docker logs` and the **Logs** tab show a `[temps]` line: the drives the fans follow (and the hottest one), the chosen fans with their PWM and speed, and the drives that are only monitored, with their last SMART temperature. The line is written when a value changes by a degree or a percent, and at least every 10 minutes.
+- **Logs:** besides the lines of hddfancontrol (but for what it repeats at every measure), hd-idle and the web UI, `docker logs` and the **Logs** tab show a `[temps]` line: the drives the fans follow (and the hottest one), the chosen fans with their PWM and speed, and the drives that are only monitored, with their last SMART temperature. The line is written when a value changes by a degree or a percent, and at least every 10 minutes.
 - **SMART:** `smartctl -a -n standby` reads the drives marked as monitored in **Settings** (by default, the drives the fans follow) every 6 hours by default, and when you press **Read SMART now**. A drive that is asleep is not woken and keeps its last data.
 - **SMART self-tests:** set **Short/Long SMART self-test** in **Settings → Schedules** (cron expressions, such as `0 3 * * sun`) and the web UI starts the tests on every monitored drive. It never starts one on a sleeping drive (it tries again for 3 hours), runs the long test first, and starts no other test on that drive for a day. The drive runs the test by itself. Meanwhile it is not spun down, which would interrupt the test, and its SMART data is read every 5 minutes, so the result shows as soon as the test is over; a failed test is a SMART warning. TrueNAS can schedule self-tests too: use one or the other, not both. The web UI sees a test started by TrueNAS only at its next SMART read, and until then hd-idle may stop the drive.
 - **Bay map:** in **Drives → Bay map**, draw the bays of the case (rows and columns as seen from the front) and put each drive in its bay. The overview then shows the drives as they sit in the case, with their temperature and any SMART problem, so you know at once which drive to pull. Each bay draws its drive at work: the platter of a hard drive turns while it spins and its head moves while it reads or writes, and an activity light follows the real I/O, taken from the kernel's counters, which never wake a drive. Kept in `/config/bays.json`.
@@ -377,7 +381,7 @@ The web UI is two Python processes with aiohttp, the core and the gateway, which
 
 **A fan does not react to its slider.** The header may be in DC mode, or the BIOS may hold it at a fixed speed. Set the header to PWM mode in the BIOS.
 
-**The log says that a fan was not in manual mode any more.** Something else took it back. Often it is another program that drives the fans, such as `fancontrol` of lm-sensors, which gives them back to the motherboard when it stops. The web UI takes the fan again at its next step, but two programs must not drive the same fans: turn the other one off (`sudo systemctl disable --now fancontrol`).
+**A fan goes up and down at every check, or the log says that it was not in manual mode any more.** Something else drives it too: another program sets its speed, or gives it back to the motherboard, as `fancontrol` of lm-sensors does when it stops. The web UI takes the fan again at its next step, but two programs must not drive the same fans: turn the other one off (see [Installation](#installation)). After the host slept, the line in the log is nothing to worry about: at the wake-up the motherboard sets its fan chip up again.
 
 **The BIOS shows the speed of a fan, the web UI shows 0 RPM or no such fan.** The BIOS reads the fan chips of the motherboard by itself, while the web UI sees only those that a driver of the Linux kernel reads. Some boards have two of them, and the kernel may know only one: on a Gigabyte X470 AORUS GAMING 7 WIFI, Linux 6.18 reads the ITE IT8792E but not the ITE IT8686E, which has the CPU fan and most case fans. The outputs you see are then those of the IT8792E, at 0 RPM when nothing is plugged into them. When the web UI finds a chip without a driver, the **Fans** tab and the log name it (on bare metal, only with `LOAD_SENSOR_MODULES=true`); on a Gigabyte motherboard with two chips they say that there is one, without its model. If `sudo modprobe it87` answers `No such device` on a Gigabyte motherboard, your kernel has no driver for its fan chip. No setting of the web UI can add a driver: it comes with a newer kernel (Linux 7.5 for the IT8686E), and the fans of the chip show up as soon as your system has it. Until then, set their curve in the BIOS.
 
@@ -389,7 +393,7 @@ The web UI is two Python processes with aiohttp, the core and the gateway, which
 
 The other temperature sensors of **Settings** are kept with their chip in the same way, and found under its new number. A sensor whose chip is not there is not measured, and never another chip's temperature in its place; the drives are measured all the same. If that sensor has a range, the fans run at full speed until it is back, since nobody knows what it would ask for: an alert names it. Load the module of its chip, or untick the sensor in **Settings**.
 
-**A drive never sleeps.** Something reads or writes it: a pool scrub, SMART tests, an app. The web UI itself reads temperatures only through hddfancontrol, which leaves sleeping drives alone, and SMART data only with `-n standby`.
+**A drive never sleeps.** Something reads or writes it: a pool scrub, SMART tests, an app, or the web UI when its `/config` is on that drive or its pool (see [Spin-down](#spin-down)). Otherwise the web UI leaves it alone: it reads temperatures only through hddfancontrol, which leaves sleeping drives alone, and SMART data only with `-n standby`.
 
 ## How it works
 
@@ -405,7 +409,7 @@ The web UI is free software, made in spare time. If it is useful to you, the sim
 
 ## Credits and license
 
-- [hddfancontrol](https://github.com/desbma/hddfancontrol) by desbma (GPL-3.0) measures the drive temperatures without waking the drives.
+- [hddfancontrol](https://github.com/desbma/hddfancontrol) by desbma (GPL-3.0) measures the drive temperatures without waking the drives. It is built with one change, [`packaging/hddfancontrol.patch`](packaging/hddfancontrol.patch), which lets it go on while a SAS drive sleeps.
 - [hd-idle](https://github.com/adelolmo/hd-idle) by adelolmo (GPL-3.0) spins the drives down. It is built with one change, [`packaging/hd-idle.patch`](packaging/hd-idle.patch), which counts all the I/O of a drive.
 - [sdparm](https://sg.danny.cz/sg/sdparm.html) by Douglas Gilbert (BSD) reads the state of SAS drives.
 

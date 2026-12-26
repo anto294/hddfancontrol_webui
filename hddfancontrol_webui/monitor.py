@@ -730,9 +730,10 @@ class Monitor:
                 if temp >= limit:
                     label = self._drive_name(drive.ids if drive else [], name)
                     found[key] = (KIND_DRIVE_HOT, {"drive": label, "temp": f"{temp:g}", "max": f"{maximum:g}"})
-        elif latest is None and settings.drives and self._hot_sample_at is not None:
-            # hddfancontrol just started again (settings saved, restart, PWM test): no sample is not a
-            # drive that cooled down, so the alert waits for the next one, as long as a sample is fresh.
+        elif settings.drives and self._hot_sample_at is not None:
+            # hddfancontrol just started again (settings saved, restart, PWM test), or the last sample looks old because
+            # the host slept or its clock was set: that is not a drive that cooled down, so the alert waits for the next
+            # one, as long as a sample is fresh.
             if now - self._hot_sample_at < fresh:
                 for key, alert in list(active.items()):
                     if alert["kind"] == KIND_DRIVE_HOT:
@@ -884,7 +885,8 @@ class Monitor:
         """Read the SMART data of these drives and keep it, and note which run a self-test. _smart_lock is held.
 
         One that is gone keeps its last data, the last there will ever be of
-        a drive that died: the alert says that it is not there.
+        a drive that died: the alert says that it is not there. One that
+        sleeps keeps its last data too, marked as asleep.
         """
         previous = await asyncio.to_thread(self.smart)
         gone = await asyncio.to_thread(self.gone, previous)
@@ -900,8 +902,9 @@ class Monitor:
                 self._failed(job, err)
                 data = {"status": STATUS_ERROR, "messages": [f"{type(err).__name__}: {err}"]}
             self._note_test(device, data, now)
-            if data.get("status") == STATUS_STANDBY and device in previous:
-                old = previous[device]
+            old = previous.get(device)
+            # That it could not be read before is nothing to keep: it answers that it sleeps.
+            if data.get("status") == STATUS_STANDBY and old is not None and old.get("status") != STATUS_ERROR:
                 ts = old.pop("time")
                 old.update(asleep=True, testing=False)
                 await asyncio.to_thread(self._save_smart, device, old, ts, {})

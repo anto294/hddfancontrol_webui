@@ -60,6 +60,7 @@ HDIDLE_BIN = "hd-idle"
 SENSORS_DETECT_BIN = "sensors-detect"
 MODPROBE_BIN = "modprobe"
 SMARTCTL_BIN = "smartctl"
+SDPARM_BIN = "sdparm"
 # hddfancontrol needs a fan to drive. When the web UI drives the fans, it
 # gets this command, which does nothing, and only measures.
 FAN_CMD_NOOP = "/bin/true"

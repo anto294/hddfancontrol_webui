@@ -47,13 +47,16 @@ The same database keeps the last SMART summary per drive, the notes on alerts an
 small `meta` table (last summary sent, fan wear baselines, fans seen turning, self-test times).
 
 A `[temps]` line goes to the log when the temperatures change, and at least every
-`TEMPS_HEARTBEAT` (10 min).
+`TEMPS_HEARTBEAT` (10 min). hddfancontrol says the same at every measure, a line for each
+extra sensor and one for the speed of its fan, which is only a command that does nothing
+(`FAN_CMD_NOOP`): those stay out of the log (`_EVERY_MEASURE` of `supervisor.py`;
+[why](decisions.md#page)).
 
 `GET /metrics` gives the same values in the Prometheus text format, behind the login.
 
 ## SMART
 
-`smart.py` runs `smartctl -j -a -l scttemp -n standby` on each monitored drive
+`smart.py` runs `smartctl --json=o -a -l scttemp -n standby` on each monitored drive
 (`monitor_drives`, which can differ from the drives that drive the fans) at the runs
 of `smart_schedule` (every 6 hours by default), and on demand from the **Drives** tab.
 
@@ -68,7 +71,12 @@ the button off meanwhile and reads `GET /api/smart` when it is over.
   that it is not there, with no word on its risk, the summary leaves it out, and in
   `/metrics` its `smart_ok` is 0 with the status `missing`.
 - `-n standby` never wakes a sleeping drive: it keeps its previous data, marked
-  `asleep`.
+  `asleep`, but not an error of the reading before, which is over when it answers that
+  it sleeps. A SAS drive that was stopped, or a USB enclosure without ATA commands, is
+  only "NOT READY" for smartctl, which says so in its text (`--json=o` adds it to the
+  JSON) and says the same of one that cannot start any more. `sdparm -v --command=ready`
+  tells which (`_not_ready`): "initializing command required" is a drive that was
+  stopped, any other reason is an error, and the alert names it.
 - `summarize` keeps what the page shows and the attribute table; warnings are codes
   translated by the page (`smart.warn.<code>`).
 - `-l scttemp` gives the temperature limits the drive itself recommends, shown as a
@@ -127,10 +135,11 @@ drives, not a forecast, and the card says so (`health.estimate`):
   give the range. A SATA SSD gets a rate but no life (its wear is in vendor attributes).
 
 **Self-tests.** Every minute the SMART loop starts the short or long tests that are due
-(`selftest_short`, `selftest_long`, cron), with `smartctl -n standby -t short|long`, and
-keeps the times in `meta` so a restart does not run them twice. A time that cannot be
-saved (a full disk) is kept in memory, or the test would start again as soon as it was
-over, and `tidy` tries to save it every hour (`_save_run`). A due test is tried for
+(`selftest_short`, `selftest_long`, cron), with `smartctl -n standby -i -t short|long`
+(without `-i` smartctl does not look whether a SAS drive is ready first), and keeps the
+times in `meta` so a restart does not run them twice. A time that cannot be saved (a
+full disk) is kept in memory, or the test would start again as soon as it was over, and
+`tidy` tries to save it every hour (`_save_run`). A due test is tried for
 `SELFTEST_GRACE` (3 h): a sleeping drive is tried again every minute, and a web UI
 started late still runs it. No test starts on a drive whose long test began less than a
 day ago (`LONG_TEST_GUARD`), since it would abort it.
@@ -186,7 +195,7 @@ now fails is sent as failing, and shows even if the warning was taken note of.
 
 | Kind | When |
 | --- | --- |
-| `drive_hot` | A drive at its maximum, or at the 65/80 °C ceiling; it ends 2 °C lower. A null reading keeps the last one for `NULL_HOLD_INTERVALS` intervals (`DriveTemps`, as for the fans), so a failed probe does not end it. Nor does a new start of hddfancontrol (settings saved, a restart, a PWM test), which hides the samples so far: the alert waits for the next sample, until the last one is `FRESH_SAMPLE_SECONDS` (600 s) and `FRESH_SAMPLE_INTERVALS` (3) intervals old |
+| `drive_hot` | A drive at its maximum, or at the 65/80 °C ceiling; it ends 2 °C lower. A null reading keeps the last one for `NULL_HOLD_INTERVALS` intervals (`DriveTemps`, as for the fans), so a failed probe does not end it. Nor does a new start of hddfancontrol (settings saved, a restart, a PWM test), which hides the samples so far, or a host that slept or whose clock was set, whose last sample looks old: the alert waits for the next sample, until the last one is `FRESH_SAMPLE_SECONDS` (600 s) and `FRESH_SAMPLE_INTERVALS` (3) intervals old |
 | `fan_stalled` | 0 RPM for `FAN_STALL_SECONDS` (120 s) at a speed where the fan surely turns (halfway between stop and start), for a chosen fan seen turning before: without a speed sensor a fan always reads 0 RPM. The fans seen turning are kept in `meta` (`SPUN_KEY`), by chip and output, so a fan that stopped while the web UI was off is reported after the start. A fan taken out of the settings is forgotten. A path that is another chip's now (`_reading`) says nothing about the chosen fan |
 | `fan_wear` | At the same PWM, the RPM of a chosen fan over the last week dropped by `WEAR_DROP` (15 %) from its baseline (the first week of its history, taken once that history is two weeks old (`WEAR_BASELINE_AGE`) and then kept, so a slow drop over months still shows); checked daily. The history is kept by path: `_fan_since` keeps in `meta` the chip found at each one (`fan_at_<path>`), and another chip there (two swapped their hwmon numbers at a boot) starts a new baseline. With `history_days` under 14 the purge never lets a history get that old, so the check never starts: the settings page says so under the field |
 | `smart_failing`, `smart_warning`, `smart_error` | The SMART verdict, worrying attributes, or SMART that cannot be read |

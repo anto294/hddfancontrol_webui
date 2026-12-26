@@ -234,6 +234,7 @@
   "settings.spin_down": "إيقاف الدوران (hd-idle)",
   "settings.spin_down_time_s": "إيقاف الدوران بعد (s)",
   "settings.spin_down_help": "القيمة 0 تعطّل hd-idle. القيمة الخاصة بكل قرص في قائمة الأقراص لها الأولوية؛ والقيمة 0 هناك تُبقي ذلك القرص يدور.",
+  "settings.spin_down_config": "الأقراص التي يوجد عليها \u2066/config\u2069 لا تدخل في وضع السكون أبدًا، لأن واجهة الويب تكتب هناك باستمرار. إذا أردت أن تدخل أقراصك الصلبة في وضع السكون، فضع \u2066/config\u2069 على قرص SSD.",
   "settings.spin_down_command": "نوع الأمر",
   "settings.spin_down_command_help": "ata لأقراص SATA، وscsi لأقراص SAS وبعض حاويات USB.",
   "settings.hwmons": "مستشعرات حرارة أخرى",

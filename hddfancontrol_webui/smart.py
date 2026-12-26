@@ -1,18 +1,20 @@
 """Read the SMART data of the drives with smartctl, without waking them.
 
 smartctl runs with ``-n standby``: a drive that sleeps is not read, and its
-last data stays as it was. The JSON output (``-j``) is reduced to what the
-web UI shows, plus the attribute table for the details.
+last data stays as it was. The JSON output (``--json=o``, with the text that
+it would have written without) is reduced to what the web UI shows, plus the
+attribute table for the details.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import subprocess  # nosec B404  # only its constants: aio.run_program starts the programs
 from typing import Any
 
 from .aio import run_program
-from .const import SMARTCTL_BIN
+from .const import SDPARM_BIN, SMARTCTL_BIN
 from .drivedb import lookup
 
 # ATA attributes that should stay at 0 on a healthy drive.
@@ -44,12 +46,20 @@ TREND_KEYS = (
 # A failing drive can keep smartctl waiting for minutes; the SMART refresh
 # reads the drives one after the other and must not hang on one.
 SMARTCTL_TIMEOUT = 120.0
+# sdparm only asks a drive that has just answered smartctl whether it is ready.
+SDPARM_TIMEOUT = 20.0
 
 # Bits of the smartctl exit status. The first is also what it gives for a device
 # whose type it cannot tell, as behind many USB bridges: it read nothing then.
 EXIT_COMMAND_FAILED = 0x01
 EXIT_OPEN_FAILED = 0x02
 EXIT_SMART_FAILING = 0x08
+# The modes in which smartctl leaves a drive alone (-n standby), as its messages name them; the last one of a SAS drive.
+ASLEEP_MODES = ("STANDBY", "SLEEP", "LOW POWER")
+# A SAS drive that was stopped, or a USB enclosure without ATA commands, is in no such mode, but it is not ready: smartctl
+# gives up, and says so in its text alone. It says the same of a drive that cannot start any more: sdparm tells which.
+_NOT_READY = re.compile(r"device is NOT READY|device becoming ready", re.I)
+_STOPPED = re.compile(r"initializing command required|becoming ready|standby|low power", re.I)
 
 STATUS_OK = "ok"
 STATUS_WARNING = "warning"
@@ -79,6 +89,32 @@ def failed_now(when_failed: str | None) -> bool:
 def _messages(data: dict[str, Any]) -> list[str]:
     """Return the messages smartctl printed."""
     return [str(m.get("string", "")) for m in data.get("smartctl", {}).get("messages", []) if isinstance(m, dict)]
+
+
+# ---------------------------
+#   _text
+# ---------------------------
+def _text(data: dict[str, Any]) -> list[str]:
+    """The lines that smartctl would have written without JSON (--json=o), but the empty ones."""
+    lines = data.get("smartctl", {}).get("output", [])
+    return [line.strip() for line in lines if isinstance(line, str) and line.strip()]
+
+
+# ---------------------------
+#   _why
+# ---------------------------
+def _why(data: dict[str, Any]) -> list[str]:
+    """Why smartctl gave up: its messages, or of a SAS drive, for which it has none, the last line of its text that says it."""
+    return _messages(data) or [line for line in _text(data) if "mandatory SMART command" not in line][-1:]
+
+
+# ---------------------------
+#   _asleep
+# ---------------------------
+def _asleep(data: dict[str, Any], exit_code: int) -> bool:
+    """Whether smartctl left the drive alone because it sleeps."""
+    messages = " ".join(_messages(data)).upper()
+    return bool(exit_code & EXIT_OPEN_FAILED) and any(mode in messages for mode in ASLEEP_MODES)
 
 
 # ---------------------------
@@ -156,12 +192,9 @@ def _selftest(data: dict[str, Any]) -> dict[str, Any] | None:
 #   summarize
 # ---------------------------
 def summarize(data: dict[str, Any], exit_code: int) -> dict[str, Any]:
-    """Reduce the JSON of 'smartctl -j -a -l scttemp' to what the web UI shows."""
-    messages = _messages(data)
+    """Reduce the JSON of 'smartctl --json=o -a -l scttemp' to what the web UI shows."""
     if exit_code & (EXIT_COMMAND_FAILED | EXIT_OPEN_FAILED) and "smart_status" not in data:
-        if exit_code & EXIT_OPEN_FAILED and any("STANDBY" in m.upper() or "SLEEP" in m.upper() for m in messages):
-            return {"status": STATUS_STANDBY}
-        return {"status": STATUS_ERROR, "messages": messages}
+        return {"status": STATUS_STANDBY} if _asleep(data, exit_code) else {"status": STATUS_ERROR, "messages": _why(data)}
 
     summary: dict[str, Any] = {
         "model": data.get("model_name") or data.get("scsi_model_name") or "",
@@ -261,14 +294,41 @@ def trend_values(summary: dict[str, Any]) -> dict[str, float]:
 
 
 # ---------------------------
+#   _not_ready
+# ---------------------------
+async def _not_ready(device: str, data: dict[str, Any], exit_code: int, sdparm: str) -> dict[str, Any] | None:
+    """The answer for a SAS drive that is not ready: it sleeps, or an error with the reason. None for any other drive.
+
+    Without sdparm, which hddfancontrol needs too for such a drive, it
+    counts as asleep: that is what it is nearly always.
+    """
+    if not exit_code & EXIT_OPEN_FAILED or not any(map(_NOT_READY.search, _text(data))):
+        return None
+    try:
+        _, output = await run_program(
+            sdparm, "-v", "--command=ready", device, stderr=subprocess.STDOUT, limit_s=SDPARM_TIMEOUT
+        )
+    except TimeoutError:
+        return {"status": STATUS_ERROR, "messages": [f"sdparm did not answer within {SDPARM_TIMEOUT:g} s"]}
+    except OSError:
+        return {"status": STATUS_STANDBY}
+    reason = re.search(r"Additional sense: *(.+)", output.decode(errors="replace"))
+    if reason is None or _STOPPED.search(reason.group(1)):
+        return {"status": STATUS_STANDBY}
+    return {"status": STATUS_ERROR, "messages": [reason.group(1).strip()]}
+
+
+# ---------------------------
 #   read_smart
 # ---------------------------
-async def read_smart(device: str, smartctl: str = SMARTCTL_BIN, limit_s: float = SMARTCTL_TIMEOUT) -> dict[str, Any]:
+async def read_smart(
+    device: str, smartctl: str = SMARTCTL_BIN, limit_s: float = SMARTCTL_TIMEOUT, sdparm: str = SDPARM_BIN
+) -> dict[str, Any]:
     """Run smartctl on a drive and summarize what it says. It gets limit_s seconds."""
     try:
         code, output = await run_program(
             smartctl,
-            "-j",
+            "--json=o",
             "-a",
             # SCT status (the highest temperature it has seen) and history (the limits it is made for).
             "-l",
@@ -284,39 +344,45 @@ async def read_smart(device: str, smartctl: str = SMARTCTL_BIN, limit_s: float =
     except OSError as err:
         return {"status": STATUS_ERROR, "messages": [str(err)]}
     try:
-        data = json.loads(output)
-    except (json.JSONDecodeError, UnicodeDecodeError):
+        data = json.loads(output.decode(errors="replace"))
+    except json.JSONDecodeError:
         return {"status": STATUS_ERROR, "messages": ["smartctl gave no JSON"]}
     if not isinstance(data, dict):
         return {"status": STATUS_ERROR, "messages": ["smartctl gave no JSON"]}
-    return summarize(data, code)
+    return await _not_ready(device, data, code, sdparm) or summarize(data, code)
 
 
 # ---------------------------
 #   start_selftest
 # ---------------------------
-async def start_selftest(device: str, kind: str, smartctl: str = SMARTCTL_BIN, limit_s: float = 60.0) -> dict[str, Any]:
+async def start_selftest(
+    device: str, kind: str, smartctl: str = SMARTCTL_BIN, limit_s: float = 60.0, sdparm: str = SDPARM_BIN
+) -> dict[str, Any]:
     """Start a "short" or "long" self-test, unless the drive sleeps. The drive runs it by itself.
 
     Returns {"status": "started"}, {"status": "standby"}, or {"status": "error", "messages": [...]}.
+    With -i smartctl looks first whether a SAS drive is ready; without, it starts the test on one that was stopped.
     """
     if kind not in ("short", "long"):
         raise ValueError(kind)
     try:
         code, output = await run_program(
-            smartctl, "-j", "-n", "standby", "-t", kind, device, stderr=subprocess.DEVNULL, limit_s=limit_s
+            smartctl, "--json=o", "-n", "standby", "-i", "-t", kind, device, stderr=subprocess.DEVNULL, limit_s=limit_s
         )
     except TimeoutError:
         return {"status": STATUS_ERROR, "messages": [f"smartctl did not answer within {limit_s:g} s"]}
     except OSError as err:
         return {"status": STATUS_ERROR, "messages": [str(err)]}
     try:
-        data = json.loads(output)
-    except (json.JSONDecodeError, UnicodeDecodeError):
+        data = json.loads(output.decode(errors="replace"))
+    except json.JSONDecodeError:
         data = {}
-    messages = _messages(data) if isinstance(data, dict) else []
-    if code & EXIT_OPEN_FAILED and any("STANDBY" in m.upper() or "SLEEP" in m.upper() for m in messages):
+    if not isinstance(data, dict):
+        data = {}
+    if _asleep(data, code):
         return {"status": STATUS_STANDBY}
+    if (answer := await _not_ready(device, data, code, sdparm)) is not None:
+        return answer
     if code & (EXIT_COMMAND_FAILED | EXIT_OPEN_FAILED | 0x04):
-        return {"status": STATUS_ERROR, "messages": messages or [f"exit code {code}"]}
+        return {"status": STATUS_ERROR, "messages": _why(data) or [f"exit code {code}"]}
     return {"status": "started"}

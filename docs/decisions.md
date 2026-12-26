@@ -312,6 +312,19 @@ sample is measured on the monotonic clock. The age of a sample is measured on bo
 one taken just before the clock went back is in the future, thus stale, but was fresh again
 when the clock reached it, with a hddfancontrol that had hung meanwhile. (2026-12-25)
 
+**A host that slept raises no alarm.** Unraid and OpenMediaVault have plugins that suspend
+the NAS when nobody uses it. When it wakes up, the last sample is hours old by its own
+time, though none is late: hddfancontrol does not count the hours that it slept either. The
+control of the fans looks before the next measure more often than not, and it warned that no
+temperature came: an urgent notification about every other time, and one that all was well
+right after it. The same happened on a board without a battery for its clock, when the
+network set the time after the start. Now that is a failure, for the log and the alerts,
+only once no sample has come for as long as at a start (`waiting` in `_control_step`). The
+fans are at full speed until then as before: nobody knows how warm the drives are.
+Rejected: to look at the time asleep that Linux counts (`CLOCK_BOOTTIME`), which says
+nothing of a clock that was set; and a delay for the alert, which would delay the true one
+too. (2026-12-26)
+
 **A sample is counted with the sensors of the run that wrote it.** `Supervisor.sensors`
 is what hddfancontrol was last started with, and it changes right after the fence, not
 when new settings come into force. Why: `apply` puts the settings in force, then stops
@@ -501,6 +514,41 @@ sleep: on those kernels nothing changes. Checked on Linux 6.12 and 7.3 with fake
 drives (`scsi_debug`) in eight layouts, with partitions, LVM, thin volumes and LUKS. To
 drop when a release of hd-idle has it. (2026-12-24)
 
+**A SAS drive goes in standby, and is not stopped.** With the command type `scsi`
+hd-idle sends START STOP UNIT, which stops a drive for good unless a power condition
+comes with it. Linux starts a stopped drive again only where the driver of the
+controller asks for it (`allow_restart`): for SATA drives, for USB ones (`usb-storage`),
+and for SAS ones with `libsas` and `smartpqi`, but not with `mpt3sas` (LSI and Broadcom,
+the usual controller of a NAS), `megaraid_sas`, `hpsa` and `aacraid` (read in Linux
+6.12). There the first access after the idle time was an I/O error, and so was every one
+after it, which can throw the drive out of its pool. The documentation of hd-idle says
+so and advises `-p 3`, and its users found the same (issues 92 and 122, with LSI
+controllers). Rejected: `-p 3` for every drive, since Linux refuses a power condition
+for a SATA drive, and a USB bridge may not know it; `allow_restart` set by the web UI,
+since that start is a repair of the kernel, which holds up every drive of the
+controller, and goes on to resets when the drive has not started within 10 seconds,
+twice; a command type of its own for SAS, since those who had chosen `scsi`, as the page
+advised, would have kept the errors. Tried on Linux 7.3 with `scsi_debug`: a drive that
+hd-idle stopped gives an I/O error, and one with `allow_restart` is read. A drive that
+refuses the standby, as `scsi_debug` does, goes on spinning, and hd-idle says so in the
+log. The standby itself was not tried, nor any real SAS drive. (2026-12-26)
+
+**hddfancontrol ships with a change that lets it go on while a SAS drive sleeps.**
+`packaging/hddfancontrol.patch`, applied at each build of the image, so in the tarball
+too. Why: `sdparm --command=ready` exits with 2 for a drive that is not ready (in 1.10
+and in 1.12), and hddfancontrol 2.1.2 wants 0, also in its own test. A real SAS drive
+answers in the same words as a fake one once it is stopped (hddfancontrol's issue 67,
+where nobody looked at the exit status). With a SAS hard drive that hd-idle had stopped,
+the image published until then measured nothing any more after five checks, and every
+fan ran at full speed, with an alert, for as long as that drive slept. Rejected: to
+leave a sleeping drive out of hddfancontrol, since each change of its drives restarts
+it, and nobody would tell when the drive wakes up; a change to sdparm, whose exit status
+is right. The tests of hddfancontrol, with the new cases, pass, but not in the image
+build: under the emulation of arm64 they would take too long. Tried on a VM with two
+hard drives of `scsi_debug`, one of them stopped: the other one is measured on, also by
+a hddfancontrol that starts meanwhile, and the first one again when it is awake. To drop
+when a release of hddfancontrol has it. (2026-12-26)
+
 **A fan chip without a driver is a note in the Fans tab, shown only when nothing reads
 the chip.** Why: a motherboard with two fan chips showed three outputs at 0 RPM and no
 reason, while the BIOS showed every fan (issue 21); the scan had seen the other chip and
@@ -664,6 +712,16 @@ hddfancontrol 2.1.2). With one file it renames nothing. The option is as old as 
 
 **SMART with `-n standby`.** Why: reading SMART must never be the reason a drive spins
 up. A sleeping drive keeps its previous data. (2026-11-16)
+
+**sdparm says whether a SAS drive that is not ready only sleeps.** Of a SAS drive that
+was stopped, or a USB enclosure without ATA commands, smartctl gives up with "device is
+NOT READY (e.g. spun down, busy)", in its text and in no message of its JSON: every
+reading of a sleeping drive was an alert, without a reason. Why sdparm: smartctl says
+the same of a drive that cannot start any more, and that one must not pass for asleep,
+for good and in silence. The additional sense tells them apart, and hddfancontrol needs
+sdparm for these drives anyway. Tried with smartctl 7.5, sdparm 1.12 and a drive of
+`scsi_debug`: awake, stopped, and with the sense of a broken one. Not tried on a real
+SAS drive. (2026-12-26)
 
 **A drive that runs a self-test is not spun down.** Why: a long test takes hours and does
 no I/O that hd-idle could see, so with the default spin-down time (600 s) the drive was
@@ -879,6 +937,21 @@ and log lines cannot inject HTML. See [web-ui.md](web-ui.md). (2026-11-16)
 
 **Rates are computed by the page from counters.** Why: the server keeps no state per
 client, and the network delay does not skew the rates. (0.10.0, 2026-11-18)
+
+**Every text can be read on every background of its theme.** At 4.5 to 1 at least, level AA
+of WCAG 2. In the light theme the links, the badges and the text of the warnings had 3.5 to
+4.4: orange on cream, the one text that must be read, was the hardest to read, more so
+outdoors on a phone or for whoever does not see well. The colours are the same, a little
+darker; in the dark theme only the fill of the buttons changed (`--button`), since there
+the blue of the links must stay bright. (2026-12-26)
+
+**What hddfancontrol repeats at every measure stays out of the log.** With an interval of 20
+seconds it was a line every time, "Fan /bin/true speed set to 33.3%", and one more for each
+extra sensor: 42 of the 59 lines of the first minute, tried with 2.1.2 and an interval of 2
+seconds. The Logs tab keeps 2000 lines (`LOG_BUFFER_LINES`), so in half a day at most the
+start, the warnings and the alerts were gone from it. And that speed is of no fan: whoever
+read it took it for the speed of theirs. Rejected: `-v WARN`, which also leaves out how each
+drive is measured, asked for in every support request. (2026-12-26)
 
 **The page asks for the log lines only while the Logs tab is open.** Opening the tab
 catches up with `after=` and then draws it. Why: every open page asked for them every 2

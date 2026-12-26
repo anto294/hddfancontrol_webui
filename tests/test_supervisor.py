@@ -172,6 +172,29 @@ async def test_old_temperature_logs_are_deleted_at_the_start(
     await supervisor.stop()
 
 
+async def test_hd_idle_puts_a_sas_drive_in_standby(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker
+) -> None:
+    """Stopped, as a SATA drive is, most controllers would not start it again when it is read (Hardware.sas_drives)."""
+    sda, other = "/dev/disk/by-id/wwn-0x5000c500e0000001", "/dev/disk/by-id/nvme-Samsung_980_S64"
+    (fake_sys / "class/block/sda/device/vendor").write_text("SEAGATE \n")
+    supervisor = Supervisor(
+        SettingsStore(tmp_path / "config", {}),
+        LogBuffer(echo=False),
+        None,
+        FanController(PwmWriter(fake_sys), lambda: None, lambda _: None),
+        hddfancontrol=make_script("hddfancontrol", FAKE_HDDFANCONTROL),
+        hdidle=make_script("hd-idle", "time.sleep(60)"),
+        hardware=Hardware(fake_dev, fake_sys),
+    )
+    await supervisor.apply(from_dict({**CONFIG, "drives": [sda, other], "spin_down_command": "scsi"}))
+    first, second = ["-a", sda, "-i", "600", "-c", "scsi", "-p", "3"], ["-a", other, "-i", "600", "-c", "scsi"]
+    assert supervisor.hdidle.args == ["-i", "0", *first, *second]
+    await supervisor.keep_awake([other])
+    assert supervisor.hdidle.args == ["-i", "0", *first]
+    await supervisor.stop()
+
+
 async def test_hd_idle_leaves_a_drive_under_test_alone(
     tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker
 ) -> None:
@@ -370,6 +393,30 @@ async def test_daemon_restarts(tmp_path: Path, make_script: ScriptMaker, monkeyp
     await wait_for(lambda: missing.restarts >= 1)
     assert any("Cannot start" in line["text"] for line in logs.since(0))
     await missing.stop()
+
+
+async def test_what_hddfancontrol_repeats_stays_out_of_the_log(
+    setup: tuple[Supervisor, Path], make_script: ScriptMaker
+) -> None:
+    """The lines of every measure (of 2.1.2) are left out: they would push everything else out of the log in a few hours."""
+    supervisor, _ = setup
+    kept = [
+        "INFO  [hddfancontrol::probe] Using probing method 'smartctl SCT' for drive 'sda ST4000VN006'",
+        "WARN  [hddfancontrol] Ignoring drive sda ST4000VN006 probe error (1/5): Failed to get drive sda ST4000VN006 temp",
+        "Error: Failed to get hwmon nct6775.656/1 temp",
+    ]
+    routine = [
+        "INFO  [hddfancontrol] Hwmon nct6775.656/1 temperature: 41°C",
+        "INFO  [hddfancontrol] All drives are spun down",
+        "INFO  [hddfancontrol::fan::cmd_fan] Fan /bin/true speed set to 33.3%",
+    ]
+    lines = [kept[0], *routine, kept[1], *routine, kept[2]]
+    supervisor.hddfancontrol.binary = make_script("talks", f"print({chr(10).join(lines)!r}, flush=True); time.sleep(60)")
+    await supervisor.start()
+    await wait_for(lambda: any(line["text"] == kept[2] for line in supervisor.logs.since(0)))
+    said = [line["text"] for line in supervisor.logs.since(0) if line["source"] == "hddfancontrol"]
+    assert said[0].startswith("Starting: ") and said[1:] == kept
+    await supervisor.stop()
 
 
 async def test_long_lines_and_kill(make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -618,7 +665,12 @@ async def test_full_speed_while_hddfancontrol_is_down(
     store = SettingsStore(tmp_path / "config", {})
     store.save(from_dict({**CONFIG, "drive_temp_min": 30, "drive_temp_max": 50}))
     logs = LogBuffer(echo=False)
-    sample = {"value": {"time": "2999-01-01T00:00:00+00:00", "temps": {"sda X": 20.0}}}
+
+    def measured() -> dict[str, Any]:
+        """A sample of now."""
+        return {"time": datetime.now(UTC).isoformat(), "temps": {"sda X": 20.0}}
+
+    sample = {"value": measured()}
     fans = FanController(PwmWriter(fake_sys), lambda: sample["value"], lambda text: logs.add("fan-control", text))
     supervisor = Supervisor(store, logs, None, fans, hddfancontrol=make_script("crash", "sys.exit(3)"), hdidle="/bin/true")
     value = fake_sys / "class" / "hwmon" / "hwmon2" / "pwm1"
@@ -627,8 +679,8 @@ async def test_full_speed_while_hddfancontrol_is_down(
     assert any("until it measures again" in line["text"] for line in logs.since(0))
     # A newer sample: control resumes.
     supervisor.hddfancontrol._on_exit = None
-    sample["value"] = {"time": "2999-01-01T00:01:00+00:00", "temps": {"sda X": 20.0}}
-    await wait_for(lambda: not fans.auto.failsafe)
+    sample["value"] = measured()
+    await wait_for(lambda: not fans.auto.failsafe and value.read_text().strip() not in ("", "255"))
     await supervisor.stop()
     assert (fake_sys / "class" / "hwmon" / "hwmon2" / "pwm1_enable").read_text().strip() == "5"
 
@@ -2165,8 +2217,8 @@ async def test_full_speed_in_manual_control_when_hddfancontrol_ends(
     store = SettingsStore(tmp_path / "config", {})
     store.save(from_dict({**CONFIG, "drives": ["/dev/sda"], "drive_temp_max": 50}))
     logs = LogBuffer(echo=False)
-    # A sample from the future: never stale by age, so only the end of hddfancontrol can count.
-    sample = {"time": "2999-01-01T00:00:00+00:00", "temps": {"sda X": 20.0}}
+    # A sample of now, which is not old before the test ends: only the end of hddfancontrol can count.
+    sample = {"time": datetime.now(UTC).isoformat(), "temps": {"sda X": 20.0}}
     fans = FanController(
         PwmWriter(fake_sys), lambda: sample, lambda text: logs.add("fan-control", text), lambda: {"/dev/sda": "sda"}
     )

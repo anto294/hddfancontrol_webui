@@ -234,6 +234,7 @@
   "settings.spin_down": "休眠（hd-idle）",
   "settings.spin_down_time_s": "空闲多久后休眠（秒）",
   "settings.spin_down_help": "设为 0 则关闭 hd-idle。硬盘列表中单块硬盘的设置优先；在那里设为 0 则该硬盘始终保持转动。",
+  "settings.spin_down_config": "/config 所在的硬盘永远不会休眠，因为网页界面会不断向其中写入数据。如果希望机械硬盘休眠，请把 /config 放在 SSD 上。",
   "settings.spin_down_command": "命令类型",
   "settings.spin_down_command_help": "SATA 硬盘用 ata，SAS 硬盘和部分 USB 硬盘盒用 scsi。",
   "settings.hwmons": "其他温度传感器",

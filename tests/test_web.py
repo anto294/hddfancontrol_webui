@@ -19,7 +19,7 @@ from conftest import HangThreads, ScriptMaker
 
 from hddfancontrol_webui.alerts import Alerts
 from hddfancontrol_webui.bmc import Bmc
-from hddfancontrol_webui.const import BMC_PWM
+from hddfancontrol_webui.const import BMC_PWM, VERSION
 from hddfancontrol_webui.fancontrol import FanController, PwmWriter
 from hddfancontrol_webui.hardware import Hardware
 from hddfancontrol_webui.history import History
@@ -305,9 +305,14 @@ async def test_manual_api(make_client: ClientMaker, fake_sys: Path) -> None:
     assert response.status == 400
     response = await client.put("/api/manual/pwm", json={"path": PWM1, "value": True}, headers=FETCH)
     assert response.status == 400
-    response = await client.put("/api/manual/pwm", json={"path": PWM1, "value": 77}, headers=FETCH)
-    assert response.status == 200
-    assert (fake_sys / "class/hwmon/hwmon2/pwm1").read_text().strip() == "77"
+    for value in (0, 255, 77):
+        response = await client.put("/api/manual/pwm", json={"path": PWM1, "value": value}, headers=FETCH)
+        assert response.status == 200
+        assert (fake_sys / "class/hwmon/hwmon2/pwm1").read_text().strip() == str(value)
+    # A page that is open asks for the status, or manual control would end under its sliders (MANUAL_IDLE_TIMEOUT).
+    client.app[SUPERVISOR]._manual_seen = 0.0
+    assert (await (await client.get("/api/status")).json())["manual"] is True
+    assert client.app[SUPERVISOR]._manual_seen > 0.0
     other = await client.put("/api/manual/pwm", json={"path": "/sys/class/hwmon/hwmon2/pwm2", "value": 1}, headers=FETCH)
     assert other.status == 200  # any output of the host, to find out which fan it drives
     response = await client.put("/api/settings", json={"drives": [DRIVE], "pwms": fans}, headers=FETCH)
@@ -340,8 +345,10 @@ async def test_pwm_test_api(make_client: ClientMaker) -> None:
     assert response.status == 409
     response = await client.post("/api/restart", headers=FETCH)
     assert response.status == 409
+    assert (await (await client.get("/api/status")).json())["pwm_test"]["running"] is True
     response = await client.delete("/api/pwm-test", headers=FETCH)
     assert response.status == 200
+    assert (await (await client.get("/api/status")).json())["pwm_test"]["running"] is False
 
 
 async def test_read_endpoints(make_client: ClientMaker) -> None:
@@ -722,22 +729,48 @@ async def test_alert_notes_api(make_client: ClientMaker, tmp_path: Path) -> None
 
 
 async def test_metrics(make_client: ClientMaker) -> None:
-    """The Prometheus text has the drives, the fans, SMART and the alerts; it needs the login like the API."""
+    """The Prometheus text: every metric that a dashboard may be made of, by its name and its labels."""
     client = await make_client()
     gone = "/dev/disk/by-id/ata-GONE"
-    await client.put("/api/settings", json={"drives": [DRIVE], "monitor_drives": [DRIVE, gone]}, headers=FETCH)
+    fan = {"path": PWM1, "start": 80, "stop": 60}
+    await client.put("/api/settings", json={"drives": [DRIVE], "monitor_drives": [DRIVE, gone], "pwms": [fan]}, headers=FETCH)
     await client.put("/api/labels", json={"key": PWM1, "label": 'Back "1"'}, headers=FETCH)
-    client.app[MONITOR].history.save_smart(DRIVE, {"status": "warning", "warnings": ["crc_errors"]})
-    client.app[MONITOR].history.save_smart(gone, {"status": "ok"})  # what it said last, before it went
+    monitor = client.app[MONITOR]
+    monitor.history.save_smart(DRIVE, {"status": "warning", "warnings": ["crc_errors"]})
+    monitor.history.save_smart(gone, {"status": "ok"})  # what it said last, before it went
+    monitor.alerts = Alerts(monitor._settings, lambda _: None)
+    monitor.alerts.active = {key: {"kind": "drive_hot", "params": {}, "since": 0} for key in ("hot:a", "hot:b")}
+    line = {"time_utc": "2026-11-16T10:01:00Z", "measures": [{"device": "sda", "temp_celcius": 41.5}]}
+    line["measures"].append({"device": "sdz Old", "temp_celcius": None})  # type: ignore[attr-defined]  # the list above
+    client.app[TEMP_LOG].path.write_text(json.dumps(line) + "\n")
     response = await client.get("/metrics")
     assert response.status == 200 and response.content_type == "text/plain"
-    text = await response.text()
-    assert "hddfancontrol_up 1" in text
-    assert 'hddfancontrol_drive_temperature_celsius{drive="sda"' in text and "} 41" in text
-    assert 'label="Back \\"1\\""' in text  # quotes escaped
-    assert f'hddfancontrol_smart_warnings{{device="{DRIVE}"}} 1' in text
-    assert f'hddfancontrol_smart_ok{{device="{gone}",drive="",status="missing"}} 0' in text
-    assert "# TYPE hddfancontrol_fan_rpm gauge" in text
+    assert response.headers["Cache-Control"] == "no-store"
+    lines = (await response.text()).splitlines()
+    sda, sdz = 'drive="sda",model="ST4000VN006",label=""', 'drive="sdz",model="Old",label=""'
+    pwm1 = f'fan="{PWM1}",chip="nct6798",label="Back \\"1\\"",chosen="true"'  # quotes escaped
+    pwm2 = 'fan="/sys/class/hwmon/hwmon2/pwm2",chip="nct6798",label="",chosen="false"'
+    assert [line for line in lines if not line.startswith("#")] == [
+        "hddfancontrol_up 1",
+        f'hddfancontrol_info{{version="{VERSION}",mode="running",control_mode="curve"}} 1',
+        "hddfancontrol_failsafe 0",
+        f"hddfancontrol_drive_temperature_celsius{{{sda}}} 41.5",
+        f"hddfancontrol_drive_asleep{{{sda}}} 0",
+        f"hddfancontrol_drive_asleep{{{sdz}}} 1",
+        f"hddfancontrol_fan_pwm_percent{{{pwm1}}} 100",
+        f"hddfancontrol_fan_pwm_percent{{{pwm2}}} 100",
+        f"hddfancontrol_fan_rpm{{{pwm1}}} 812",
+        f'hddfancontrol_fan_target_ratio{{fan="{PWM1}",label="Back \\"1\\""}} 1',
+        f'hddfancontrol_smart_ok{{device="{DRIVE}",drive="sda",status="warning"}} 0',
+        f'hddfancontrol_smart_ok{{device="{gone}",drive="",status="missing"}} 0',
+        f'hddfancontrol_smart_warnings{{device="{DRIVE}"}} 1',
+        f'hddfancontrol_smart_warnings{{device="{gone}"}} 0',
+        'hddfancontrol_alerts_active{kind="drive_hot"} 2',
+    ]
+    named = {line.split("{")[0].split(" ")[0] for line in lines if not line.startswith("#")}
+    for kind in ("HELP", "TYPE"):  # each has its own, once
+        about = [line.split(" ")[2] for line in lines if line.startswith(f"# {kind} ")]
+        assert set(about) == named and len(about) == len(named)
 
 
 async def test_history_csv(make_client: ClientMaker) -> None:
@@ -756,6 +789,8 @@ async def test_history_csv(make_client: ClientMaker) -> None:
     assert lines[0] == "time_utc,kind,name,label,value" and len(lines) == len(set(lines)) >= 3
     assert any(line.endswith(f"pwm,{PWM1},Back 1,50.0") for line in lines)
     assert any(f"temp,{DRIVE},,41.5" in line for line in lines)
+    # Each series is written over the one before: nothing of a longer one is left.
+    assert all(re.fullmatch(r"20[0-9T:-]{17}Z,(pwm|rpm|temp),/[^,]+,[^,]*,[0-9.]+", line) for line in lines[1:])
     assert (await client.get("/api/history.csv?hours=x")).status == 400
     assert (await client.get("/api/history.csv?hours=0")).status == 400
     # A name that a spreadsheet would run as a formula is written as text.
@@ -877,6 +912,8 @@ async def test_bays_api(make_client: ClientMaker) -> None:
     assert await (await client.get("/api/bays")).json() == {"rows": 0, "cols": 0, "slots": []}
     response = await client.put("/api/bays", json={"rows": 1, "cols": 2, "slots": [DRIVE, ""]}, headers=FETCH)
     assert response.status == 200 and (await response.json())["slots"] == [DRIVE, ""]
+    wide = await client.put("/api/bays", json={"rows": 50, "cols": 1, "slots": [""] * 50}, headers=FETCH)
+    assert wide.status == 400 and (await wide.json())["problems"][0]["params"] == {"min": 0, "max": 12}
     bad = await client.put("/api/bays", json={"rows": 1, "cols": 1, "slots": ["/tmp/x"]}, headers=FETCH)
     assert bad.status == 400 and (await bad.json())["error"] == "invalid_dev_path"
 

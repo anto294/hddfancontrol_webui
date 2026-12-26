@@ -299,6 +299,10 @@ def _snapshot_done(task: asyncio.Task[dict[str, Any]]) -> None:
         task.exception()
 
 
+# What is wrong with an "hours" that is out of range, with the values that the text of the error names.
+_HOURS_PROBLEMS = [{"field": "hours", "code": "out_of_range", "params": {"min": 0, "max": HISTORY_MAX_HOURS}}]
+
+
 # ---------------------------
 #   get_history
 # ---------------------------
@@ -309,7 +313,7 @@ async def get_history(request: web.Request) -> web.Response:
     except ValueError:
         return _json_error(400, "invalid_number")
     if not 0 < hours <= HISTORY_MAX_HOURS:
-        return _json_error(400, "out_of_range")
+        return _json_error(400, "out_of_range", _HOURS_PROBLEMS)
     return web.json_response(await asyncio.to_thread(request.app[HISTORY].query, hours))
 
 
@@ -369,7 +373,7 @@ async def get_history_csv(request: web.Request) -> web.StreamResponse:
     except ValueError:
         return _json_error(400, "invalid_number")
     if not 0 < hours <= HISTORY_MAX_HOURS:
-        return _json_error(400, "out_of_range")
+        return _json_error(400, "out_of_range", _HOURS_PROBLEMS)
     series = request.app[HISTORY].read_series(*time_window(hours, None, CSV_MAX_POINTS))
     pieces = _history_csv(series, request.app[LABELS].all())
     # Up to CSV_MAX_POINTS rows each: read and written in a thread, never on the event loop. The first one before the
@@ -701,7 +705,7 @@ async def put_bays(request: web.Request) -> web.Response:
     try:
         bays = await asyncio.to_thread(request.app[BAYS].set, data)
     except BayError as err:
-        return _json_error(400, err.code)
+        return _json_error(400, err.code, err.problems)
     except OSError as err:
         _LOGGER.error("Cannot save the bay map: %s", err)
         return _json_error(500, "save_failed")
