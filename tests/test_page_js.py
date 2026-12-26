@@ -134,6 +134,15 @@ def test_no_form_can_reach_an_address() -> None:
     assert button is not None and " disabled" in button.group(0)
 
 
+def test_a_phone_leaves_what_is_typed_as_it_is() -> None:
+    """The keyboard of an iPhone begins a text with a capital letter and corrects it: a username, a path or cron would be wrong."""
+    pages = "".join((STATIC / name).read_text(encoding="utf-8") for name in ("login.html", "index.html"))
+    fields = re.findall(r'<input type="text"[^>]*>', pages)
+    assert len(fields) >= 9
+    for field in fields:
+        assert ' autocapitalize="off"' in field and ' autocorrect="off"' in field and ' spellcheck="false"' in field, field
+
+
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_the_login_form_is_taken_before_anything_waits() -> None:
     """login.js takes the form at once, and turns its button on only when the page is ready, also when the texts failed."""

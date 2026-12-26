@@ -77,7 +77,7 @@ class AuthStore:
         """Read the credentials from the environment or from auth.json."""
         env = os.environ if env is None else env
         self.path = config_dir / AUTH_FILE
-        self._env_user = env.get("WEBUI_USERNAME", "admin") or "admin"
+        self._env_user = env.get("WEBUI_USERNAME", "").strip() or "admin"
         password = env.get("WEBUI_PASSWORD", "")
         self._env_password = bool(password)
         # Checked through scrypt like a stored password, so a guess costs the same.
@@ -121,7 +121,12 @@ class AuthStore:
         return ""
 
     def check(self, username: str, password: str) -> bool:
-        """Whether the credentials are right. Takes the same time whichever part is wrong."""
+        """Whether the credentials are right. Takes the same time whichever part is wrong.
+
+        A space around the username does not count: the keyboard of a phone
+        adds one after a word that it completes.
+        """
+        username = username.strip()
         if self.source == SOURCE_ENV:
             user_ok = hmac.compare_digest(username.encode(), self._env_user.encode())
             password_ok = hmac.compare_digest(_hash(password, self._env_salt), self._env_hash)
