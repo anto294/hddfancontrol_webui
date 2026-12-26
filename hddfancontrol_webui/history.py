@@ -206,19 +206,32 @@ class History:
         except OSError as err:  # the folder cannot be made, or the file cannot be renamed
             raise sqlite3.OperationalError(str(err)) from err
 
-    def _open(self, path: Path) -> sqlite3.Connection:
-        """Connect to the database, set it up and read the series. Raises sqlite3.DatabaseError."""
+    def _open(self, path: Path, alone: bool = False) -> sqlite3.Connection:
+        """Connect to the database, set it up and read the series. Raises sqlite3.DatabaseError.
+
+        WAL keeps an index in a file that every program with the database
+        open maps in its memory, and some file systems cannot do that
+        (mergerfs without its cache of files, and others on FUSE): SQLite
+        gives an I/O error then. With alone no other program can open the
+        database, and the index is in the memory of this one.
+        """
         self._series.clear()
         db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         try:
+            if alone:
+                db.execute("PRAGMA locking_mode=EXCLUSIVE")
             # WAL writes a sample without waiting for the disk; NORMAL is safe with WAL.
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("PRAGMA synchronous=NORMAL")
             db.executescript(_SCHEMA)
             for series_id, kind, name in db.execute("SELECT id, kind, name FROM series"):
                 self._series[(kind, name)] = series_id
-        except sqlite3.DatabaseError:
+        except sqlite3.DatabaseError as err:
             db.close()
+            if not alone and getattr(err, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_IOERR:
+                db = self._open(path, alone=True)
+                _LOGGER.info("%s: its file system cannot share memory, so only the web UI can open it while it runs", path)
+                return db
             raise
         return db
 

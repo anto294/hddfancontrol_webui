@@ -308,6 +308,41 @@ def test_archive_and_forget_a_drive(tmp_path: Path) -> None:
     history.close()
 
 
+def test_a_file_system_that_cannot_share_memory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """On mergerfs without its cache of files SQLite gives an I/O error in WAL mode: there was never a history there."""
+
+    class Unshared(sqlite3.Connection):
+        """The index of WAL cannot be mapped: only a database that is this program's alone opens."""
+
+        alone = broken = False
+
+        def execute(self, sql: str, *args: Any) -> sqlite3.Cursor:
+            self.alone |= sql == "PRAGMA locking_mode=EXCLUSIVE"
+            if sql == "PRAGMA journal_mode=WAL" and (self.broken or not self.alone):
+                error = sqlite3.OperationalError("disk I/O error")
+                error.sqlite_errorcode = sqlite3.SQLITE_IOERR_READ if self.broken else sqlite3.SQLITE_IOERR_SHMMAP
+                raise error
+            return super().execute(sql, *args)
+
+    connect = sqlite3.connect
+    monkeypatch.setattr(sqlite3, "connect", lambda path, **options: connect(path, factory=Unshared, **options))
+    caplog.set_level("INFO")
+    for value in (30, 31):  # and once more after a restart
+        history = History(tmp_path / "history.db")
+        history.record(NOW + value, [("temp", "/dev/a", value)])
+        assert history._db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+        assert history._db.execute("PRAGMA locking_mode").fetchone() == ("exclusive",)
+        history.close()
+    assert caplog.text.count("cannot share memory") == 2
+    # A disk that does have errors is still one, and nothing is set aside.
+    monkeypatch.setattr(Unshared, "broken", True)
+    with pytest.raises(sqlite3.OperationalError, match="disk I/O error"):
+        History(tmp_path / "history.db").notes()
+    assert [path.name for path in tmp_path.iterdir() if "corrupt" in path.name] == []
+
+
 def test_a_change_that_fails_half_way_changes_nothing(tmp_path: Path) -> None:
     """A drive is forgotten, and a reading takes the place of that of the day, whole or not at all; then it works again."""
     history = History(tmp_path / "history.db")

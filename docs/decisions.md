@@ -669,6 +669,14 @@ may take `LONG_PATIENCE_S` (120 s). The write of a setting or a name waits for a
 as the disk does, instead: given up, and then done by the disk hours later, it would
 come into force at the next start, after the page had said that it failed. (2026-12-25)
 
+**Where memory cannot be shared, the history is the web UI's alone.** WAL keeps an index in a
+file that each program with the database open maps in its memory. mergerfs without its cache
+of files (`cache.files=off`, usual on OpenMediaVault) and others on FUSE cannot do that, and
+SQLite gives an I/O error at every use: there was no history at all, nor anything else that
+the database keeps. After such an error it is opened once more with `locking_mode=EXCLUSIVE`,
+which keeps the index in the memory of the core. Only there, because nobody else can look
+into the file meanwhile. (2026-12-26)
+
 **Only a file that is no history is set aside.** SQLite says why it cannot open a file
 (`sqlite_errorcode`). Damaged, no database, or with tables of something else: it never will be
 one, and it is renamed. Anything else is about the disk or about somebody who has the file

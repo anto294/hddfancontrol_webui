@@ -171,6 +171,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **The drives are measured at least every minute while you move the fans by hand, and
   during a PWM test**, which could be over before the first measure of a long **Interval**:
   no hot drive would have stopped it.
+- **The history works on mergerfs** (usual on OpenMediaVault) also with `cache.files=off`, and on
+  other file systems that cannot share memory between programs. There was none, nor the SMART
+  data and the notes on the alerts after a restart, and the log said `disk I/O error`.
 - **HTTPS comes back after a first start on a full disk.** The two files of the self-signed
   certificate were left empty there, and nothing made them again: the web UI stayed without
   HTTPS at every start, until somebody deleted them by hand. A power cut right after the
