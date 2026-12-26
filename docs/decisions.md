@@ -678,6 +678,15 @@ hddfancontrol 2.1.2). With one file it renames nothing. The option is as old as 
 **SMART with `-n standby`.** Why: reading SMART must never be the reason a drive spins
 up. A sleeping drive keeps its previous data. (2026-11-16)
 
+**sdparm says whether a SAS drive that is not ready only sleeps.** hd-idle stops a SAS
+drive with START STOP UNIT, and smartctl then gives up with "device is NOT READY (e.g.
+spun down, busy)", in its text and in no message of its JSON: every reading of a sleeping
+drive was an alert, without a reason. Why sdparm: smartctl says the same of a drive that
+cannot start any more, and that one must not pass for asleep, for good and in silence. The
+additional sense tells them apart, and hddfancontrol needs sdparm for these drives anyway.
+Tried with smartctl 7.5, sdparm 1.12 and a drive of `scsi_debug`: awake, stopped, and with
+the sense of a broken one. Not tried on a real SAS drive. (2026-12-26)
+
 **A drive that runs a self-test is not spun down.** Why: a long test takes hours and does
 no I/O that hd-idle could see, so with the default spin-down time (600 s) the drive was
 stopped a few minutes into it, which interrupts the test (hd-idle's issue 126). hd-idle

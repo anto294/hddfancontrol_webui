@@ -32,9 +32,9 @@ browser ──HTTPS/HTTP──▶ gateway (unprivileged)  ──Unix socket─�
   writes them to a JSON lines log. It never touches a fan: it always runs with
   `--fan-cmd /bin/true`. See [fan-control.md](fan-control.md).
 - **hd-idle** spins down the drives that have a spin-down time.
-- Short-lived programs: `smartctl` (SMART data and self-tests), `sensors-detect` and
-  `modprobe` (sensor modules at start), `openssl` (the self-signed certificate, in the
-  gateway).
+- Short-lived programs: `smartctl` (SMART data and self-tests), `sdparm` (whether a SAS
+  drive that is not ready only sleeps), `sensors-detect` and `modprobe` (sensor modules
+  at start), `openssl` (the self-signed certificate, in the gateway).
 
 Without a usable gateway user (as root: a missing user, root itself or root's group),
 there is no gateway and no web UI, but the core still controls the fans. It never

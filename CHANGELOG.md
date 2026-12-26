@@ -76,6 +76,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   right after it one that all was well. The same happened on a board without a battery for
   its clock, when the network set the time after the start. The fans run at full speed
   until the next measure as before.
+- **A SAS drive that sleeps is no longer an alert.** hd-idle stops a SAS drive in another way
+  than a SATA one, and smartctl then says only that it is not ready. Each scheduled SMART
+  reading that found one asleep raised "the SMART data cannot be read ()", without a reason,
+  and its card lost the last data; and a scheduled self-test was sent to it. Now it is left
+  alone, like the others. A SAS drive that is not ready because it cannot start any more is
+  still an alert, which now says why.
 - **An odd answer of one drive no longer keeps the others from being read.** When the web
   UI could not make sense of the SMART data of a drive, those after it were not read, and
   one that began to fail raised no alert. Now it is an error of that drive alone.
