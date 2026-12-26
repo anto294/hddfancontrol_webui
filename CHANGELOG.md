@@ -54,6 +54,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   The same holds for another temperature sensor of **Settings** that is there but gives no
   temperature hddfancontrol can read: an error, as a graphics card that sleeps may give, or
   one below zero.
+- **Another temperature sensor without a minimum and a maximum no longer stops the
+  measuring.** It should only be shown and recorded. But hddfancontrol then looks for the
+  critical temperature of the sensor, and ends when its chip gives none, as that of most AMD
+  processors and many of those of a motherboard: no drive was measured, and the fans ran at
+  full speed until the sensor was taken out or got a range.
 - **The choice between giving the fans back and leaving them at full speed at the stop
   counts at once.** Saved just before a stop, while the web UI was still restarting, the
   old one was used, and the log said the opposite of what it did.

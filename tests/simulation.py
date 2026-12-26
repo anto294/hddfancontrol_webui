@@ -533,6 +533,9 @@ class Program:
         self._failed_probes = 0  # in a row
         if set(self._drives()) & self._programs.host.away:
             raise OSError("Failed to setup drives: No such file or directory")
+        for value in self._option("--hwmons"):  # without a range it takes that of the chip, and ends when it has none
+            if ":" not in value and not self._programs.host.file(value.replace("_input", "_crit")).exists():
+                raise OSError("Failed to compute default temperature range: No such file or directory")
         while True:
             if self._programs.host.clock.now >= max(self._programs.hangs_until, self._programs.host.disk_hangs_until):
                 self._write_sample()

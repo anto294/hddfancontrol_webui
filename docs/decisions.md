@@ -437,6 +437,13 @@ end, at the fifth probe that failed: with an interval of ten minutes the fans we
 most of an hour by the last temperature of a drive that was gone, while the alert said from
 the first minute that they were at full speed. (2026-12-26)
 
+**hddfancontrol gets a range for every extra sensor.** One without a minimum and a maximum is
+only shown and recorded, and hddfancontrol, which only measures, was given its path alone. It
+then works a range out from `tempN_crit`, and ends when the chip has none: the drives were not
+measured either, for a sensor that should have changed nothing. Why it went unnoticed since
+the first version: the fake hddfancontrol of the tests took any sensor. Read in its source and
+tried with 2.1.2 (an `lm75`, which has no critical temperature). (2026-12-26)
+
 **Whether the fans stay at full speed at the stop is up to the settings in force.** The
 supervisor tells the fan controller (`stop(leave=…)`), which went by the settings it had been
 started with. Why: `RESTORE_FAN_SETTINGS` saved while hddfancontrol was slow to end, and a

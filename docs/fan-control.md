@@ -207,7 +207,10 @@ puts its fans at full speed whatever the controller says.
 
 An hwmon input of **Settings** with a range asks for a speed in proportion between its
 minimum and maximum; a fan runs at the higher of that and what its drives ask. Without
-a range it is only shown and recorded.
+a range it is only shown and recorded. hddfancontrol gets a range all the same, 0 to 120 °C
+(`hddfancontrol_args`): without one it takes that of the chip (`Hwmon::default_range`), and
+ends when there is no `tempN_crit`, which k10temp and many sensors of a motherboard do not
+have. It drives no fan, so the range changes nothing.
 
 The path must hold no `:`. hddfancontrol (2.1.2, `HwmonSettings::from_str` in its
 `cl.rs`) cuts `--hwmons` at the first `:` (`splitn(3, ':')`), so a PCI path such as

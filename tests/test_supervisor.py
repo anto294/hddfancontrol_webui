@@ -1255,7 +1255,7 @@ async def test_an_extra_sensor_follows_its_chip(
     assert supervisor.missing_hwmons == [] and supervisor.sensors == supervisor.settings.hwmons
     # Saved with the chip, in a file that loads again.
     assert store.load() == (supervisor.settings, "file") and store.error is None
-    await wait_for(lambda: f"--hwmons {SENSOR}:40:80 --hwmons {PLAIN_SENSOR} " in read(calls))
+    await wait_for(lambda: f"--hwmons {SENSOR}:40:80 --hwmons {PLAIN_SENSOR}:0:120 " in read(calls))
     assert not fans._sensor_lost
     await supervisor.stop()
     # The next boot: the chip is hwmon7, and the processor took hwmon5.
@@ -1270,7 +1270,7 @@ async def test_an_extra_sensor_follows_its_chip(
     moved = "/sys/class/hwmon/hwmon7/temp1_input"
     assert again.settings.hwmons == (Hwmon(moved, 40, 80, SENSOR_CHIP), Hwmon(PLAIN_SENSOR))
     assert again.missing_hwmons == [] and store.load()[0] == again.settings
-    await wait_for(lambda: f"--hwmons {moved}:40:80 --hwmons {PLAIN_SENSOR} " in read(calls))
+    await wait_for(lambda: f"--hwmons {moved}:40:80 --hwmons {PLAIN_SENSOR}:0:120 " in read(calls))
     assert SENSOR not in read(calls) and not fans._sensor_lost
     assert any(f"{SENSOR} is now {moved}" in entry["text"] for entry in again.logs.since(0))
     await again.stop()
@@ -1299,7 +1299,7 @@ async def test_a_missing_sensor_is_not_measured(
         calls.write_text("")
         await restart()
         await wait_for(lambda: "--hwmons" in read(calls))
-        assert SENSOR not in read(calls) and f"--hwmons {PLAIN_SENSOR} " in read(calls)
+        assert SENSOR not in read(calls) and f"--hwmons {PLAIN_SENSOR}:0:120 " in read(calls)
         # The settings keep it, with its chip; what reads the samples counts one sensor.
         assert supervisor.settings.hwmons[0] == Hwmon(SENSOR, 40, 80, SENSOR_CHIP)
         assert supervisor.missing_hwmons == [SENSOR] == supervisor.status()["missing_hwmons"]
@@ -1315,7 +1315,7 @@ async def test_a_missing_sensor_is_not_measured(
     back = "/sys/class/hwmon/hwmon6/temp1_input"
     await wait_for(lambda: not supervisor.missing_hwmons)
     assert supervisor.settings.hwmons == (Hwmon(back, 40, 80, SENSOR_CHIP), Hwmon(PLAIN_SENSOR))
-    await wait_for(lambda: f"--hwmons {back}:40:80 --hwmons {PLAIN_SENSOR} " in read(calls))
+    await wait_for(lambda: f"--hwmons {back}:40:80 --hwmons {PLAIN_SENSOR}:0:120 " in read(calls))
     await wait_for(lambda: fans.active)
     assert not fans._sensor_lost and store.load()[0] == supervisor.settings
     await supervisor.stop()
@@ -1507,7 +1507,7 @@ async def test_a_missing_sensor_never_shares_a_path(
         Hwmon(SENSOR, chip="/sys/devices/platform/k10temp.0"),
     )
     assert supervisor.missing_hwmons == [aside] and supervisor.sensors == supervisor.settings.hwmons[1:]
-    await wait_for(lambda: f"--hwmons {SENSOR} " in read(calls))
+    await wait_for(lambda: f"--hwmons {SENSOR}:0:120 " in read(calls))
     assert aside not in read(calls)
     # The chip is back under a third number.
     (tmp_path / "gone").rename(hwmon / "hwmon6")
@@ -1540,7 +1540,7 @@ async def test_a_sensor_without_a_chip_that_is_not_there(
     # A chip the settings would refuse is not recorded: the sensor stays at its path, and the file loads again.
     assert supervisor.settings.hwmons == (Hwmon(ghost),) * 2 and supervisor.missing_hwmons == []
     assert store.load() == (supervisor.settings, "file") and store.error is None
-    await wait_for(lambda: f"--hwmons {ghost} --hwmons {ghost} " in read(calls))
+    await wait_for(lambda: f"--hwmons {ghost}:0:120 --hwmons {ghost}:0:120 " in read(calls))
     await supervisor.stop()
 
 

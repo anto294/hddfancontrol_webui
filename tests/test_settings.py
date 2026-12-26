@@ -265,7 +265,8 @@ def test_measure_only_args() -> None:
     args = hddfancontrol_args(settings, None, measure_only=True)
     assert "--pwm" not in args
     assert args[args.index("--fan-cmd") + 1] == "/bin/true"
-    assert args[args.index("--hwmons") + 1] == TEMP_A
+    # Without a range it would look for a temp1_crit, which many chips have not, and end.
+    assert args[args.index("--hwmons") + 1] == f"{TEMP_A}:0:120"
     assert "--temp-log" not in args
 
 
