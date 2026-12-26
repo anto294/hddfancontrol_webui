@@ -31,7 +31,7 @@ With Docker Compose (for TrueNAS SCALE, Proxmox VE and the others, see [Installa
 mkdir hddfancontrol && cd hddfancontrol
 curl -fsSLO https://raw.githubusercontent.com/anto294/hddfancontrol_webui/main/docker-compose.yml
 docker compose up -d
-docker compose logs | grep 'FIRST SETUP'
+docker compose logs | grep 'FIRST SETUP' | tail -n 1
 ```
 
 Open `https://<host>:28462` (the certificate is self-signed: accept it once), type the setup code from the last command, choose a username and a password, and follow the guided setup.
@@ -115,7 +115,7 @@ Only one program can drive a fan. If something else sets the speed of the same f
 
 1. Create a dataset for the settings, for example `apps/hddfancontrol`. If your hard drives have to spin down, create it on a pool of SSDs (see [Spin-down](#spin-down)).
 2. Go to **Apps → Discover Apps → ⋮ → Install via YAML**, name the app `hddfancontrol`, and paste [docker-compose.yml](docker-compose.yml) with the `./config` volume changed to your dataset (`/mnt/tank/apps/hddfancontrol:/config`).
-3. Open `https://<truenas>:28462` and accept the self-signed certificate. The first visit asks for the **setup code**, which is in the logs of the app (**Apps → hddfancontrol → Logs**, the line with `FIRST SETUP`), then for a username and a password.
+3. Open `https://<truenas>:28462` and accept the self-signed certificate. The first visit asks for the **setup code**, which is in the logs of the app (**Apps → hddfancontrol → Logs**, the last line with `FIRST SETUP`), then for a username and a password.
 
 Keep the `stop_grace_period: 60s` of the example. When the app stops, the web UI first gives the fans back to the chip, then stops the daemons and its web server, and that can take longer than Docker's default of 10 seconds. If your app was installed from an older YAML without it, go to **Apps → hddfancontrol → Edit**, add the line under `init: false`, and save.
 
@@ -131,7 +131,7 @@ If the web UI says it cannot load a kernel module (for example `nct6775`), TrueN
 mkdir hddfancontrol && cd hddfancontrol
 curl -fsSLO https://raw.githubusercontent.com/anto294/hddfancontrol_webui/main/docker-compose.yml
 docker compose up -d
-docker compose logs | grep 'FIRST SETUP'   # the setup code the first visit asks for
+docker compose logs | grep 'FIRST SETUP' | tail -n 1   # the setup code the first visit asks for
 ```
 
 The image is `ghcr.io/anto294/hddfancontrol_webui`, with these tags:
@@ -156,7 +156,7 @@ Download `hddfancontrol-webui-<version>-linux-<arch>.tar.gz` from the [latest re
 tar xzf hddfancontrol-webui-*-linux-amd64.tar.gz
 cd hddfancontrol-webui-*-linux-amd64
 sudo ./install.sh
-sudo journalctl -u hddfancontrol-webui | grep 'FIRST SETUP'   # the setup code the first visit asks for
+sudo journalctl -u hddfancontrol-webui | grep 'FIRST SETUP' | tail -n 1   # the setup code the first visit asks for
 ```
 
 To check first that the tarball was built by this repository's release workflow from the tagged source (with the [GitHub CLI](https://cli.github.com/)):
