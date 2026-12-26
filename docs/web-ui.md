@@ -82,6 +82,12 @@ The footer shows the running version and, when `status.update` names a newer rel
   answer" only when the request fails; each part of the page is then drawn on its own,
   and a bug in one goes to the console without hiding the others (the banners of the
   safety rules first).
+- **No request waits for ever.** `api()` gives each one a limit: `POLL_LIMIT_MS` (20 s) for
+  the polls of the status, the hardware and the log, `ANSWER_LIMIT_MS` (130 s, more than
+  `CORE_TIMEOUT_S` of the gateway) for the others. A NAS that is switched off, or a network
+  that is gone, sends nothing back, not even an error: browsers wait for minutes, and the
+  page went on showing the last temperatures and said nothing. An answer that is no JSON,
+  such as the login page of a proxy whose session is over, is no answer either.
 
 ## Languages
 

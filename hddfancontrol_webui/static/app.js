@@ -47,6 +47,10 @@ const POLL_HARDWARE_SLOW_MS = 15000;
 const POLL_LOGS_MS = 2000;
 const POLL_HISTORY_MS = 60000;
 const ERROR_SHOWN_MS = 20000;
+// How long the page waits for an answer. A server that was switched off, or a network that is gone, can leave a
+// request without an end: the polls would stop there, and the temperatures of before stay on the page.
+const POLL_LIMIT_MS = 20000;
+const ANSWER_LIMIT_MS = 130000; // more than the gateway waits for the core (CORE_TIMEOUT_S, 120 s)
 // The arrow next to a drive compares its temperature with this long ago, and
 // shows from this many degrees of change.
 const TREND_SECONDS = 600;
@@ -60,8 +64,9 @@ const SECTOR_BYTES = 512;
 // Helpers
 // ---------------------------------------------------------------------------
 
-async function api(method, url, body) {
+async function api(method, url, body, limit = ANSWER_LIMIT_MS) {
   const options = { method, headers: { "X-Requested-With": "fetch" }, credentials: "same-origin" };
+  if (AbortSignal.timeout) options.signal = AbortSignal.timeout(limit); // not in the browsers of before 2022
   if (body !== undefined) {
     options.headers["Content-Type"] = "application/json";
     options.body = JSON.stringify(body);
@@ -74,8 +79,10 @@ async function api(method, url, body) {
   let data = null;
   try {
     data = await response.json();
-  } catch {
-    data = null;
+  } catch (error) {
+    // An error may come without a body of ours. Anything else is no answer: one cut short, or the login page of a
+    // proxy in between, whose session is over.
+    if (response.ok) throw error;
   }
   if (!response.ok) {
     const error = new Error((data && data.error) || String(response.status));
@@ -642,7 +649,7 @@ function renderHeader() {
 
 async function pollStatus() {
   try {
-    state.status = await api("GET", "/api/status");
+    state.status = await api("GET", "/api/status", undefined, POLL_LIMIT_MS);
   } catch (error) {
     if (error.message !== "unauthorized") $("banners").replaceChildren(banner("error", t("error.network")));
     return;
@@ -708,7 +715,7 @@ function updateRates(hardware) {
 
 async function pollHardware() {
   try {
-    state.hardware = await api("GET", "/api/hardware");
+    state.hardware = await api("GET", "/api/hardware", undefined, POLL_LIMIT_MS);
     // The rates need every snapshot; the tabs are drawn only while shown (showTab draws them when opened).
     updateRates(state.hardware);
     if (state.tab === "overview") renderOverview();

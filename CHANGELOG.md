@@ -124,6 +124,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   numbers.
 - On the Dell laptops whose fan mode Linux can write but not read (`dell_smm`), the fans go
   back to the BIOS at the stop. They stayed at full speed until a reboot.
+- **The page says when the server no longer answers.** When the NAS was switched off or the
+  network went away, it could go on showing the last temperatures for minutes as if they
+  were those of now. Now it says so within about 20 seconds. The same when a proxy in front
+  of the web UI answers with its own login page because its session is over.
 - In the **History** tab the charts are those of the window chosen last. A long one, such as
   a year, could answer after the one chosen next, and was drawn over it for up to a minute.
 - On a phone the page no longer slides sideways when the state in the header is long, as at

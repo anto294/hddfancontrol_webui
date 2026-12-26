@@ -13,6 +13,7 @@ import pytest
 
 from hddfancontrol_webui import const
 from hddfancontrol_webui.alerts import DECIMAL_COMMA
+from hddfancontrol_webui.gateway import CORE_TIMEOUT_S
 from hddfancontrol_webui.settings import NOTIFY_LANGUAGES, from_dict
 
 STATIC = Path(__file__).parent.parent / "hddfancontrol_webui" / "static"
@@ -199,6 +200,39 @@ process.stdout.write(JSON.stringify(texts.map(errorText)));
     texts = json.loads((STATIC / "i18n" / "en.json").read_text(encoding="utf-8"))
     network = texts["error.network"]
     assert run_node(program) == ["Must be between 0 and 12.", texts["error.busy"], texts["error.busy"], network, network]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_an_answer_that_never_comes_or_is_none_of_ours() -> None:
+    """Every request has a limit, longer than the gateway's; a page of a proxy in place of the answer is an error, not data."""
+    app = (STATIC / "app.js").read_text(encoding="utf-8")
+    limits = re.findall(r"^const (?:POLL|ANSWER)_LIMIT_MS = .*$", app, re.MULTILINE)
+    program = "\n".join([*limits, function_source("app.js", "api")]) + """
+const limits = [], out = [];
+const answers = [
+  { ok: true, status: 200, json: async () => ({ fine: 1 }) },
+  { ok: true, status: 200, json: async () => JSON.parse("<html>") },
+  { ok: false, status: 502, json: async () => JSON.parse("<html>") },
+  { ok: false, status: 409, json: async () => ({ error: "busy" }) },
+];
+globalThis.fetch = async (url, options) => {
+  limits.push(options.signal ? options.signal.ms : null);
+  return answers.shift();
+};
+(async () => {
+  globalThis.AbortSignal = { timeout: (ms) => ({ ms }) };
+  for (const limit of [POLL_LIMIT_MS, undefined, undefined]) {
+    await api("GET", "/api/status", undefined, limit).then((data) => out.push(data), (error) => out.push([error.name, error.data ?? null]));
+  }
+  globalThis.AbortSignal = {}; // a browser of before 2022
+  await api("PUT", "/api/manual", {}).catch((error) => out.push([error.message, error.data]));
+  process.stdout.write(JSON.stringify({ limits, out }));
+})();
+"""
+    found = run_node(program)
+    poll, answer = found["limits"][:2]
+    assert found["limits"] == [poll, answer, answer, None] and poll < answer and answer > CORE_TIMEOUT_S * 1000
+    assert found["out"] == [{"fine": 1}, ["SyntaxError", None], ["Error", None], ["busy", {"error": "busy"}]]
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
