@@ -77,6 +77,9 @@ STATE_RESTARTING = "restarting"
 
 # The PWM test of one output takes a few minutes; past this it is stopped.
 PWM_TEST_MAX_S = 600.0
+# During a PWM test and in manual control the drives are measured at least this often, however long the interval of the
+# settings is: that one is meant for fans that follow the drives.
+WATCH_INTERVAL_S = 60
 # The temperatures are old, and the PWM test stops, after 3 intervals and at least this.
 PWM_TEST_STALE_MIN_S = 120.0
 # At the stop the fans wait this long at most for a change under way: it may be waiting for a disk that does not answer.
@@ -367,6 +370,14 @@ def _aside(pwms: Sequence[Pwm | Hwmon], gone: list[int], known: set[str]) -> dic
             result[index] = f"/sys/class/hwmon/hwmon{number}/{pwm.path.rsplit('/', 1)[-1]}"
         taken.add(pwm.path)
     return result
+
+
+# ---------------------------
+#   _watched
+# ---------------------------
+def _watched(settings: Settings) -> Settings:
+    """The settings for a time in which the fans do not follow the drives, which are then measured every WATCH_INTERVAL_S."""
+    return replace(settings, interval_s=min(settings.interval_s, WATCH_INTERVAL_S))
 
 
 # ---------------------------
@@ -947,6 +958,7 @@ class Supervisor:
                 "or choose the sensors again in the web UI."
             )
         if self.manual:
+            settings = _watched(settings)
             if settings.drives:
                 await self._start_measuring(settings)
             else:
@@ -1235,7 +1247,7 @@ class Supervisor:
             await self._look_again()
             # hddfancontrol keeps measuring (it never writes a fan this way), so the test can be watched.
             if self.settings.drives:
-                await self._start_measuring(self.settings)
+                await self._start_measuring(_watched(self.settings))
             self._refuse_during_test()  # the web UI may be stopping since: release_fans waits only so long
             self.test = PwmTestState(running=True, paths=list(paths), started_at=datetime.now(UTC).isoformat())
             self._test_task = asyncio.create_task(self._run_pwm_test(list(paths)), name="pwm-test")
@@ -1334,7 +1346,7 @@ class Supervisor:
         the checks of manual control. Without drives there is nothing to
         watch: only the time limit of each output holds.
         """
-        settings = self._measured(self.settings)
+        settings = _watched(self._measured(self.settings))
         if not settings.drives:
             log("WARNING: no drive is set, so the drive temperatures are not watched during the test")
             return

@@ -420,6 +420,13 @@ sensor that went away left the drives without a temperature, and the fans at ful
 until then. Now a chip is found within a minute, and one that goes away is reported missing.
 (2026-12-24)
 
+**In manual control and during a PWM test the drives are measured at least every minute.**
+(`WATCH_INTERVAL_S`.) Why: the interval of the settings, which may be an hour, is meant for
+fans that follow the drives. Meanwhile they do not: a fan can stand still by hand for as long
+as the page is open, and a PWM test stops each one, for `PWM_TEST_MAX_S` (10 minutes) at
+most. With an interval as long as that the watch of the test had not looked once before it
+was over. It costs a start of hddfancontrol that was due anyway. (2026-12-26)
+
 **Read only when `/sys` is read only.** Nothing starts, and a red banner says so. Why:
 an unprivileged container cannot write the fans; pretending it controls them would be
 dangerous. (2026-11-16)

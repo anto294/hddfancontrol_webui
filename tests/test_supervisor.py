@@ -1067,6 +1067,33 @@ async def test_pwm_test_stops_when_a_drive_gets_hot(tmp_path: Path, fake_sys: Pa
     await supervisor.stop()
 
 
+async def test_the_drives_are_measured_often_while_the_fans_do_not_follow_them(
+    tmp_path: Path, fake_sys: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """By hand and during a PWM test an interval of a quarter of an hour is too long: a test is over before its first look."""
+    sample: dict[str, Any] = {"time": datetime.now(UTC).isoformat(), "temps": {"sda": 40.0}}
+    supervisor = watched_supervisor(tmp_path, fake_sys, make_script, lambda: sample)
+    supervisor.settings = replace(supervisor.settings, interval_s=900)
+
+    def measured_every() -> str:
+        args = supervisor.hddfancontrol.args
+        return args[args.index("--interval") + 1]
+
+    await supervisor.start()
+    assert measured_every() == "900s"
+    await supervisor.set_manual(True)
+    assert measured_every() == "60s" and supervisor.fans._settings.interval_s == 60
+    await supervisor.set_manual(False)
+    assert measured_every() == "900s" and supervisor.settings.interval_s == 900
+    monkeypatch.setattr(supervisor_module, "WATCH_INTERVAL_S", 1)
+    await supervisor.start_pwm_test([PWM1])
+    assert measured_every() == "1s"
+    sample = {"time": datetime.now(UTC).isoformat(), "temps": {"sda": 50.0}}
+    await wait_for(lambda: not supervisor.test.running, 4)
+    assert supervisor.test.stopped_by == "hot"
+    await supervisor.stop()
+
+
 async def test_pwm_test_stops_when_the_temperatures_stop(
     tmp_path: Path, fake_sys: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
 ) -> None:

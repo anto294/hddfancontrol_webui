@@ -239,6 +239,9 @@ speed, it writes 255 again at every check until manual control ends, so a fan wh
 write failed the first time does not stay slow next to a hot drive. With no drive chosen
 nothing is measured, so there is nothing to watch (`drive_danger`): a hot drive in the
 last line of the log is of a time when drives were chosen, and does not hold the sliders.
+However long the interval of the settings is, the drives are measured at least every
+`WATCH_INTERVAL_S` (60 s) in manual control, and during a PWM test
+([why](decisions.md#fan-control)).
 
 ## Safety rules
 

@@ -49,6 +49,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **An odd answer of one drive no longer keeps the others from being read.** When the web
   UI could not make sense of the SMART data of a drive, those after it were not read, and
   one that began to fail raised no alert. Now it is an error of that drive alone.
+- **The drives are measured at least every minute while you move the fans by hand, and
+  during a PWM test**, which could be over before the first measure of a long **Interval**:
+  no hot drive would have stopped it.
 - **With a full `/config` the summary is sent once.** The web UI could not write down
   that it had sent it, and sent it again every 30 seconds until there was room. In the
   same way a scheduled short self-test started again as soon as the one before was over,
