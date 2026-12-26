@@ -124,6 +124,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   numbers.
 - On the Dell laptops whose fan mode Linux can write but not read (`dell_smm`), the fans go
   back to the BIOS at the stop. They stayed at full speed until a reboot.
+- In the **History** tab the charts are those of the window chosen last. A long one, such as
+  a year, could answer after the one chosen next, and was drawn over it for up to a minute.
 - On a phone the page no longer slides sideways when the state in the header is long, as at
   the first start (**Waiting for settings**), or when a drive has a very long name: the title
   and the state are cut, the buttons always fit.

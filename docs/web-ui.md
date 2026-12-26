@@ -59,6 +59,9 @@ The footer shows the running version and, when `status.update` names a newer rel
   (`ERROR_SHOWN_MS`) or until it is hidden. That of something a tab reads and cannot (the
   history, the drives) has a key, and stays until it could be read (`clearAlert`) or the
   tab changes.
+- **A late answer draws nothing.** What may change while the page waits for an answer (the
+  window of the charts, a schedule that is being typed) is looked at again when it comes
+  (`loadHistory`, `previewCron`): that for a year can come after that for a day.
 - **The settings are the server's.** The page keeps the ones it read, with their revision
   (`takeSettings`). When the status names another one (`settings_revision`: a fan or a
   sensor found under another hwmon number, a save from another page), `followSettings`

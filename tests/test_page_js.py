@@ -503,6 +503,43 @@ process.stdout.write(JSON.stringify(names));
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_a_late_answer_draws_no_other_window() -> None:
+    """A year is chosen, then six hours: the answer for the year comes last, and neither it nor its error is shown."""
+    program = function_source("history.js", "loadHistory") + """
+const select = { value: "8760" }, link = { setAttribute() {} };
+globalThis.$ = (id) => (id === "history-hours" ? select : link);
+globalThis.state = { settings: null, tab: "history" };
+globalThis.clearAlert = () => {};
+globalThis.t = (key) => key;
+globalThis.fanHiddenByDefault = globalThis.seriesDriveName = globalThis.pwmLabel = () => {};
+const out = [], waiting = {};
+globalThis.alertBanner = (text) => out.push(text);
+globalThis.errorText = (error) => `error ${error.data.error}`;
+globalThis.drawChart = (_, data) => out.push(data.hours);
+globalThis.api = (_, url) => new Promise((answer, refuse) => (waiting[url.split("=")[1]] = { answer, refuse }));
+const settled = () => new Promise((done) => setTimeout(done));
+(async () => {
+  for (const ending of ["answer", "refuse"]) {
+    select.value = "8760";
+    loadHistory();
+    select.value = "6";
+    loadHistory();
+    waiting[6].answer({ hours: 6, series: [] });
+    await settled();
+    waiting[8760][ending](ending === "answer" ? { hours: 8760, series: [] } : { data: { error: "history_unavailable" } });
+    await settled();
+  }
+  select.value = "24";
+  loadHistory();
+  waiting[24].refuse({ data: { error: "history_unavailable" } });
+  await settled();
+  process.stdout.write(JSON.stringify(out));
+})();
+"""
+    assert run_node(program) == [6, 6, 6, 6, 6, 6, "error history_unavailable"]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_latest_drives_leaves_the_sensors_out() -> None:
     """The extra sensors of a sample are no drives: not in the list, the hottest or the count."""
     program = function_source("app.js", "latestDrives") + """
