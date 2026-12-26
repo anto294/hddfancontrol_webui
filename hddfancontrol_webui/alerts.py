@@ -18,7 +18,8 @@ nothing yet of a hot drive (no sample) or of fan wear (not checked).
 
 Notifications go through a queue with one sender task, in order: a slow or
 dead server never holds up the monitor that raises the alerts. A message that
-cannot be delivered now is tried again for up to a day (GIVE_UP_S).
+cannot be delivered now is tried again for up to a day (GIVE_UP_S), but not one
+that may have arrived: it would come again and again.
 
 An alert still on, and not taken note of, is sent again every
 notify_repeat_h hours. One that was taken note of before a restart is not
@@ -100,6 +101,8 @@ QUEUE_SIZE = 100
 RETRY_S = 15.0
 RETRY_MAX_S = 1800.0
 GIVE_UP_S = 86400.0
+# One whose connection was closed without an answer is sent this many times at most: it may have arrived each time.
+UNSURE_TRIES = 3
 # One delivered later than this says when it was written.
 LATE_S = 300.0
 # The starts of alerts are kept this long, for a summary (which covers at
@@ -443,11 +446,12 @@ class Alerts:
         """Send a message to the address in force, and again while it may work later (NotifyError.again), until it is too old.
 
         The others wait for it: they stay in order, and a server that is down
-        for one is down for all. One that comes late says when it was
+        for one is down for all. One that may have arrived (unsure) is not
+        sent more than UNSURE_TRIES times. One that comes late says when it was
         written, by a clock that may have been set since; and when the quiet
         hours have begun meanwhile, one that is not for them waits for their end.
         """
-        wait, failed = RETRY_S, False
+        wait, failed, unsure = RETRY_S, False, 0
         while (settings := self._settings()).notify_url:  # taken away meanwhile: nobody wants it any more
             age = self._uptime() - written
             when = f"[{time.strftime('%d/%m %H:%M', time.localtime(self._clock() - age))}] " if age >= LATE_S else ""
@@ -458,7 +462,8 @@ class Alerts:
             try:
                 await self._send(settings.notify_url, settings.notify_format, when + text, urgent)
             except NotifyError as err:
-                again = err.again and age < GIVE_UP_S
+                unsure += err.unsure
+                again = err.again and age < GIVE_UP_S and unsure < UNSURE_TRIES
                 if not failed or not again:
                     self._log(f"WARNING: cannot send the notification{', trying again' if again else ''}: {err}")
                 if not again:

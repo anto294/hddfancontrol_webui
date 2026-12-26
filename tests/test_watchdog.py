@@ -83,10 +83,10 @@ async def test_the_fans_of_a_loop_that_stands_still(fake_sys: Path, monkeypatch:
     thread = next(thread for thread in threading.enumerate() if thread.name == "watchdog")
     assert pwm1.read_text() == "90\n" and said == []
     began = time.monotonic()
-    while pwm1.read_text() != "255\n":
+    while pwm1.read_text() != "255\n" or writer.values != {PWM1: 255}:  # its thread notes the value after the file
         assert time.monotonic() - began < 5
         time.sleep(0.01)  # noqa: ASYNC251  # the event loop stands still
-    assert pwm2.read_text() == "77\n" and writer.values == {PWM1: 255}
+    assert pwm2.read_text() == "77\n"
     await asyncio.sleep(0.3)
     assert len(said) == 2 and said[0].startswith("ERROR: ") and said[1].startswith("The web UI goes on")
     fans.set_manual(PWM1, 90)

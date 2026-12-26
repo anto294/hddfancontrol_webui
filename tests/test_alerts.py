@@ -21,7 +21,16 @@ from aiohttp.test_utils import TestServer
 from hddfancontrol_webui import alerts as alerts_module
 from hddfancontrol_webui import fancontrol
 from hddfancontrol_webui import notify as notify_module
-from hddfancontrol_webui.alerts import GIVE_UP_S, LATE_S, NOTE_GRACE_S, RAISED_KEY, URGENT_KINDS, Alerts, render
+from hddfancontrol_webui.alerts import (
+    GIVE_UP_S,
+    LATE_S,
+    NOTE_GRACE_S,
+    RAISED_KEY,
+    UNSURE_TRIES,
+    URGENT_KINDS,
+    Alerts,
+    render,
+)
 from hddfancontrol_webui.hardware import Hardware
 from hddfancontrol_webui.history import History
 from hddfancontrol_webui.monitor import FAN_STALL_SECONDS, FAN_WRITE_SECONDS, SPUN_KEY, Monitor
@@ -286,13 +295,76 @@ async def test_a_message_is_given_up_in_the_end(monkeypatch: pytest.MonkeyPatch)
     await alerts.update({})
     await alerts.flush()
     assert len(tries) == 1 and logs[-1] == "WARNING: cannot send the notification: HTTP 404"
-    error = NotifyError("timeout", again=True)
+    error = NotifyError("cannot connect", again=True)
     await alerts.update({"safety": ("safety", {})})
     await asyncio.sleep(0.03)
     settings = Settings()
     await alerts.flush()
-    assert logs[-1] == "WARNING: cannot send the notification, trying again: timeout"
+    assert logs[-1] == "WARNING: cannot send the notification, trying again: cannot connect"
     await alerts.stop()
+
+
+@pytest.mark.parametrize(
+    ("answer", "copies"),
+    [
+        (b"HTTP/1.1 500 x", 1),
+        (b"thanks", 1),  # no HTTP
+        (None, 1),  # no answer at all
+        (b"", UNSURE_TRIES),  # the connection is closed: Docker does so too, for a container that starts
+    ],
+)
+async def test_a_message_that_may_have_arrived_does_not_come_all_day(
+    answer: bytes | None, copies: int, allow_loopback: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A webhook that works and never answers, or with an error, gets each message once, and the next one does not wait.
+
+    Tried again for a day like one that did not leave, a message came some
+    fifty times, and the others stayed behind it until the day after.
+    """
+    monkeypatch.setattr(notify_module, "NOTIFY_TIMEOUT", 0.3)
+    monkeypatch.setattr(alerts_module, "RETRY_S", 0.01)
+    got: list[str] = []
+
+    async def take(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        got.append(json.loads((await reader.readuntil(b"}")).split(b"\r\n\r\n")[1])["message"])
+        if answer is None:
+            await reader.read()  # until whoever asks goes away
+        elif answer:
+            writer.write(answer + b"\r\nContent-Length: 0\r\n\r\n")
+        writer.close()
+
+    server = await asyncio.start_server(take, "127.0.0.1", 0)
+    settings = Settings(notify_url=f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/", notify_format="json")
+    logs: list[str] = []
+    alerts = Alerts(lambda: settings, logs.append)
+    await alerts.update({"hot:sda": ("drive_hot", {"drive": "sda", "temp": "51", "max": "50"})})
+    await alerts.update({})
+    async with asyncio.timeout(10):
+        await alerts.flush()
+    assert [text[:14] for text in got] == ["sda is at 51 °"] * copies + ["Back to normal"] * copies
+    assert len([line for line in logs if line.startswith("WARNING: cannot send the notification:")]) == 2  # given up
+    await alerts.stop()
+    server.close()
+
+
+async def test_a_server_that_cannot_be_reached_in_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The DNS does not answer, as while the router starts: nothing was sent, so it is tried again for as long as it takes."""
+
+    class Silent(AbstractResolver):
+        """A DNS server that is not there."""
+
+        async def resolve(self, host: str, port: int = 0, family: int = socket.AF_INET) -> list[ResolveResult]:
+            await asyncio.sleep(60)
+            return []
+
+        async def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(notify_module, "_new_resolver", Silent)
+    monkeypatch.setattr(notify_module, "NOTIFY_TIMEOUT", 0.05)
+    with pytest.raises(NotifyError, match="cannot connect") as failed:
+        await send("http://ntfy.example/topic", "ntfy", "x", True)
+    assert failed.value.again and not failed.value.unsure
 
 
 async def test_a_new_try_respects_the_quiet_hours(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -372,9 +444,15 @@ async def test_no_reminders_pile_up_behind_a_message(monkeypatch: pytest.MonkeyP
     await alerts.stop()
 
 
-@pytest.mark.parametrize(("status", "again"), [(500, True), (503, True), (429, True), (408, True), (404, False), (301, False)])
+@pytest.mark.parametrize(
+    ("status", "again"),
+    [(502, True), (503, True), (530, True), (429, True), (408, True), (500, False), (504, False), (404, False), (301, False)],
+)
 async def test_what_may_work_later(allow_loopback: None, status: int, again: bool) -> None:
-    """A server that has trouble, or no time, may take the message later; one that refuses it will refuse it tomorrow too."""
+    """A server that has no time, or a proxy with nobody behind it (530: Cloudflare), may take the message later.
+
+    One that refuses it will refuse it tomorrow too, and one that had an error may have taken it all the same.
+    """
 
     async def answer(_: web.Request) -> web.Response:
         return web.Response(status=status)

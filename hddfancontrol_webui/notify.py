@@ -27,14 +27,16 @@ from aiohttp.abc import AbstractResolver, ResolveResult
 
 _LOGGER = logging.getLogger(__name__)
 
+# How long a server may take to be connected to, and then to answer.
 NOTIFY_TIMEOUT = 10.0
 TITLE = "hddfancontrol"
 # The error codes of NotifyError, translated as error.<code> by the page.
 NOTIFY_FAILED = "notify_failed"
 NOTIFY_FORBIDDEN = "notify_address_forbidden"
-# What a server answers when it cannot take the message now: too slow, too early, too many. With an answer of 500 or more
-# the fault is its own; any other says that the address or the token is wrong, and will be tomorrow.
-_LATER = frozenset({408, 425, 429})
+# What a server answers when the message went no further, and may later: too slow, too early, too many, not now (503), or
+# a proxy with nobody behind it (502; 521 to 523 and 530 of Cloudflare). Any other answer says that the address or the
+# token is wrong, and will be tomorrow, or, as 500 and 504, nothing of what became of the message.
+_LATER = frozenset({408, 425, 429, 502, 503, 521, 522, 523, 530})
 # "This network": Linux connects 0.0.0.x to the host itself.
 _THIS_NETWORK = ipaddress.ip_network("0.0.0.0/8")
 # Makes the resolver behind _GuardedResolver (a name for the tests to replace).
@@ -45,13 +47,19 @@ _new_resolver = aiohttp.DefaultResolver
 #   NotifyError
 # ---------------------------
 class NotifyError(RuntimeError):
-    """The notification could not be delivered; code says why, for the page (error.<code>)."""
+    """The notification was not delivered, as far as can be told; code says why, for the page (error.<code>)."""
 
-    def __init__(self, text: str, code: str = NOTIFY_FAILED, again: bool = False) -> None:
-        """A short reason for the log, the code of the page, and whether it may work later (alerts.py tries again then)."""
+    def __init__(self, text: str, code: str = NOTIFY_FAILED, again: bool = False, unsure: bool = False) -> None:
+        """A short reason for the log, and the code of the page.
+
+        again says that it may work later (alerts.py tries again then), and
+        unsure that this one may have arrived all the same: not many times,
+        then. A message that went out and may well have arrived has neither.
+        """
         super().__init__(text)
         self.code = code
         self.again = again
+        self.unsure = unsure
 
 
 # ---------------------------
@@ -146,8 +154,12 @@ async def send(url: str, fmt: str, message: str, urgent: bool) -> None:
     ntfy: the text as the body, with Title, Priority and Tags headers.
     gotify: JSON with title, message and priority (the token goes in the URL).
     json: JSON with title, message and level ("alert" or "ok"), for webhooks.
+
+    The error says what may have become of the message: one that did not
+    leave can be sent again until it does, one that did could arrive
+    again each time. Some webhooks work, and never answer.
     """
-    timeout = aiohttp.ClientTimeout(total=NOTIFY_TIMEOUT)
+    timeout = aiohttp.ClientTimeout(total=3 * NOTIFY_TIMEOUT, connect=NOTIFY_TIMEOUT, sock_read=NOTIFY_TIMEOUT)
     where = _where(url)
     if forbidden_host(urlsplit(url).hostname or ""):
         _LOGGER.warning("Not sending the notification to %s: a forbidden address (the NAS itself, or link-local)", where)
@@ -172,17 +184,25 @@ async def send(url: str, fmt: str, message: str, urgent: bool) -> None:
             async with request as response:
                 if response.status >= 300:
                     _LOGGER.warning("The notification server %s answered HTTP %d", where, response.status)
-                    raise NotifyError(f"HTTP {response.status}", again=response.status >= 500 or response.status in _LATER)
+                    raise NotifyError(f"HTTP {response.status}", again=response.status in _LATER)
+    except aiohttp.ConnectionTimeoutError as err:
+        _LOGGER.warning("Cannot connect to the notification server %s in %g s", where, NOTIFY_TIMEOUT)
+        raise NotifyError("cannot connect", again=True) from err
     except TimeoutError as err:
-        _LOGGER.warning("The notification server %s did not answer in %g s", where, NOTIFY_TIMEOUT)
-        raise NotifyError("timeout", again=True) from err
+        _LOGGER.warning("The notification server %s took the message, and did not answer in %g s", where, NOTIFY_TIMEOUT)
+        raise NotifyError("no answer, it may have arrived all the same") from err
     except aiohttp.ClientError as err:
         if _forbidden_cause(err):
             _LOGGER.warning("Not sending the notification to %s: it resolves to a forbidden address", where)
             raise NotifyError("forbidden address", NOTIFY_FORBIDDEN) from err
         # The detail (TLS, DNS, refused) only here; the web UI's log and the page get a short reason.
         _LOGGER.warning("Cannot send the notification to %s: %s", where, type(err).__name__ + ": " + _without_query(str(err)))
-        raise NotifyError("cannot connect", again=True) from err
+        if isinstance(err, aiohttp.ClientConnectorError):
+            raise NotifyError("cannot connect", again=True) from err
+        if isinstance(err, aiohttp.ClientConnectionError):
+            # So does a container that starts: Docker takes the connection before the program in it can.
+            raise NotifyError("the server closed the connection without an answer", again=True, unsure=True) from err
+        raise NotifyError("no valid answer") from err
 
 
 # ---------------------------
