@@ -85,6 +85,13 @@ STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT)
 # How often /config is tried after the start, and while it cannot be written.
 CONFIG_CHECK_S = 600.0
 CONFIG_RETRY_S = 60.0
+USAGE = """usage: hddfancontrol-webui [--help | --version]
+
+Controls the fans and serves the web UI until it is stopped. It has no other options: the settings are
+made in the page, or are environment variables (the README lists them).
+
+Where it runs already, as a service or in a container, do not start it by hand: the two would drive
+the same fans."""
 
 
 # ---------------------------
@@ -405,10 +412,30 @@ async def serve(core: Core) -> None:
 
 
 # ---------------------------
+#   _answer_arguments
+# ---------------------------
+def _answer_arguments(arguments: list[str]) -> None:
+    """End here when there is anything on the command line: say the version, or how to use the program.
+
+    Who asks for the version must not start a second copy, which would
+    drive the same fans as the one that runs.
+    """
+    if not arguments:
+        return
+    if arguments == ["--version"]:
+        print(f"hddfancontrol-webui {VERSION}")
+        sys.exit(0)
+    asked = arguments in (["-h"], ["--help"])
+    print(USAGE, file=sys.stdout if asked else sys.stderr)
+    sys.exit(0 if asked else 2)
+
+
+# ---------------------------
 #   main
 # ---------------------------
 def main() -> None:
     """Run until one of STOP_SIGNALS, which stop the daemons and give the fans back."""
+    _answer_arguments(sys.argv[1:])
     write_utf8()
     logging.basicConfig(level=logging.INFO, format="[webui] %(levelname)s %(name)s: %(message)s", handlers=[LogHandler()])
     # Everything the core writes in /config (history, settings, labels) is root's alone.

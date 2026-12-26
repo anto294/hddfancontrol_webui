@@ -49,7 +49,7 @@ import asyncio, functools, json, signal, sqlite3, stat, sys, threading, time
 from pathlib import Path
 from hddfancontrol_webui import __main__ as core, hardware, history, monitor, supervisor, watchdog
 
-base, opened, watching = Path(sys.argv[1]), [], False
+base, opened, watching = Path(sys.argv.pop(1)), [], False
 loop_thread, fine = threading.get_ident(), (f"{base}/sys", f"{base}/dev", "/proc/")
 
 def hook(event, args):

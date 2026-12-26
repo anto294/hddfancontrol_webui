@@ -219,6 +219,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   `-d`, the web UI ended at once when its terminal was closed or the SSH connection dropped:
   the fans stayed at their last speed, with nobody to change it when the drives got hotter.
   Now it stops in order, as with `docker stop`. With `nohup` it goes on.
+- `--version` and `--help` are answered. The program ignored what was on its command line, and
+  whoever asked its version started a second copy, on the same fans as the one that runs.
 - **A fan that another program gives back to the motherboard is taken again.** The web UI
   put its fans in manual mode once. When `fancontrol` was stopped after that, or the
   module of the fan chip was loaded again, they went back to automatic mode, and many

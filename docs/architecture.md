@@ -180,6 +180,9 @@ of what hddfancontrol gets in the same way (`_away`, `missing_drives`).
 
 ## Start and stop
 
+With anything on the command line the core does not start (`_answer_arguments`): it answers
+`--version` and `--help`, and refuses the rest.
+
 Nothing about `/config` keeps the core from starting ([why](decisions.md#fan-control)).
 Settings that cannot be read give way to the environment, names and bays to none, the
 history to a later try. The gateway goes on with its folder of the runs before when

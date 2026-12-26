@@ -429,6 +429,12 @@ with the fans in manual mode at their last speed and nobody to change it, howeve
 drives got. With `nohup` SIGHUP is ignored, and stays so: whoever uses it wants the program to
 go on. (2026-12-26)
 
+**With anything on the command line the program does not start.** It answers `--version` and
+`--help`, and refuses the rest. Why: it ignored them. `docker exec` with `--version` started a
+second copy next to the one that runs, with the same settings, and the two drove the same fans.
+Its settings are environment variables and the page's: there is nothing else to say to it there.
+(2026-12-26)
+
 **Every start looks for the chips first, and so does the watch when one seems gone.**
 `_start_daemons` calls `_look_again` before it starts anything; and the watch of the
 missing chips (`PLACE_PERIOD`) also looks while a fan cannot be written, or while
