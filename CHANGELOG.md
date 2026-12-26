@@ -94,6 +94,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   What the quiet hours had held, or a summary of many drives, could be longer, above all in
   Russian, Arabic, Hindi or Japanese: it came as a file, and a server of your own that takes
   no files refused it, so it was lost. Now it comes in parts.
+- The colours of the light theme are a little darker: links, buttons and above all the
+  warnings, orange on cream, were hard to read in the sun or for whoever does not see well.
+  In the dark theme the text of the buttons was.
 - In **Settings**, a screen reader now says what the fields in the tables are: the start and
   stop value of a fan, the range of a sensor, the name of a drive.
 - A bay map with too many rows or columns said "Must be between {min} and {max}.", with no

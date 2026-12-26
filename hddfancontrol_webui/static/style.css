@@ -7,21 +7,22 @@
   --text: #0e1626;
   --muted: #5b6678;
   --border: #d6dce8;
-  --accent: #1e7cf2;
-  --accent-text: #ffffff;
-  --ok: #138a52;
-  --warn: #b26a00;
+  --accent: #0d68db;
+  --button: #0d68db;
+  --button-text: #ffffff;
+  --ok: #117c49;
+  --warn: #9d5d00;
   --warn-bg: #fff4e0;
-  --danger: #d33a2c;
+  --danger: #c7372a;
   --danger-bg: #fdeceb;
   /* Failure risk, seven bands from green to red (health.py BAND_LIMITS). */
-  --band0: #138a52;
-  --band1: #3b8a2a;
-  --band2: #687f0e;
-  --band3: #8f7400;
-  --band4: #b26a00;
-  --band5: #c4501b;
-  --band6: #d33a2c;
+  --band0: #117c49;
+  --band1: #357b25;
+  --band2: #5f740d;
+  --band3: #826900;
+  --band4: #9d5d00;
+  --band5: #b64a19;
+  --band6: #c7372a;
   --info-bg: #e7f0ff;
   --grid: #e3e8f0;
   --c1: #1e7cf2;
@@ -46,7 +47,8 @@
     --muted: #8f9bb0;
     --border: #1f2d47;
     --accent: #2f8cff;
-    --accent-text: #ffffff;
+    --button: #1c6fdc;
+    --button-text: #ffffff;
     --ok: #3ccf8e;
     --warn: #f0b44c;
     --warn-bg: #2b2210;
@@ -81,7 +83,8 @@
   --muted: #8f9bb0;
   --border: #1f2d47;
   --accent: #2f8cff;
-  --accent-text: #ffffff;
+  --button: #1c6fdc;
+  --button-text: #ffffff;
   --ok: #3ccf8e;
   --warn: #f0b44c;
   --warn-bg: #2b2210;
@@ -695,9 +698,9 @@ button:focus-visible {
 }
 
 button {
-  background: var(--accent);
-  color: var(--accent-text);
-  border: 1px solid var(--accent);
+  background: var(--button);
+  color: var(--button-text);
+  border: 1px solid var(--button);
   border-radius: 6px;
   padding: 0.4rem 0.9rem;
   cursor: pointer;
@@ -711,6 +714,7 @@ button:disabled {
 button.secondary {
   background: transparent;
   color: var(--accent);
+  border-color: var(--accent);
 }
 
 /* A link that looks like a secondary button (a download). */

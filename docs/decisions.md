@@ -893,6 +893,13 @@ and log lines cannot inject HTML. See [web-ui.md](web-ui.md). (2026-11-16)
 **Rates are computed by the page from counters.** Why: the server keeps no state per
 client, and the network delay does not skew the rates. (0.10.0, 2026-11-18)
 
+**Every text can be read on every background of its theme.** At 4.5 to 1 at least, level AA
+of WCAG 2. In the light theme the links, the badges and the text of the warnings had 3.5 to
+4.4: orange on cream, the one text that must be read, was the hardest to read, more so
+outdoors on a phone or for whoever does not see well. The colours are the same, a little
+darker; in the dark theme only the fill of the buttons changed (`--button`), since there
+the blue of the links must stay bright. (2026-12-26)
+
 **What hddfancontrol repeats at every measure stays out of the log.** With an interval of 20
 seconds it was a line every time, "Fan /bin/true speed set to 33.3%", and one more for each
 extra sensor: 42 of the 59 lines of the first minute, tried with 2.1.2 and an interval of 2

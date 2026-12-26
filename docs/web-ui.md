@@ -122,7 +122,9 @@ support request stay left to right.
 
 Light, dark or the system's: `data-theme` on `<html>`, remembered in `localStorage`.
 `style.css` defines colours as variables, with the dark ones for the system setting and
-for `data-theme="dark"`.
+for `data-theme="dark"`. The colour of a text has a contrast of 4.5 to 1 at least on every
+background of its theme (a test computes it); those of the charts (`--c1` to `--c8`) are
+for lines and marks only.
 
 ## Tabs
 
