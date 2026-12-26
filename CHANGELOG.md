@@ -201,6 +201,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   with Nginx Proxy Manager before 2.17 on a port other than 443, the login only answered
   `Request refused.`, and the log said nothing. Where the web UI cannot know its own page by
   itself, the log now says what to set, and the README has a part on reverse proxies.
+- With `FORCE_HTTPS`, behind a reverse proxy that does not say that the browser uses HTTPS, the
+  page was loaded again and again, without end. Now it says what the proxy has to send.
 - **With an address in `WEBUI_HOST` the container is no longer unhealthy.** Its health check
   asked 127.0.0.1, where the web UI does not listen then. And `WEBUI_HOST=::` stands for every
   address now, IPv4 and IPv6: it took IPv6 alone.

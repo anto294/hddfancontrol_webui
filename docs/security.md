@@ -85,7 +85,8 @@ The gateway's middlewares run in this order:
    the login is off until the page is ready.
 4. **`https_only`** (`FORCE_HTTPS`): over plain HTTP only `/healthz` and the redirect
    page are served. That page moves the browser to HTTPS from its own `location`, never
-   from the `Host` header.
+   from the `Host` header. Opened over HTTPS already, through a reverse proxy that does not
+   send `X-Forwarded-Proto`, it says so and stays where it is.
 5. **`authentication`**: without credentials only the setup works (with the one-time
    code from the log); then a session cookie or HTTP Basic. `LoginLimiter` refuses an
    address after 10 failures in 15 minutes (`LOGIN_MAX_FAILURES`, `LOGIN_WINDOW`) and

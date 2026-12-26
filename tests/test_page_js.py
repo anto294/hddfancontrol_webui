@@ -219,6 +219,29 @@ process.stdout.write(JSON.stringify(out));
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
+@pytest.mark.parametrize(
+    ("address", "moves"),
+    [
+        ("http://nas.lan:28462/settings?x=1#a", ["https://nas.lan:28462/settings?x=1#a"]),
+        ("https://fans.example.com/settings", []),  # through a proxy that does not tell the server
+    ],
+)
+def test_the_page_of_force_https_moves_the_browser_once(address: str, moves: list[str]) -> None:
+    """It goes to the same address over HTTPS; there already, it says what is wrong and does not load itself for ever."""
+    program = f"""
+const moved = [], nodes = {{ "https-link": {{}}, "https-proxy": {{ hidden: true }} }};
+const {{ protocol, host, pathname, search, hash }} = new URL({json.dumps(address)});
+globalThis.location = {{ protocol, host, pathname, search, hash, replace: (to) => moved.push(to) }};
+globalThis.document = {{ getElementById: (id) => nodes[id] }};
+{(STATIC / "https.js").read_text(encoding="utf-8")}
+process.stdout.write(JSON.stringify([moved, nodes["https-link"].href, nodes["https-proxy"].hidden]));
+"""
+    assert run_node(program) == [moves, address.replace("http://", "https://"), bool(moves)]
+    page = (STATIC / "https.html").read_text(encoding="utf-8")
+    assert 'id="https-link"' in page and 'id="https-proxy" hidden' in page
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_what_does_not_change_is_not_drawn_again() -> None:
     """putNodes leaves alone the nodes that are there: a screen reader reads them once, and they keep the focus."""
     program = function_source("app.js", "putNodes") + """
