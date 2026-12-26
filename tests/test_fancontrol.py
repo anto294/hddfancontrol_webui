@@ -302,8 +302,9 @@ async def test_auto_mode_follows_a_hot_sensor(fake_sys: Path, fast: None) -> Non
 
 
 @pytest.mark.parametrize("mode", ["curve", "auto"])
-async def test_a_lost_sensor_asks_for_full_speed(fake_sys: Path, fast: None, mode: str) -> None:
-    """With sensor_lost, cool drives do not slow the fans: what the missing sensor would ask for is unknown."""
+@pytest.mark.parametrize("lost", ["sensor", "drive"])
+async def test_a_lost_sensor_or_drive_asks_for_full_speed(fake_sys: Path, fast: None, mode: str, lost: str) -> None:
+    """With sensor_lost or drive_lost, cool drives do not slow the fans: what the missing one would ask for is unknown."""
     settings = from_dict(
         {
             "drives": ["/dev/sda"],
@@ -315,18 +316,18 @@ async def test_a_lost_sensor_asks_for_full_speed(fake_sys: Path, fast: None, mod
     lines: list[str] = []
     latest = sample({"sda A": 30.0})
     fans = FanController(PwmWriter(fake_sys), lambda: latest, lines.append)
-    fans.start_control(settings, sensor_lost=True)
+    fans.start_control(settings, **{f"{lost}_lost": True})
     await asyncio.sleep(0.2)
     # Not the failsafe: the drives are measured, and their temperature is shown.
     assert fans.auto.hottest == 30.0 and fans.auto.speed == 1.0 and not fans.auto.failsafe
     assert read(fake_sys, "pwm1") == "255"
-    assert any("sensor" in line and "full speed" in line for line in lines)
+    assert any(lost in line and "missing" in line and "full speed" in line for line in lines)
     await fans.stop()
     # The same drives without it: the fans slow down.
     fans.start_control(settings)
     await asyncio.sleep(0.2)
     assert fans.auto.speed is not None and fans.auto.speed < 1.0
-    assert len([line for line in lines if "sensor" in line]) == 1
+    assert len([line for line in lines if "missing" in line]) == 1
     await fans.stop()
 
 
@@ -756,7 +757,7 @@ async def test_restore_off_still_gives_back_a_fan_nobody_drives(fake_sys: Path, 
     fans.start_control(replace(SETTINGS, restore_fan_settings=False))
     await steps(3)
     (tmp_path / "gone").rename(hwmon / "hwmon3")
-    await fans.stop(final=True)
+    await fans.stop(leave=True)
     assert output(hwmon / "hwmon3") == ("2", "0")
     assert output(hwmon / "hwmon2") == ("1", "255")
 
@@ -773,7 +774,7 @@ async def test_restore_off_leaves_full_speed(fake_sys: Path, fast: None) -> None
     fans.start_control(settings)
     await steps(10)
     for _ in range(2):  # the web UI stops the fans first, then once more with the daemons
-        await fans.stop(final=True)
+        await fans.stop(leave=True)
         assert read(fake_sys, "pwm1") == "255" and read(fake_sys, "pwm1_enable") == "1"
 
 
@@ -1710,6 +1711,17 @@ async def test_a_sample_from_the_future_is_stale(fake_sys: Path, fast: None) -> 
     await fans.stop()
     assert not fancontrol._is_stale(-30.0, 120.0) and fancontrol._is_stale(-61.0, 120.0)
     assert fancontrol._is_stale(None, 120.0) and fancontrol._is_stale(121.0, 120.0)
+
+
+def test_writer_with_a_mode_that_is_no_text(fake_sys: Path) -> None:
+    """Bytes that are no text are no mode: the output is taken and given back like one whose mode cannot be read."""
+    enable = fake_sys / "class/hwmon/hwmon2/pwm1_enable"
+    enable.write_bytes(b"\xff\xfe\n")
+    writer = PwmWriter(fake_sys)
+    writer.write(PWM1, 40)
+    assert read(fake_sys, "pwm1_enable") == "1" and read(fake_sys, "pwm1") == "40"
+    writer.restore()
+    assert read(fake_sys, "pwm1_enable") == "1" and read(fake_sys, "pwm1") == "255"
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")

@@ -507,6 +507,15 @@ class Hardware:
         """Whether a /sys file is there. Only looks: nothing is read, and no error is raised."""
         return os.path.exists(self._sys / path.removeprefix("/sys/"))
 
+    def measurable(self, path: str) -> bool:
+        """Whether a temperature input gives what hddfancontrol can read: a whole number, not under zero. Reads it.
+
+        At any other answer hddfancontrol ends: an error (a graphics card
+        that sleeps, a drive that is gone), or a temperature below zero.
+        """
+        text = _read(self._sys / path.removeprefix("/sys/"))
+        return text is not None and text.isascii() and text.isdigit()
+
     def temp_paths(self) -> set[str]:
         """Return the paths of every temperature input of the hwmon chips, without reading one.
 

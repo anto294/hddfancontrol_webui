@@ -62,13 +62,17 @@ The gateway's middlewares run in this order:
    The listener already refused such an address; this is the same rule again. The lines
    about refused addresses and host names are also capped in all (`RefusalLog`,
    `REFUSED_LOG_MAX`, 20 an hour): past it they are counted, and the count is logged
-   when the hour is over, so random names cannot push the audit out of the log.
+   when the hour is over, so random names cannot push the audit out of the log. The same
+   holds for a request that is no valid HTTP, which aiohttp answers before any of our code
+   and logs with a traceback each: `MalformedRequests` makes one line of it, once an hour
+   for each address.
 2. **`host_check`**: the `Host` header must be an IP address, `localhost`, a dotless
    name, a name under `LOCAL_SUFFIXES` (`.lan`, `.local`, `.home.arpa`, `.ts.net`…) or
    one of `WEBUI_HOSTS`. This stops DNS rebinding. `/healthz` answers any name.
 3. **`security_headers`**: a strict CSP (`script-src 'self'`, `style-src 'self'`, no
    inline code), `frame-ancestors 'none'`, COOP and CORP same-origin, a
-   `Permissions-Policy` that turns off devices, and `Server` without a version.
+   `Permissions-Policy` that turns off devices, and `Server` without a version (also in
+   what aiohttp answers by itself: `SERVER_NAME`).
    `form-action 'none'`: the scripts send every form with `fetch`. A form that the browser
    sends by itself, before its script has run, would put the password in the address of
    the login page. For the same reason every form has `method="post"`, and the button of

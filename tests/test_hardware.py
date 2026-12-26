@@ -437,3 +437,17 @@ def test_drives_by_name_only(fake_sys: Path, fake_dev: Path, monkeypatch: pytest
     assert all((d.size_bytes, d.rotational, d.bus, d.io) == (0, None, "", None) for d in light)
     assert all(path.endswith("/device/model") for path in opened)
     assert Hardware(fake_dev / "none", fake_sys).drives(full=False) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "fine"),
+    [("41500\n", True), ("0\n", True), ("-1\n", False), ("", False), ("nan\n", False), ("4.5\n", False), ("٤٢\n", False)],
+)
+def test_what_hddfancontrol_can_measure(tmp_path: Path, text: str, fine: bool) -> None:
+    """A whole number of thousandths of a degree, without a sign: it ends at anything else, and at a file that is not there."""
+    folder = tmp_path / "class/hwmon/hwmon1"
+    folder.mkdir(parents=True)
+    (folder / "temp1_input").write_text(text, encoding="utf-8")
+    hardware = Hardware(tmp_path / "dev", tmp_path)
+    assert hardware.measurable("/sys/class/hwmon/hwmon1/temp1_input") is fine
+    assert not hardware.measurable("/sys/class/hwmon/hwmon1/temp2_input")

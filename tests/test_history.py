@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from hddfancontrol_webui import history as history_module
 from hddfancontrol_webui.const import HISTORY_MAX_POINTS
 from hddfancontrol_webui.history import PATIENCE_S, History
 
@@ -102,7 +103,7 @@ def test_smart_store(tmp_path: Path) -> None:
 def test_failed_record_does_not_block_the_next(tmp_path: Path) -> None:
     """A failed insert (a full disk, say) is rolled back, so later samples are still stored."""
     history = History(tmp_path / "h.db")
-    real = history._db
+    real = history._connection
 
     class FullDisk:
         """The connection, but the next executemany fails."""
@@ -113,10 +114,10 @@ def test_failed_record_does_not_block_the_next(tmp_path: Path) -> None:
         def executemany(self, *args: Any) -> Any:
             raise sqlite3.OperationalError("database or disk is full")
 
-    history._db = FullDisk()  # type: ignore[assignment]  # a stand-in for the connection
+    history._connection = FullDisk()  # type: ignore[assignment]  # a stand-in for the connection
     with pytest.raises(sqlite3.OperationalError):
         history.record(NOW, [("temp", "sda", 40.0)])
-    history._db = real
+    history._connection = real
     history.record(NOW, [("temp", "sda", 40.0)])
     assert history.query(1, now=NOW)["series"][0]["points"] == [[NOW, 40.0]]
     history.close()
@@ -125,7 +126,7 @@ def test_failed_record_does_not_block_the_next(tmp_path: Path) -> None:
 def test_failed_commit_does_not_block_the_next(tmp_path: Path) -> None:
     """A COMMIT that fails (SQLITE_BUSY leaves the transaction open, as SQLite documents) is rolled back too."""
     history = History(tmp_path / "h.db")
-    real = history._db
+    real = history._connection
 
     class BusyCommit:
         """The connection, but COMMIT fails and leaves the transaction open."""
@@ -138,10 +139,10 @@ def test_failed_commit_does_not_block_the_next(tmp_path: Path) -> None:
                 raise sqlite3.OperationalError("database is locked")
             return real.execute(sql, *args)
 
-    history._db = BusyCommit()  # type: ignore[assignment]  # a stand-in for the connection
+    history._connection = BusyCommit()  # type: ignore[assignment]  # a stand-in for the connection
     with pytest.raises(sqlite3.OperationalError):
         history.record(NOW, [("temp", "sda", 40.0)])
-    history._db = real
+    history._connection = real
     assert not real.in_transaction
     history.record(NOW, [("temp", "sda", 41.0)])  # the failed sample was rolled back: this one is stored
     assert history.query(1, now=NOW)["series"][0]["points"] == [[NOW, 41.0]]
@@ -178,6 +179,91 @@ def test_a_corrupt_database_is_set_aside(tmp_path: Path, caplog: pytest.LogCaptu
     aside = sorted(p.name for p in tmp_path.iterdir() if ".corrupt-" in p.name)
     assert aside and aside[0].startswith("history.db.corrupt-")  # SQLite may already have dropped the -wal junk
     assert any("corrupt" in record.message for record in caplog.records)
+
+
+def test_a_database_that_cannot_be_opened_is_tried_again(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The start goes on without it, and every use opens it as soon as it can: here its folder, then the file, are in the way."""
+    caplog.set_level("INFO")
+    folder = tmp_path / "config"
+    folder.write_text("no folder")
+    history = History(folder / "history.db")
+    assert "goes on without the history" in caplog.text
+    with pytest.raises(sqlite3.OperationalError):
+        history.record(1000, [("temp", "a", 40.0)])
+    folder.unlink()
+    (folder / "history.db").mkdir(parents=True)  # as Docker makes one for the file of a volume that is not there
+    with pytest.raises(sqlite3.OperationalError):
+        history.query(1, now=1000)
+    assert "can be used now" not in caplog.text
+    (folder / "history.db").rmdir()
+    history.record(1000, [("temp", "a", 40.0)])
+    assert history.query(1, now=1000)["series"][0]["points"] == [[996, 40.0]]
+    assert caplog.text.count("can be used now") == 1
+    assert not [path.name for path in folder.iterdir() if "corrupt" in path.name]
+    history.close()
+
+    unused = History(tmp_path / "config" / "history.db" / "never")
+    unused.close()  # nothing to close
+
+
+@pytest.mark.parametrize(
+    ("code", "aside"),
+    [
+        (sqlite3.SQLITE_FULL, False),
+        (sqlite3.SQLITE_IOERR_SHMSIZE, False),  # what a full disk gives, for the file that SQLite shares with other programs
+        (sqlite3.SQLITE_CANTOPEN, False),
+        (sqlite3.SQLITE_READONLY, False),
+        (sqlite3.SQLITE_BUSY, False),
+        (sqlite3.SQLITE_CORRUPT, True),
+        (sqlite3.SQLITE_NOTADB, True),
+        (sqlite3.SQLITE_ERROR, True),  # tables of something else
+        (None, True),  # a name that is no text
+    ],
+)
+def test_only_a_file_that_is_no_history_is_set_aside(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int | None, aside: bool
+) -> None:
+    """A disk that is full or read only at the start says nothing of the history: it stays, and goes on when there is room."""
+    path = tmp_path / "history.db"
+    before = History(path)
+    before.record(1000, [("temp", "a", 40.0)])
+    before.close()
+    connect, tries = sqlite3.connect, []
+
+    def refusing(*args: Any, **kwargs: Any) -> sqlite3.Connection:
+        tries.append(args)
+        if len(tries) > 1:
+            return connect(*args, **kwargs)
+        error = sqlite3.OperationalError("made up")
+        if code is not None:
+            error.sqlite_errorcode = code
+        raise error
+
+    monkeypatch.setattr(history_module.sqlite3, "connect", refusing)
+    history = History(path)
+    assert len(tries) == (2 if aside else 1)  # a new one at once, or none for now
+    history.record(1010, [("temp", "a", 42.0)])  # a series that the file has already
+    points = [point for series in history.query(1, now=1010)["series"] for point in series["points"]]
+    assert points == ([[1008, 42.0]] if aside else [[996, 40.0], [1008, 42.0]])
+    assert bool([file for file in tmp_path.iterdir() if ".corrupt-" in file.name]) is aside
+    history.close()
+
+
+def test_a_corrupt_database_that_cannot_be_renamed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """On a file system that is read only: no history, but the start goes on."""
+    path = tmp_path / "history.db"
+    path.write_bytes(b"this is not a database, " * 200)
+
+    def rename(_: Path, target: Path) -> None:
+        raise OSError(30, "Read-only file system", str(target))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", rename)
+        history = History(path)
+        with pytest.raises(sqlite3.OperationalError, match="Read-only"):
+            history.notes()
+    assert history.notes() == {}
+    history.close()
 
 
 def test_archive_and_forget_a_drive(tmp_path: Path) -> None:

@@ -27,7 +27,7 @@ from .aio import cancel_and_wait, in_daemon_thread
 from .alerts import Alerts
 from .bays import Bays
 from .bmc import IPMITOOL_BIN, Bmc
-from .checks import Problem, run_checks
+from .checks import CONFIG_NOT_WRITABLE, Problem, config_problem, message, run_checks
 from .const import (
     BMC_PWM,
     DEFAULT_CONFIG_DIR,
@@ -81,6 +81,9 @@ PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 # A failed start of fan control is tried again after this long, doubling up to the maximum.
 START_RETRY_S = 5.0
 START_RETRY_MAX_S = 60.0
+# How often /config is tried after the start, and while it cannot be written.
+CONFIG_CHECK_S = 600.0
+CONFIG_RETRY_S = 60.0
 
 
 # ---------------------------
@@ -195,8 +198,13 @@ def build() -> Core:
     if web_dir is None:
         user = None  # no gateway: /config could not be closed to it, or no usable WEBUI_USER
     if user is not None and web_dir is not None:
+        try:
+            socket_path = socket_dir(user) / "core.sock"
+        except OSError as err:
+            log.error("Cannot make the folder of the core's socket: %s: no web UI, the core alone controls the fans", err)
+            user = None
+    if user is not None and web_dir is not None and socket_path is not None:
         cert, key = given_tls(config_dir, user, env.get("TLS_CERT", "").strip(), env.get("TLS_KEY", "").strip(), log)
-        socket_path = socket_dir(user) / "core.sock"
         gateway = Daemon(
             SOURCE_GATEWAY,
             sys.executable,
@@ -224,7 +232,7 @@ def build() -> Core:
         if user is None:
             logs.add(
                 SOURCE_WEBUI,
-                f"ERROR: hddfancontrol-webui {VERSION}: no usable WEBUI_USER, or {config_dir} is open to it, "
+                f"ERROR: hddfancontrol-webui {VERSION}: the gateway cannot run (the lines above say why), "
                 "so no web UI; the fans are controlled",
             )
         else:
@@ -248,7 +256,15 @@ def build() -> Core:
                     await bmc.start()
                 except Exception as err:  # any failure: report it and go on without it
                     logs.add(SOURCE_BMC, f"ERROR: the BMC cannot be used: {err!r}")
-            await startup(app[STATE], checks, scan if load_modules else None, supervisor.start, monitor.start, logs.add)
+            await startup(
+                app[STATE],
+                checks,
+                scan if load_modules else None,
+                supervisor.start,
+                monitor.start,
+                logs.add,
+                check_config=lambda: config_problem(config_dir),
+            )
 
         task = asyncio.create_task(start_all(), name="startup")
         updates: UpdateCheck | None = app[STATE].get("updates")
@@ -282,6 +298,34 @@ def build() -> Core:
 
 
 # ---------------------------
+#   watch_config
+# ---------------------------
+async def watch_config(state: dict[str, Any], check: Callable[[], Problem | None], log: Callable[[str, str], None]) -> None:
+    """Try /config again from time to time, and keep what the page says of it in state["checks"]. Runs until cancelled.
+
+    Its disk may fill up at any time, and have room again without a restart.
+    Without room hddfancontrol cannot log the temperatures, so the fans go
+    to full speed: the page says why. In a daemon thread for each try, like
+    the checks of the start: a disk may not answer.
+    """
+    while True:
+        known = next((problem for problem in state["checks"] if problem["code"] == CONFIG_NOT_WRITABLE), None)
+        await asyncio.sleep(CONFIG_CHECK_S if known is None else CONFIG_RETRY_S)
+        try:
+            problem = await in_daemon_thread(check, name="config-check")
+        except RuntimeError:  # no thread to be had now (a container at its limit of processes): the next time
+            continue
+        if problem == known:
+            continue
+        others = [other for other in state["checks"] if other["code"] != CONFIG_NOT_WRITABLE]
+        state["checks"] = others if problem is None else [problem, *others]
+        if problem is not None:
+            log(SOURCE_WEBUI, f"WARNING: {message(problem)}")
+        elif known is not None:
+            log(SOURCE_WEBUI, f"{known['params']['path']} can be written again")
+
+
+# ---------------------------
 #   startup
 # ---------------------------
 async def startup(
@@ -292,6 +336,7 @@ async def startup(
     start_monitor: Callable[[], None],
     log: Callable[[str, str], None],
     retry_s: float = START_RETRY_S,
+    check_config: Callable[[], Problem | None] | None = None,
 ) -> None:
     """The start, in the background: the startup checks beside it, the sensor scan (when given), then the fans and the monitor.
 
@@ -299,7 +344,8 @@ async def startup(
     an open() that hangs on a dying drive must never keep the fans from
     being controlled. They run in a daemon thread of their own
     (in_daemon_thread) as state["checks_task"], which the lifecycle cancels
-    at the stop; state["checks"] stays [] until they end. A failed sensor
+    at the stop; state["checks"] stays [] until they end. The same task then
+    goes on with check_config (watch_config). A failed sensor
     scan does not stop the start either. A failed start of the fans is tried
     again after retry_s seconds, then twice as long up to START_RETRY_MAX_S,
     until it works: nobody may be there to press Restart. The monitor
@@ -309,6 +355,8 @@ async def startup(
     async def run_checks_now() -> None:
         try:
             state["checks"] = await in_daemon_thread(checks, name="checks")
+            if check_config is not None:
+                await watch_config(state, check_config, log)
         except Exception as err:  # the checks only report: they never stop the start
             log(SOURCE_WEBUI, f"WARNING: the startup checks failed: {err!r}")
 

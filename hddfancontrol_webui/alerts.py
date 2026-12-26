@@ -17,7 +17,8 @@ before wait NOTE_GRACE_S for their alert to come back: the first look knows
 nothing yet of a hot drive (no sample) or of fan wear (not checked).
 
 Notifications go through a queue with one sender task, in order: a slow or
-dead server never holds up the monitor that raises the alerts.
+dead server never holds up the monitor that raises the alerts. A message that
+cannot be delivered now is tried again for up to a day (GIVE_UP_S).
 
 An alert still on, and not taken note of, is sent again every
 notify_repeat_h hours. One that was taken note of before a restart is not
@@ -56,6 +57,7 @@ KIND_SMART_WARNING = "smart_warning"
 KIND_SAFETY = "safety"
 KIND_FANS_MISSING = "fans_missing"
 KIND_DRIVE_MISSING = "drive_missing"
+KIND_FAN_DRIVE_MISSING = "fan_drive_missing"
 KIND_SMART_ERROR = "smart_error"
 KIND_FAN_WEAR = "fan_wear"
 KIND_FAN_UNWRITABLE = "fan_unwritable"
@@ -68,6 +70,7 @@ KINDS = (
     KIND_SAFETY,
     KIND_FANS_MISSING,
     KIND_DRIVE_MISSING,
+    KIND_FAN_DRIVE_MISSING,
     KIND_SMART_ERROR,
     KIND_FAN_WEAR,
     KIND_FAN_UNWRITABLE,
@@ -91,6 +94,14 @@ STABLE_DRIVE = "/dev/disk/by-id/"
 NOTE_GRACE_S = 600.0
 # Messages waiting to be sent; more than this while the server is down are dropped.
 QUEUE_SIZE = 100
+# One that cannot be delivered is tried again after RETRY_S, then after twice as long each time up to RETRY_MAX_S, and at
+# once with the next message or a new address, until it is GIVE_UP_S old: after a power cut the NAS may be up long before
+# the router, the line or the server of the messages.
+RETRY_S = 15.0
+RETRY_MAX_S = 1800.0
+GIVE_UP_S = 86400.0
+# One delivered later than this says when it was written.
+LATE_S = 300.0
 # The starts of alerts are kept this long, for a summary (which covers at
 # most MAX_SUMMARY_DAYS of monitor.py), in the meta table under RAISED_KEY.
 RAISED_KEEP_S = 32 * 86400
@@ -107,6 +118,7 @@ URGENT_KINDS = (
     KIND_FANS_MISSING,
     KIND_FAN_UNWRITABLE,
     KIND_DRIVE_MISSING,
+    KIND_FAN_DRIVE_MISSING,
 )
 # At most this many held messages go in the message sent after the quiet hours.
 HELD_LINES = 20
@@ -115,7 +127,8 @@ MESSAGE_KEYS = ("alert.", "summary.", "smart.warn.")
 
 Condition = tuple[str, dict[str, Any]]
 Sender = Callable[[str, str, str, bool], Awaitable[None]]
-Message = tuple[str, str, str, bool]
+# When it was written (on the clock of Alerts._uptime), the text, whether it is urgent, and whether it goes out in the quiet hours.
+Message = tuple[float, str, bool, bool]
 
 
 # ---------------------------
@@ -187,13 +200,18 @@ class Alerts:
         self._store = store
         self.active: dict[str, dict[str, Any]] = {}
         # key -> signature of the alert when it was taken note of.
-        self.acks: dict[str, str] = self._saved_notes()
-        # The notes of the run before whose alert did not come back yet: kept until NOTE_GRACE_S after the start.
-        self._waiting: set[str] = set(self.acks)
+        self.acks: dict[str, str] = {}
+        # The notes of the run before whose alert did not come back yet: kept until NOTE_GRACE_S after they were read.
+        self._waiting: set[str] = set()
         self._uptime = uptime
-        self._started = uptime()
+        self._recalled = uptime()
         self._queue: asyncio.Queue[Message] = asyncio.Queue(QUEUE_SIZE)
         self._worker: asyncio.Task[None] | None = None
+        # Set when a message that could not be delivered may work now: another one came, or the address changed.
+        self._nudge = asyncio.Event()
+        self._address = ""  # the one of the last look
+        # Whether a message waits for its next try (_deliver): no reminders meanwhile.
+        self._undelivered = False
         self._clock = clock
         # Texts held during the quiet hours.
         # The first HELD_LINES messages of the quiet hours, and how many there were in all.
@@ -202,9 +220,11 @@ class Alerts:
         self._store_failed = False
         # When each kind of alert started, for the summary: kept RAISED_KEEP_S, in the store across restarts.
         self.raised: list[tuple[float, str]] = []
+        # Whether what the run before left in the store is still to be read.
+        self._unread = store is not None
         if store is not None:
-            with suppress(ValueError, TypeError):
-                self.raised = [(float(ts), str(kind)) for ts, kind in json.loads(store.get_meta(RAISED_KEY) or "[]")]
+            with suppress(sqlite3.Error):  # a /config that is full or read only, now: update() tries again
+                self._recall(*self._saved(store))
 
     @staticmethod
     def signature(key: str, kind: str, params: dict[str, Any]) -> str:
@@ -219,18 +239,30 @@ class Alerts:
             about["kind"] = kind
         return json.dumps(about, sort_keys=True)
 
-    def _saved_notes(self) -> dict[str, str]:
-        """The notes of the store, with their signatures as signature() writes them now.
+    def _saved(self, store: History) -> tuple[dict[str, str], list[tuple[float, str]]]:
+        """What the run before left in the store: its notes, with their signatures as signature() writes them now, and its starts.
 
-        Those of 0.14.1 and before hold the name of the drive, and do not say
-        that a drive was failing: such a drive shows again once. Blocking.
+        The notes of 0.14.1 and before hold the name of the drive, and do not
+        say that a drive was failing: such a drive shows again once. Blocking.
         """
-        notes = self._store.notes() if self._store is not None else {}
+        notes = store.notes()
         for key, saved in notes.items():
             with suppress(ValueError, TypeError, AttributeError):
                 about = json.loads(saved)
                 notes[key] = self.signature(key, about.pop("kind", ""), about)
-        return notes
+        raised: list[tuple[float, str]] = []
+        with suppress(ValueError, TypeError):
+            raised = [(float(ts), str(kind)) for ts, kind in json.loads(store.get_meta(RAISED_KEY) or "[]")]
+        return notes, raised
+
+    def _recall(self, notes: dict[str, str], raised: list[tuple[float, str]]) -> None:
+        """Count what _saved read, at the start or as soon as the store can be read; what this run knows better stays."""
+        self._unread = False
+        self._recalled = self._uptime()
+        self._waiting |= notes.keys() - self.acks.keys()
+        for key, signature in notes.items():
+            self.acks.setdefault(key, signature)
+        self.raised = raised + self.raised
 
     def ack(self, key: str) -> bool:
         """Take note of an active alert. Blocking. False if unknown."""
@@ -252,7 +284,13 @@ class Alerts:
         """Raise the alerts that start now, remind of those still on, and end those that are over."""
         now = self._clock()
         settings = self._settings()
+        if settings.notify_url != self._address:
+            self._address = settings.notify_url
+            self._nudge.set()
         count = len(self.raised)
+        if self._unread and self._store is not None:
+            with suppress(sqlite3.Error):  # not yet: at the next look
+                self._recall(*await asyncio.to_thread(self._saved, self._store))
         for key, (kind, params) in conditions.items():
             if key in self.active and self.active[key]["kind"] == kind:
                 self.active[key]["params"] = params
@@ -268,7 +306,7 @@ class Alerts:
         # A note lasts while the alert does: the next time it starts, it shows again.
         # One of the run before waits for its alert first: a restart does not end it.
         self._waiting -= conditions.keys()
-        if self._uptime() - self._started >= NOTE_GRACE_S:
+        if self._uptime() - self._recalled >= NOTE_GRACE_S:
             self._waiting.clear()
         dropped = [k for k in self.acks if k not in conditions and k not in self._waiting]
         for key in dropped:
@@ -302,8 +340,12 @@ class Alerts:
             self._store_failed = False
 
     def _remind(self, settings: Settings, now: float) -> None:
-        """Send again the alerts still on after notify_repeat_h hours, unless taken note of."""
-        if settings.notify_repeat_h <= 0:
+        """Send again the alerts still on after notify_repeat_h hours, unless taken note of.
+
+        Not while an older message cannot be delivered: those of a whole day
+        would arrive together. The first look after that one sends them.
+        """
+        if settings.notify_repeat_h <= 0 or self._undelivered:
             return
         for key, alert in self.active.items():
             if self.acks.get(key) == self.signature(key, alert["kind"], alert["params"]):
@@ -327,13 +369,17 @@ class Alerts:
         """Queue one message; in the quiet hours, hold it unless it is an urgent start. Never waits for the server."""
         if not settings.notify_url:
             return
-        if in_quiet_hours(settings, self._clock()) and not (urgent and kind in URGENT_KINDS):
-            # Only the first lines are kept: a night of flapping alerts must not grow without end.
-            if len(self._held) < HELD_LINES:
-                self._held.append(text)
-            self._held_count += 1
-            return
-        self._queue_message(settings.notify_url, settings.notify_format, text, urgent)
+        wakes = urgent and kind in URGENT_KINDS
+        if in_quiet_hours(settings, self._clock()) and not wakes:
+            self._hold(text)
+        else:
+            self._queue_message(text, urgent, wakes)
+
+    def _hold(self, text: str) -> None:
+        """Keep a message for the end of the quiet hours: only the first lines, or a night of flapping alerts would grow without end."""
+        if len(self._held) < HELD_LINES:
+            self._held.append(text)
+        self._held_count += 1
 
     def _send_held(self, settings: Settings) -> None:
         """Send what the quiet hours held, as one message."""
@@ -342,33 +388,68 @@ class Alerts:
         lines = held + (["…"] if count > len(held) else [])
         text = render(settings.notify_language, "alert.held", {"count": count}) + "\n" + "\n".join(lines)
         if settings.notify_url:
-            self._queue_message(settings.notify_url, settings.notify_format, text, False)
+            self._queue_message(text, False, False)
 
     def send_summary(self, text: str) -> None:
         """Send a summary (held in the quiet hours like any message that is not urgent)."""
         self._notify(self._settings(), "summary", text, urgent=False)
 
-    def _queue_message(self, url: str, fmt: str, text: str, urgent: bool) -> None:
+    def _queue_message(self, text: str, urgent: bool, wakes: bool) -> None:
         """Put a message in the queue of the sender, starting it if needed."""
         if self._worker is None or self._worker.done():
             self._worker = asyncio.create_task(self._send_queued(), name="notify")
         try:
-            self._queue.put_nowait((url, fmt, text, urgent))
+            self._queue.put_nowait((self._uptime(), text, urgent, wakes))
         except asyncio.QueueFull:
             self._log("WARNING: too many notifications waiting, one is dropped")
+        else:
+            self._nudge.set()
 
     async def _send_queued(self) -> None:
         """Send the queued messages one after the other; a failure is logged, never raised."""
         while True:
-            url, fmt, text, urgent = await self._queue.get()
+            message = await self._queue.get()
             try:
-                await self._send(url, fmt, text, urgent)
-            except NotifyError as err:
-                self._log(f"WARNING: cannot send the notification: {err}")
+                await self._deliver(*message)
             except Exception as err:  # the sender must go on
                 self._log(f"WARNING: cannot send the notification: {err!r}")
             finally:
+                self._undelivered = False
                 self._queue.task_done()
+
+    async def _deliver(self, written: float, text: str, urgent: bool, wakes: bool) -> None:
+        """Send a message to the address in force, and again while it may work later (NotifyError.again), until it is too old.
+
+        The others wait for it: they stay in order, and a server that is down
+        for one is down for all. One that comes late says when it was
+        written, by a clock that may have been set since; and when the quiet
+        hours have begun meanwhile, one that is not for them waits for their end.
+        """
+        wait, failed = RETRY_S, False
+        while (settings := self._settings()).notify_url:  # taken away meanwhile: nobody wants it any more
+            age = self._uptime() - written
+            when = f"[{time.strftime('%d/%m %H:%M', time.localtime(self._clock() - age))}] " if age >= LATE_S else ""
+            if not wakes and in_quiet_hours(settings, self._clock()):
+                self._hold(when + text)
+                return
+            self._nudge.clear()
+            try:
+                await self._send(settings.notify_url, settings.notify_format, when + text, urgent)
+            except NotifyError as err:
+                again = err.again and age < GIVE_UP_S
+                if not failed or not again:
+                    self._log(f"WARNING: cannot send the notification{', trying again' if again else ''}: {err}")
+                if not again:
+                    return
+            else:
+                if failed:
+                    self._log("The notification that could not be sent was delivered")
+                return
+            failed = self._undelivered = True
+            with suppress(TimeoutError):
+                async with asyncio.timeout(wait):
+                    await self._nudge.wait()
+            wait = min(2 * wait, RETRY_MAX_S)
 
     async def flush(self) -> None:
         """Wait until every queued message was sent or failed."""

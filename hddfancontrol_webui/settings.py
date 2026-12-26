@@ -831,17 +831,18 @@ class SettingsStore:
         controlled.
         """
         self.error = None
-        if self.path.exists():
-            try:
-                with self.path.open(encoding="utf-8") as handle:
-                    data = json.load(handle)
-                return from_dict(data), SOURCE_FILE
-            except SettingsError as err:
-                _LOGGER.error("Invalid values in %s, using the environment: %s", self.path, err)
-                self.error = err
-            except Exception as err:  # not UTF-8, nested too deep, a bug: the fans come first
-                _LOGGER.error("Cannot read %s, using the environment: %r", self.path, err)
-                self.error = SettingsError([{"field": "", "code": "unreadable_file", "params": {}}])
+        try:
+            with self.path.open(encoding="utf-8") as handle:
+                data = json.load(handle)
+            return from_dict(data), SOURCE_FILE
+        except FileNotFoundError:
+            pass
+        except SettingsError as err:
+            _LOGGER.error("Invalid values in %s, using the environment: %s", self.path, err)
+            self.error = err
+        except Exception as err:  # not UTF-8, nested too deep, a bug: the fans come first
+            _LOGGER.error("Cannot read %s, using the environment: %r", self.path, err)
+            self.error = SettingsError([{"field": "", "code": "unreadable_file", "params": {}}])
         return self.from_env(), SOURCE_ENV
 
     def from_env(self) -> Settings:

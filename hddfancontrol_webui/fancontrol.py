@@ -426,10 +426,10 @@ class PwmWriter:
         return self._sys / path.removeprefix("/sys/")
 
     def _read(self, path: str) -> str | None:
-        """Read a sysfs file, or None."""
+        """Read a sysfs file, or None (also when it holds no text)."""
         try:
             return self._file(path).read_text(encoding="utf-8").strip()
-        except OSError:
+        except (OSError, ValueError):
             return None
 
     def _where(self, path: str) -> str | None:
@@ -798,8 +798,8 @@ class FanController:
         self._lost: str | None = None
         # The time of the newest sample, and when it was first seen here (monotonic): see _stale.
         self._newest: tuple[str, float] = ("", 0.0)
-        # An extra sensor with a range is not measured (start_control): full speed.
-        self._sensor_lost = False
+        # An extra sensor with a range, or a drive of the settings, is not measured (start_control): full speed.
+        self._sensor_lost = self._drive_lost = False
 
     @property
     def active(self) -> bool:
@@ -811,15 +811,17 @@ class FanController:
         """The outputs whose last write failed: their chip may be gone, or elsewhere (Supervisor.recheck_fans)."""
         return list(self._unwritable)
 
-    def start_control(self, settings: Settings, sensor_lost: bool = False) -> None:
+    def start_control(self, settings: Settings, sensor_lost: bool = False, drive_lost: bool = False) -> None:
         """Drive the configured fans in the mode of the settings (curve or auto).
 
         With sensor_lost, an extra sensor with a range is not in the samples
         (its chip is gone, so the settings given here are without it): what
         it would ask for is unknown, and it counts as asking for full speed.
+        So does a drive of the settings that is not on the host (drive_lost):
+        one that its controller dropped may go on turning, and get hot.
         """
         self._settings = settings
-        self._sensor_lost = sensor_lost
+        self._sensor_lost, self._drive_lost = sensor_lost, drive_lost
         self.mode = settings.control_mode
         self.error = None
         self._lost = None
@@ -864,22 +866,23 @@ class FanController:
             self.writer.write(path, value)
             self._write_worked(path)
 
-    async def stop(self, final: bool = False) -> None:
-        """Stop and give the fans back.
+    async def stop(self, leave: bool = False) -> None:
+        """Stop and give the fans back; with leave, those of the curve and auto modes stay at full speed instead.
 
-        Only at the final stop (the web UI exits) does restore_fan_settings
-        off leave the fans at full speed instead. A stop to restart (apply,
-        a mode change) always gives them back: forgetting what was saved
-        there would make the next run save "manual, 255" as the chip's own
-        state, and the fans would never go back to the chip. A loop that
-        ended with an error raises it here, after the fans were given back.
+        That is for the final stop alone (the web UI exits) with
+        restore_fan_settings off in the settings in force, which may be newer
+        than those of this controller. A stop to restart (apply, a mode
+        change) always gives them back: forgetting what was saved there would
+        make the next run save "manual, 255" as the chip's own state, and the
+        fans would never go back to the chip. A loop that ended with an error
+        raises it here, after the fans were given back.
         """
         task, self._task = self._task, None
         try:
             if task is not None:
                 await cancel_and_wait(task)
         finally:
-            self._give_back_fans(final)
+            self._give_back_fans(leave)
 
     def give_back_owed(self) -> list[str]:
         """Give back the outputs that were let go while they could not be written (PwmWriter.restore_owed); return their paths.
@@ -895,12 +898,12 @@ class FanController:
         with self._manual_lock:
             return self.writer.restore_leftovers(keep_full)
 
-    def _give_back_fans(self, final: bool) -> None:
-        """The second half of stop(): restore every output (or full speed at a final stop without restore) and reset."""
+    def _give_back_fans(self, leave: bool) -> None:
+        """The second half of stop(): restore every output (or, with leave, put the controlled ones at full speed) and reset."""
         with self._manual_lock:
             controlled = self.mode in ("curve", "auto")
             self.mode = None
-            if final and controlled and not self._settings.restore_fan_settings:
+            if leave and controlled:
                 self._full_speed([p.path for p in self._settings.pwms])
                 self.writer.forget()
                 self.writer.restore_owed()  # not one of those: nobody drives it any more
@@ -1084,6 +1087,8 @@ class FanController:
             self._log(f"WARNING: fan control uses only the sensors with a range; without one: {', '.join(unranged)}")
         if self._sensor_lost:
             self._log("WARNING: an extra sensor with a temperature range is missing: fans at full speed until it is back")
+        if self._drive_lost:
+            self._log("WARNING: a drive that the fans follow is missing: fans at full speed until it is back")
         while True:
             try:
                 self._refresh_names()
@@ -1125,7 +1130,7 @@ class FanController:
                 self._log("Drive temperatures are back, fan control resumes")
             self.auto.failsafe = False
             temps = self._temps.per_drive(latest, len(settings.hwmons))
-            sensor = 1.0 if self._sensor_lost else _sensor_speed(latest, settings.hwmons)
+            sensor = 1.0 if self._sensor_lost or self._drive_lost else _sensor_speed(latest, settings.hwmons)
             min_speed = settings.min_fan_speed_prct / 100
             follows, covered = self._followed(settings)
             # Curve mode: what each drive asks for, with the cool-down margin.

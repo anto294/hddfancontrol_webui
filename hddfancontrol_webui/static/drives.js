@@ -49,13 +49,19 @@ function formFactorText(name) {
   return inches ? `${inches[1] || ""}${fmtUnit(Number(inches[2]), "inch")}` : name;
 }
 
-function smartCard(device, data) {
+// What the badge of a card says. A drive that is gone keeps the last data it gave (monitor.py): their "OK" is of another day.
+function cardState(data) {
   const status = data.status || "error";
+  return data.missing ? { level: "error", text: t("bays.missing") } : { level: status, text: t(`smart.status.${status}`) };
+}
+
+function smartCard(device, data) {
+  const { level: status, text: statusText } = cardState(data);
   const drive = state.hardware.drives.find((d) => d.ids.includes(device));
   const card = el(
     "article",
     { class: `card smart smart-${status}` },
-    el("div", { class: "card-head" }, el("h3", { text: smartTitle(device, data), title: device }), el("span", { class: `badge ${status}`, text: t(`smart.status.${status}`) })),
+    el("div", { class: "card-head" }, el("h3", { text: smartTitle(device, data), title: device }), el("span", { class: `badge ${status}`, text: statusText })),
   );
   const sub = [shortModel(data.model), data.capacity_bytes ? fmtBytes(data.capacity_bytes) : "", drive ? drive.name : ""].filter(Boolean).join(" · ");
   if (sub) card.append(el("p", { class: "muted small", text: sub }));
@@ -66,8 +72,9 @@ function smartCard(device, data) {
   const facts = el("div", { class: "facts" });
   const fact = (label, value, level = "", ...extra) =>
     facts.append(el("div", { class: `fact ${level}`.trim() }, el("span", { class: "muted small", text: label }), el("strong", { text: value }), ...extra));
-  const health = data.health;
-  if (present(data.temperature)) fact(t("smart.temperature"), fmtTemp(data.temperature), tempLevel(data.temperature, (state.hardware.drives.find((dr) => dr.ids.includes(device)) || {}).name));
+  // Of a drive that is gone, neither how warm it is now nor how long it may last.
+  const health = data.missing ? null : data.health;
+  if (present(data.temperature) && !data.missing) fact(t("smart.temperature"), fmtTemp(data.temperature), tempLevel(data.temperature, (state.hardware.drives.find((dr) => dr.ids.includes(device)) || {}).name));
   if (present(data.temp_lifetime_max)) fact(t("smart.temp_lifetime_max_short"), fmtTemp(data.temp_lifetime_max), limit !== null && data.temp_lifetime_max > limit ? "warm" : "");
   if (limit !== null) fact(t("smart.temp_limit_short"), fmtTemp(limit));
   if (present(data.power_on_hours)) fact(t("smart.power_on_hours"), t("smart.years", { years: fmtNumber(data.power_on_hours / 8766, 1) }));
@@ -234,7 +241,7 @@ function driveIdentity(device, data) {
 function renderSmart(data) {
   state.smartData = data;
   const list = $("smart-list");
-  const rank = ([device, info]) => [SMART_ORDER[info.status] ?? 2, smartTitle(device, info)];
+  const rank = ([device, info]) => [SMART_ORDER[cardState(info).level] ?? 2, smartTitle(device, info)];
   const entries = Object.entries(data).sort((a, b) => {
     const [ra, na] = rank(a);
     const [rb, nb] = rank(b);

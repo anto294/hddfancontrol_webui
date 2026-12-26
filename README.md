@@ -190,7 +190,7 @@ In every mode hddfancontrol only measures: it reads the drive temperatures witho
 
 - **Curve:** the same curve as hddfancontrol, with a margin so that the fans do not keep speeding up and slowing down: a drive asks for more speed as soon as it warms up, but for less only once it is 2 °C cooler, and a fan slows down by at most 10 % per check. **Average** (`AVERAGE`) averages the last samples of each drive first.
 - **Auto:** a PI controller (feedback control, not machine learning). It speeds up at once when the drives warm up, and slows down at most 10 % per check, so a short dip does not stop the fans.
-- **Fan groups:** in **Settings**, each fan can follow only some drives; by default it follows all of them. A fan whose drives are all gone from the host follows every drive.
+- **Fan groups:** in **Settings**, each fan can follow only some drives; by default it follows all of them.
 - **Limits per drive:** each drive can have its own minimum, target and maximum instead of the common ones. The **Drives** tab shows the highest temperature the drive itself recommends. It is only a hint and is never applied by itself: some drives, such as the Seagate Exos, report 40 °C, well under the limit of their datasheet.
 - **Extra sensors:** the temperature sensors of **Settings** count when they have a range: each asks for a speed in proportion between its minimum and maximum, and every fan runs at the higher of that and what its drives need.
 
@@ -201,6 +201,7 @@ These hold in every mode, whatever the settings:
 - **A hot drive** puts its fans at full speed: at its maximum temperature, or at 65 °C (80 °C for an NVMe drive) even when its maximum is set higher. In manual control it puts every fan at full speed, until you leave manual control.
 - **Limits are capped.** Drive temperatures in the settings go up to 80 °C, and the limits of one drive up to 70 °C unless it is NVMe.
 - **No temperatures, full speed.** Temperatures that stop coming in, or hddfancontrol stopping, put every fan at full speed. In manual control this applies only when drives are chosen, so that you can find out which fan is which before choosing them.
+- **A drive that is gone, full speed.** When a drive that the fans follow is no longer on the host, every fan runs at full speed until it is back or you take it out in **Settings**: a drive that was only dropped may still be getting hot. The other drives are measured all the same.
 - **A web UI that hangs, full speed.** If the program itself hangs, because of a disk that does not answer or an error of its own, a part of it that does nothing else puts the fans it controls at full speed within 40 seconds.
 - **A missing reading is held.** A drive whose temperature turns empty (asleep, or a failed probe during heavy I/O) keeps its last temperature for five checks.
 - **The fans go back.** When control ends, every PWM output gets its previous mode back, or stays at full speed with `RESTORE_FAN_SETTINGS=false`.
@@ -244,18 +245,20 @@ The web UI watches for:
 - a drive the fans follow at or above its maximum temperature (the alert ends 2 °C under it);
 - a chosen fan that stops: 0 RPM for 2 minutes while its PWM value is well over its stop value (only fans that were seen turning, even before a restart, so a connector without a speed sensor never counts);
 - SMART saying that a monitored drive is failing, or reporting a problem (an attribute under its threshold only in the past is shown on the drive card, not raised);
-- a monitored drive that is no longer on the host, or whose SMART data cannot be read;
+- a drive that is monitored, or that the fans follow, and is no longer on the host; or a monitored drive whose SMART data cannot be read;
 - a chosen fan that turns 15 % slower than it used to at the same PWM, which is how worn bearings show before the fan stops (the baseline is the first week of the fan's history, taken once that history is two weeks old, so `HISTORY_DAYS` must be 14 or more);
 - drive temperatures that stop coming in, or an error in fan control itself, which put every fan at full speed;
 - a chosen fan whose PWM value cannot be written for 2 minutes, so it is not controlled (the error is in the alert);
 - a chosen fan whose chip can no longer be found (see [Troubleshooting](#troubleshooting));
-- another temperature sensor of **Settings** that can no longer be found: it is not measured, and if it has a range the fans run at full speed until it is back.
+- another temperature sensor of **Settings** that can no longer be found, or gives no temperature (an error, or one below zero): it is not measured, and if it has a range the fans run at full speed until it is back.
 
 Each alert shows as a banner (**Noted, hide** hides it until it gets worse or comes back) and is logged (`[alerts]` in `docker logs`). When an address is set in **Settings → Notifications** or with `NOTIFY_URL`, the alert and its end are also sent there; **Send a test message** checks the address. The address depends on the format:
 
 - **ntfy**: `https://ntfy.sh/your-topic` (pick a topic nobody can guess), or your own ntfy server.
 - **Gotify**: `https://your-server/message?token=APP_TOKEN`, with format `gotify`.
 - **json**: any webhook that takes a POST with `{"title", "message", "level"}` (`level` is `alert` or `ok`).
+
+A message that cannot be delivered (the router is still starting, the server is down) is tried again for up to a day; one that arrives late begins with the day and time it was written.
 
 Messages are never sent to the NAS itself (`localhost`, `127.0.0.1`) or to link-local addresses (`169.254.…`, `fe80::…`): for a server on the LAN, even one running on this NAS, use its LAN address (`http://192.168.1.10:2586/…`).
 
@@ -367,6 +370,8 @@ The web UI is two Python processes with aiohttp, the core and the gateway, which
 **The log says the gateway could write `/config`.** The settings folder must be writable by root only, since the core trusts what it finds there. The web UI gives it to root and removes the write permission of group and others by itself (also from a folder with the sticky bit, such as mode 1777); when the host refuses (an ACL, NFS with root squash), the web UI does not start at all: the fans are still controlled, but the page is not served until the folder is fixed. Fix the permissions of the dataset (owner root, no write for others) and restart.
 
 **A yellow banner names a problem with permissions, devices or programs.** At start the web UI checks what it needs (root, a writable `/config`, the drives in `/dev`, the fan files, the capabilities for SMART and the sensor modules, the programs) and says what to do for each one it lacks; the log has the same lines (`startup check:`). Most are fixed by `privileged: true` and the volumes of the example; restart after the fix. **Hide** hides one in that browser while it says the same.
+
+**All the fans run at full speed.** The page says why. A drive may be at its maximum temperature, or gone from the host: plug it in again, or take it out in **Settings** if it is gone for good. Or the web UI does not know the temperatures: hddfancontrol does not run (the **Logs** tab has its last words; when they name a drive that does not answer any more, take it out in **Settings**), or `/config` is full or read only, and the temperatures cannot be written there. Then a banner names the error; make room on its disk, and the fans follow the drives again within a minute or two, without a restart.
 
 **The web UI says it is read only.** `/sys` is mounted read only, which is what Docker does for a container that is not privileged, so no fan can be written: hddfancontrol and hd-idle do not start, and manual control and the PWM test are off. Set `privileged: true` (on TrueNAS SCALE, tick **Privileged** in the app settings) and restart the container.
 

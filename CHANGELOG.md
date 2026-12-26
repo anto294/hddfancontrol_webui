@@ -27,6 +27,14 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- **The web UI starts also when `/config` is full or read only.** It ended at once, over
+  and over, and nobody controlled the fans: a NAS that was started again with a full pool
+  had neither the page nor the fan control. And a history that could not be opened for now
+  was taken for corrupt, and set aside as `history.db.corrupt-…` though nothing was wrong
+  with it. Now the web UI starts without the history, which goes on by itself once there is
+  room. The fans run at full speed meanwhile, since the drive temperatures cannot be written
+  there, and a banner says why, also when `/config` fills up later. A full disk under `/tmp`
+  does not stop the start any more either.
 - **The fans are controlled, and given back at the stop, also when the disk of `/config`
   does not answer** (its pool is suspended, for example, or its NFS server is gone). The
   web UI could end up waiting for that disk with all the rest of its work: the fans kept
@@ -52,6 +60,46 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **A drive that begins to fail raises its alert also when `/config` is full.** The
   first SMART reading that could not be saved ended the round: the other drives were not
   read, and neither the alerts nor the page knew of anything new.
+- **When a drive disappears, the others are still measured.** hddfancontrol does not start
+  with a drive that is not there. So when one that the fans follow was unplugged, dead or
+  dropped by its controller, no drive had a temperature any more, until somebody took it out
+  in **Settings**: no alert for another one that got hot, no history, an empty page. Now the
+  others are measured, and an alert of its own names the drive and says what to do. The
+  fans stay at full speed meanwhile, as before, since nobody knows how hot that drive gets;
+  they follow the drives again by themselves when it is back. A drive that is still there but
+  does not answer any more stops hddfancontrol as before: every fan at full speed, with an
+  alert, and the **Logs** tab says which drive to take out.
+  The same holds for another temperature sensor of **Settings** that is there but gives no
+  temperature hddfancontrol can read: an error, as a graphics card that sleeps may give, or
+  one below zero.
+- **The choice between giving the fans back and leaving them at full speed at the stop
+  counts at once.** Saved just before a stop, while the web UI was still restarting, the
+  old one was used, and the log said the opposite of what it did.
+- **A hot drive is one alert, also when it is measured seldom.** With an **Interval** of
+  more than ten minutes the alert was over ten minutes after each measure and began again
+  at the next: every time an urgent notification, and one that said that all was well with
+  the drive as hot as before.
+- **An odd answer of one drive no longer keeps the others from being read.** When the web
+  UI could not make sense of the SMART data of a drive, those after it were not read, and
+  one that began to fail raised no alert. Now it is an error of that drive alone.
+- **A drive that is gone keeps its last SMART data.** The next scheduled reading wrote an
+  error over them, so the card of a drive that died lost what it had said last, and
+  **Archive** kept the error. The card now says that the drive is not there.
+- **A drive that is gone can be found in Settings, to take it out.** It is in the table with
+  the others now, as **Not found**. The page told you to remove it from the drives that
+  control the fans, and it was not among them, but in the field **Other drives** below.
+- **A notification that cannot be delivered is tried again.** It was lost: after a power
+  cut, when the NAS is up before the router, that was the message of the drive that did not
+  come back. Now it is tried for up to a day, at once with the next message or when you put
+  the address right, and one that arrives late says when it was written. Only an answer
+  that will be the same tomorrow (a wrong address or token) ends the tries.
+- **Requests that are no valid HTTP no longer fill the log.** Each left a dozen lines, before
+  any login: a scanner of the network, or a device that speaks something else on that port,
+  pushed the lines that matter out of the **Logs** tab. Now there is one line an hour for
+  each address. The answer to such a request named the versions of Python and aiohttp too.
+- **The drives are measured at least every minute while you move the fans by hand, and
+  during a PWM test**, which could be over before the first measure of a long **Interval**:
+  no hot drive would have stopped it.
 - **With a full `/config` the summary is sent once.** The web UI could not write down
   that it had sent it, and sent it again every 30 seconds until there was room. In the
   same way a scheduled short self-test started again as soon as the one before was over,

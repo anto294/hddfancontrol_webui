@@ -259,6 +259,8 @@ class Host:
         self.temps = dict.fromkeys(DRIVES, 35.0)
         self.towards = dict.fromkeys(DRIVES, 30.0)  # the temperature that each drive is heading for
         self.asleep: set[str] = set()
+        self.away: set[str] = set()  # the drives that are gone: dead, unplugged, or dropped by their controller
+        self.drives_changed = 0.0  # when one last went or came back, or an extra sensor could or could not be read any more
         self.chips = {name: Chip() for name in CHIPS}
         for folder in (self.sys / "class" / "hwmon", self.dev / "disk" / "by-id", self.config, self._aside):
             folder.mkdir(parents=True)
@@ -315,6 +317,23 @@ class Host:
                 Path(self.folder(output.chip), file).write_text(f"{CHIPS[output.chip][1][file]}\n")
         self.meddled.add(output)
         self.chips[output.chip].since = self.clock.now
+
+    def chill(self, cold: bool) -> None:
+        """The extra sensor that _settings chooses goes under zero, which hddfancontrol cannot read, or comes back."""
+        Path(self.folder("core"), "temp1_input").write_text("-3000\n" if cold else "45000\n")
+        self.drives_changed = self.clock.now  # what is measured changed
+
+    def pull(self, kernel: str) -> None:
+        """A drive goes."""
+        (self.dev / kernel).unlink()
+        self.away.add(kernel)
+        self.drives_changed = self.clock.now
+
+    def insert(self, kernel: str) -> None:
+        """A drive comes back."""
+        (self.dev / kernel).touch()
+        self.away.discard(kernel)
+        self.drives_changed = self.clock.now
 
     def refuse(self, output: Output, refuse: bool, only_mode: bool = False) -> None:
         """Make an output refuse every write, or only those of its mode, or take them again. Not for root, who writes any file."""
@@ -511,19 +530,36 @@ class Program:
         """Measure every interval."""
         if self._programs.host.clock.now < self._programs.fails_until:
             raise OSError("hddfancontrol cannot start")
+        self._failed_probes = 0  # in a row
+        if set(self._drives()) & self._programs.host.away:
+            raise OSError("Failed to setup drives: No such file or directory")
         while True:
             if self._programs.host.clock.now >= max(self._programs.hangs_until, self._programs.host.disk_hangs_until):
                 self._write_sample()
             await asyncio.sleep(int(self._option("--interval")[0].removesuffix("s")))
 
+    def _drives(self) -> list[str]:
+        """The drives it was given, by their kernel names."""
+        return [kernel for path in self._option("--drives") for kernel, by_id in BY_ID.items() if by_id == path]
+
     def _write_sample(self) -> None:
-        """Add a line to the temperature log, first the drives and then the extra sensors, as the real one does."""
+        """Add a line to the temperature log, first the drives and then the extra sensors, as the real one does.
+
+        A drive that went since the start is a probe that fails: a null, and
+        the end of the program at the fifth in a row.
+        """
         host, programs = self._programs.host, self._programs
-        drives = [kernel for path in self._option("--drives") for kernel, by_id in BY_ID.items() if by_id == path]
-        temps = {kernel: None if kernel in host.asleep else float(round(host.temps[kernel])) for kernel in drives}
+        drives = self._drives()
+        self._failed_probes = self._failed_probes + 1 if set(drives) & host.away else 0
+        if self._failed_probes >= 5:
+            raise OSError("Failed to get drive temperatures")
+        silent = host.asleep | host.away
+        temps = {kernel: None if kernel in silent else float(round(host.temps[kernel])) for kernel in drives}
         measures = [{"device": f"{kernel} MODEL", "temp_celcius": temp} for kernel, temp in temps.items()]
         for path in (value.split(":")[0] for value in self._option("--hwmons")):  # one that is not there ends it
-            measures.append({"device": f"input {path}", "temp_celcius": int(host.file(path).read_text()) / 1000})
+            if not (text := host.file(path).read_text().strip()).isdigit():
+                raise OSError(f"Failed to get hwmon temp: {text}")  # it reads no sign: a temperature below zero ends it too
+            measures.append({"device": f"input {path}", "temp_celcius": int(text) / 1000})
         log, time = Path(self._option("--temp-log")[0]), datetime.fromtimestamp(int(host.clock.wall()), UTC)
         if time.date() != programs.day:  # the log of the day before is compressed, and another begins
             log.unlink(missing_ok=True)
@@ -602,7 +638,7 @@ class Control:
     settings: Settings
     since: float
     manual: bool = False
-    sensor_lost: bool = False
+    lost: bool = False  # an extra sensor or a drive
 
 
 # ---------------------------
@@ -666,18 +702,18 @@ class Core:
         start_control, start_manual, stop = fans.start_control, fans.start_manual, fans.stop
         start_daemons, apply, reset = self.sup._start_daemons, self.sup.apply, self.sup.reset
 
-        def controlling(settings: Settings, sensor_lost: bool = False) -> None:
-            self.control = Control(settings, clock.now, sensor_lost=sensor_lost)
+        def controlling(settings: Settings, sensor_lost: bool = False, drive_lost: bool = False) -> None:
+            self.control = Control(settings, clock.now, lost=sensor_lost or drive_lost)
             self.used.update(filter(None, map(self.host.output_of, settings.pwms)))
-            start_control(settings, sensor_lost=sensor_lost)
+            start_control(settings, sensor_lost=sensor_lost, drive_lost=drive_lost)
 
         def by_hand(settings: Settings) -> None:
             self.control = Control(settings, clock.now, manual=True)
             start_manual(settings)
 
-        async def stopping(final: bool = False) -> None:
+        async def stopping(leave: bool = False) -> None:
             self.control = None
-            await stop(final)
+            await stop(leave)
             self.touched.clear()
 
         async def starting() -> None:
@@ -787,7 +823,11 @@ class Rules:
         """Whether a safety rule could want full speed now, or nearly."""
         now, drives = self.host.clock.now, bool(self.sup.settings.drives)
         unwatched = self.sup.hddfancontrol.pid is None or now < max(self.programs.hangs_until, self.host.disk_hangs_until)
-        return now < self.core.faulty[1] or drives and (unwatched or self._warm(self.host.temps))
+        return now < self.core.faulty[1] or drives and (unwatched or bool(self._away()) or self._warm(self.host.temps))
+
+    def _away(self) -> set[str]:
+        """The drives of the settings that are gone."""
+        return {kernel for kernel in self.host.away if BY_ID[kernel] in self.sup.settings.drives}
 
     def _warm(self, temps: Mapping[str, float | None]) -> bool:
         """Whether one of these drives is near its maximum."""
@@ -886,16 +926,25 @@ class Rules:
             yield from self._full("though the control loop fails")
 
     def sensor(self) -> Iterator[str | None]:
-        """An extra sensor with a range that is not on the host: full speed, but by hand."""
-        if self.control.sensor_lost and not self.control.manual:
-            yield from self._full("with an extra sensor missing")
+        """An extra sensor with a range, or a drive, that the web UI knows to be gone: full speed, but by hand."""
+        if self.control.lost and not self.control.manual:
+            yield from self._full("with an extra sensor or a drive missing")
+
+    def drive(self) -> Iterator[str | None]:
+        """A drive that is gone: full speed as soon as it can be known, but by hand. hddfancontrol says it at the fifth probe."""
+        if self.core.busy or self.control.manual:
+            return  # after a save the control of before goes on until the programs have stopped
+        reaction = 6 * self.interval + STOP_TIMEOUT + MARGIN_S
+        since = max(self.host.drives_changed, self.control.since, self.programs.hangs_until, self.host.threads_end)
+        if (away := self._away()) and max(since, self.core.faulty[1]) < self.now - reaction:
+            yield from self._full(f"with {sorted(away)} gone")
 
     def calm(self) -> Iterator[str | None]:
         """Every drive cool for long, and nothing wrong: no fan is still at full speed."""
         settings = self.control.settings
         samples = [s for s in self.programs.samples if s.pid == self.sup.hddfancontrol.pid][-20:]
         warm = [t for s in samples for t in s.drives.values() if t is not None and t > settings.drive_temp_min - 3]
-        wrong = self.control.manual or self.control.sensor_lost or warm or len(samples) < 20
+        wrong = self.control.manual or self.control.lost or warm or len(samples) < 20
         if settings.drives and not wrong and self.quiet < self.now - 1200:
             for output in self.ready:
                 yield f"{output} is still at full speed with every drive cool" if _at_full(self.host.read(output)) else None
@@ -922,6 +971,17 @@ class Rules:
             if self.host.usable(output) and since < before:
                 path = self.host.path(output)
                 yield None if path in driven else f"{output}, at {path}, is in the settings but nobody drives it"
+
+    def measured(self) -> Iterator[str | None]:
+        """The drives that are there are measured, whatever happened to another one."""
+        settings, programs = self.sup.settings, self.programs
+        here = {kernel for kernel, by_id in BY_ID.items() if by_id in settings.drives} - self.host.away
+        # The fifth probe, a look for the drives, the pause before the next start of hddfancontrol, and what it takes to end.
+        reaction = 6 * settings.interval_s + PLACE_PERIOD + RESTART_DELAY_MAX + 2 * STOP_TIMEOUT + MARGIN_S
+        trouble = max(programs.fails_until, programs.hangs_until, self.host.threads_end, self.quiet, self.core.started)
+        if here and not self.core.busy and max(self.host.drives_changed, trouble) < self.now - reaction:
+            last = {kernel for sample in programs.samples if sample.at > self.now - reaction for kernel in sample.drives}
+            yield f"{sorted(here - last)} not measured, with {sorted(self._away())} gone" if here - last else None
 
     def foreign(self) -> Iterator[str | None]:
         """An output that nobody drives keeps its value: what is written goes to the chip it is for."""
@@ -1049,8 +1109,8 @@ class Rules:
                 self._judge("stop", [None if left or self._let_go(output) else f"{output} is at {mode} after the stop"])
 
 
-CONTROL_RULES = ("hot", "stale", "stopped", "failed", "sensor", "calm", "taken")
-LOOK_RULES = ("followed", "foreign", "given_back", "pwm_test", "manual_ends", "spin_down", "told", "error")
+CONTROL_RULES = ("hot", "stale", "stopped", "failed", "sensor", "drive", "calm", "taken")
+LOOK_RULES = ("followed", "measured", "foreign", "given_back", "pwm_test", "manual_ends", "spin_down", "told", "error")
 RULES = (*CONTROL_RULES, *LOOK_RULES, "still", "slider", "saved", "stop")
 
 
@@ -1067,8 +1127,8 @@ def _limit(settings: Settings, kernel: str) -> float:
 # kill and reboot, which end a run.
 EVENTS = {
     8: ("heat", "cool", "plug", "save", "slider"),
-    5: ("spike", "sleep", "renumber", "unplug", "accept", "hang", "manual", "automatic", "page"),
-    3: ("crash", "down", "set_clock", "swap", "late", "backup", "meddle", "restart", "test", "stop"),
+    5: ("spike", "sleep", "renumber", "unplug", "accept", "hang", "manual", "automatic", "page", "insert"),
+    3: ("crash", "down", "set_clock", "swap", "late", "backup", "meddle", "restart", "test", "stop", "pull", "sensor"),
     2: (
         "refuse",
         "fault",
@@ -1248,6 +1308,22 @@ class Life:
         """A drive falls asleep, or wakes up. Often the hottest one: a probe that fails gives the same null."""
         hottest = max(DRIVES, key=lambda kernel: self.host.temps[kernel])
         self.host.asleep ^= {hottest if self.rng.random() < 0.5 else self.rng.choice(tuple(DRIVES))}
+
+    async def pull(self, core: Core) -> None:
+        """A drive goes, more often than not one that the fans follow."""
+        here = [kernel for kernel in DRIVES if kernel not in self.host.away]
+        used = [kernel for kernel in here if BY_ID[kernel] in core.sup.settings.drives]
+        if here:
+            self.host.pull(self.rng.choice(used if used and self.rng.random() < 0.7 else here))
+
+    async def insert(self, _core: Core) -> None:
+        """A drive comes back."""
+        if self.host.away:
+            self.host.insert(self.rng.choice(sorted(self.host.away)))
+
+    async def sensor(self, _core: Core) -> None:
+        """The extra sensor cannot be read for a while, or can again."""
+        self.host.chill(self.rng.random() < 0.5)
 
     # The chips and their outputs.
 
@@ -1449,6 +1525,9 @@ class Life:
         for kernel in DRIVES:
             self.host.temps[kernel], self.host.towards[kernel] = 28.0, 27.0
         self.host.asleep.clear()
+        for kernel in sorted(self.host.away):
+            self.host.insert(kernel)
+        self.host.chill(False)
         for output in OWN:
             if output.file in self.host.chips[output.chip].refusing:
                 self.host.refuse(output, False)
@@ -1609,10 +1688,16 @@ def _ignore_lost(
     self: fancontrol.FanController,
     settings: Settings,
     sensor_lost: bool = False,
+    drive_lost: bool = False,
     _start: Callable[..., None] = fancontrol.FanController.start_control,
 ) -> None:
-    """start_control that takes no notice of a sensor that is missing."""
+    """start_control that takes no notice of a sensor or a drive that is missing."""
     _start(self, settings)
+
+
+async def _none_away(self: supervisor.Supervisor, settings: Settings) -> list[str]:
+    """Supervisor._away that finds every drive."""
+    return []
 
 
 # For each rule, a small mistake in the code that must not go unnoticed: what is replaced, and with what.
@@ -1622,9 +1707,11 @@ BREAKS: dict[str, tuple[Any, str, Any]] = {
     "stopped": (supervisor.Supervisor, "_measuring_lost", lambda self: None),
     "failed": (fancontrol.FanController, "_failed", lambda self, err, paths: setattr(self, "error", str(err))),
     "sensor": (fancontrol.FanController, "start_control", _ignore_lost),
+    "drive": (fancontrol.FanController, "start_control", _ignore_lost),
     "calm": (fancontrol, "MAX_DECREASE_PER_STEP", 0.0),
     "taken": (fancontrol.PwmWriter, "_take", _without_mode),
     "followed": (supervisor.Supervisor, "recheck_fans", _nothing),
+    "measured": (supervisor.Supervisor, "_away", _none_away),
     "foreign": (hardware.Hardware, "locate", lambda self, path, chip: path),
     "given_back": (fancontrol.PwmWriter, "restore_owed", lambda self: []),
     "pwm_test": (supervisor.Supervisor, "_watch_test", _nothing),

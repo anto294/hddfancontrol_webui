@@ -23,7 +23,9 @@ temperatures, and a fan that comes back finds them.
 At the first sample of a day hddfancontrol compresses the log of the day before
 (`temps_00000001.jsonl.gz`) and begins another. It keeps that one alone (`TEMP_LOG_KEPT`,
 [why](decisions.md#data)); the ones that releases up to 0.16.0 left are deleted at the next
-start (`drop_old_logs`).
+start (`drop_old_logs`). When it cannot write its log (`/config` is full or read only) it
+ends, and is started again until it can; the folder of the log, when it could not be made,
+is made by the look of every `PLACE_PERIOD` (`_temp_log`, `recheck_fans`).
 
 `templog.py` reads only the last line of that log, and only when its size or mtime
 changed; it keeps the last sample across the daily rotation. It reads in a thread of its
@@ -75,6 +77,27 @@ sample arrives. In manual control too: `_manual_step` takes it as stale temperat
 (`safety_reason` "stale"), so every fan goes to full speed at once instead of after the
 stale limit, and stays there until manual control ends, like any safety of manual
 control.
+
+### A drive that is gone
+
+hddfancontrol (2.1.2, `setup_drives` in its `main.rs`) does not start when one of its
+drives is not there, and ends when one has not answered five probes in a row. So a drive
+whose path leads nowhere (`Supervisor._away`: unplugged, dead, or dropped by its controller)
+is listed in `missing_drives` and left out of the command line (`_measured`), and the others
+are measured, with their ceiling, their alerts and their history. Meanwhile curve and auto
+run every fan at full speed (`start_control(drive_lost=True)`): one that was dropped may go
+on turning, and nobody knows how hot it gets ([why](decisions.md#fan-control)). The look of
+every `PLACE_PERIOD` finds both, a drive that went, since hddfancontrol does not stay up
+(`_astray`), and one that is back, and starts again. The settings keep the drive, and the
+alert `fan_drive_missing` says to take it out if it is gone for good. With every drive gone
+hddfancontrol gets them all: it needs one, and ends until one is there. A drive given by the
+name of an interface (`ata`) is not looked for: hddfancontrol takes those that are there.
+
+A dead drive that is still in `/dev` is not left out. hddfancontrol ends with it, and at each
+new start too, so no drive is measured, every fan is at full speed and the alert is `safety`.
+Its last words in the log name the drive as a rule (`Unable to get drive "/dev/sdb" model
+name`), and so does the alert `smart_error` after the next SMART reading, if it is monitored.
+Tried with 2.1.2 and a drive of `scsi_debug` set offline.
 
 ## Writing the PWM files
 
@@ -153,8 +176,7 @@ and at least the start value for a fan that stands still (`speed_to_pwm`).
 Every `interval` seconds, `FanController._control_step` works out a speed per fan.
 
 **Fan groups.** Each fan follows the drives of its group (`Pwm.drives`), or every
-drive when its group is empty. A drive outside every group belongs to every fan. A fan
-whose drives are all gone follows every drive.
+drive when its group is empty. A drive outside every group belongs to every fan.
 
 **Limits.** Each drive has the common minimum, target and maximum, or its own
 (`Settings.limits_of`).
@@ -211,20 +233,23 @@ its whole path only. A chip on an I2C adapter or a USB device has a number of th
 kernel in its path too (`i2c-1`): should it change, the sensor (or the fan) is reported
 missing until it is chosen again.
 
-A sensor is missing when its chip is gone, or when its file is not there and no chip
-is known to find it by (its hwmon folder had no `device` link, or the chip has a name
-`is_chip_path` refuses). It is listed in `missing_hwmons` and left out of the command
-line of hddfancontrol (`_measured`), which exits when it cannot read one input and
-would measure no drive either. When another input has its old path, it is kept under
-a hwmon number that no temperature input has (`_aside`), as a missing fan is. While
-a missing sensor has a range, curve and auto run every fan at full speed
-(`start_control(sensor_lost=True)`): what it would ask for is unknown. One without a
-range moves no fan, so only its line is gone. The supervisor looks for it every
-`PLACE_PERIOD` (60 s) and after a sensor scan (`recheck_fans`), and restarts with it
-when it is back; the alert is `sensors_missing`. A sensor whose chip goes away while
-hddfancontrol runs makes it exit, and again at each new try: the same look finds it
-missing, and the drives are measured without it. Saving the settings meanwhile keeps
-it, with its chip.
+A sensor is missing when its chip is gone, or when its file is not there and no chip is
+known to find it by (its hwmon folder had no `device` link, or the chip has a name
+`is_chip_path` refuses). One that is there counts as missing as long as it gives no
+temperature that hddfancontrol can read (`Hardware.measurable`: a whole number of
+thousandths, not under zero, or `read_sysfs_temp_milli` ends the program): an error, as
+from a graphics card that sleeps, or a sensor out in the cold. It is listed in
+`missing_hwmons` and left out of the command line of hddfancontrol (`_measured`), which
+exits when it cannot read one input and would measure no drive either. When another input
+has its old path, it is kept under a hwmon number that no temperature input has
+(`_aside`), as a missing fan is. While a missing sensor has a range, curve and auto run
+every fan at full speed (`start_control(sensor_lost=True)`): what it would ask for is
+unknown. One without a range moves no fan, so only its line is gone. The supervisor looks
+for it every `PLACE_PERIOD` (60 s) and after a sensor scan (`recheck_fans`), and restarts
+with it when it is back; the alert is `sensors_missing`. A sensor whose chip goes away
+while hddfancontrol runs makes it exit, and again at each new try: the same look finds it
+missing, and the drives are measured without it. Saving the settings meanwhile keeps it,
+with its chip.
 
 ### Manual
 
@@ -237,6 +262,9 @@ speed, it writes 255 again at every check until manual control ends, so a fan wh
 write failed the first time does not stay slow next to a hot drive. With no drive chosen
 nothing is measured, so there is nothing to watch (`drive_danger`): a hot drive in the
 last line of the log is of a time when drives were chosen, and does not hold the sliders.
+However long the interval of the settings is, the drives are measured at least every
+`WATCH_INTERVAL_S` (60 s) in manual control, and during a PWM test
+([why](decisions.md#fan-control)).
 
 ## Safety rules
 
@@ -252,11 +280,13 @@ These hold in every mode, whatever the settings. They must never be weakened.
 | The core itself stands still: its event loop, for `PATIENCE_S` (30 s) | Every output that it has taken at 255, written by a thread that does nothing else (`watchdog.py`) and again every `BEAT_S` (5 s) until the loop goes on. The log says so |
 | Control ends (stop, apply, exit) | Every output gets its previous mode back, later if its chip is gone at that moment |
 | The disk of `/config` does not answer | The control goes on without it. hddfancontrol, whose log is there, hangs, so no sample comes: every fan at 255, as above, and the alert goes out ([monitoring.md](monitoring.md#history)). A stop gives the fans back all the same |
+| `/config` is full or read only, also at the start | The same: hddfancontrol ends when it cannot write its log, so every fan is at 255 until it can. A banner says why |
 | Control cannot start again: after a save, manual control or a PWM test, or when a chip is back | It is tried again every `PLACE_PERIOD` (60 s) until it works; meanwhile the fans have the mode of their chips |
 | The chip of a chosen fan is missing, also while the web UI runs | Only that fan is left alone (its old path may belong to another chip); the others are controlled and the drives watched |
 | The path of an output is another chip's now | It is not written there, not even for full speed, which goes where its chip is now; the chip is looked for within a minute, and at every start |
 | A fan under control is not in manual mode any more: its chip, or another program, took it back | It is taken again before the next value, which its driver might ignore otherwise |
 | An extra sensor with a range is not on the host | Curve and auto: every fan at 255 until it is back or taken out of the settings; the drives are measured all the same |
+| A drive that the fans follow is not on the host | The same; the other drives are measured |
 
 The fans are always written before the line that says so is logged, and a log that
 fails is dropped (`FanController._log`): a full or broken stdout must never come
@@ -273,20 +303,20 @@ SATA/SAS drive up to 70 °C.
 
 ## The simulated host
 
-`tests/simulation.py` puts these rules to the test on a host that does not exist: the
-real `Supervisor`, `FanController`, `PwmWriter` and `TempLog`, on a fake `/sys` and
-`/dev`, with fake programs and a clock that jumps from one timer to the next, so that
-half a day lasts a few seconds. The fan chips do what the drivers of Linux do with a
-value and with a mode: one is an nct6775, the other an it87 of the older ones, which
-ignores a value in automatic mode and keeps 7 bits of the others (`DriverFile`). Random
-events follow one another: drives that warm up, fall asleep or are not read, chips that
-go, come back and change hwmon number, outputs that refuse a value or a mode or that
-another program takes back, hddfancontrol that ends or hangs, a clock set to another
-time, a `/config` that is full or whose disk does not answer, a `settings.json` that
-cannot be read, threads that cannot be started, an error in the control loop, an event
-loop that stands still, settings saved, also from a page opened before a chip moved,
-sliders, PWM tests, some without an end and some cancelled as they begin, SMART
-self-tests, backups, stops, kills and reboots.
+`tests/simulation.py` puts these rules to the test on a host that does not exist: the real
+`Supervisor`, `FanController`, `PwmWriter` and `TempLog`, on a fake `/sys` and `/dev`,
+with fake programs and a clock that jumps from one timer to the next, so that half a day
+lasts a few seconds. The fan chips do what the drivers of Linux do with a value and with a
+mode: one is an nct6775, the other an it87 of the older ones, which ignores a value in
+automatic mode and keeps 7 bits of the others (`DriverFile`). Random events follow one
+another: drives that warm up, fall asleep, are not read, go and come back, chips that go,
+come back and change hwmon number, outputs that refuse a value or a mode or that another
+program takes back, hddfancontrol that ends or hangs, a clock set to another time, a
+`/config` that is full or whose disk does not answer, a `settings.json` that cannot be
+read, threads that cannot be started, an error in the control loop, an event loop that
+stands still, settings saved, also from a page opened before a chip moved, sliders, PWM
+tests, some without an end and some cancelled as they begin, SMART self-tests, backups,
+stops, kills and reboots.
 
 Every 5 seconds of that clock (`LOOK_PERIOD`) the rules are checked on the files of the
 fans, from what the simulation knows of its host and not from what the code believes:

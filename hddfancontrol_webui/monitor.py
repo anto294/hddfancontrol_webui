@@ -16,6 +16,7 @@ from .aio import cancel_and_wait
 from .alerts import (
     KIND_DRIVE_HOT,
     KIND_DRIVE_MISSING,
+    KIND_FAN_DRIVE_MISSING,
     KIND_FAN_STALLED,
     KIND_FAN_UNWRITABLE,
     KIND_FAN_WEAR,
@@ -59,9 +60,10 @@ SMART_COUNTS = (
     "crc_errors",
     "media_errors",
 )
-# Drive temperatures older than this say nothing about now (the safety
-# alert of the fan controller covers them).
+# Drive temperatures older than this, and than FRESH_SAMPLE_INTERVALS intervals of the settings, say nothing about
+# now (the safety alert of the fan controller, which goes by them for as many intervals, covers them).
 FRESH_SAMPLE_SECONDS = 600.0
+FRESH_SAMPLE_INTERVALS = 3
 # The meta key of the last summary sent, as "<expression>|<timestamp>". A
 # summary covers the time since the run before (at most MAX_SUMMARY_DAYS).
 SUMMARY_KEY = "summary_last"
@@ -439,10 +441,8 @@ class Monitor:
         nothing about the drives, as for the missing drive alert.
         """
         data = self.smart()
-        if self.hardware.drives(full=False):
-            for device, info in data.items():
-                if not self.hardware.dev_exists(device):
-                    info["missing"] = True
+        for device in self.gone(data):
+            data[device]["missing"] = True
         now = time.time()
         for device, info in data.items():
             info["health"] = assess(info, self.history.smart_history(device), now)
@@ -590,7 +590,9 @@ class Monitor:
         if self.alerts is not None:
             raised = sum(1 for ts, _ in self.alerts.raised if ts >= since)
             lines.append(render(lang, "summary.alerts", {"count": raised, "active": len(self.alerts.active)}))
-        smart = [data.get("status") for data in self.smart().values()]
+        data = self.smart()
+        gone = self.gone(data)  # what they said last is of another day: an alert tells of them
+        smart = [info.get("status") for device, info in data.items() if device not in gone]
         if smart:
             lines.append(
                 render(
@@ -693,7 +695,9 @@ class Monitor:
         count = self._sensors()  # before the sample
         latest = self.temp_log.latest()
         age = None if latest is None else time.time() - datetime.fromisoformat(latest["time"]).timestamp()
-        if latest is not None and age is not None and age < FRESH_SAMPLE_SECONDS and settings.drives:
+        # With an interval of 10 minutes or more every sample gets older than FRESH_SAMPLE_SECONDS before the next one.
+        fresh = max(FRESH_SAMPLE_SECONDS, FRESH_SAMPLE_INTERVALS * settings.interval_s)
+        if latest is not None and age is not None and age < fresh and settings.drives:
             self._hot_sample_at = now - max(0.0, age)
             # A null reading (sleeping, or a probe that failed during a scrub) keeps the drive's last
             # temperature for NULL_HOLD_INTERVALS, as for the fans: a failed probe must not end the
@@ -719,7 +723,7 @@ class Monitor:
         elif latest is None and settings.drives and self._hot_sample_at is not None:
             # hddfancontrol just started again (settings saved, restart, PWM test): no sample is not a
             # drive that cooled down, so the alert waits for the next one, as long as a sample is fresh.
-            if now - self._hot_sample_at < FRESH_SAMPLE_SECONDS:
+            if now - self._hot_sample_at < fresh:
                 for key, alert in list(active.items()):
                     if alert["kind"] == KIND_DRIVE_HOT:
                         found[key] = (KIND_DRIVE_HOT, dict(alert["params"]))
@@ -768,16 +772,21 @@ class Monitor:
             found["safety"] = (KIND_SAFETY, {})
 
         by_id = {i: drive for drive in drives.values() for i in drive.ids}
-        # A monitored drive that is not on the host any more (unplugged, dead,
-        # dropped by its controller). Without any drive listed, /dev is not
-        # readable here: that says nothing about the drives.
+        # A drive that is monitored, or that the fans follow, is not on the host any
+        # more (unplugged, dead, dropped by its controller). For the fans it is full
+        # speed (Supervisor.missing_drives), unless nothing drives them (read_only).
+        # Without any drive listed, /dev is not readable here: that says nothing
+        # about the drives.
         missing = set()
+        follow = settings.complete and mode != "read_only"
+        followed = [drive for drive in settings.drives if follow and drive.startswith("/")]
         if drives:
-            for device in settings.monitor_drives:
+            for device in dict.fromkeys((*settings.monitor_drives, *followed)):
                 if not self.hardware.dev_exists(device):
                     missing.add(device)
                     name = self._drive_name([device], os.path.basename(device))
-                    found[f"missing:{device}"] = (KIND_DRIVE_MISSING, {"drive": name})
+                    about = KIND_FAN_DRIVE_MISSING if device in followed else KIND_DRIVE_MISSING
+                    found[f"missing:{device}"] = (about, {"drive": name})
         for device, data in self.smart().items():
             if device in missing:
                 continue
@@ -862,10 +871,24 @@ class Monitor:
             return await asyncio.to_thread(self.smart)
 
     async def _read_drives(self, devices: Iterable[str], now: float) -> None:
-        """Read the SMART data of these drives and keep it, and note which run a self-test. _smart_lock is held."""
+        """Read the SMART data of these drives and keep it, and note which run a self-test. _smart_lock is held.
+
+        One that is gone keeps its last data, the last there will ever be of
+        a drive that died: the alert says that it is not there.
+        """
         previous = await asyncio.to_thread(self.smart)
+        gone = await asyncio.to_thread(self.gone, previous)
         for device in devices:
-            data = await self._smart_reader(device)
+            if device in gone:
+                self._under_test.pop(device, None)
+                continue
+            job = f"reading the SMART data of {os.path.basename(device)}"
+            try:
+                data = await self._smart_reader(device)
+                self._worked(job)
+            except Exception as err:  # one drive never keeps the others from being read
+                self._failed(job, err)
+                data = {"status": STATUS_ERROR, "messages": [f"{type(err).__name__}: {err}"]}
             self._note_test(device, data, now)
             if data.get("status") == STATUS_STANDBY and device in previous:
                 old = previous[device]
@@ -878,6 +901,12 @@ class Monitor:
             fresh = data.get("status") not in (STATUS_STANDBY, STATUS_ERROR)
             await asyncio.to_thread(self._save_smart, device, data, int(time.time()), trend_values(data) if fresh else {})
         await self._tell_tests(now)
+
+    def gone(self, devices: Iterable[str]) -> set[str]:
+        """Those of these drives that are not on the host. None without any drive listed: /dev is not readable then. Blocking."""
+        if not self.hardware.drives(full=False):
+            return set()
+        return {device for device in devices if not self.hardware.dev_exists(device)}
 
     def _note_test(self, device: str, data: dict[str, Any], now: float) -> None:
         """Whether the drive runs a self-test, from a reading of it: one that failed says nothing, for up to LONG_TEST_GUARD."""

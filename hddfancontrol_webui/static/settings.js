@@ -100,14 +100,15 @@ function renderSettings() {
   renderModeHelp();
   renderHistoryHint();
 
-  // Drives: one row per drive found, with the name to use and its own spin-down time.
+  // Drives: one row per drive, with the name to use and its own spin-down time.
   const drives = $("drive-list");
   drives.replaceChildren(
     headRow(t("settings.drive_controls"), t("settings.drive_monitor"), t("settings.drive"), t("labels.label"), t("settings.drive_name"), t("settings.spin_down_own")),
   );
   const known = new Set();
-  for (const drive of state.hardware.drives) {
+  for (const drive of driveRows(settings)) {
     drive.ids.forEach((id) => known.add(id));
+    const about = drive.gone ? t("bays.missing") : `${drive.model} · ${fmtBytes(drive.size_bytes)}${drive.rotational === false ? " · SSD" : ""}`;
     const controls = drive.ids.find((id) => settings.drives.includes(id));
     const monitored = drive.ids.find((id) => settings.monitor_drives.includes(id));
     const chosen = controls || monitored;
@@ -119,7 +120,7 @@ function renderSettings() {
         { "data-drive": drive.name },
         el("td", {}, el("input", { type: "checkbox", name: "drive_use", checked: Boolean(controls), "aria-label": `${t("settings.drive_controls")} · ${drive.name}` })),
         el("td", {}, el("input", { type: "checkbox", name: "drive_monitor", checked: Boolean(monitored), "aria-label": `${t("settings.drive_monitor")} · ${drive.name}` })),
-        el("td", {}, el("strong", { text: drive.name }), " ", el("span", { class: "muted small", text: `${drive.model} · ${fmtBytes(drive.size_bytes)}${drive.rotational === false ? " · SSD" : ""}` })),
+        el("td", {}, el("strong", { text: shortPath(drive.name) }), " ", el("span", { class: drive.gone ? "error small" : "muted small", text: about })),
         el("td", {}, labelInput(chosen || drive.ids[0], driveLabelById(drive.ids[0]))),
         el("td", {}, select),
         el("td", {}, numberInput("drive_spin", own, { min: 0, max: 86400, placeholder: settings.spin_down_time_s, "aria-label": t("settings.spin_down_own") })),
@@ -209,18 +210,26 @@ function settingsTouched() {
   return Boolean(active && active.matches("#settings-form input, #settings-form select")) || formFields() !== state.formDrawn;
 }
 
+// The drives of the table: those of the host, then the chosen ones that are not on it now,
+// to take them out. Such a one has its path for a name (as in chosenDrives).
+function driveRows(settings) {
+  const known = new Set(state.hardware.drives.flatMap((drive) => drive.ids));
+  const gone = settings.drives.filter((id) => id.startsWith("/dev/disk/by-id/") && !known.has(id));
+  return [...state.hardware.drives, ...gone.map((id) => ({ name: id, ids: [id], gone: true }))];
+}
+
 // The drives that control the fans as the form now stands, as {key, kernel, id, name}:
-// those ticked in the drive table, then the paths under "Other drives" (a drive that is
-// not on the host now, or given by another name), whose key is the path. Without those,
-// a save while a drive is away would drop its own limits and its fan groups. An
-// interface name such as "ata" is many drives: it has neither.
+// those ticked in the drive table, then the paths under "Other drives" (a drive given by
+// another name). The key of one that is not on the host now, or not in the table, is its
+// path. Without those, a save while a drive is away would drop its own limits and its fan
+// groups. An interface name such as "ata" is many drives: it has neither.
 function chosenDrives() {
   const chosen = [];
   for (const line of $("drive-list").querySelectorAll("tr[data-drive]")) {
     if (!line.querySelector("[name=drive_use]").checked) continue;
     const drive = state.hardware.drives.find((d) => d.name === line.dataset.drive);
     const id = line.querySelector("[name=drive_id]").value;
-    chosen.push({ key: line.dataset.drive, kernel: line.dataset.drive, id, name: driveLabelById(id) || shortModel(drive ? drive.model : "") || line.dataset.drive });
+    chosen.push({ key: line.dataset.drive, kernel: drive ? drive.name : "", id, name: driveLabelById(id) || shortModel(drive ? drive.model : "") || shortPath(line.dataset.drive) });
   }
   for (const id of new Set(otherDrives())) {
     if (id.startsWith("/")) chosen.push({ key: id, kernel: "", id, name: driveLabelById(id) || shortPath(id) });
@@ -330,10 +339,11 @@ function collectSettings() {
 
   doc.drives = [];
   doc.spin_down_drives = {};
-  // Monitored drives that are not on the host now stay monitored.
-  const found = new Set(state.hardware.drives.flatMap((drive) => drive.ids));
+  // Monitored drives that are neither on the host now nor in the table stay monitored.
+  const lines = [...$("drive-list").querySelectorAll("tr[data-drive]")];
+  const found = new Set([...state.hardware.drives.flatMap((drive) => drive.ids), ...lines.map((line) => line.querySelector("[name=drive_id]").value)]);
   doc.monitor_drives = (state.settings ? state.settings.monitor_drives : []).filter((id) => !found.has(id));
-  for (const line of $("drive-list").querySelectorAll("tr[data-drive]")) {
+  for (const line of lines) {
     const id = line.querySelector("[name=drive_id]").value;
     if (line.querySelector("[name=drive_monitor]").checked) doc.monitor_drives.push(id);
     if (!line.querySelector("[name=drive_use]").checked) continue;

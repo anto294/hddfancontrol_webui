@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import json
 import socket
 import sqlite3
 import threading
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +21,7 @@ from aiohttp.test_utils import TestServer
 from hddfancontrol_webui import alerts as alerts_module
 from hddfancontrol_webui import fancontrol
 from hddfancontrol_webui import notify as notify_module
-from hddfancontrol_webui.alerts import NOTE_GRACE_S, RAISED_KEY, URGENT_KINDS, Alerts, render
+from hddfancontrol_webui.alerts import GIVE_UP_S, LATE_S, NOTE_GRACE_S, RAISED_KEY, URGENT_KINDS, Alerts, render
 from hddfancontrol_webui.hardware import Hardware
 from hddfancontrol_webui.history import History
 from hddfancontrol_webui.monitor import FAN_STALL_SECONDS, FAN_WRITE_SECONDS, SPUN_KEY, Monitor
@@ -215,12 +217,182 @@ async def test_alerts_without_address_or_with_a_failing_one() -> None:
     await alerts.stop()
 
 
+async def test_a_message_that_cannot_be_delivered_now_is_tried_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """After a power cut the NAS is up before the router: what it has to say goes out as soon as it can, in order, with its time.
+
+    It was lost with the first try, and an alert that stays on is told once.
+    """
+    monkeypatch.setattr(alerts_module, "RETRY_S", 0.01)
+    monkeypatch.setattr(alerts_module, "RETRY_MAX_S", 0.02)
+    tries: list[tuple[str, str]] = []
+    logs: list[str] = []
+    clock, down = {"now": 1_800_000_000.0, "up": 50.0}, {"on": True}
+
+    async def sender(url: str, fmt: str, text: str, urgent: bool) -> None:
+        tries.append((url, text))
+        if down["on"]:
+            raise NotifyError("cannot connect", again=True)
+
+    async def tried(count: int) -> None:
+        for _ in range(500):
+            if len(tries) >= count:
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError(tries)
+
+    settings = Settings(notify_url="https://x.example/a")
+    alerts = Alerts(lambda: settings, logs.append, sender, clock=lambda: clock["now"], uptime=lambda: clock["up"])
+    await alerts.update({"hot:sda": ("drive_hot", {"drive": "sda", "temp": "51", "max": "50"})})
+    await alerts.update({})
+    await tried(4)
+    assert {text for _, text in tries} == {tries[0][1]} and tries[0][1].startswith("sda is at 51")  # the second one waits
+    # The clock was set meanwhile, and the address is another one: that of now, and the time by the clock of now.
+    clock["now"], clock["up"] = 1_900_000_000.0, 50.0 + LATE_S
+    settings = Settings(notify_url="https://x.example/b")
+    down["on"] = False
+    tries.clear()
+    await alerts.flush()
+    late = time.strftime("[%d/%m %H:%M] ", time.localtime(1_900_000_000.0 - LATE_S))
+    assert [url for url, _ in tries] == ["https://x.example/b"] * 2
+    assert tries[0][1].startswith(f"{late}sda is at 51") and tries[1][1].startswith(f"{late}Back to normal")
+    assert [line for line in logs if "notification" in line] == [
+        "WARNING: cannot send the notification, trying again: cannot connect",
+        "The notification that could not be sent was delivered",
+    ]
+    await alerts.stop()
+
+
+async def test_a_message_is_given_up_in_the_end(monkeypatch: pytest.MonkeyPatch) -> None:
+    """When it is a day old, when the server says that trying again is of no use, or when nobody wants messages any more."""
+    monkeypatch.setattr(alerts_module, "RETRY_S", 0.01)
+    tries: list[str] = []
+    logs: list[str] = []
+    clock, error = {"up": 0.0}, NotifyError("HTTP 503", again=True)
+
+    async def sender(url: str, fmt: str, text: str, urgent: bool) -> None:
+        tries.append(text)
+        raise error
+
+    settings = Settings(notify_url="https://x.example/")
+    alerts = Alerts(lambda: settings, logs.append, sender, uptime=lambda: clock["up"])
+    await alerts.update({"safety": ("safety", {})})
+    await asyncio.sleep(0.05)
+    assert len(tries) >= 2 and len(logs) == 2  # the alert, and the first failure alone
+    clock["up"] = GIVE_UP_S
+    await alerts.flush()
+    assert logs[-1] == "WARNING: cannot send the notification: HTTP 503"
+    tries.clear()
+    error = NotifyError("HTTP 404")
+    await alerts.update({})
+    await alerts.flush()
+    assert len(tries) == 1 and logs[-1] == "WARNING: cannot send the notification: HTTP 404"
+    error = NotifyError("timeout", again=True)
+    await alerts.update({"safety": ("safety", {})})
+    await asyncio.sleep(0.03)
+    settings = Settings()
+    await alerts.flush()
+    assert logs[-1] == "WARNING: cannot send the notification, trying again: timeout"
+    await alerts.stop()
+
+
+async def test_a_new_try_respects_the_quiet_hours(monkeypatch: pytest.MonkeyPatch) -> None:
+    """They begin while a message cannot be delivered: one that is not urgent goes with those of the night, at their end."""
+    monkeypatch.setattr(alerts_module, "RETRY_S", 0.01)
+    sent: list[str] = []
+    evening = time.mktime((2026, 12, 26, 21, 59, 0, 0, 0, -1))
+    clock, down = {"now": evening}, {"on": True}
+
+    async def sender(url: str, fmt: str, text: str, urgent: bool) -> None:
+        if down["on"]:
+            raise NotifyError("cannot connect", again=True)
+        sent.append(text)
+
+    settings = Settings(notify_url="https://x.example/", notify_quiet="* 22-23,0-6 * * *")
+    alerts = Alerts(lambda: settings, lambda _: None, sender, clock=lambda: clock["now"], uptime=lambda: clock["now"])
+    worn = {"wear:p": ("fan_wear", {"fan": "Back", "percent": "17"})}
+    await alerts.update(worn)
+    await asyncio.sleep(0.03)
+    clock["now"] += 3600
+    hot = {"hot:sda": ("drive_hot", {"drive": "sda", "temp": "51", "max": "50"})}
+    await alerts.update({**worn, **hot})
+    await asyncio.sleep(0.03)
+    down["on"] = False
+    await alerts.flush()
+    assert len(sent) == 1 and sent[0].startswith("sda is at 51")
+    clock["now"] = evening + 9 * 3600 + 60
+    await alerts.update({**worn, **hot})
+    await alerts.flush()
+    assert len(sent) == 2 and "[26/12 21:59] Back" in sent[1]
+    await alerts.stop()
+
+
+async def test_the_next_message_and_a_new_address_do_not_wait() -> None:
+    """The pause between two tries gets long: another message, or an address put right, ends it."""
+    tries: list[str] = []
+
+    async def sender(url: str, fmt: str, text: str, urgent: bool) -> None:
+        tries.append(url)
+        raise NotifyError("cannot connect", again=True)
+
+    settings = Settings(notify_url="https://x.example/a")
+    alerts = Alerts(lambda: settings, lambda _: None, sender)
+    for address, conditions in (("a", {"safety": ("safety", {})}), ("a", {}), ("a", {}), ("b", {}), ("b", {})):
+        settings = Settings(notify_url=f"https://x.example/{address}")
+        await alerts.update(conditions)
+        await asyncio.sleep(0.02)
+    assert tries == ["https://x.example/a", "https://x.example/a", "https://x.example/b"]
+    await alerts.stop()
+
+
+async def test_no_reminders_pile_up_behind_a_message(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hours without a line give the late message and one reminder, not one for each of those hours."""
+    monkeypatch.setattr(alerts_module, "RETRY_S", 0.01)
+    sent: list[str] = []
+    clock, down = {"now": local(12)}, {"on": True}
+
+    async def sender(url: str, fmt: str, text: str, urgent: bool) -> None:
+        if down["on"]:
+            raise NotifyError("cannot connect", again=True)
+        sent.append(text)
+
+    settings = Settings(notify_url="https://x.example/", notify_repeat_h=1)
+    alerts = Alerts(lambda: settings, lambda _: None, sender, clock=lambda: clock["now"], uptime=lambda: clock["now"])
+    hot = {"hot:sda": ("drive_hot", {"drive": "sda", "temp": "51", "max": "50"})}
+    for _ in range(6):
+        await alerts.update(hot)
+        await asyncio.sleep(0.03)
+        clock["now"] += 3600
+    down["on"] = False
+    await alerts.flush()
+    assert len(sent) == 1 and sent[0].startswith("[02/03 12:00] sda is at 51")
+    for _ in range(2):  # the second look has nothing to add
+        await alerts.update(hot)
+        await alerts.flush()
+    assert len(sent) == 2 and sent[1].startswith("Still going on after 6 h: sda")
+    await alerts.stop()
+
+
+@pytest.mark.parametrize(("status", "again"), [(500, True), (503, True), (429, True), (408, True), (404, False), (301, False)])
+async def test_what_may_work_later(allow_loopback: None, status: int, again: bool) -> None:
+    """A server that has trouble, or no time, may take the message later; one that refuses it will refuse it tomorrow too."""
+
+    async def answer(_: web.Request) -> web.Response:
+        return web.Response(status=status)
+
+    app = web.Application()
+    app.router.add_post("/", answer)
+    async with TestServer(app) as server:
+        with pytest.raises(NotifyError) as caught:
+            await send(str(server.make_url("/")), "json", "text", True)
+        assert caught.value.again is again
+        address = str(server.make_url("/"))
+    with pytest.raises(NotifyError) as gone:
+        await send(address, "json", "text", True)  # nobody listens there any more
+    assert gone.value.again
+
+
 async def test_slow_notifications_do_not_hold_the_monitor_up() -> None:
     """update() returns at once; messages go out in order; a full queue drops and logs."""
-    import asyncio
-
-    from hddfancontrol_webui import alerts as alerts_module
-
     gate = asyncio.Event()
     sent: list[str] = []
     logs: list[str] = []
@@ -403,6 +575,36 @@ def test_conditions_hot_drive(tmp_path: Path, fake_sys: Path, fake_dev: Path, mo
     assert HOT not in monitor.conditions({})  # 40 under its own 60
     monkeypatch.setattr("hddfancontrol_webui.monitor.FRESH_SAMPLE_SECONDS", 1)
     assert HOT not in monitor.conditions({})  # an old sample says nothing
+    monitor.history.close()
+
+
+async def test_a_hot_drive_measured_seldom_is_one_alert(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With an interval of 15 minutes the last sample is older than 10 most of the time: it still says what is known.
+
+    The alert was over 10 minutes after each sample, and started again at
+    the next: two messages per interval, one of them untrue.
+    """
+    start = 1_800_000_000
+    clock = {"now": start}
+    monkeypatch.setattr("hddfancontrol_webui.monitor.time.time", lambda: clock["now"])
+    monitor = conditions_monitor(tmp_path, fake_sys, fake_dev)
+    monitor._settings = lambda: from_dict({"drives": [DRIVE], "drive_temp_max": 50, "interval_s": 900})
+    began: list[int] = []
+    alerts = Alerts(monitor._settings, lambda line: began.append(clock["now"] - start), clock=lambda: clock["now"])
+    monitor.alerts = alerts
+    for now in range(0, 2700, 30):
+        clock["now"] = start + now
+        if now % 900 == 0:
+            when = datetime.fromtimestamp(clock["now"], UTC).isoformat()
+            sample = {"time_utc": when, "measures": [{"device": "sda ST", "temp_celcius": 55.0}]}
+            monitor.temp_log.path.write_text(json.dumps(sample) + "\n")
+        await alerts.update(monitor.conditions({}, now=clock["now"]))
+    assert began == [0]  # and it was never over
+    clock["now"] = start + 1800 + 2700  # three intervals without a sample
+    await alerts.update(monitor.conditions({}, now=clock["now"]))
+    assert began == [0, 4500] and not alerts.active
     monitor.history.close()
 
 
@@ -645,6 +847,17 @@ def test_conditions_missing_drive_and_unreadable_smart(tmp_path: Path, fake_sys:
     monitor.history.save_smart(nvme, {"status": "error", "messages": ["Smartctl open device failed"]})
     found = monitor.conditions({})
     assert found["missing:" + gone] == ("drive_missing", {"drive": "ata-Gone_123"})
+    # The fans follow it: they are at full speed, and it cannot be archived before it is taken out of their drives.
+    fans = {"pwms": [{"path": PWM1, "start": 200, "stop": 60}]}
+    followed = from_dict({"drives": [DRIVE, gone, "ata"], "monitor_drives": [DRIVE], **fans})
+    monitor._settings = lambda: followed
+    assert monitor.conditions({})["missing:" + gone] == ("fan_drive_missing", {"drive": "ata-Gone_123"})
+    assert "fan_drive_missing" in URGENT_KINDS
+    # With /sys read only nobody drives the fans: only a monitored drive is told of, and not of full speed.
+    assert "missing:" + gone not in monitor.conditions({"mode": "read_only"})
+    without_fans = from_dict({"drives": [DRIVE, gone], "monitor_drives": [DRIVE, gone]})
+    monitor._settings = lambda: without_fans
+    assert monitor.conditions({})["missing:" + gone][0] == "drive_missing"
     assert "smart_error:" + gone not in found  # missing says it all
     assert found["smart_error:" + nvme] == (
         "smart_error",
@@ -715,6 +928,48 @@ async def test_a_restart_keeps_the_notes(tmp_path: Path) -> None:
     assert set(again.acks) == set(store.notes()) == {"wear:p"}
     await again.update({**wear, **hot})
     assert [a["acknowledged"] for a in again.status()] == [True, False]
+    store.close()
+
+
+async def test_notes_are_read_as_soon_as_they_can_be(tmp_path: Path) -> None:
+    """A database that cannot be opened at the start (a full /config) stops nothing; its notes and counts come later.
+
+    Until then what was taken note of shows again. A note of this run counts
+    more than the one saved, and those of alerts that are over end after
+    the same wait as at a start.
+    """
+    settings = Settings()
+    path = tmp_path / "history.db"
+    wear = {"wear:p": ("fan_wear", {"fan": "Back", "percent": "17"})}
+    crc = {"smart:a": ("smart_warning", {"drive": "a", "counts": {"crc_errors": 5}})}
+    worse = {"smart:a": ("smart_warning", {"drive": "a", "counts": {"crc_errors": 6}})}
+    store = History(path)
+    first = Alerts(lambda: settings, lambda _: None, store=store, clock=lambda: 1000.0)
+    await first.update({**wear, **crc, "gone": ("safety", {})})
+    assert all(first.ack(key) for key in ("wear:p", "smart:a", "gone"))
+    store.close()
+
+    aside = path.rename(tmp_path / "aside")
+    path.mkdir()
+    store, uptime = History(path), {"now": 0.0}
+    again = Alerts(lambda: settings, lambda _: None, store=store, clock=lambda: 2000.0, uptime=lambda: uptime["now"])
+    await again.update({**wear, **worse})
+    assert [alert["acknowledged"] for alert in again.status()] == [False, False]
+    again.acks["smart:a"] = again.signature("smart:a", *worse["smart:a"])  # noted, though it could not be saved
+    path.rmdir()
+    aside.rename(path)
+    uptime["now"] = 5000.0
+    await again.update({**wear, **worse})
+    assert [alert["acknowledged"] for alert in again.status()] == [True, True]
+    assert set(again.acks) == {"wear:p", "smart:a", "gone"}
+    assert again.raised == [(1000.0, "fan_wear"), (1000.0, "smart_warning"), (1000.0, "safety")] + [
+        (2000.0, "fan_wear"),
+        (2000.0, "smart_warning"),
+    ]
+    assert json.loads(store.get_meta(RAISED_KEY) or "") == [[ts, kind] for ts, kind in again.raised]
+    uptime["now"] += NOTE_GRACE_S
+    await again.update({**wear, **worse})
+    assert set(again.acks) == set(store.notes()) == {"wear:p", "smart:a"}
     store.close()
 
 

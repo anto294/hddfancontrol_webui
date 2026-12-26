@@ -42,7 +42,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import aiohttp
-from aiohttp import web
+from aiohttp import web, web_response
+from aiohttp.http_exceptions import HttpProcessingError
 
 from .auth import SESSION_COOKIE, SESSION_LIFETIME, AuthError, AuthStore
 from .const import (
@@ -58,6 +59,11 @@ from .httputil import json_error, read_json
 from .tls import DualListener, TlsError, ssl_context
 
 _LOGGER = logging.getLogger(__name__)
+
+# What the gateway calls itself: no name or version of the server software for a scanner. aiohttp answers a request that is
+# no valid HTTP by itself, before any of our code (hide_server), with the name of this module.
+SERVER_NAME = "hddfancontrol-webui"
+web_response.SERVER_SOFTWARE = SERVER_NAME  # type: ignore[attr-defined]  # imported there, not exported
 
 Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
 
@@ -338,6 +344,48 @@ class RefusalLog:
 
 
 # ---------------------------
+#   first_this_hour
+# ---------------------------
+def first_this_hour(seen: dict[str, float], key: str) -> bool:
+    """Whether an address or a name was not in seen for REFUSED_LOG_PERIOD; it is now. seen never grows without end."""
+    now = time.monotonic()
+    if now - seen.get(key, -REFUSED_LOG_PERIOD) < REFUSED_LOG_PERIOD:
+        return False
+    if len(seen) > LOGIN_MAX_ADDRESSES:
+        seen.clear()
+    seen[key] = now
+    return True
+
+
+# ---------------------------
+#   MalformedRequests
+# ---------------------------
+class MalformedRequests(logging.Filter):
+    """One line of the RefusalLog for a request that is no valid HTTP, once an hour for each address, instead of aiohttp's own.
+
+    aiohttp logs each with its traceback, a dozen lines, before any login:
+    a scanner of the network, or a device that speaks something else, would
+    push everything else out of the log. An error of ours goes on to the log.
+    """
+
+    def __init__(self, refusals: RefusalLog) -> None:
+        """Write there."""
+        super().__init__()
+        self._refusals = refusals
+        self._seen: dict[str, float] = {}
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        """Whether a record of aiohttp's server is logged as it is."""
+        error = record.exc_info[1] if record.exc_info else None
+        if not isinstance(error, HttpProcessingError):
+            return True
+        address = str(record.args[0]) if isinstance(record.args, tuple) and record.args else "?"
+        if first_this_hour(self._seen, address):
+            self._refusals.write(f"Refused a request of {address}: it is no valid HTTP ({type(error).__name__})")
+        return False
+
+
+# ---------------------------
 #   SetupCode
 # ---------------------------
 class SetupCode:
@@ -586,12 +634,7 @@ def admit_address(app: web.Application, address: str) -> bool:
     if allowed(address, app[ALLOW]):
         return True
     address = address or "?"
-    refused = app[REFUSED]
-    now = time.monotonic()
-    if now - refused.get(address, -REFUSED_LOG_PERIOD) >= REFUSED_LOG_PERIOD:
-        if len(refused) > LOGIN_MAX_ADDRESSES:
-            refused.clear()
-        refused[address] = now
+    if first_this_hour(app[REFUSED], address):
         app[REFUSAL_LOG].write(f"Refused {address}: not in WEBUI_ALLOW{refused_hint(address)}")
     return False
 
@@ -614,12 +657,7 @@ async def host_check(request: web.Request, handler: Handler) -> web.StreamRespon
         return web.Response(status=400, text="Bad Request")
     if host_allowed(host, request.app[HOSTS]):
         return await handler(request)
-    refused = request.app[REFUSED_HOSTS]
-    now = time.monotonic()
-    if now - refused.get(host, -REFUSED_LOG_PERIOD) >= REFUSED_LOG_PERIOD:
-        if len(refused) > LOGIN_MAX_ADDRESSES:
-            refused.clear()
-        refused[host] = now
+    if first_this_hour(request.app[REFUSED_HOSTS], host):
         request.app[REFUSAL_LOG].write(
             f"Refused the host name {host[:100]!r}: not a name of the LAN (if it is yours, set WEBUI_HOSTS={host[:100]})"
         )
@@ -1040,8 +1078,7 @@ def create_gateway(
     app.cleanup_ctx.append(core_session)
 
     async def hide_server(request: web.Request, response: web.StreamResponse) -> None:
-        # No name or version of the server software for a scanner.
-        response.headers["Server"] = "hddfancontrol-webui"
+        response.headers["Server"] = SERVER_NAME
 
     app.on_response_prepare.append(hide_server)
     router = app.router
@@ -1145,6 +1182,8 @@ async def _serve(app: web.Application, host: str, port: int, context: ssl.SSLCon
     seconds and would bury everything else.
     """
     runner = web.AppRunner(app, access_log=logging.getLogger("aiohttp.access") if access_log else None, handle_signals=False)
+    malformed, server_log = MalformedRequests(app[REFUSAL_LOG]), logging.getLogger("aiohttp.server")
+    server_log.addFilter(malformed)
     await runner.setup()
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -1164,6 +1203,7 @@ async def _serve(app: web.Application, host: str, port: int, context: ssl.SSLCon
         if listener is not None:
             await listener.close()
         await runner.cleanup()
+        server_log.removeFilter(malformed)
 
 
 if __name__ == "__main__":  # pragma: no cover

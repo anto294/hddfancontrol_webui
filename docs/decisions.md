@@ -110,7 +110,9 @@ without a range never moved a fan, so losing it slows nothing down and speeds no
 up. The drives and the sensors of a sample are told apart by counting the sensors, so
 every reader counts those of `Supervisor.sensors`: counted on the settings, the last
 drive of each sample would be taken for the missing sensor, and its hot alert missed.
-(2026-12-18)
+(2026-12-18) So is one that is there and gives nothing hddfancontrol can read: it ended at an
+error of the sensor or at a temperature under zero just as at a missing file, again and
+again, with no drive measured and nothing that named the sensor. (2026-12-26)
 
 **The sensor of an NVMe drive is found by the address of the drive, not by the number
 of its controller.** When the chip recorded is not there, `Hardware.locate` takes
@@ -212,6 +214,13 @@ logged as errors when they fail, and the start goes on; an apply fails only when
 settings themselves cannot be saved. Why: after a reboot with a full or read-only
 `/config`, an `OSError` used to stop the whole start (no fan control, no hddfancontrol,
 mode "stopped") with no retry; the next start finds the chip again anyway. (2026-11-20)
+The core itself did not start then, all the same, up to 0.17.0: `History` could not open its
+database and ended it, in a container again and again, and the gateway's folder did so when
+`/tmp` had no room either. Tried with the image of 0.17.0 and a `/config` of 4 MB filled to
+the end. Whatever the start needs of `/config` or of a temporary folder now has a way to go
+on without, and `tests/test_core.py` starts the whole core on a `/config` that cannot be
+written. The fans are at full speed meanwhile: hddfancontrol ends when it cannot write its
+log, and without a sample nobody knows how hot the drives are. (2026-12-26)
 
 **A start of fan control that fails is tried again until it works.** `startup` waits 5 s,
 then twice as long up to a minute. Why: an error there was logged once and the fans
@@ -413,6 +422,30 @@ sensor that went away left the drives without a temperature, and the fans at ful
 until then. Now a chip is found within a minute, and one that goes away is reported missing.
 (2026-12-24)
 
+**A drive that is gone is left out of the measuring, and counts as full speed.** Why:
+hddfancontrol does not start with a drive that is not there, so when one of eight died the
+other seven had no temperature either: no hot alert, no history, an empty page, just when a
+drive had failed. It took somebody to take the dead one out of the settings. The fans went to
+full speed, for want of any temperature, and they still do: what a drive that nobody can
+measure would ask for is unknown, as for a sensor that is not there (2026-12-18), and one
+that its controller dropped may go on turning. Rejected: letting the fans follow the drives
+that are left. It would be quieter until the new drive arrives, but it slows the fans down
+when less is known than before; whoever takes the drive out in **Settings** says so. The
+simulated host had no drive that goes: two rules more look at it now. (2026-12-26)
+
+**Whether the fans stay at full speed at the stop is up to the settings in force.** The
+supervisor tells the fan controller (`stop(leave=…)`), which went by the settings it had been
+started with. Why: `RESTORE_FAN_SETTINGS` saved while hddfancontrol was slow to end, and a
+stop right after it, did the opposite of what had just been chosen, and of what the log said.
+Found by the simulated host. (2026-12-26)
+
+**In manual control and during a PWM test the drives are measured at least every minute.**
+(`WATCH_INTERVAL_S`.) Why: the interval of the settings, which may be an hour, is meant for
+fans that follow the drives. Meanwhile they do not: a fan can stand still by hand for as long
+as the page is open, and a PWM test stops each one, for `PWM_TEST_MAX_S` (10 minutes) at
+most. With an interval as long as that the watch of the test had not looked once before it
+was over. It costs a start of hddfancontrol that was due anyway. (2026-12-26)
+
 **Read only when `/sys` is read only.** Nothing starts, and a red banner says so. Why:
 an unprivileged container cannot write the fans; pretending it controls them would be
 dangerous. (2026-11-16)
@@ -563,11 +596,31 @@ may take `LONG_PATIENCE_S` (120 s). The write of a setting or a name waits for a
 as the disk does, instead: given up, and then done by the disk hours later, it would
 come into force at the next start, after the page had said that it failed. (2026-12-25)
 
+**Only a file that is no history is set aside.** SQLite says why it cannot open a file
+(`sqlite_errorcode`). Damaged, no database, or with tables of something else: it never will be
+one, and it is renamed. Anything else is about the disk or about somebody who has the file
+open, and may be over a minute later. Why: every error at the start counted as corrupt. On a
+disk that was full a healthy history was renamed, a new one could not be made, and the next
+start renamed what was left of that. The files are still there for whoever looks for them,
+but the page began from nothing, and so did the notes on the alerts. (2026-12-26)
+
 **A SMART reading counts also when it cannot be saved.** It is kept in memory until the
 next one. Why: the alerts and the page went by `history.db` alone. With a full `/config`
 the first drive whose reading could not be saved ended the round: the others were not
 read, and a drive that began to fail raised no alert, for as long as the disk was full.
 (2026-12-25)
+
+**A notification that cannot be delivered is tried again for a day.** Why: it was logged and
+lost, and an alert is sent only once. After a power cut the NAS is up minutes before the
+router and the line, and what did not survive the cut, a drive or a fan, is told in its first
+minute. Why a day: the line may take hours, and a dead drive is still news then; what is over
+by then goes out together with the message that says so. The time in front of a late one
+tells the two apart. Why in order, one at a time: the server is down for all of them, and an
+"over" before its alert would be read the wrong way round. (2026-12-26)
+
+**A drive that is gone keeps its last SMART data.** It is not read while it is not there. Why:
+the reading failed, as it had to, and the error was saved over the data: what a drive that
+died had said last was gone six hours later, and **Archive** kept the error. (2026-12-26)
 
 **What has run counts as run, also when that cannot be saved.** The times of the last
 summary and of the last self-tests are kept in memory until `history.db` takes them.
@@ -697,7 +750,10 @@ samples of the run before (`TempLog.fence`), so a save of the settings ended the
 a hot drive, sent "over", and raised it again a minute later. The alert now waits for the
 next sample, until the last one is `FRESH_SAMPLE_SECONDS` (600 s) old. Why not for good:
 without temperatures for that long the alert would say something nobody measured; the
-safety alert covers that case. (2026-12-17)
+safety alert covers that case. (2026-12-17) With an interval of more than ten minutes every
+sample got that old before the next one, and the alert ended and began again each time. Now
+it also has to be older than `FRESH_SAMPLE_INTERVALS` (3) intervals, as many as the fans go
+by it. (2026-12-26)
 
 **A restart does not send again what was taken note of, unless it is urgent.** Why: the
 user already knows of a SMART warning or a worn fan, and an update of the image must not
