@@ -306,16 +306,17 @@ class Monitor:
         if fans:
             parts.append("fans: " + ", ".join(fans))
         # Drives that are only monitored have no sample of hddfancontrol: their
-        # temperature is the one of the last SMART read.
+        # temperature is the one of the last SMART read, which one that is gone keeps.
         only_monitored = [d for d in settings.monitor_drives if d not in settings.drives]
         if only_monitored:
-            smart = self.smart()
+            smart, gone = self.smart(), self.gone(only_monitored)
             items = []
             for device in only_monitored:
                 name = os.path.basename(os.path.realpath(device))
                 temp = smart.get(device, {}).get("temperature")
-                key.append((name, temp))
-                items.append(f"{name} {temp}°C" if temp is not None else f"{name} ?")
+                now = "gone" if device in gone else "?" if temp is None else f"{temp}°C"
+                key.append((name, now))
+                items.append(f"{name} {now}")
             parts.append("monitored (SMART): " + ", ".join(items))
         if not parts:
             return None

@@ -160,6 +160,8 @@ def _dirs(tmp_path: Path) -> None:
 def test_temperature_summary(tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """One line with the controlled drives, the chosen fans and the drives only monitored."""
     other = "/dev/disk/by-id/nvme-Other"
+    link = fake_dev / "disk/by-id/nvme-Other"
+    link.symlink_to("../../nvme0n1")
     settings = from_dict(
         {
             "drives": [DRIVE, "/dev/disk/by-id/ata-Second"],
@@ -177,6 +179,10 @@ def test_temperature_summary(tmp_path: Path, fake_sys: Path, fake_dev: Path, mon
     assert summary[1] == (
         "controlled: sda 40°C, sdb asleep (hottest sda 40°C) | fans: pwm1 50% 812 RPM | monitored (SMART): nvme-Other 38°C"
     )
+    # One that is gone keeps its last data, but it is not at that temperature now.
+    link.unlink()
+    without = monitor.summary()
+    assert without is not None and without[1].endswith("| monitored (SMART): nvme-Other gone") and without[0] != summary[0]
 
     clock = {"now": 1000.0}
     monkeypatch.setattr(monitor_module.time, "monotonic", lambda: clock["now"])

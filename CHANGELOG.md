@@ -97,7 +97,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   one that began to fail raised no alert. Now it is an error of that drive alone.
 - **A drive that is gone keeps its last SMART data.** The next scheduled reading wrote an
   error over them, so the card of a drive that died lost what it had said last, and
-  **Archive** kept the error. The card now says that the drive is not there.
+  **Archive** kept the error. The card now says that the drive is not there, and the
+  `[temps]` line of the log that it is `gone`.
 - **A drive that is gone can be found in Settings, to take it out.** It is in the table with
   the others now, as **Not found**. The page told you to remove it from the drives that
   control the fans, and it was not among them, but in the field **Other drives** below.
