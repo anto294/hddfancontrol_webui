@@ -731,6 +731,10 @@ def test_conditions_stalled_fan(tmp_path: Path, fake_sys: Path, fake_dev: Path) 
     (fake_sys / "class/hwmon/hwmon2/pwm1").write_text("100\n")  # under halfway between stop and start
     monitor.record_once()
     assert not monitor.conditions({"mode": "running"}, now=2000)
+    (fake_sys / "class/hwmon/hwmon2/pwm1").write_text("200\n")
+    monitor.record_once()
+    assert not monitor.conditions({"mode": "running"}, now=3000)  # the time counts from now
+    assert "stalled:" + PWM1 in monitor.conditions({"mode": "running"}, now=3000 + FAN_STALL_SECONDS)
     monitor.history.close()
 
 

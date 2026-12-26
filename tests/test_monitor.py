@@ -134,12 +134,20 @@ async def test_loops_start_and_stop(tmp_path: Path, fake_sys: Path, fake_dev: Pa
         calls.append(device)
         return {"status": "ok"}
 
+    async def selftests() -> list[tuple[str, str]]:
+        calls.append("self-tests")
+        return []
+
     monkeypatch.setattr(monitor_module.asyncio, "sleep", quick)
     monitor = make_monitor(tmp_path, fake_sys, fake_dev, from_dict({"drives": [DRIVE]}), reader)
+    lines: list[str] = []
+    monitor._log = lines.append
+    monkeypatch.setattr(monitor, "run_selftests", selftests)
     monitor.start()
     await real(0.1)
     await monitor.stop()
-    assert calls and monitor.history.query(24 * 365)["series"]
+    assert {DRIVE, "self-tests"} <= set(calls) and monitor.history.query(24 * 365)["series"]
+    assert any(line.startswith("controlled: sda") for line in lines)  # the line of the temperatures
     monitor.history.close()
 
     idle = make_monitor(tmp_path / "b", fake_sys, fake_dev, from_dict({"smart_schedule": ""}), reader)
@@ -179,6 +187,17 @@ def test_temperature_summary(tmp_path: Path, fake_sys: Path, fake_dev: Path, mon
     assert summary[1] == (
         "controlled: sda 40°C, sdb asleep (hottest sda 40°C) | fans: pwm1 50% 812 RPM | monitored (SMART): nvme-Other 38°C"
     )
+    # A fan that changes its speed changes the line, and the hottest drive is named whatever the order.
+    path = settings.pwms[0].path
+    monitor._fans[path] = (60.0, 812)
+    faster = monitor.summary()
+    assert faster is not None and faster[0] != summary[0]
+    with monkeypatch.context() as patch:
+        temps = {"sda A": 40.0, "sdb B": 44.0, "sdc C": 31.0}
+        patch.setattr(monitor.temp_log, "latest", lambda: {"time": "2026-11-16T10:00:00Z", "temps": temps})
+        warm = monitor.summary()
+        assert warm is not None and "sdc 31°C (hottest sdb 44°C)" in warm[1]
+    monitor._fans[path] = (50.2, 812)
     # One that is gone keeps its last data, but it is not at that temperature now.
     link.unlink()
     without = monitor.summary()
@@ -382,7 +401,8 @@ def test_summary(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     )
     monitor = make_monitor(tmp_path, fake_sys, fake_dev, settings)
     monitor.alerts = Alerts(lambda: settings, lambda _: None)
-    monitor.alerts.raised = [(local(17, 13), "drive_hot")]
+    monitor.alerts.raised = [(local(16, 13), "drive_hot"), (local(17, 13), "drive_hot")]  # the first is of the day before
+    monitor.history.record(int(local(17, 12)), [("rpm", "/sys/class/hwmon/hwmon2/pwm2", 700.0)])  # not a chosen fan
     monitor.history.record(int(local(17, 12)), [("temp", "/dev/disk/by-id/wwn-0x5000c500e0000001", 41.0), ("rpm", pwm, 900.0)])
     monitor.history.record(
         int(local(17, 13)), [("temp", "/dev/disk/by-id/wwn-0x5000c500e0000001", 45.0), ("rpm", pwm, 1100.0)]
@@ -395,7 +415,7 @@ def test_summary(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     text = monitor.build_summary(due)
     assert text.splitlines()[0] == "hddfancontrol: from 17/11 09:00 to 18/11 09:00"
     assert "ST4000VN006 (sda): highest 45 °C, average 43 °C" in text  # a NAS often has several of one model
-    assert "pwm1: 1000 RPM on average" in text and "Alerts: 1 raised, 0 still active" in text
+    assert "pwm1: 1000 RPM on average" in text and "Alerts: 1 raised, 0 still active" in text and "700" not in text
     assert "SMART: 0 OK, 1 to check, 0 failing" in text
     model = fake_sys / "class/block/sda/device/model"
     model.unlink()
@@ -1078,6 +1098,19 @@ def test_what_the_monitor_takes_from_the_hardware(tmp_path: Path, fake_sys: Path
     assert found[f"smart_error:{DRIVE}"][1]["drive"] == "ST4000VN006 (sda)"
     assert found[f"smart_error:{nvme}"][1]["drive"] == "Boot"
     assert "missing" not in json.dumps(list(monitor.smart_view().values()))
+    monitor.history.close()
+
+
+def test_tidy_keeps_the_names_of_the_drives(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """Once a drive is gone /dev no longer says its other names, under which the history has it."""
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, from_dict({"monitor_drives": [DRIVE]}))
+    assert monitor.drive_names(DRIVE) == {DRIVE}
+    monitor.tidy()
+    names = {DRIVE, "/dev/disk/by-id/wwn-0x5000c500e0000001"}
+    assert monitor.drive_names(DRIVE) == names
+    assert monitor.forget_drive(DRIVE) == names and monitor.drive_names(DRIVE) == {DRIVE}
+    monitor.tidy()  # monitored again, or still: they are kept again
+    assert monitor.drive_names(DRIVE) == names
     monitor.history.close()
 
 
