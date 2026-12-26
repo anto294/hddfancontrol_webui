@@ -610,6 +610,10 @@ the first drive whose reading could not be saved ended the round: the others wer
 read, and a drive that began to fail raised no alert, for as long as the disk was full.
 (2026-12-25)
 
+**A drive that is gone keeps its last SMART data.** It is not read while it is not there. Why:
+the reading failed, as it had to, and the error was saved over the data: what a drive that
+died had said last was gone six hours later, and **Archive** kept the error. (2026-12-26)
+
 **What has run counts as run, also when that cannot be saved.** The times of the last
 summary and of the last self-tests are kept in memory until `history.db` takes them.
 Why: they were only written there, after the summary was sent or the test started. With

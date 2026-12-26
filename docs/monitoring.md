@@ -64,6 +64,9 @@ The drives are read one after the other and each may take `SMARTCTL_TIMEOUT`
 status carries `smart_refreshing` (also during a scheduled reading); the page keeps
 the button off meanwhile and reads `GET /api/smart` when it is over.
 
+- A drive that is gone is not read: it keeps its last data (`Monitor.gone`). Its card says
+  that it is not there, with no word on its risk, the summary leaves it out, and in
+  `/metrics` its `smart_ok` is 0 with the status `missing`.
 - `-n standby` never wakes a sleeping drive: it keeps its previous data, marked
   `asleep`.
 - `summarize` keeps what the page shows and the attribute table; warnings are codes

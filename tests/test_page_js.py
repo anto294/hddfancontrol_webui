@@ -674,3 +674,15 @@ def test_a_value_keeps_its_direction_in_arabic() -> None:
     call = 'process.stdout.write(JSON.stringify(t("check.pwm_not_writable", { path: "/sys/x/pwm1" })));'
     assert "\u2068/sys/x/pwm1\u2069" in run_node(language_source("ar") + call)
     assert run_node(language_source("en") + call).startswith("/sys/x/pwm1 cannot be written")
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node")
+def test_the_card_of_a_drive_that_is_gone() -> None:
+    """It keeps the last data the drive gave, but never their "OK": the badge says that it is not there."""
+    program = language_source("en") + function_source("drives.js", "cardState")
+    program += """
+const cards = [{ status: "ok" }, { status: "ok", missing: true }, { status: "failing", missing: true }, { status: "warning" }, {}];
+console.log(JSON.stringify(cards.map((data) => Object.values(cardState(data)))));
+"""
+    gone = ["error", "Not found"]
+    assert run_node(program) == [["ok", "OK"], gone, gone, ["warning", "Warning"], ["error", "Not readable"]]

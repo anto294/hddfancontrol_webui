@@ -1061,6 +1061,7 @@ async def get_metrics(request: web.Request) -> web.Response:
     hwmons = await asyncio.to_thread(app[HARDWARE].hwmons)
     drives = await asyncio.to_thread(app[HARDWARE].drives)
     smart = await asyncio.to_thread(app[MONITOR].smart)
+    gone = await asyncio.to_thread(app[MONITOR].gone, smart)
     labels = app[LABELS].all()
     alerts = app[MONITOR].alerts
     chosen = {pwm.path for pwm in supervisor.settings.pwms}
@@ -1127,8 +1128,9 @@ async def get_metrics(request: web.Request) -> web.Response:
     warnings: list[tuple[dict[str, Any], float]] = []
     for path, data in smart.items():
         drive = by_id.get(path)
-        sample = {"device": path, "drive": drive.name if drive else "", "status": data.get("status", "")}
-        health.append((sample, int(data.get("status") == "ok")))
+        # A drive that is gone keeps the last data it gave, which say nothing of now.
+        state = "missing" if path in gone else data.get("status", "")
+        health.append(({"device": path, "drive": drive.name if drive else "", "status": state}, int(state == "ok")))
         warnings.append(({"device": path}, len(data.get("warnings", []))))
     metric("smart_ok", "gauge", "1 when the last SMART read found nothing wrong.", health)
     metric("smart_warnings", "gauge", "Number of SMART warnings of the drive.", warnings)

@@ -64,6 +64,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **An odd answer of one drive no longer keeps the others from being read.** When the web
   UI could not make sense of the SMART data of a drive, those after it were not read, and
   one that began to fail raised no alert. Now it is an error of that drive alone.
+- **A drive that is gone keeps its last SMART data.** The next scheduled reading wrote an
+  error over them, so the card of a drive that died lost what it had said last, and
+  **Archive** kept the error. The card now says that the drive is not there.
 - **The drives are measured at least every minute while you move the fans by hand, and
   during a PWM test**, which could be over before the first measure of a long **Interval**:
   no hot drive would have stopped it.

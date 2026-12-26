@@ -720,9 +720,11 @@ async def test_alert_notes_api(make_client: ClientMaker, tmp_path: Path) -> None
 async def test_metrics(make_client: ClientMaker) -> None:
     """The Prometheus text has the drives, the fans, SMART and the alerts; it needs the login like the API."""
     client = await make_client()
-    await client.put("/api/settings", json={"drives": [DRIVE]}, headers=FETCH)
+    gone = "/dev/disk/by-id/ata-GONE"
+    await client.put("/api/settings", json={"drives": [DRIVE], "monitor_drives": [DRIVE, gone]}, headers=FETCH)
     await client.put("/api/labels", json={"key": PWM1, "label": 'Back "1"'}, headers=FETCH)
     client.app[MONITOR].history.save_smart(DRIVE, {"status": "warning", "warnings": ["crc_errors"]})
+    client.app[MONITOR].history.save_smart(gone, {"status": "ok"})  # what it said last, before it went
     response = await client.get("/metrics")
     assert response.status == 200 and response.content_type == "text/plain"
     text = await response.text()
@@ -730,6 +732,7 @@ async def test_metrics(make_client: ClientMaker) -> None:
     assert 'hddfancontrol_drive_temperature_celsius{drive="sda"' in text and "} 41" in text
     assert 'label="Back \\"1\\""' in text  # quotes escaped
     assert f'hddfancontrol_smart_warnings{{device="{DRIVE}"}} 1' in text
+    assert f'hddfancontrol_smart_ok{{device="{gone}",drive="",status="missing"}} 0' in text
     assert "# TYPE hddfancontrol_fan_rpm gauge" in text
 
 

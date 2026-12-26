@@ -256,6 +256,39 @@ async def test_loops_survive_errors(tmp_path: Path, fake_sys: Path, fake_dev: Pa
     monitor.history.close()
 
 
+async def test_a_drive_that_is_gone_keeps_its_last_smart_data(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """The next reading wrote an error over them: what the drive said last, and what archiving it is meant to keep."""
+    typed = "/dev/disk/by-id/ata-NEVER_SEEN"
+    read: list[str] = []
+
+    async def reader(device: str) -> dict[str, Any]:
+        read.append(device)
+        known = device == DRIVE
+        return (
+            {"status": "ok", "model": "M", "power_on_hours": 7}
+            if known
+            else {"status": "error", "messages": ["No such device"]}
+        )
+
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, from_dict({"monitor_drives": [DRIVE, typed]}), reader)
+    await monitor.refresh_smart()
+    before = monitor.smart()[DRIVE]
+    link = fake_dev / DRIVE.removeprefix("/dev/")
+    link.unlink()
+    monitor._under_test[DRIVE] = (0.0, 0.0)
+    read.clear()
+    await monitor.refresh_smart()
+    assert read == [] and monitor.smart()[DRIVE] == before and before["power_on_hours"] == 7
+    assert monitor.smart()[typed]["status"] == "error"  # one that was never there was asked once, and it says why
+    assert monitor.smart_view()[DRIVE]["missing"] is True and DRIVE not in monitor._under_test
+    # Without any drive in /dev nothing says that it is gone: it is asked, and the answer is kept.
+    monitor.hardware = Hardware(tmp_path / "nothing", fake_sys)
+    read.clear()
+    await monitor.refresh_smart()
+    assert read == [DRIVE, typed]
+    monitor.history.close()
+
+
 async def test_one_drive_never_keeps_the_others_from_being_read(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     """A reading that ends with an error nobody expects (an answer of smartctl like no other) is that drive's alone.
 
@@ -358,6 +391,10 @@ def test_summary(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     assert "ST4000VN006: highest 45 °C, average 43 °C" in text
     assert "pwm1: 1000 RPM on average" in text and "Alerts: 1 raised, 0 still active" in text
     assert "SMART: 0 OK, 1 to check, 0 failing" in text
+    gone = "/dev/disk/by-id/ata-GONE"
+    monitor.history.save_smart(gone, {"status": "ok"})  # what it said last, before it went
+    monitor._settings = lambda: from_dict({**settings.to_dict(), "monitor_drives": [DRIVE, gone]})
+    assert "SMART: 0 OK, 1 to check, 0 failing" in monitor.build_summary(due)
     monitor._settings = lambda: from_dict({**settings.to_dict(), "notify_summary": ""})
     assert monitor.summary_due(local(19, 10)) is None
     # A new expression starts over: only recorded at the first look.

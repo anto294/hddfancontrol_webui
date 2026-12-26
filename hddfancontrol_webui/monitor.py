@@ -441,10 +441,8 @@ class Monitor:
         nothing about the drives, as for the missing drive alert.
         """
         data = self.smart()
-        if self.hardware.drives(full=False):
-            for device, info in data.items():
-                if not self.hardware.dev_exists(device):
-                    info["missing"] = True
+        for device in self.gone(data):
+            data[device]["missing"] = True
         now = time.time()
         for device, info in data.items():
             info["health"] = assess(info, self.history.smart_history(device), now)
@@ -592,7 +590,9 @@ class Monitor:
         if self.alerts is not None:
             raised = sum(1 for ts, _ in self.alerts.raised if ts >= since)
             lines.append(render(lang, "summary.alerts", {"count": raised, "active": len(self.alerts.active)}))
-        smart = [data.get("status") for data in self.smart().values()]
+        data = self.smart()
+        gone = self.gone(data)  # what they said last is of another day: an alert tells of them
+        smart = [info.get("status") for device, info in data.items() if device not in gone]
         if smart:
             lines.append(
                 render(
@@ -871,9 +871,17 @@ class Monitor:
             return await asyncio.to_thread(self.smart)
 
     async def _read_drives(self, devices: Iterable[str], now: float) -> None:
-        """Read the SMART data of these drives and keep it, and note which run a self-test. _smart_lock is held."""
+        """Read the SMART data of these drives and keep it, and note which run a self-test. _smart_lock is held.
+
+        One that is gone keeps its last data, the last there will ever be of
+        a drive that died: the alert says that it is not there.
+        """
         previous = await asyncio.to_thread(self.smart)
+        gone = await asyncio.to_thread(self.gone, previous)
         for device in devices:
+            if device in gone:
+                self._under_test.pop(device, None)
+                continue
             job = f"reading the SMART data of {os.path.basename(device)}"
             try:
                 data = await self._smart_reader(device)
@@ -893,6 +901,12 @@ class Monitor:
             fresh = data.get("status") not in (STATUS_STANDBY, STATUS_ERROR)
             await asyncio.to_thread(self._save_smart, device, data, int(time.time()), trend_values(data) if fresh else {})
         await self._tell_tests(now)
+
+    def gone(self, devices: Iterable[str]) -> set[str]:
+        """Those of these drives that are not on the host. None without any drive listed: /dev is not readable then. Blocking."""
+        if not self.hardware.drives(full=False):
+            return set()
+        return {device for device in devices if not self.hardware.dev_exists(device)}
 
     def _note_test(self, device: str, data: dict[str, Any], now: float) -> None:
         """Whether the drive runs a self-test, from a reading of it: one that failed says nothing, for up to LONG_TEST_GUARD."""
