@@ -104,8 +104,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **A notification that cannot be delivered is tried again.** It was lost: after a power
   cut, when the NAS is up before the router, that was the message of the drive that did not
   come back. Now it is tried for up to a day, at once with the next message or when you put
-  the address right, and one that arrives late says when it was written. Only an answer
-  that will be the same tomorrow (a wrong address or token) ends the tries.
+  the address right, and one that arrives late says when it was written. One that the server
+  took is not sent again when it gives no answer, or an error, since it may have arrived; nor
+  does an answer that will be the same tomorrow (a wrong address or token) start new tries.
 - **A long notification arrives as text, and arrives.** ntfy takes 4096 bytes in a message.
   What the quiet hours had held, or a summary of many drives, could be longer, above all in
   Russian, Arabic, Hindi or Japanese: it came as a file, and a server of your own that takes

@@ -684,6 +684,16 @@ by then goes out together with the message that says so. The time in front of a 
 tells the two apart. Why in order, one at a time: the server is down for all of them, and an
 "over" before its alert would be read the wrong way round. (2026-12-26)
 
+**A notification that may have arrived is not sent all day.** Only one that did not leave, or
+that the server says it cannot take now, is. Why: some webhooks work, and never answer (a
+Node-RED flow without its HTTP response node), or answer with an error after the message went
+on (ntfy, when it cannot keep it on a full disk), and a server whose disk sleeps answers too
+late. Tried again for a day, each message would come some fifty times, and the others would
+wait behind it until the day after, a hot drive too; 0.17.0 sent each of them once. The
+connection that is closed without an answer is in between, and gets three tries: a script may
+do so after it took the message, and Docker does for a container whose program is not ready
+yet, which after a power cut may well be that of ntfy on the same NAS. (2026-12-26)
+
 **A drive that is gone keeps its last SMART data.** It is not read while it is not there. Why:
 the reading failed, as it had to, and the error was saved over the data: what a drive that
 died had said last was gone six hours later, and **Archive** kept the error. (2026-12-26)

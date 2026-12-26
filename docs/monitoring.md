@@ -219,11 +219,12 @@ come back in that time is over, and so is its note.
 
 ## Notifications
 
-`notify.send` POSTs to `notify_url` in the ntfy, Gotify or plain JSON format, with a
-10 s timeout and no redirects followed. Texts are the `alert.<kind>` keys of the page's
-translations, in `notify_language`. The log names the server by host and port only
-(`_where`): the user, password, path and query of the address (a Gotify token, an ntfy
-topic) never reach it, nor an error's copy of the address (`_without_query`).
+`notify.send` POSTs to `notify_url` in the ntfy, Gotify or plain JSON format, with 10 s
+to connect and 10 s for the answer (`NOTIFY_TIMEOUT`), and no redirects followed. Texts
+are the `alert.<kind>` keys of the page's translations, in `notify_language`. The log
+names the server by host and port only (`_where`): the user, password, path and query of
+the address (a Gotify token, an ntfy topic) never reach it, nor an error's copy of the
+address (`_without_query`).
 
 A message never goes to the NAS itself or the cloud's metadata service: `forbidden_ip`
 refuses loopback, link-local (`169.254.0.0/16`, `fe80::/10`), unspecified
@@ -239,14 +240,19 @@ networks (`10/8`, `192.168/16`, `fc00::/7`…) stay allowed.
 - `Alerts` queues the messages (at most `QUEUE_SIZE`, 100) for one sender task, so the
   monitor never waits for the notification server. A failed message is logged, never
   raised.
-- **New tries** ([why](decisions.md#data)): a message that cannot be delivered but may be
-  later (`NotifyError.again`: no connection, no answer in time, HTTP 408, 425, 429 or 5xx) is
-  tried again after `RETRY_S` (15 s), then after twice as long each time up to `RETRY_MAX_S`
-  (30 min), until it is `GIVE_UP_S` (a day) old. The others wait behind it, in order. The
-  next message, or a change of the address, ends the pause; each try takes the address in
-  force. One that is delivered more than `LATE_S` (5 min) after it was written begins with
-  that day and time; one that is not urgent waits for the end of the quiet hours if they
-  have begun meanwhile. No reminders are sent meanwhile: those of a day would arrive together.
+- **New tries** ([why](decisions.md#data)): a message that did not leave, or that the server
+  cannot take now (`NotifyError.again`: no connection, HTTP 408, 425, 429, 502 or 503, and
+  what Cloudflare says when the server behind it is not there: `_LATER`), is tried again
+  after `RETRY_S` (15 s), then after twice as long each time up to `RETRY_MAX_S` (30 min),
+  until it is `GIVE_UP_S` (a day) old. The others wait behind it, in order. The next
+  message, or a change of the address, ends the pause; each try takes the address in force.
+  One that is delivered more than `LATE_S` (5 min) after it was written begins with that day
+  and time; one that is not urgent waits for the end of the quiet hours if they have begun
+  meanwhile. No reminders are sent meanwhile: those of a day would arrive together.
+- **One that may have arrived** is not sent again: the server took it, and gave no answer
+  within `NOTIFY_TIMEOUT`, or one that does not tell (HTTP 500 or 504, no HTTP at all). When
+  the server closes the connection without an answer (`NotifyError.unsure`), the message is
+  sent `UNSURE_TRIES` times (3) at most.
 - **Long messages** go out in parts of `MESSAGE_BYTES` (4000 bytes) at most, cut between two
   lines (`parts`). ntfy takes 4096 bytes in a message: a longer one arrives as a file, or is
   refused (HTTP 400) by a server of one's own that takes no files, as it does unless told
