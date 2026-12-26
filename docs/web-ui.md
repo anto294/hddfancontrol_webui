@@ -53,8 +53,12 @@ The footer shows the running version and, when `status.update` names a newer rel
   always runs `renderHeader`, `renderBanners` (the banners of the safety rules),
   `renderSmartState` (a SMART reading that ends reloads the data the bay map and the
   settings use), `wizardOnStatus`, `followScan` and `followSettings`.
-- **An error has a place of its own.** `renderBanners` draws the banners of the status
-  again at every poll, every 3 seconds and right after many actions. The error of an
+- **What did not change is not drawn again.** `renderBanners` works the banners out anew at
+  every poll, every 3 seconds, and `putNodes` changes only those that differ; so does the
+  list of the PWM test. An alert put there anew would be read out by a screen reader each
+  time, its button would lose the focus of the keyboard, and its text could not be copied.
+- **An error has a place of its own.** The banners are those of the status: anything else
+  among them is gone at the next poll, right after many actions too. The error of an
   action goes above them, in `#errors` (`alertBanner`), and stays for 20 seconds
   (`ERROR_SHOWN_MS`) or until it is hidden. That of something a tab reads and cannot (the
   history, the drives) has a key, and stays until it could be read (`clearAlert`) or the

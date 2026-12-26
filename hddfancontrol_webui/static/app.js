@@ -108,6 +108,20 @@ function el(tag, attrs = {}, ...children) {
   return node;
 }
 
+// Put these nodes in a box, and leave alone those that are in it already, with the same text and attributes. Drawn anew
+// at every poll, they would be read out by a screen reader every 3 seconds, and lose the focus and a selected text.
+function putNodes(box, nodes) {
+  const old = [...box.childNodes];
+  const kept = nodes.map((node) => {
+    const index = old.findIndex((one) => one.isEqualNode(node));
+    return index < 0 ? node : old.splice(index, 1)[0];
+  });
+  for (const node of old) node.remove();
+  kept.forEach((node, index) => {
+    if (box.childNodes[index] !== node) box.insertBefore(node, box.childNodes[index] || null);
+  });
+}
+
 function row(...cells) {
   return el("tr", {}, ...cells.map((cell) => el("td", {}, cell)));
 }
@@ -320,9 +334,12 @@ function hideCheck(check) {
 
 function renderBanners() {
   const status = state.status;
-  const box = $("banners");
-  box.replaceChildren();
-  if (!status) return;
+  const box = el("div");
+  if (status) fillBanners(box, status);
+  putNodes($("banners"), [...box.childNodes]);
+}
+
+function fillBanners(box, status) {
   // Warnings taken note of are hidden, unless the user asks to see them.
   let hidden = 0;
   const shown = (acked) => {
@@ -436,6 +453,7 @@ function alertText(alert) {
 function ackButton(key, acked) {
   const button = el("button", {
     class: "link ack",
+    "data-key": key,
     text: acked ? t("alert.unacknowledge") : t("alert.acknowledge"),
     onclick: async () => {
       try {
@@ -651,7 +669,7 @@ async function pollStatus() {
   try {
     state.status = await api("GET", "/api/status", undefined, POLL_LIMIT_MS);
   } catch (error) {
-    if (error.message !== "unauthorized") $("banners").replaceChildren(banner("error", t("error.network")));
+    if (error.message !== "unauthorized") putNodes($("banners"), [banner("error", t("error.network"))]);
     return;
   }
   // A bug in one part of the page is no network problem: it goes to the console,

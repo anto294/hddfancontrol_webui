@@ -149,13 +149,16 @@ const t = (key) => key;
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_an_error_stays_long_enough_to_be_read() -> None:
     """The banners of the status are drawn again at every poll, often right after the error of an action: it is not among them."""
-    program = "".join(function_source("app.js", name) for name in ("alertBanner", "clearAlert", "renderBanners")) + """
+    program = (
+        "".join(function_source("app.js", name) for name in ("alertBanner", "clearAlert", "renderBanners", "fillBanners"))
+        + """
 const ERROR_SHOWN_MS = 20000;
-const box = () => ({ children: [], prepend(node) { node.box = this; this.children.unshift(node); }, append(node) { this.children.push(node); }, replaceChildren(...nodes) { this.children = nodes; } });
+const box = () => ({ children: [], prepend(node) { node.box = this; this.children.unshift(node); } });
+const putNodes = (box, nodes) => { box.children = nodes; };
 const boxes = { errors: box(), banners: box() };
 const $ = (id) => boxes[id];
 const t = (key) => key;
-const el = (tag, attrs = {}, ...children) => ({ ...attrs, children, dataset: {}, remove() { this.box.children = this.box.children.filter((node) => node !== this); } });
+const el = (tag, attrs = {}, ...children) => ({ ...attrs, children, childNodes: children, dataset: {}, append(node) { children.push(node); }, remove() { this.box.children = this.box.children.filter((node) => node !== this); } });
 const banner = (kind, text, ...extra) => ({ ...el("div", {}, ...extra), kind, text });
 const later = [];
 globalThis.setTimeout = (run, ms) => later.push([run, ms]);
@@ -179,6 +182,7 @@ boxes.errors.children[0].children[0].children[0].onclick();   // Hide
 out.push(shown());
 process.stdout.write(JSON.stringify(out));
 """
+    )
     assert run_node(program) == [
         [["busy"], ["banner.failsafe"]],
         ["unreadable", "unreadable", "busy"],
@@ -186,6 +190,43 @@ process.stdout.write(JSON.stringify(out));
         [["unreadable", "unreadable"], [20000, 20000]],
         ["unreadable"],
         [],
+    ]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_what_does_not_change_is_not_drawn_again() -> None:
+    """putNodes leaves alone the nodes that are there: a screen reader reads them once, and they keep the focus."""
+    program = function_source("app.js", "putNodes") + """
+class Node {
+  constructor(text) { this.text = text; this.box = null; }
+  isEqualNode(other) { return other.text === this.text; }
+  remove() { this.box.childNodes.splice(this.box.childNodes.indexOf(this), 1); moves.push(`- ${this.text}`); }
+}
+const box = {
+  childNodes: [],
+  insertBefore(node, next) {
+    if (this.childNodes.includes(node)) this.childNodes.splice(this.childNodes.indexOf(node), 1);
+    this.childNodes.splice(next ? this.childNodes.indexOf(next) : this.childNodes.length, 0, node);
+    node.box = this;
+    moves.push(`+ ${node.text}`);
+  },
+};
+let moves = [], out = [];
+for (const texts of [["a", "b", "c"], ["a", "b", "c"], ["b", "c", "d"], ["d", "b"], ["b", "b"], []]) {
+  const before = [...box.childNodes];
+  putNodes(box, texts.map((text) => new Node(text)));
+  out.push([box.childNodes.map((node) => node.text).join(""), before.filter((node) => box.childNodes.includes(node)).length, moves.join(" ")]);
+  moves = [];
+}
+process.stdout.write(JSON.stringify(out));
+"""
+    assert run_node(program) == [
+        ["abc", 0, "+ a + b + c"],
+        ["abc", 3, ""],
+        ["bcd", 2, "- a + d"],
+        ["db", 2, "- c + d"],
+        ["bb", 1, "- d + b"],
+        ["", 0, "- b - b"],
     ]
 
 
