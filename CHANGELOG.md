@@ -51,6 +51,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   they follow the drives again by themselves when it is back. A drive that is still there but
   does not answer any more stops hddfancontrol as before: every fan at full speed, with an
   alert, and the **Logs** tab says which drive to take out.
+  The same holds for another temperature sensor of **Settings** that is there but gives no
+  temperature hddfancontrol can read: an error, as a graphics card that sleeps may give, or
+  one below zero.
 - **The choice between giving the fans back and leaving them at full speed at the stop
   counts at once.** Saved just before a stop, while the web UI was still restarting, the
   old one was used, and the log said the opposite of what it did.

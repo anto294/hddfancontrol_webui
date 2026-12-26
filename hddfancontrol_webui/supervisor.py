@@ -440,7 +440,8 @@ class Supervisor:
         self._on_pwm_moved = on_pwm_moved
         # Chosen fans whose chip is not on the host now: they alone are not controlled.
         self.missing_pwms: list[str] = []
-        # Extra sensors and drives that are not on the host now: hddfancontrol is started without them (_measured).
+        # Extra sensors that are not on the host now or give no temperature, and drives that are not there:
+        # hddfancontrol is started without them (_measured).
         self.missing_hwmons: list[str] = []
         self.missing_drives: list[str] = []
         # Whether the folder of the temperature log could not be made (_temp_log).
@@ -648,9 +649,11 @@ class Supervisor:
         if gone:
             self._log("WARNING: the chip of these fans is gone, they are not controlled: " + ", ".join(gone))
         if found:
-            self._log("The chip of these extra sensors came back, they are measured again: " + ", ".join(found))
+            self._log("These extra sensors are back, they are measured again: " + ", ".join(found))
         if left:
-            self._log("WARNING: the chip of these extra sensors is gone, they are not measured: " + ", ".join(left))
+            self._log(
+                "WARNING: these extra sensors are gone or give no temperature, they are not measured: " + ", ".join(left)
+            )
         if returned:
             self._log("These drives came back, they are measured again: " + ", ".join(returned))
         if went:
@@ -718,51 +721,50 @@ class Supervisor:
         )
 
     async def _placed_sensors(self, settings: Settings) -> tuple[Settings, list[str]]:
-        """Return settings with each extra sensor at its place now, and the sensors that are not on the host.
+        """Return settings with each extra sensor at its place now, and the sensors that cannot be measured.
 
         Like a fan, a sensor is kept with the chip that owns its file, and
         found again when the hwmon number of that chip changed: its old path
         may be the input of another chip now, which hddfancontrol would read
         with this sensor's range. A sensor whose chip is gone, or whose file
         is not there and has no chip to find it by, is listed and not
-        measured (_measured): hddfancontrol does not start with an input it
-        cannot read, and the drives would not be measured either. It gets a
-        path of its own when another input has its old one (_aside). The
-        chip is recorded only from a file that is there: the folder of one
-        that is not may belong to any chip.
+        measured (_measured), and so is one that gives no temperature:
+        hddfancontrol ends at an input it cannot read, and the drives would
+        not be measured either. One that is gone gets a path of its own when
+        another input has its old one (_aside). The chip is recorded only
+        from a file that is there: the folder of one that is not may belong
+        to any chip.
         """
         hardware = self.hardware
         if hardware is None:
             return settings, []
         hwmons: list[Hwmon] = []
         gone: list[int] = []
+        silent: list[int] = []  # there, but with no temperature to read
         for hwmon in settings.hwmons:
-            chip = hwmon.chip
-            if chip is None:
-                if not await asyncio.to_thread(hardware.exists, hwmon.path):
-                    # Its folder may be another chip's now: that chip is not recorded as this sensor's.
-                    gone.append(len(hwmons))
-                    hwmons.append(hwmon)
-                    continue
+            chip, where = hwmon.chip, None
+            if chip is None and await asyncio.to_thread(hardware.exists, hwmon.path):
+                where = hwmon.path
                 chip = await asyncio.to_thread(hardware.chip_of, hwmon.path)
-                if chip is None or not is_chip_path(chip):
-                    # No chip to find it by (or one from_dict would refuse): measured where it is.
-                    hwmons.append(hwmon)
-                    continue
-            where = await asyncio.to_thread(hardware.locate, hwmon.path, chip)
+                if chip is not None and not is_chip_path(chip):
+                    chip = None  # one that from_dict would refuse: the sensor is measured where it is
+            if chip is not None:
+                where = await asyncio.to_thread(hardware.locate, hwmon.path, chip)
+            # Without a chip and a file its folder may be another chip's now, which is not recorded as this sensor's.
             if where is None:
                 gone.append(len(hwmons))
-                where = hwmon.path
-            elif where != hwmon.path:
+            elif not await asyncio.to_thread(hardware.measurable, where):
+                silent.append(len(hwmons))
+            if where not in (None, hwmon.path):
                 self._log(f"The sensor chip moved: {hwmon.path} is now {where}")
-            hwmons.append(replace(hwmon, path=where, chip=chip))
+            hwmons.append(replace(hwmon, path=where or hwmon.path, chip=chip))
         # Only a sensor with a chip can leave its path: the path is all that is known of the others.
         if followed := [index for index in gone if hwmons[index].chip is not None]:
             known = await asyncio.to_thread(hardware.temp_paths)
             for index, path in _aside(hwmons, followed, known).items():
                 self._log(f"The chip of {hwmons[index].path} is gone and another sensor has that path: it is kept as {path}")
                 hwmons[index] = replace(hwmons[index], path=path)
-        return replace(settings, hwmons=tuple(hwmons)), [hwmons[index].path for index in gone]
+        return replace(settings, hwmons=tuple(hwmons)), [hwmons[index].path for index in sorted(gone + silent)]
 
     def _measured(self, settings: Settings) -> Settings:
         """Return settings with only what is on the host of the drives and extra sensors: what hddfancontrol and the fans get.
@@ -982,7 +984,7 @@ class Supervisor:
             self._log("hd-idle does not run until the SMART self-tests are over.")
         if self.missing_hwmons:
             self._log(
-                "ERROR: these extra sensors are not on the host, so they are not measured: "
+                "ERROR: these extra sensors are not on the host or give no temperature, so they are not measured: "
                 + ", ".join(self.missing_hwmons)
                 + f". Load the kernel module of their chip (it is looked for every {self._place_period:.0f} s), "
                 "or choose the sensors again in the web UI."

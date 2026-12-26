@@ -399,7 +399,7 @@
   "alert.fan_stalled": "{fan} no gira: 0 RPM con el PWM al {percent} %. Revisa el ventilador y su cable.",
   "alert.fan_wear": "{fan} gira un {percent} % más despacio que al principio con el mismo PWM: puede que se estén desgastando sus rodamientos. Si lo cambiaste, marca esta alerta como vista.",
   "alert.fan_unwritable": "No se puede controlar {fan}: falla la escritura de su archivo PWM ({error}). Es posible que se quede en su última velocidad.",
-  "alert.sensors_missing": "Ya no se encuentran estos sensores de temperatura, así que no se miden: {sensors}. Mientras falte uno con un rango de temperatura, los ventiladores giran a máxima velocidad. Carga el módulo del kernel de su chip o vuelve a elegir los sensores en Ajustes.",
+  "alert.sensors_missing": "Estos sensores de temperatura ya no se encuentran o no se pueden leer, así que no se miden: {sensors}. Mientras falte uno con un rango de temperatura, los ventiladores giran a máxima velocidad. Carga el módulo del kernel de su chip o vuelve a elegir los sensores en Ajustes.",
   "alert.smart_failing": "{drive}: según SMART, el disco está fallando. Haz una copia de seguridad de sus datos y sustitúyelo.",
   "alert.smart_warning": "{drive}: {problems} (SMART)",
   "alert.safety": "Todos los ventiladores van a máxima velocidad por seguridad: no hay temperaturas nuevas de los discos, un disco llegó a la temperatura máxima o hubo un error en el control de los ventiladores. Abre la interfaz web para ver cuál es la causa.",

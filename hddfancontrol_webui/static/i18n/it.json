@@ -399,7 +399,7 @@
   "alert.fan_stalled": "{fan} non gira: 0 RPM con il PWM al {percent} %. Controlla la ventola e il suo cavo.",
   "alert.fan_wear": "{fan} gira il {percent} % più piano che all'inizio, a parità di PWM: i cuscinetti potrebbero essere usurati. Se l'hai sostituita, premi «Preso nota, nascondi».",
   "alert.fan_unwritable": "{fan} non si può comandare: la scrittura del suo file PWM non riesce ({error}). Potrebbe restare all'ultima velocità.",
-  "alert.sensors_missing": "Questi sensori di temperatura non si trovano più, quindi non vengono misurati: {sensors}. Finché ne manca uno con un intervallo di temperatura, le ventole vanno al massimo. Carica il modulo del kernel del loro chip oppure scegli di nuovo i sensori in Impostazioni.",
+  "alert.sensors_missing": "Questi sensori di temperatura non si trovano o non si leggono più, quindi non vengono misurati: {sensors}. Finché ne manca uno con un intervallo di temperatura, le ventole vanno al massimo. Carica il modulo del kernel del loro chip oppure scegli di nuovo i sensori in Impostazioni.",
   "alert.smart_failing": "{drive}: lo SMART dice che il disco si sta guastando. Fai un backup dei dati e sostituiscilo.",
   "alert.smart_warning": "{drive}: {problems} (SMART)",
   "alert.safety": "Tutte le ventole vanno al massimo per sicurezza: nessuna nuova temperatura dei dischi, un disco alla temperatura massima o un errore del controllo delle ventole. Apri l'interfaccia web per vedere quale.",

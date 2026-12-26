@@ -233,20 +233,23 @@ its whole path only. A chip on an I2C adapter or a USB device has a number of th
 kernel in its path too (`i2c-1`): should it change, the sensor (or the fan) is reported
 missing until it is chosen again.
 
-A sensor is missing when its chip is gone, or when its file is not there and no chip
-is known to find it by (its hwmon folder had no `device` link, or the chip has a name
-`is_chip_path` refuses). It is listed in `missing_hwmons` and left out of the command
-line of hddfancontrol (`_measured`), which exits when it cannot read one input and
-would measure no drive either. When another input has its old path, it is kept under
-a hwmon number that no temperature input has (`_aside`), as a missing fan is. While
-a missing sensor has a range, curve and auto run every fan at full speed
-(`start_control(sensor_lost=True)`): what it would ask for is unknown. One without a
-range moves no fan, so only its line is gone. The supervisor looks for it every
-`PLACE_PERIOD` (60 s) and after a sensor scan (`recheck_fans`), and restarts with it
-when it is back; the alert is `sensors_missing`. A sensor whose chip goes away while
-hddfancontrol runs makes it exit, and again at each new try: the same look finds it
-missing, and the drives are measured without it. Saving the settings meanwhile keeps
-it, with its chip.
+A sensor is missing when its chip is gone, or when its file is not there and no chip is
+known to find it by (its hwmon folder had no `device` link, or the chip has a name
+`is_chip_path` refuses). One that is there counts as missing as long as it gives no
+temperature that hddfancontrol can read (`Hardware.measurable`: a whole number of
+thousandths, not under zero, or `read_sysfs_temp_milli` ends the program): an error, as
+from a graphics card that sleeps, or a sensor out in the cold. It is listed in
+`missing_hwmons` and left out of the command line of hddfancontrol (`_measured`), which
+exits when it cannot read one input and would measure no drive either. When another input
+has its old path, it is kept under a hwmon number that no temperature input has
+(`_aside`), as a missing fan is. While a missing sensor has a range, curve and auto run
+every fan at full speed (`start_control(sensor_lost=True)`): what it would ask for is
+unknown. One without a range moves no fan, so only its line is gone. The supervisor looks
+for it every `PLACE_PERIOD` (60 s) and after a sensor scan (`recheck_fans`), and restarts
+with it when it is back; the alert is `sensors_missing`. A sensor whose chip goes away
+while hddfancontrol runs makes it exit, and again at each new try: the same look finds it
+missing, and the drives are measured without it. Saving the settings meanwhile keeps it,
+with its chip.
 
 ### Manual
 

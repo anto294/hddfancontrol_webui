@@ -110,7 +110,9 @@ without a range never moved a fan, so losing it slows nothing down and speeds no
 up. The drives and the sensors of a sample are told apart by counting the sensors, so
 every reader counts those of `Supervisor.sensors`: counted on the settings, the last
 drive of each sample would be taken for the missing sensor, and its hot alert missed.
-(2026-12-18)
+(2026-12-18) So is one that is there and gives nothing hddfancontrol can read: it ended at an
+error of the sensor or at a temperature under zero just as at a missing file, again and
+again, with no drive measured and nothing that named the sensor. (2026-12-26)
 
 **The sensor of an NVMe drive is found by the address of the drive, not by the number
 of its controller.** When the chip recorded is not there, `Hardware.locate` takes

@@ -250,7 +250,7 @@ The web UI watches for:
 - drive temperatures that stop coming in, or an error in fan control itself, which put every fan at full speed;
 - a chosen fan whose PWM value cannot be written for 2 minutes, so it is not controlled (the error is in the alert);
 - a chosen fan whose chip can no longer be found (see [Troubleshooting](#troubleshooting));
-- another temperature sensor of **Settings** that can no longer be found: it is not measured, and if it has a range the fans run at full speed until it is back.
+- another temperature sensor of **Settings** that can no longer be found, or gives no temperature (an error, or one below zero): it is not measured, and if it has a range the fans run at full speed until it is back.
 
 Each alert shows as a banner (**Noted, hide** hides it until it gets worse or comes back) and is logged (`[alerts]` in `docker logs`). When an address is set in **Settings → Notifications** or with `NOTIFY_URL`, the alert and its end are also sent there; **Send a test message** checks the address. The address depends on the format:
 

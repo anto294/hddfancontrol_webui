@@ -399,7 +399,7 @@
   "alert.fan_stalled": "{fan} não gira: 0 RPM com o PWM em {percent} %. Verifique a ventoinha e o cabo.",
   "alert.fan_wear": "{fan} gira {percent} % mais devagar do que no início com o mesmo PWM: os rolamentos podem estar se desgastando. Se você a substituiu, marque este alerta como visto.",
   "alert.fan_unwritable": "Não é possível controlar {fan}: a gravação no arquivo PWM está falhando ({error}). A ventoinha pode permanecer na última velocidade.",
-  "alert.sensors_missing": "Estes sensores de temperatura não são mais encontrados, por isso não são medidos: {sensors}. Enquanto faltar um com faixa de temperatura, as ventoinhas giram no máximo. Carregue o módulo do kernel do chip deles ou escolha os sensores de novo em Configurações.",
+  "alert.sensors_missing": "Estes sensores de temperatura não são mais encontrados ou não podem mais ser lidos, por isso não são medidos: {sensors}. Enquanto faltar um com faixa de temperatura, as ventoinhas giram no máximo. Carregue o módulo do kernel do chip deles ou escolha os sensores de novo em Configurações.",
   "alert.smart_failing": "{drive}: o SMART indica que o disco está falhando. Faça backup dos dados e substitua-o.",
   "alert.smart_warning": "{drive}: {problems} (SMART)",
   "alert.safety": "Todas as ventoinhas giram no máximo por segurança: nenhuma temperatura nova dos discos, um disco na temperatura máxima ou um erro no controle das ventoinhas. Abra a interface web para ver a causa.",

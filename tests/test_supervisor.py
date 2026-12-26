@@ -1437,6 +1437,22 @@ async def test_a_drive_that_goes_while_it_is_measured(
     await supervisor.stop()
 
 
+async def test_a_sensor_without_a_chip_that_cannot_be_read(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Under zero at the start: it is left out where it is, and without a range it asks nothing of the fans."""
+    calls = tmp_path / "calls.log"
+    monkeypatch.setenv("FAKE_LOG", str(calls))
+    (fake_sys / "class/hwmon/hwmon10/temp1_input").write_text("-250\n")
+    supervisor, fans, _store = sensor_supervisor(tmp_path, fake_sys, fake_dev, make_script, [{"path": PLAIN_SENSOR}])
+    await supervisor.start()
+    await wait_for(lambda: "--drives" in read(calls))
+    assert supervisor.missing_hwmons == [PLAIN_SENSOR] and supervisor.settings.hwmons == (Hwmon(PLAIN_SENSOR),)
+    assert "--hwmons" not in read(calls) and not fans._sensor_lost
+    assert any(line["text"].startswith("ERROR") and PLAIN_SENSOR in line["text"] for line in supervisor.logs.since(0))
+    await supervisor.stop()
+
+
 async def test_a_missing_sensor_never_shares_a_path(
     tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1880,10 +1896,15 @@ async def test_a_start_never_saves_the_settings_of_the_environment(
         await supervisor.stop()
 
 
+@pytest.mark.parametrize("then", ["gone", "below zero", "an error"])
 async def test_a_sensor_that_goes_away_while_running_is_left_out(
-    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch, then: str
 ) -> None:
-    """hddfancontrol exits when it cannot read a sensor any more: the watch looks for the chip, and measures the drives without it."""
+    """hddfancontrol exits when it cannot read a sensor any more: the watch looks at it, and measures the drives without it.
+
+    It reads whole numbers and no sign: a sensor under zero ends it as one
+    that is not there does, or one that gives an error.
+    """
     calls = tmp_path / "calls.log"
     monkeypatch.setenv("FAKE_LOG", str(calls))
     monkeypatch.setenv("FAKE_SYS", str(fake_sys))
@@ -1897,26 +1918,41 @@ with open(os.environ["FAKE_LOG"], "a") as handle:
     handle.write(" ".join(sys.argv[1:]) + "\\n")
 while "--hwmons" in sys.argv:
     path = sys.argv[sys.argv.index("--hwmons") + 1].split(":")[0]
-    open(os.environ["FAKE_SYS"] + path.removeprefix("/sys")).close()
+    with open(os.environ["FAKE_SYS"] + path.removeprefix("/sys")) as sensor:
+        assert sensor.read().strip().isdigit()
     time.sleep(0.05)
 time.sleep(60)
 """,
     )
     await supervisor.start()
     hwmon = fake_sys / "class" / "hwmon"
+    sensor, back = hwmon / "hwmon5" / "temp1_input", SENSOR
     try:
         await wait_for(lambda: f"--hwmons {SENSOR}:40:80" in read(calls))
         calls.write_text("")
-        (hwmon / "hwmon5").rename(tmp_path / "gone")
+        if then == "gone":
+            (hwmon / "hwmon5").rename(tmp_path / "gone")
+        elif then == "below zero":
+            sensor.write_text("-1500\n")
+        else:
+            sensor.unlink()
+            sensor.mkdir()  # an error for root too
         await wait_for(lambda: supervisor.missing_hwmons == [SENSOR] and "daemon" in read(calls))
         await wait_for(lambda: fans.active and supervisor.hddfancontrol.state == "running")
         assert "--hwmons" not in read(calls) and fans._sensor_lost and supervisor.sensors == ()
-        (tmp_path / "gone").rename(hwmon / "hwmon7")
-        await wait_for(lambda: "--hwmons /sys/class/hwmon/hwmon7/temp1_input:40:80" in read(calls))
+        assert supervisor.settings.hwmons == (Hwmon(SENSOR, 40, 80, SENSOR_CHIP),)  # at its place, with its chip
+        if then == "gone":
+            (tmp_path / "gone").rename(hwmon / "hwmon7")
+            back = "/sys/class/hwmon/hwmon7/temp1_input"
+        elif then == "an error":
+            sensor.rmdir()
+        if then != "gone":
+            sensor.write_text("0\n")
+        await wait_for(lambda: f"--hwmons {back}:40:80" in read(calls))
         assert supervisor.missing_hwmons == []
         told = [line["text"] for line in supervisor.logs.since(0) if "extra sensors" in line["text"]]
-        assert told[0].endswith(f"is gone, they are not measured: {SENSOR}")
-        assert told[-1].endswith("came back, they are measured again: /sys/class/hwmon/hwmon7/temp1_input")
+        assert told[0] == f"WARNING: these extra sensors are gone or give no temperature, they are not measured: {SENSOR}"
+        assert told[-1] == f"These extra sensors are back, they are measured again: {back}"
     finally:
         await supervisor.stop()
 

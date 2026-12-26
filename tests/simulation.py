@@ -260,7 +260,7 @@ class Host:
         self.towards = dict.fromkeys(DRIVES, 30.0)  # the temperature that each drive is heading for
         self.asleep: set[str] = set()
         self.away: set[str] = set()  # the drives that are gone: dead, unplugged, or dropped by their controller
-        self.drives_changed = 0.0  # when one last went or came back
+        self.drives_changed = 0.0  # when one last went or came back, or an extra sensor could or could not be read any more
         self.chips = {name: Chip() for name in CHIPS}
         for folder in (self.sys / "class" / "hwmon", self.dev / "disk" / "by-id", self.config, self._aside):
             folder.mkdir(parents=True)
@@ -317,6 +317,11 @@ class Host:
                 Path(self.folder(output.chip), file).write_text(f"{CHIPS[output.chip][1][file]}\n")
         self.meddled.add(output)
         self.chips[output.chip].since = self.clock.now
+
+    def chill(self, cold: bool) -> None:
+        """The extra sensor that _settings chooses goes under zero, which hddfancontrol cannot read, or comes back."""
+        Path(self.folder("core"), "temp1_input").write_text("-3000\n" if cold else "45000\n")
+        self.drives_changed = self.clock.now  # what is measured changed
 
     def pull(self, kernel: str) -> None:
         """A drive goes."""
@@ -552,7 +557,9 @@ class Program:
         temps = {kernel: None if kernel in silent else float(round(host.temps[kernel])) for kernel in drives}
         measures = [{"device": f"{kernel} MODEL", "temp_celcius": temp} for kernel, temp in temps.items()]
         for path in (value.split(":")[0] for value in self._option("--hwmons")):  # one that is not there ends it
-            measures.append({"device": f"input {path}", "temp_celcius": int(host.file(path).read_text()) / 1000})
+            if not (text := host.file(path).read_text().strip()).isdigit():
+                raise OSError(f"Failed to get hwmon temp: {text}")  # it reads no sign: a temperature below zero ends it too
+            measures.append({"device": f"input {path}", "temp_celcius": int(text) / 1000})
         log, time = Path(self._option("--temp-log")[0]), datetime.fromtimestamp(int(host.clock.wall()), UTC)
         if time.date() != programs.day:  # the log of the day before is compressed, and another begins
             log.unlink(missing_ok=True)
@@ -1121,7 +1128,7 @@ def _limit(settings: Settings, kernel: str) -> float:
 EVENTS = {
     8: ("heat", "cool", "plug", "save", "slider"),
     5: ("spike", "sleep", "renumber", "unplug", "accept", "hang", "manual", "automatic", "page", "insert"),
-    3: ("crash", "down", "set_clock", "swap", "late", "backup", "meddle", "restart", "test", "stop", "pull"),
+    3: ("crash", "down", "set_clock", "swap", "late", "backup", "meddle", "restart", "test", "stop", "pull", "sensor"),
     2: (
         "refuse",
         "fault",
@@ -1313,6 +1320,10 @@ class Life:
         """A drive comes back."""
         if self.host.away:
             self.host.insert(self.rng.choice(sorted(self.host.away)))
+
+    async def sensor(self, _core: Core) -> None:
+        """The extra sensor cannot be read for a while, or can again."""
+        self.host.chill(self.rng.random() < 0.5)
 
     # The chips and their outputs.
 
@@ -1516,6 +1527,7 @@ class Life:
         self.host.asleep.clear()
         for kernel in sorted(self.host.away):
             self.host.insert(kernel)
+        self.host.chill(False)
         for output in OWN:
             if output.file in self.host.chips[output.chip].refusing:
                 self.host.refuse(output, False)

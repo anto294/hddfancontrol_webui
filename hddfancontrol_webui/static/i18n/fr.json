@@ -399,7 +399,7 @@
   "alert.fan_stalled": "{fan} ne tourne pas : 0 RPM avec un PWM à {percent} %. Vérifiez le ventilateur et son câble.",
   "alert.fan_wear": "{fan} tourne {percent} % moins vite qu’au début, à PWM égal : ses roulements s’usent peut-être. Si vous l’avez remplacé, marquez cette alerte comme vue.",
   "alert.fan_unwritable": "Impossible de piloter {fan} : l’écriture de son fichier PWM échoue ({error}). Le ventilateur risque de rester à sa dernière vitesse.",
-  "alert.sensors_missing": "Ces capteurs de température sont introuvables, ils ne sont donc plus mesurés : {sensors}. Tant qu’il manque un capteur doté d’une plage de température, les ventilateurs tournent à plein régime. Chargez le module du noyau de leur puce, ou choisissez à nouveau les capteurs dans Paramètres.",
+  "alert.sensors_missing": "Ces capteurs de température sont introuvables ou illisibles, ils ne sont donc plus mesurés : {sensors}. Tant qu’il manque un capteur doté d’une plage de température, les ventilateurs tournent à plein régime. Chargez le module du noyau de leur puce, ou choisissez à nouveau les capteurs dans Paramètres.",
   "alert.smart_failing": "{drive} : selon SMART, le disque est défaillant. Sauvegardez ses données et remplacez-le.",
   "alert.smart_warning": "{drive} : {problems} (SMART)",
   "alert.safety": "Tous les ventilateurs tournent à plein régime par sécurité : aucune nouvelle température des disques, un disque à la température maximale ou une erreur du pilotage des ventilateurs. Ouvrez l’interface web pour en voir la cause.",

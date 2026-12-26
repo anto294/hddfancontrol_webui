@@ -190,7 +190,7 @@ now fails is sent as failing, and shows even if the warning was taken note of.
 | `drive_missing` | A monitored drive gone from `/dev` |
 | `fan_drive_missing` | The same for a drive that the fans follow, monitored or not: they are at full speed ([fan control](fan-control.md#a-drive-that-is-gone)), and it has to be taken out of their drives before it can be archived. Not with `/sys` read only, where nobody drives them |
 | `fans_missing` | The chip of a chosen fan is gone (often a kernel update) |
-| `sensors_missing` | An extra temperature sensor of the settings is not on the host (`missing_hwmons`): it is not measured, and while it has a range the fans run at full speed. Not urgent: nothing is left without cooling |
+| `sensors_missing` | An extra temperature sensor of the settings is not on the host, or gives no temperature that can be read (`missing_hwmons`): it is not measured, and while it has a range the fans run at full speed. Not urgent: nothing is left without cooling |
 | `fan_unwritable` | The PWM file of a chosen fan could not be written for `FAN_WRITE_SECONDS` (120 s), with no write that worked: the driver refuses it. A chip that went away, or changed its hwmon number, fails too, but the supervisor looks for it within a minute (`recheck_fans`): the fan is then followed, or reported by `fans_missing`. The time is counted between failed writes (`unwritable` in the status of the fan controller), so one failed write never raises it |
 | `safety` | A safety rule of the fan controller holds the fans at full speed, or the control loop failed |
 
