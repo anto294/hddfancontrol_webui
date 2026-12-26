@@ -234,6 +234,7 @@
   "settings.spin_down": "Spin-down (hd-idle)",
   "settings.spin_down_time_s": "Spin down after (s)",
   "settings.spin_down_help": "0 turns hd-idle off. A drive's own value, in the drive list, wins; 0 there keeps that drive spinning.",
+  "settings.spin_down_config": "The drives that hold /config never sleep, because the web UI writes there all the time. Keep /config on an SSD if your hard drives have to sleep.",
   "settings.spin_down_command": "Command type",
   "settings.spin_down_command_help": "ata for SATA drives, scsi for SAS drives and some USB enclosures.",
   "settings.hwmons": "Other temperature sensors",

@@ -234,6 +234,7 @@
   "settings.spin_down": "स्पिन डाउन (hd-idle)",
   "settings.spin_down_time_s": "इतने समय बाद स्पिन डाउन (s)",
   "settings.spin_down_help": "0 से hd-idle बंद हो जाता है। ड्राइव की सूची में किसी ड्राइव का अपना मान प्राथमिक है; वहाँ 0 रखने पर वह ड्राइव घूमती रहती है।",
+  "settings.spin_down_config": "जिन ड्राइव पर /config है, वे कभी स्टैंडबाय में नहीं जातीं, क्योंकि वेब UI वहाँ लगातार लिखता रहता है। अगर आप चाहते हैं कि हार्ड ड्राइव स्टैंडबाय में जाएँ, तो /config को SSD पर रखें।",
   "settings.spin_down_command": "कमांड का प्रकार",
   "settings.spin_down_command_help": "SATA ड्राइव के लिए ata, SAS ड्राइव और कुछ USB एनक्लोज़र के लिए scsi।",
   "settings.hwmons": "दूसरे तापमान सेंसर",

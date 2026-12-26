@@ -234,6 +234,7 @@
   "settings.spin_down": "Repouso (hd-idle)",
   "settings.spin_down_time_s": "Repouso após (s)",
   "settings.spin_down_help": "0 desativa o hd-idle. O valor próprio de um disco, na lista de discos, tem prioridade; 0 ali mantém esse disco sempre girando.",
+  "settings.spin_down_config": "Os discos onde fica o /config nunca entram em repouso, porque a interface web grava ali o tempo todo. Se os seus HDs precisam entrar em repouso, deixe o /config em um SSD.",
   "settings.spin_down_command": "Tipo de comando",
   "settings.spin_down_command_help": "ata para discos SATA, scsi para discos SAS e alguns cases USB.",
   "settings.hwmons": "Outros sensores de temperatura",

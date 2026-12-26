@@ -234,6 +234,7 @@
   "settings.spin_down": "Mise en veille (hd-idle)",
   "settings.spin_down_time_s": "Mise en veille après (s)",
   "settings.spin_down_help": "0 désactive hd-idle. La valeur propre d’un disque, dans la liste des disques, l’emporte ; 0 à cet endroit garde ce disque en rotation.",
+  "settings.spin_down_config": "Les disques qui contiennent /config ne se mettent jamais en veille, car l’interface web y écrit en permanence. Si vos disques durs doivent se mettre en veille, placez /config sur un SSD.",
   "settings.spin_down_command": "Type de commande",
   "settings.spin_down_command_help": "ata pour les disques SATA, scsi pour les disques SAS et certains boîtiers USB.",
   "settings.hwmons": "Autres capteurs de température",

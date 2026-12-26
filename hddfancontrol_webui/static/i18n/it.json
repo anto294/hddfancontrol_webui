@@ -234,6 +234,7 @@
   "settings.spin_down": "Standby (hd-idle)",
   "settings.spin_down_time_s": "Standby dopo (s)",
   "settings.spin_down_help": "0 disattiva hd-idle. Il valore di un singolo disco, nell'elenco dei dischi, ha la precedenza; lì 0 tiene quel disco sempre in rotazione.",
+  "settings.spin_down_config": "I dischi su cui si trova /config non vanno mai in standby, perché l'interfaccia web ci scrive di continuo. Se i dischi rigidi devono andare in standby, tieni /config su un SSD.",
   "settings.spin_down_command": "Tipo di comando",
   "settings.spin_down_command_help": "ata per i dischi SATA, scsi per i dischi SAS e alcuni box USB.",
   "settings.hwmons": "Altri sensori di temperatura",

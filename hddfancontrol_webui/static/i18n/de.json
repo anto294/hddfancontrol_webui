@@ -234,6 +234,7 @@
   "settings.spin_down": "Standby (hd-idle)",
   "settings.spin_down_time_s": "Standby nach (s)",
   "settings.spin_down_help": "0 schaltet hd-idle aus. Der eigene Wert eines Laufwerks in der Laufwerksliste hat Vorrang; 0 dort hält dieses Laufwerk in Betrieb.",
+  "settings.spin_down_config": "Die Laufwerke, auf denen /config liegt, gehen nie in den Standby, weil die Weboberfläche ständig darauf schreibt. Sollen deine Festplatten in den Standby gehen, lege /config auf eine SSD.",
   "settings.spin_down_command": "Befehlstyp",
   "settings.spin_down_command_help": "ata für SATA-Laufwerke, scsi für SAS-Laufwerke und manche USB-Gehäuse.",
   "settings.hwmons": "Weitere Temperatursensoren",

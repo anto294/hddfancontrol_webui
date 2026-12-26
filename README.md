@@ -70,7 +70,7 @@ Open `https://<host>:28462` (the certificate is self-signed: accept it once), ty
 - **Watch the drives.** SMART health, scheduled self-tests, what each drive is (NAS or desktop, CMR or SMR, how it is connected), and a map of the bays of the case with the drives in them.
 - **Know when something is wrong.** A hot drive, a stopped or worn fan, a SMART problem: a banner, a log line and, if you want, a message on your phone through ntfy, Gotify or a webhook.
 
-Also: spin-down of idle drives with hd-idle (nothing in the web UI wakes a sleeping drive), history charts from one hour to a year, names for fans and drives, settings backup, Prometheus metrics, a light and a dark theme, a phone layout, and eleven languages (English, Italian, Spanish, French, German, Brazilian Portuguese, Russian, Japanese, Chinese, Hindi, Arabic).
+Also: spin-down of idle drives with hd-idle (reading their temperature and their SMART data wakes none of them), history charts from one hour to a year, names for fans and drives, settings backup, Prometheus metrics, a light and a dark theme, a phone layout, and eleven languages (English, Italian, Spanish, French, German, Brazilian Portuguese, Russian, Japanese, Chinese, Hindi, Arabic).
 
 <table>
   <tr>
@@ -112,7 +112,7 @@ Only one program can drive a fan. If something else sets the speed of the same f
 
 ### TrueNAS SCALE
 
-1. Create a dataset for the settings, for example `apps/hddfancontrol`.
+1. Create a dataset for the settings, for example `apps/hddfancontrol`. If your hard drives have to spin down, create it on a pool of SSDs (see [Spin-down](#spin-down)).
 2. Go to **Apps → Discover Apps → ⋮ → Install via YAML**, name the app `hddfancontrol`, and paste [docker-compose.yml](docker-compose.yml) with the `./config` volume changed to your dataset (`/mnt/tank/apps/hddfancontrol:/config`).
 3. Open `https://<truenas>:28462` and accept the self-signed certificate. The first visit asks for the **setup code**, which is in the logs of the app (**Apps → hddfancontrol → Logs**, the line with `FIRST SETUP`), then for a username and a password.
 
@@ -211,6 +211,8 @@ These hold in every mode, whatever the settings:
 ## Spin-down
 
 hd-idle spins the chosen drives down after an idle time. One time applies to every drive, and the drive list of **Settings** can set another per drive, where 0 keeps that drive spinning. Drives that are not chosen are never spun down. Use `scsi` as the command type for SAS drives and for USB enclosures that do not pass ATA commands.
+
+**Keep `/config` off the drives that have to sleep.** The web UI writes the temperatures and the history there two or three times a minute, so the drive that holds it, and with it every drive of its pool, never becomes idle. An SSD or the system drive will do.
 
 ## History, SMART data and names
 
@@ -391,7 +393,7 @@ The web UI is two Python processes with aiohttp, the core and the gateway, which
 
 The other temperature sensors of **Settings** are kept with their chip in the same way, and found under its new number. A sensor whose chip is not there is not measured, and never another chip's temperature in its place; the drives are measured all the same. If that sensor has a range, the fans run at full speed until it is back, since nobody knows what it would ask for: an alert names it. Load the module of its chip, or untick the sensor in **Settings**.
 
-**A drive never sleeps.** Something reads or writes it: a pool scrub, SMART tests, an app. The web UI itself reads temperatures only through hddfancontrol, which leaves sleeping drives alone, and SMART data only with `-n standby`.
+**A drive never sleeps.** Something reads or writes it: a pool scrub, SMART tests, an app, or the web UI when its `/config` is on that drive or its pool (see [Spin-down](#spin-down)). Otherwise the web UI leaves it alone: it reads temperatures only through hddfancontrol, which leaves sleeping drives alone, and SMART data only with `-n standby`.
 
 ## How it works
 
