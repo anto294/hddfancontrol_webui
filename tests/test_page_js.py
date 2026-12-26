@@ -100,6 +100,16 @@ def test_every_text_can_be_read_on_its_background() -> None:
     assert faint == []
 
 
+def test_what_a_colour_says_is_seen_with_forced_colours() -> None:
+    """With the high contrast of Windows every tab had the line of the chosen one, and the legends lost their colours."""
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+    block = css.split("@media (forced-colors: active) {")[1]
+    lines = dict(re.findall(r"(\.tabs button[^{]*) \{\s*border-bottom-color: (\w+);", block))
+    assert lines == {".tabs button": "Canvas", '.tabs button[aria-selected="true"]': "Highlight"}
+    kept = re.search(r"([^{}]+)\{\s*forced-color-adjust: none;", block)
+    assert kept is not None and [name.strip() for name in kept[1].split(",")] == [".legend i", ".wizard-steps li"]
+
+
 def test_the_text_is_as_large_as_the_browser_is_set_to() -> None:
     """No size of text is in pixels, but in the charts: that of the body was, and stayed small while the notes under it grew."""
     css = re.sub(r"/\*.*?\*/", "", (STATIC / "style.css").read_text(encoding="utf-8"), flags=re.DOTALL)

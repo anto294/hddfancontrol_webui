@@ -150,6 +150,11 @@ for `data-theme="dark"`. The colour of a text has a contrast of 4.5 to 1 at leas
 background of its theme (a test computes it); those of the charts (`--c1` to `--c8`) are
 for lines and marks only.
 
+With forced colours (the high contrast of Windows) the browser puts a few colours of its
+own in place of these, and shows borders that were transparent. What only a colour says has
+a rule under `@media (forced-colors: active)`: the tab that is open, the lines of a legend,
+the steps of the guided setup. SVG keeps its colours by itself.
+
 ## Tabs
 
 | Tab | What |

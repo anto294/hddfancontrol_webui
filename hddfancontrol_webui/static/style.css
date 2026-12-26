@@ -2816,3 +2816,20 @@ input.cron,
   cursor: pointer;
   font-weight: 600;
 }
+
+/* With forced colours (the high contrast of Windows) the browser paints every border and background in its own: one
+   that is transparent shows, and one that tells things apart by its colour no longer does. */
+@media (forced-colors: active) {
+  .tabs button {
+    border-bottom-color: Canvas;
+  }
+
+  .tabs button[aria-selected="true"] {
+    border-bottom-color: Highlight;
+  }
+
+  .legend i,
+  .wizard-steps li {
+    forced-color-adjust: none;
+  }
+}
