@@ -95,6 +95,10 @@ def test_nvme() -> None:
     summary = summarize(data, 0)
     assert summary["warnings"] == ["worn_out", "media_errors"]
     assert summary["percentage_used"] == 93
+    # The drive warns by itself (too hot, spare blocks used up, read only), though its self-assessment passes.
+    log = {"percentage_used": 3, "media_errors": 0, "critical_warning": 1, "available_spare": 100}
+    warned = summarize({**data, "nvme_smart_health_information_log": log}, 0)
+    assert warned["warnings"] == ["critical_warning"] and warned["status"] == "warning"
 
 
 def test_standby_and_errors() -> None:

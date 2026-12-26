@@ -32,6 +32,7 @@ from hddfancontrol_webui.gateway import (
     LoginLimiter,
     allowed,
     create_gateway,
+    host_allowed,
     parse_allow,
     parse_hosts,
 )
@@ -275,8 +276,12 @@ async def test_login_flow_and_forwarding(make_gateway: GatewayMaker) -> None:
     assert teapot.status == 418
     assert (await client.get("/elsewhere")).status == 404
     assert any("Login of anto" in line for line in gw.lines) and any("Wrong login" in line for line in gw.lines)
-    await client.post("/api/logout", headers=FETCH)
-    assert (await client.get("/api/status")).status == 401
+    token = cookie.partition("=")[2].partition(";")[0]
+    assert client.app[AUTH].session_valid(token)
+    out = await client.post("/api/logout", headers=FETCH)
+    assert "Max-Age=0" in out.headers["Set-Cookie"] and (await client.get("/api/status")).status == 401
+    # The session is over, not only forgotten by this browser: whoever has a copy of the cookie is out too.
+    assert not client.app[AUTH].session_valid(token)
 
 
 async def test_headers(make_gateway: GatewayMaker) -> None:
@@ -289,6 +294,8 @@ async def test_headers(make_gateway: GatewayMaker) -> None:
         assert "form-action 'none'" in headers["Content-Security-Policy"], path
         assert headers["X-Content-Type-Options"] == "nosniff" and headers["Cross-Origin-Opener-Policy"] == "same-origin"
         assert "camera=()" in headers["Permissions-Policy"] and headers["Server"] == "hddfancontrol-webui"
+        assert headers["Referrer-Policy"] == "no-referrer" and headers["X-Frame-Options"] == "DENY"
+        assert headers["Cross-Origin-Resource-Policy"] == "same-origin"
 
 
 async def test_a_long_answer_is_passed_on_as_it_comes(make_gateway: GatewayMaker) -> None:
@@ -375,14 +382,17 @@ async def test_requests_of_other_sites_never_reach_the_api(make_gateway: Gateway
     assert (await gw.client.get("/login", headers={"Sec-Fetch-Site": "cross-site"})).status == 200  # a page may be linked
 
 
-async def test_basic_auth_and_metrics(make_gateway: GatewayMaker) -> None:
-    """Scripts and Prometheus send Basic credentials."""
+async def test_basic_auth_and_metrics(make_gateway: GatewayMaker, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Scripts and Prometheus send Basic credentials; wrong ones count as wrong logins."""
     gw = await make_gateway(CREDENTIALS)
     good = "Basic " + base64.b64encode(b"anto:a-long-password").decode()
     bad = "Basic " + base64.b64encode(b"anto:x").decode()
     assert (await gw.client.get("/metrics")).status == 401
     assert (await gw.client.get("/metrics", headers={"Authorization": good})).status == 200
-    assert (await gw.client.get("/api/status", headers={"Authorization": bad})).status == 401
+    monkeypatch.setattr(gw.client.app[LOGINS], "_max", 2)
+    for _ in range(2):
+        assert (await gw.client.get("/api/status", headers={"Authorization": bad})).status == 401
+    assert (await gw.client.get("/metrics", headers={"Authorization": good})).status == 429
 
 
 async def test_change_credentials(make_gateway: GatewayMaker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -406,6 +416,8 @@ async def test_change_credentials(make_gateway: GatewayMaker, tmp_path: Path, mo
     stolen = client.app[AUTH].new_session()
     code = client.app[SETUP].code
     await client.post("/api/setup", json={"code": code, **GOOD}, headers=FETCH)
+    assert len(ended) == 1 and not client.app[AUTH].session_valid(stolen)
+    stolen = client.app[AUTH].new_session()
     assert (await client.put("/api/auth", json={"username": 1}, headers=FETCH)).status == 400
     wrong = await client.put(
         "/api/auth", json={"username": "x", "password": "another-password", "current": "no"}, headers=FETCH
@@ -414,7 +426,7 @@ async def test_change_credentials(make_gateway: GatewayMaker, tmp_path: Path, mo
     body = {"username": "new", "password": "another-password", "current": "a-long-password"}
     ok = await client.put("/api/auth", json=body, headers=FETCH)
     assert ok.status == 200 and (await ok.json())["username"] == "new"
-    assert ended and all(thread is threading.main_thread() for thread in ended)
+    assert len(ended) == 2 and all(thread is threading.main_thread() for thread in ended)
     assert not client.app[AUTH].session_valid(stolen)
     assert (await (await client.get("/api/auth")).json())["username"] == "new"  # still logged in
     removed = await client.delete("/api/auth", json={"current": "another-password"}, headers=FETCH)
@@ -688,6 +700,21 @@ async def test_host_names_of_the_lan_and_of_webui_hosts(make_gateway: GatewayMak
     """IP addresses, names of the LAN, routers and VPNs, and the names of WEBUI_HOSTS reach the web UI."""
     gw = await make_gateway(CREDENTIALS, hosts=parse_hosts("nas.example.com, *.nas.example.org"))
     assert (await gw.client.get("/login", headers={"Host": host})).status == 200
+
+
+def test_webui_hosts_lets_in_no_other_name() -> None:
+    """A name lets in itself, "*." only what is under it, and neither a name that only looks like them."""
+    names = parse_hosts("nas.example.com, *.lab.example.org")
+    assert host_allowed("nas.example.com", names) and host_allowed("a.b.lab.example.org", names)
+    for other in (
+        "x.nas.example.com",
+        "xnas.example.com",
+        "example.com",
+        "lab.example.org",
+        "xlab.example.org",
+        "nas.example.net",
+    ):
+        assert not host_allowed(other, names), other
 
 
 async def test_other_host_names_are_refused(make_gateway: GatewayMaker) -> None:
