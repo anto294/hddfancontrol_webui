@@ -477,6 +477,7 @@
   "check.pwm_not_writable": "No se puede escribir en {path}: este ventilador no se puede controlar. Ejecuta el contenedor con privileged: true.",
   "check.missing_capabilities": "A la interfaz web le faltan permisos ({caps}): leer SMART (CAP_SYS_RAWIO, CAP_SYS_ADMIN para NVMe) o cargar los módulos de sensores (CAP_SYS_MODULE) fallará. Ejecuta el contenedor con privileged: true.",
   "check.program_missing": "{program} no está instalado o no está en el PATH: las funciones que lo necesitan no están disponibles.",
+  "check.time_zone_unknown": "La zona horaria {tz} (variable TZ) no existe: las programaciones y las horas de silencio siguen la hora UTC. Escríbela como Europe/Madrid, respetando las mayúsculas.",
   "summary.title": "hddfancontrol: del {from} al {to}",
   "settings.schedules": "Programación",
   "settings.schedules_help": "Cada programación es una expresión cron, como en crontab: elige una de la lista, escríbela o usa Componer. Las horas son las del servidor (la variable TZ del contenedor). Vacía: nunca.",

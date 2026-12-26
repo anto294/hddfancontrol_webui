@@ -93,6 +93,22 @@ def test_the_programs_of_the_scan_are_needed_only_with_it(tmp_path: Path, fake_d
         assert [p["params"]["program"] for p in problems if p["code"] == "program_missing"] == missing
 
 
+def test_a_time_zone_that_is_none_is_named(tmp_path: Path, fake_dev: Path, fake_sys: Path) -> None:
+    """TZ=Europe/rome, Rome or CEST is UTC for the system, which says nothing: every schedule ran an hour or two off."""
+    hardware = Hardware(fake_dev, fake_sys)
+
+    def named(zone: str) -> list[str]:
+        problems = startup_checks(tmp_path, hardware, from_dict({}), {}, load_modules=False, time_zone=zone, euid=1000)
+        return [message(p) for p in problems if p["code"] == "time_zone_unknown"]
+
+    for zone in ("", " ", "Europe/Rome", ":Europe/Rome", "utc", "GMT", "EST5EDT", "CET-1CEST,M3.5.0,M10.5.0/3", "<+03>-3"):
+        assert named(zone) == [], zone
+    (tmp_path / "zone").write_bytes(b"TZif")
+    assert named(str(tmp_path / "zone")) == []
+    for zone in ("Europe/rome", "Rome", "CEST", "Europa/Roma", "Europe", "../etc/passwd", str(tmp_path / "none"), "a\0b"):
+        assert len(named(zone)) == 1 and named(zone)[0].startswith(f"TZ is {zone[:40]}, which is no time zone"), zone
+
+
 def test_a_full_config_is_noticed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """An empty file can still be made on many a full disk: the check writes, and leaves nothing behind."""
     assert checks.config_problem(tmp_path) is None

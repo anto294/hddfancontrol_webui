@@ -234,6 +234,7 @@ def build() -> Core:
                 supervisor.settings,
                 programs,
                 load_modules,
+                env.get("TZ", ""),
             )
 
         task = asyncio.create_task(

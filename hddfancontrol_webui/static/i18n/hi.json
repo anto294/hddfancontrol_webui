@@ -477,6 +477,7 @@
   "check.pwm_not_writable": "{path} में लिखा नहीं जा सकता: यह फ़ैन कंट्रोल नहीं किया जा सकता। कंटेनर को privileged: true के साथ चलाएँ।",
   "check.missing_capabilities": "वेब UI के पास ज़रूरी अनुमतियाँ नहीं हैं ({caps}): SMART पढ़ना (CAP_SYS_RAWIO, NVMe के लिए CAP_SYS_ADMIN) या सेंसर मॉड्यूल लोड करना (CAP_SYS_MODULE) विफल होगा। कंटेनर को privileged: true के साथ चलाएँ।",
   "check.program_missing": "{program} इंस्टॉल नहीं है या PATH में नहीं है: इस पर निर्भर फ़ीचर काम नहीं करेंगे।",
+  "check.time_zone_unknown": "टाइम ज़ोन {tz} (TZ वेरिएबल) नहीं मिला, इसलिए शेड्यूल और शांत समय UTC के हिसाब से चलते हैं। इसे Asia/Kolkata की तरह लिखें और बड़े-छोटे अक्षरों का ध्यान रखें।",
   "summary.title": "hddfancontrol: {from} से {to} तक",
   "settings.schedules": "शेड्यूल",
   "settings.schedules_help": "हर शेड्यूल एक cron एक्सप्रेशन है, जैसे crontab में: सूची से एक चुनें, खुद लिखें, या “बनाएँ” इस्तेमाल करें। समय सर्वर का होता है (कंटेनर का TZ वेरिएबल)। खाली: कभी नहीं।",

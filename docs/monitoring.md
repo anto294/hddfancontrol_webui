@@ -294,7 +294,9 @@ short one over a long one.
 In a container the local time is that of `TZ`, UTC without it. The image carries
 `tzdata` for this: without it a zone such as `Europe/Rome` is silently UTC (so it was
 until 0.14.3). `build.yml` starts the image with a `TZ` and reads the zone back from
-`/api/cron`.
+`/api/cron`. A `TZ` that is no time zone is UTC as well, for every program: `Europe/rome`,
+or `CEST`, which even shows its own name. The startup check `time_zone_unknown` names it in
+the log and in a banner.
 
 ## Hardware support request
 

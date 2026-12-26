@@ -477,6 +477,7 @@
   "check.pwm_not_writable": "{path} cannot be written: this fan cannot be controlled. Run the container with privileged: true.",
   "check.missing_capabilities": "The web UI lacks {caps}: reading SMART (CAP_SYS_RAWIO, CAP_SYS_ADMIN for NVMe) or loading the sensor modules (CAP_SYS_MODULE) will fail. Run the container with privileged: true.",
   "check.program_missing": "{program} is not installed or not in PATH: the features that need it do not work.",
+  "check.time_zone_unknown": "The time zone {tz} (the TZ variable) is not known, so the schedules and the quiet hours follow UTC. Write it like Europe/Rome, capital letters included.",
   "summary.title": "hddfancontrol: from {from} to {to}",
   "settings.schedules": "Schedules",
   "settings.schedules_help": "Each schedule is a cron expression, as in crontab: pick one from the list, write it, or use Compose. The times are those of the server (the TZ variable of the container). Empty: never.",

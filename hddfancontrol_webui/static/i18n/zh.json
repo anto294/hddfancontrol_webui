@@ -477,6 +477,7 @@
   "check.pwm_not_writable": "无法写入 {path}：无法控制该风扇。请以 privileged: true 运行容器。",
   "check.missing_capabilities": "网页界面缺少权限（{caps}）：读取 SMART（CAP_SYS_RAWIO，NVMe 需 CAP_SYS_ADMIN）或加载传感器模块（CAP_SYS_MODULE）将失败。请以 privileged: true 运行容器。",
   "check.program_missing": "{program} 未安装或不在 PATH 中：依赖它的功能无法运行。",
+  "check.time_zone_unknown": "找不到时区 {tz}（TZ 变量），因此计划任务和免打扰时段都按 UTC 执行。请按 Asia/Shanghai 这样的格式填写，并注意大小写。",
   "summary.title": "hddfancontrol：{from} 至 {to}",
   "settings.schedules": "计划任务",
   "settings.schedules_help": "每个计划都是一条 cron 表达式，与 crontab 中相同：可从列表中选择、直接输入，或使用“生成”。时间以服务器为准（容器的 TZ 变量）。留空表示从不。",

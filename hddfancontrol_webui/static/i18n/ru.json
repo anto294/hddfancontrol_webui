@@ -477,6 +477,7 @@
   "check.pwm_not_writable": "Не удаётся записать в {path}: этим вентилятором нельзя управлять. Запустите контейнер с privileged: true.",
   "check.missing_capabilities": "Веб-интерфейсу не хватает {caps}: чтение SMART (CAP_SYS_RAWIO, CAP_SYS_ADMIN для NVMe) или загрузка модулей датчиков (CAP_SYS_MODULE) не сработает. Запустите контейнер с privileged: true.",
   "check.program_missing": "{program} не установлен или отсутствует в PATH: функции, которым он нужен, недоступны.",
+  "check.time_zone_unknown": "Часовой пояс {tz} (переменная TZ) неизвестен: расписания и тихие часы работают по времени UTC. Укажите его в виде Europe/Moscow, соблюдая регистр букв.",
   "summary.title": "hddfancontrol: с {from} по {to}",
   "settings.schedules": "Расписания",
   "settings.schedules_help": "Каждое расписание — выражение cron, как в crontab: выберите из списка, напишите своё или воспользуйтесь конструктором. Время — серверное (переменная TZ контейнера). Пусто — никогда.",

@@ -477,6 +477,7 @@
   "check.pwm_not_writable": "{path} non è scrivibile: questa ventola non si può comandare. Avvia il container con privileged: true.",
   "check.missing_capabilities": "All'interfaccia web mancano dei permessi ({caps}): la lettura SMART (CAP_SYS_RAWIO, CAP_SYS_ADMIN per NVMe) o il caricamento dei moduli dei sensori (CAP_SYS_MODULE) non riusciranno. Avvia il container con privileged: true.",
   "check.program_missing": "{program} non è installato o non è nel PATH: le funzioni che lo usano non sono disponibili.",
+  "check.time_zone_unknown": "Il fuso orario {tz} (variabile TZ) non esiste: pianificazioni e ore silenziose seguono l'ora UTC. Scrivilo come Europe/Rome, rispettando le maiuscole.",
   "summary.title": "hddfancontrol: dal {from} al {to}",
   "settings.schedules": "Pianificazioni",
   "settings.schedules_help": "Ogni pianificazione è un'espressione cron, come in crontab: scegline una dall'elenco, scrivila o usa Componi. Gli orari sono quelli del server (la variabile TZ del container). Vuota: mai.",

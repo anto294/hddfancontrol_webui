@@ -182,6 +182,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   HTTPS at every start, until somebody deleted them by hand. A power cut right after the
   first start could do the same. Now an empty certificate is made again, and with the disk
   still full the web UI starts over plain HTTP, as it says in the log.
+- **A `TZ` that is no time zone is named in a banner.** `Europe/rome`, `Rome` or `CEST` meant UTC,
+  without a word: the schedules and the quiet hours were an hour or two off.
 - **An empty or wrong `WEBUI_PORT` no longer leaves you without the page.** The usual port is
   used, and the log says so. When the port cannot be opened (another program has it, or it is
   under 1024 on bare metal), the log says that in a line, and not with a traceback at every try

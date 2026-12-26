@@ -477,6 +477,7 @@
   "check.pwm_not_writable": "Não é possível gravar em {path}: esta ventoinha não pode ser controlada. Execute o contêiner com privileged: true.",
   "check.missing_capabilities": "A interface web não tem {caps}: a leitura do SMART (CAP_SYS_RAWIO, CAP_SYS_ADMIN para NVMe) ou o carregamento dos módulos de sensores (CAP_SYS_MODULE) vai falhar. Execute o contêiner com privileged: true.",
   "check.program_missing": "{program} não está instalado ou não está no PATH: as funções que dependem dele não estão disponíveis.",
+  "check.time_zone_unknown": "O fuso horário {tz} (variável TZ) não existe: os agendamentos e o horário silencioso seguem o horário UTC. Escreva-o como America/Sao_Paulo, respeitando as maiúsculas.",
   "summary.title": "hddfancontrol: de {from} a {to}",
   "settings.schedules": "Agendamentos",
   "settings.schedules_help": "Cada agendamento é uma expressão cron, como no crontab: escolha uma da lista, escreva a sua ou use Montar. Os horários são os do servidor (a variável TZ do contêiner). Vazio: nunca.",

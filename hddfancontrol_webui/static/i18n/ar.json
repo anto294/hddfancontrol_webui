@@ -477,6 +477,7 @@
   "check.pwm_not_writable": "لا يمكن الكتابة في {path}: لا يمكن التحكم في هذه المروحة. شغّل الحاوية مع privileged: true.",
   "check.missing_capabilities": "تفتقر واجهة الويب إلى {caps}: ستفشل قراءة SMART (CAP_SYS_RAWIO، وCAP_SYS_ADMIN لـ NVMe) أو تحميل وحدات المستشعرات (CAP_SYS_MODULE). شغّل الحاوية مع privileged: true.",
   "check.program_missing": "{program} غير مثبت أو ليس في PATH: لن تعمل الميزات التي تعتمد عليه.",
+  "check.time_zone_unknown": "المنطقة الزمنية {tz} (المتغير TZ) غير معروفة، لذا تتبع الجداول الزمنية وساعات الهدوء توقيت UTC. اكتبها بالشكل \u2066Asia/Riyadh\u2069 مع مراعاة الأحرف الكبيرة والصغيرة.",
   "summary.title": "hddfancontrol: من {from} إلى {to}",
   "settings.schedules": "الجداول الزمنية",
   "settings.schedules_help": "كل جدول زمني تعبير cron كما في crontab: اختر واحدًا من القائمة، أو اكتبه، أو استخدم «صياغة». الأوقات هي أوقات الخادم (المتغير TZ في الحاوية). فارغ: أبدًا.",

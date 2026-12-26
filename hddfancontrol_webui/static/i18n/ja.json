@@ -477,6 +477,7 @@
   "check.pwm_not_writable": "{path} に書き込めないため、このファンは制御できません。コンテナを privileged: true で実行してください。",
   "check.missing_capabilities": "Web UIに {caps} がありません。SMARTの読み取り（CAP_SYS_RAWIO、NVMeではCAP_SYS_ADMIN）やセンサーモジュールの読み込み（CAP_SYS_MODULE）が失敗します。コンテナを privileged: true で実行してください。",
   "check.program_missing": "{program} がインストールされていないか、PATHにありません。これを必要とする機能は動きません。",
+  "check.time_zone_unknown": "タイムゾーン {tz}（環境変数TZ）が見つからないため、スケジュールと通知停止時間はUTCを基準に動作します。Asia/Tokyo のように、大文字と小文字も正しく指定してください。",
   "summary.title": "hddfancontrol：{from}～{to}",
   "settings.schedules": "スケジュール",
   "settings.schedules_help": "各スケジュールはcrontabと同じcron式です。一覧から選ぶ、直接書く、または「作成」を使ってください。時刻はサーバーの時刻（コンテナのTZ変数）です。空欄：実行しない。",

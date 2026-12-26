@@ -477,6 +477,7 @@
   "check.pwm_not_writable": "{path} ist nicht beschreibbar: Dieser Lüfter kann nicht gesteuert werden. Starte den Container mit privileged: true.",
   "check.missing_capabilities": "Der Weboberfläche fehlen Rechte ({caps}): Das Auslesen von SMART (CAP_SYS_RAWIO, CAP_SYS_ADMIN für NVMe) oder das Laden der Sensormodule (CAP_SYS_MODULE) schlägt fehl. Starte den Container mit privileged: true.",
   "check.program_missing": "{program} ist nicht installiert oder nicht im PATH: Die Funktionen, die es brauchen, stehen nicht zur Verfügung.",
+  "check.time_zone_unknown": "Die Zeitzone {tz} (Variable TZ) ist unbekannt: Zeitpläne und Ruhezeiten richten sich nach UTC. Gib sie in der Form Europe/Berlin an und achte auf Groß- und Kleinschreibung.",
   "summary.title": "hddfancontrol: von {from} bis {to}",
   "settings.schedules": "Zeitpläne",
   "settings.schedules_help": "Jeder Zeitplan ist ein Cron-Ausdruck wie in der crontab: Wähle einen aus der Liste, schreib ihn selbst oder nutze Zusammenstellen. Es gelten die Uhrzeiten des Servers (die Variable TZ des Containers). Leer: nie.",
