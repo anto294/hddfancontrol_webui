@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import errno
+import gc
 import json
+import logging
+import os
 import re
 import sqlite3
 import threading
@@ -14,11 +18,13 @@ from typing import Any
 
 import pytest
 from aiohttp import ClientPayloadError, web
-from aiohttp.test_utils import TestClient
+from aiohttp.test_utils import TestClient, make_mocked_request
 from conftest import HangThreads, ScriptMaker
 
+from hddfancontrol_webui import web as web_module
 from hddfancontrol_webui.alerts import Alerts
-from hddfancontrol_webui.const import VERSION
+from hddfancontrol_webui.bays import Bays
+from hddfancontrol_webui.const import HISTORY_MAX_HOURS, VERSION
 from hddfancontrol_webui.fancontrol import FanController, PwmWriter
 from hddfancontrol_webui.hardware import Hardware
 from hddfancontrol_webui.history import History
@@ -27,7 +33,7 @@ from hddfancontrol_webui.monitor import Monitor
 from hddfancontrol_webui.notify import NotifyError
 from hddfancontrol_webui.sensors import DetectedChip, SensorReport
 from hddfancontrol_webui.settings import NOTIFY_MASK, Hwmon, SettingsStore
-from hddfancontrol_webui.supervisor import LogBuffer, SettingsBroken, Supervisor
+from hddfancontrol_webui.supervisor import Busy, LogBuffer, SettingsBroken, Supervisor
 from hddfancontrol_webui.templog import TempLog
 from hddfancontrol_webui.updates import RELEASE_PAGE, UpdateCheck
 from hddfancontrol_webui.web import (
@@ -228,6 +234,45 @@ async def test_settings_api(make_client: ClientMaker) -> None:
     assert (await reset.json())["source"] == "environment"
 
 
+async def test_a_full_config_is_said_for_each_thing_that_is_saved(
+    make_client: ClientMaker, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """No room in /config: the page is told that nothing was saved, whatever it was, and the log says why."""
+    client = await make_client()
+    backup = await (await client.get("/api/backup")).json()
+    supervisor = client.app[SUPERVISOR]
+
+    def full(*_: Any) -> Any:
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    for owner, method in (
+        (SettingsStore, "save"),
+        (SettingsStore, "reset"),
+        (Labels, "set"),
+        (Labels, "update"),
+        (Bays, "set"),
+    ):
+        monkeypatch.setattr(owner, method, full)
+    for method, path, document, line in (
+        ("PUT", "/api/settings", {"interval_s": 77}, "Cannot save the settings"),
+        ("DELETE", "/api/settings", None, "Cannot delete the settings"),
+        ("PUT", "/api/labels", {"key": PWM1, "label": "Front"}, "Cannot save the labels"),
+        ("PUT", "/api/bays", {"rows": 0, "cols": 0, "slots": []}, "Cannot save the bay map"),
+    ):
+        caplog.clear()
+        response = await client.request(method, path, json=document, headers=FETCH)
+        assert (response.status, (await response.json())["error"]) == (500, "save_failed"), path
+        assert f"{line}: [Errno 28] No space left on device" in caplog.text
+    assert supervisor.settings.interval_s != 77
+
+    # An import whose settings were saved, but not the names.
+    monkeypatch.setattr(SettingsStore, "save", lambda *_: None)
+    caplog.clear()
+    response = await client.post("/api/backup", json=backup, headers=FETCH)
+    assert (response.status, (await response.json())["error"]) == (500, "save_failed")
+    assert "Cannot save the labels: [Errno 28] No space left on device" in caplog.text
+
+
 async def test_settings_follow_the_fans_that_moved(make_client: ClientMaker, fake_sys: Path) -> None:
     """The settings carry their revision; sent back with it, their fans are saved where the chip is now, whatever the page knew."""
     client = await make_client()
@@ -329,7 +374,7 @@ async def test_pwm_test_api(make_client: ClientMaker) -> None:
     response = await client.post("/api/pwm-test", json={"paths": []}, headers=FETCH)
     assert response.status == 400
     unknown = await client.post("/api/pwm-test", json={"paths": ["/sys/power/state"]}, headers=FETCH)
-    assert (await unknown.json())["error"] == "unknown_pwm"
+    assert unknown.status == 400 and (await unknown.json())["error"] == "unknown_pwm"
     response = await client.post("/api/pwm-test", json={"paths": [PWM1]}, headers=FETCH)
     assert response.status == 200
     response = await client.post("/api/pwm-test", json={"paths": [PWM1]}, headers=FETCH)
@@ -355,8 +400,11 @@ async def test_read_endpoints(make_client: ClientMaker) -> None:
     assert hardware["hwmons"][0]["pwms"][0]["path"] == PWM1
     response = await client.get("/api/history?hours=x")
     assert response.status == 400
-    response = await client.get("/api/history?hours=0")
-    assert response.status == 400
+    for path in ("/api/history", "/api/history.csv"):
+        for hours, status in ((0, 400), (0.5, 200), (HISTORY_MAX_HOURS, 200), (HISTORY_MAX_HOURS + 1, 400)):
+            assert (await client.get(f"{path}?hours={hours}")).status == status, (path, hours)
+    refused = await (await client.get("/api/history?hours=0")).json()
+    assert refused["problems"][0]["params"] == {"min": 0, "max": HISTORY_MAX_HOURS}
     history = await (await client.get("/api/history?hours=24")).json()
     assert "series" in history
     smart = await (await client.get("/api/smart")).json()
@@ -607,7 +655,7 @@ async def test_labels_api(make_client: ClientMaker) -> None:
     saved = await client.put("/api/labels", json={"key": PWM1, "label": "Front fan"}, headers=FETCH)
     assert await saved.json() == {PWM1: "Front fan"}
     bad = await client.put("/api/labels", json={"key": "/etc/x", "label": "a"}, headers=FETCH)
-    assert (await bad.json())["error"] == "invalid_label_key"
+    assert bad.status == 400 and (await bad.json())["error"] == "invalid_label_key"
     response = await client.put("/api/labels", json={"key": PWM1}, headers=FETCH)
     assert response.status == 400
 
@@ -659,7 +707,7 @@ async def test_notify_url_never_leaves_the_core_in_clear(make_client: ClientMake
     assert (await reset.json())["settings"]["notify_url"] == f"https://ntfy.sh/{NOTIFY_MASK}"
 
 
-async def test_notify_test_api(make_client: ClientMaker) -> None:
+async def test_notify_test_api(make_client: ClientMaker, caplog: pytest.LogCaptureFixture) -> None:
     """The test message needs a saved address, and says when it cannot be sent."""
     client = await make_client()
     sent: list[str] = []
@@ -681,6 +729,7 @@ async def test_notify_test_api(make_client: ClientMaker) -> None:
     fail = True
     response = await client.post("/api/notify/test", headers=FETCH)
     assert response.status == 502 and (await response.json())["error"] == "notify_failed"
+    assert "Test notification failed: down" in caplog.text
     forbidden = NotifyError("forbidden address", "notify_address_forbidden")
 
     async def refusing(url: str, fmt: str, text: str, urgent: bool) -> None:
@@ -693,7 +742,7 @@ async def test_notify_test_api(make_client: ClientMaker) -> None:
     assert status["alerts"] == []
 
 
-async def test_alert_notes_api(make_client: ClientMaker, tmp_path: Path) -> None:
+async def test_alert_notes_api(make_client: ClientMaker, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     """Notes are taken on known alerts only, and can be removed."""
     client = await make_client()
     response = await client.put("/api/alerts/ack", json={"key": "hot:sda", "acknowledged": True}, headers=FETCH)
@@ -721,13 +770,15 @@ async def test_alert_notes_api(make_client: ClientMaker, tmp_path: Path) -> None
     client.app[MONITOR].history.save_note = full
     response = await client.put("/api/alerts/ack", json={"key": "hot:sda", "acknowledged": True}, headers=FETCH)
     assert response.status == 500 and (await response.json())["error"] == "save_failed"
+    assert "Cannot save the notes on alerts: database or disk is full" in caplog.text
     status = await (await client.get("/api/status")).json()
     assert status["alerts"][0]["acknowledged"] is False  # what was not saved is not shown as noted
 
 
-async def test_metrics(make_client: ClientMaker) -> None:
+async def test_metrics(make_client: ClientMaker, fake_sys: Path) -> None:
     """The Prometheus text: every metric that a dashboard may be made of, by its name and its labels."""
     client = await make_client()
+    (fake_sys / "class/hwmon/hwmon2/pwm2").write_text("100\n")
     gone = "/dev/disk/by-id/ata-GONE"
     fan = {"path": PWM1, "start": 80, "stop": 60}
     await client.put("/api/settings", json={"drives": [DRIVE], "monitor_drives": [DRIVE, gone], "pwms": [fan]}, headers=FETCH)
@@ -755,7 +806,7 @@ async def test_metrics(make_client: ClientMaker) -> None:
         f"hddfancontrol_drive_asleep{{{sda}}} 0",
         f"hddfancontrol_drive_asleep{{{sdz}}} 1",
         f"hddfancontrol_fan_pwm_percent{{{pwm1}}} 100",
-        f"hddfancontrol_fan_pwm_percent{{{pwm2}}} 100",
+        f"hddfancontrol_fan_pwm_percent{{{pwm2}}} 39.2",
         f"hddfancontrol_fan_rpm{{{pwm1}}} 812",
         f'hddfancontrol_fan_target_ratio{{fan="{PWM1}",label="Back \\"1\\""}} 1',
         f'hddfancontrol_smart_ok{{device="{DRIVE}",drive="sda",status="warning"}} 0',
@@ -768,6 +819,20 @@ async def test_metrics(make_client: ClientMaker) -> None:
     for kind in ("HELP", "TYPE"):  # each has its own, once
         about = [line.split(" ")[2] for line in lines if line.startswith(f"# {kind} ")]
         assert set(about) == named and len(about) == len(named)
+
+
+@pytest.mark.parametrize("why", ["failsafe", "safety", "error"])
+async def test_metrics_say_that_the_fans_are_at_full_speed_for_safety(
+    make_client: ClientMaker, monkeypatch: pytest.MonkeyPatch, why: str
+) -> None:
+    """Stale temperatures, a hot drive in manual control, an error of the control: each one alone is enough."""
+    client = await make_client()
+    supervisor = client.app[SUPERVISOR]
+    status = supervisor.status()
+    assert not (status["fans"]["auto"]["failsafe"] or status["fans"]["safety"] or status["fans"]["error"])
+    (status["fans"]["auto"] if why == "failsafe" else status["fans"])[why] = "stale" if why == "error" else True
+    monkeypatch.setattr(supervisor, "status", lambda: status)
+    assert "hddfancontrol_failsafe 1" in (await (await client.get("/metrics")).text()).splitlines()
 
 
 async def test_history_csv(make_client: ClientMaker) -> None:
@@ -970,11 +1035,9 @@ async def test_audit_log(make_client: ClientMaker) -> None:
 
 def test_audit_log_counts_repeats() -> None:
     """The same line again within a minute of when it was logged is counted; a steady stream still shows every minute."""
-    from hddfancontrol_webui.web import AuditLog
-
     lines: list[str] = []
     now = [0.0]
-    audit = AuditLog(lines.append, lambda: now[0])
+    audit = web_module.AuditLog(lines.append, lambda: now[0])
     for _ in range(90):  # one a second for 90 s
         audit.write("PUT /api/manual/pwm by 'anto' from x: 200")
         now[0] += 1
@@ -996,8 +1059,6 @@ def test_audit_log_counts_repeats() -> None:
 
 async def test_audit_log_count_is_logged_when_its_minute_ends(monkeypatch: pytest.MonkeyPatch) -> None:
     """With the loop running, the count of a run is logged when its window ends, without waiting for another line."""
-    from hddfancontrol_webui import web as web_module
-
     monkeypatch.setattr(web_module, "AUDIT_REPEAT_S", 0.05)
     lines: list[str] = []
     audit = web_module.AuditLog(lines.append)
@@ -1005,6 +1066,44 @@ async def test_audit_log_count_is_logged_when_its_minute_ends(monkeypatch: pytes
         audit.write("POST /api/restart by 'anto' from x: 200")
     await asyncio.sleep(0.15)
     assert lines == ["POST /api/restart by 'anto' from x: 200", "POST /api/restart by 'anto' from x: 200 (and 2 more like it)"]
+
+
+async def test_audit_log_forgets_the_window_of_a_line_when_another_comes() -> None:
+    """The timer of a run does not outlive it: it would end the window of the next run before its time."""
+    lines: list[str] = []
+    audit = web_module.AuditLog(lines.append)
+    audit.write("a")
+    audit.write("a")
+    timer = audit._timer
+    assert timer is not None and not timer.cancelled()
+    audit.write("b")
+    assert timer.cancelled() and audit._timer is None
+    assert lines == ["a", "a (and 1 more like it)", "b"]
+
+
+async def test_the_stop_ends_a_scan_and_logs_what_was_only_counted(make_client: ClientMaker) -> None:
+    """A sensor scan of the page that still runs is ended with the core, and the last lines of the audit are complete."""
+    ended: list[str] = []
+
+    async def endless() -> SensorReport:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            ended.append("cancelled")
+            raise
+        raise AssertionError("an event that nobody sets")
+
+    client = await make_client(sensor_scan=endless)
+    logs = client.app[SUPERVISOR].logs
+    assert (await client.post("/api/sensors/scan", headers=FETCH)).status == 202
+    for _ in range(3):
+        assert (await client.post("/api/sensors/scan", headers=FETCH)).status == 409  # one runs already
+    await asyncio.sleep(0)
+    assert ended == []
+    await client.close()
+    assert ended == ["cancelled"]
+    audit = [line["text"] for line in logs.since(0) if line["source"] == "audit"]
+    assert len(audit) == 3 and audit[-1] == f"{audit[-2]} (and 2 more like it)", audit
 
 
 async def test_only_the_gateway_may_connect(make_client: ClientMaker, tmp_path: Path) -> None:
@@ -1217,6 +1316,37 @@ async def test_hardware_requests_share_the_snapshot_under_way(
     assert len(calls) == 3
 
 
+async def test_a_snapshot_that_nobody_waits_for_any_more_fails_in_silence(
+    make_client: ClientMaker, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Its requests have all left: an error of the host is no traceback of asyncio in the log."""
+    client = await make_client()
+    release = threading.Event()
+
+    def broken() -> dict[str, Any]:
+        release.wait(5)
+        raise OSError("sysfs is gone")
+
+    monkeypatch.setattr(client.app[HARDWARE], "snapshot", broken)
+    waiting = asyncio.create_task(web_module.get_hardware(make_mocked_request("GET", "/api/hardware", app=client.app)))
+    await asyncio.sleep(0.05)
+    waiting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
+    snapshot = client.app[STATE].pop("hardware_task")
+    release.set()
+    await asyncio.wait([snapshot])
+    await asyncio.sleep(0)  # what runs when it is done
+    del snapshot, waiting
+    gc.collect()
+    cancelled = asyncio.create_task(asyncio.sleep(5, {}))
+    cancelled.add_done_callback(web_module._snapshot_done)
+    cancelled.cancel()
+    await asyncio.wait([cancelled])
+    await asyncio.sleep(0)
+    assert [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR] == []
+
+
 async def test_drive_changes_never_overwrite_broken_settings(make_client: ClientMaker) -> None:
     """With settings.json broken, the environment stands in: a change of the monitored drives is refused, the file kept."""
     gone = "/dev/disk/by-id/ata-GONE_1"
@@ -1285,7 +1415,39 @@ async def test_an_archive_that_cannot_be_saved_leaves_no_mark(
     assert client.app[MONITOR].history.archived() == {}
 
 
-async def test_a_database_error_on_delete_is_answered(make_client: ClientMaker, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_drive_is_not_archived_during_a_pwm_test(make_client: ClientMaker, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Changes are refused then: the drive stays monitored, without a mark, and the page is told to wait."""
+    gone = "/dev/disk/by-id/ata-GONE_1"
+    client = await make_client()
+    assert (await client.put("/api/settings", json={"monitor_drives": [DRIVE, gone]}, headers=FETCH)).status == 200
+
+    async def busy(drives: tuple[str, ...]) -> None:
+        raise Busy
+
+    monkeypatch.setattr(client.app[SUPERVISOR], "set_monitor_drives", busy)
+    response = await client.post("/api/drives/archive", json={"device": gone}, headers=FETCH)
+    assert response.status == 409 and (await response.json())["error"] == "busy"
+    assert client.app[MONITOR].history.archived() == {}
+
+
+async def test_the_settings_are_saved_also_when_the_database_fails(
+    make_client: ClientMaker, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The marks of the archived drives cannot be read: the settings are in force all the same, and the log says it."""
+    client = await make_client()
+
+    def locked(*_: Any) -> dict[str, Any]:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(client.app[MONITOR].history, "archived", locked)
+    response = await client.put("/api/settings", json={"monitor_drives": [DRIVE]}, headers=FETCH)
+    assert response.status == 200 and client.app[SUPERVISOR].settings.monitor_drives == (DRIVE,)
+    assert "Cannot take the archive mark off the monitored drives: database is locked" in caplog.text
+
+
+async def test_a_database_error_on_delete_is_answered(
+    make_client: ClientMaker, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     """A history.db that fails while a drive is deleted gives save_failed, as a /config that fails does."""
     gone = "/dev/disk/by-id/ata-GONE_1"
     client = await make_client()
@@ -1298,6 +1460,7 @@ async def test_a_database_error_on_delete_is_answered(make_client: ClientMaker, 
     monkeypatch.setattr(monitor, "forget_drive", locked)
     response = await client.post("/api/drives/delete", json={"device": gone}, headers=FETCH)
     assert response.status == 500 and (await response.json())["error"] == "save_failed"
+    assert "Cannot change the monitored drives: database is locked" in caplog.text
 
 
 async def test_no_drive_is_gone_while_dev_lists_none(make_client: ClientMaker, monkeypatch: pytest.MonkeyPatch) -> None:
