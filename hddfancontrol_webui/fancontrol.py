@@ -822,22 +822,23 @@ class FanController:
             self.writer.write(path, value)
             self._write_worked(path)
 
-    async def stop(self, final: bool = False) -> None:
-        """Stop and give the fans back.
+    async def stop(self, leave: bool = False) -> None:
+        """Stop and give the fans back; with leave, those of the curve and auto modes stay at full speed instead.
 
-        Only at the final stop (the web UI exits) does restore_fan_settings
-        off leave the fans at full speed instead. A stop to restart (apply,
-        a mode change) always gives them back: forgetting what was saved
-        there would make the next run save "manual, 255" as the chip's own
-        state, and the fans would never go back to the chip. A loop that
-        ended with an error raises it here, after the fans were given back.
+        That is for the final stop alone (the web UI exits) with
+        restore_fan_settings off in the settings in force, which may be newer
+        than those of this controller. A stop to restart (apply, a mode
+        change) always gives them back: forgetting what was saved there would
+        make the next run save "manual, 255" as the chip's own state, and the
+        fans would never go back to the chip. A loop that ended with an error
+        raises it here, after the fans were given back.
         """
         task, self._task = self._task, None
         try:
             if task is not None:
                 await cancel_and_wait(task)
         finally:
-            self._give_back_fans(final)
+            self._give_back_fans(leave)
 
     def give_back_owed(self) -> list[str]:
         """Give back the outputs that were let go while they could not be written (PwmWriter.restore_owed); return their paths.
@@ -853,12 +854,12 @@ class FanController:
         with self._manual_lock:
             return self.writer.restore_leftovers(keep_full)
 
-    def _give_back_fans(self, final: bool) -> None:
-        """The second half of stop(): restore every output (or full speed at a final stop without restore) and reset."""
+    def _give_back_fans(self, leave: bool) -> None:
+        """The second half of stop(): restore every output (or, with leave, put the controlled ones at full speed) and reset."""
         with self._manual_lock:
             controlled = self.mode in ("curve", "auto")
             self.mode = None
-            if final and controlled and not self._settings.restore_fan_settings:
+            if leave and controlled:
                 self._full_speed([p.path for p in self._settings.pwms])
                 self.writer.forget()
                 self.writer.restore_owed()  # not one of those: nobody drives it any more

@@ -755,7 +755,7 @@ async def test_restore_off_still_gives_back_a_fan_nobody_drives(fake_sys: Path, 
     fans.start_control(replace(SETTINGS, restore_fan_settings=False))
     await steps(3)
     (tmp_path / "gone").rename(hwmon / "hwmon3")
-    await fans.stop(final=True)
+    await fans.stop(leave=True)
     assert output(hwmon / "hwmon3") == ("2", "0")
     assert output(hwmon / "hwmon2") == ("1", "255")
 
@@ -772,7 +772,7 @@ async def test_restore_off_leaves_full_speed(fake_sys: Path, fast: None) -> None
     fans.start_control(settings)
     await steps(10)
     for _ in range(2):  # the web UI stops the fans first, then once more with the daemons
-        await fans.stop(final=True)
+        await fans.stop(leave=True)
         assert read(fake_sys, "pwm1") == "255" and read(fake_sys, "pwm1_enable") == "1"
 
 

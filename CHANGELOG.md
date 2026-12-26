@@ -42,6 +42,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **A drive that begins to fail raises its alert also when `/config` is full.** The
   first SMART reading that could not be saved ended the round: the other drives were not
   read, and neither the alerts nor the page knew of anything new.
+- **The choice between giving the fans back and leaving them at full speed at the stop
+  counts at once.** Saved just before a stop, while the web UI was still restarting, the
+  old one was used, and the log said the opposite of what it did.
 - **A hot drive is one alert, also when it is measured seldom.** With an **Interval** of
   more than ten minutes the alert was over ten minutes after each measure and began again
   at the next: every time an urgent notification, and one that said that all was well with

@@ -1318,6 +1318,38 @@ async def test_a_missing_sensor_is_not_measured(
     await supervisor.stop()
 
 
+@pytest.mark.parametrize("restore", [True, False])
+async def test_the_stop_goes_by_the_settings_just_saved(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch, restore: bool
+) -> None:
+    """restore_fan_settings is changed, and the stop comes while the daemons of before are still ending: the new value counts.
+
+    The fan controller went by the settings it had been started with, and the
+    log said the opposite of what it did.
+    """
+    monkeypatch.setattr(supervisor_module, "RELEASE_WAIT_S", 0.05)
+    supervisor, fans, _store = sensor_supervisor(tmp_path, fake_sys, fake_dev, make_script, [])
+    await supervisor.apply(from_dict({**CONFIG, "restore_fan_settings": not restore}))
+    hwmon = fake_sys / "class/hwmon/hwmon2"
+    await wait_for(lambda: read(hwmon / "pwm1") == "255\n" and fans.active)
+    ended, stop = asyncio.Event(), supervisor.hdidle.stop
+
+    async def slow_stop() -> None:
+        await ended.wait()
+        await stop()
+
+    monkeypatch.setattr(supervisor.hdidle, "stop", slow_stop)
+    save = asyncio.create_task(supervisor.apply(from_dict({**CONFIG, "restore_fan_settings": restore})))
+    await wait_for(lambda: supervisor.settings.restore_fan_settings is restore)
+    await supervisor.release_fans()
+    assert read(hwmon / "pwm1_enable") == ("5\n" if restore else "1\n") and (restore or read(hwmon / "pwm1") == "255\n")
+    assert supervisor.logs.since(0)[-1]["text"].endswith("given back" if restore else "left at full speed")
+    ended.set()
+    await save
+    await supervisor.stop()
+    assert read(hwmon / "pwm1_enable") == ("5\n" if restore else "1\n")
+
+
 async def test_a_missing_sensor_never_shares_a_path(
     tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
 ) -> None:

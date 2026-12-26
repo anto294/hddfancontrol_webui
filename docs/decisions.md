@@ -420,6 +420,12 @@ sensor that went away left the drives without a temperature, and the fans at ful
 until then. Now a chip is found within a minute, and one that goes away is reported missing.
 (2026-12-24)
 
+**Whether the fans stay at full speed at the stop is up to the settings in force.** The
+supervisor tells the fan controller (`stop(leave=…)`), which went by the settings it had been
+started with. Why: `RESTORE_FAN_SETTINGS` saved while hddfancontrol was slow to end, and a
+stop right after it, did the opposite of what had just been chosen, and of what the log said.
+Found by the simulated host. (2026-12-26)
+
 **In manual control and during a PWM test the drives are measured at least every minute.**
 (`WATCH_INTERVAL_S`.) Why: the interval of the settings, which may be an hour, is meant for
 fans that follow the drives. Meanwhile they do not: a fan can stand still by hand for as long

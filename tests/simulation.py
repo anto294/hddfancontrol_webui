@@ -675,9 +675,9 @@ class Core:
             self.control = Control(settings, clock.now, manual=True)
             start_manual(settings)
 
-        async def stopping(final: bool = False) -> None:
+        async def stopping(leave: bool = False) -> None:
             self.control = None
-            await stop(final)
+            await stop(leave)
             self.touched.clear()
 
         async def starting() -> None:

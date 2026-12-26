@@ -1001,7 +1001,7 @@ class Supervisor:
         try:
             await asyncio.gather(self.hddfancontrol.stop(), self.hdidle.stop())
         finally:
-            await self.fans.stop(final)
+            await self.fans.stop(leave=final and not self.settings.restore_fan_settings)
 
     async def _hdidle_args(self) -> list[str] | None:
         """The arguments of hd-idle now: without the drives that run a self-test, whatever name the settings give them."""
@@ -1073,8 +1073,9 @@ class Supervisor:
             except TimeoutError:
                 locked = False
             try:
+                # As the settings in force say: a save under way may have changed it since the control was started.
                 left = self.fans.mode in ("curve", "auto") and not self.settings.restore_fan_settings
-                await self.fans.stop(final=True)
+                await self.fans.stop(leave=left)
                 if self._leftovers:
                     self._give_back_leftovers()
             finally:
