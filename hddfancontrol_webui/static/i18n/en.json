@@ -528,7 +528,7 @@
   "login.plain_http": "This page is not encrypted: the password and the session cross the network in clear text.",
   "login.use_https": "Open it over HTTPS",
   "setup.title": "First setup",
-  "setup.text": "No username and password are set yet. To prove the NAS is yours, enter the setup code written in the log of the container (docker logs, or the logs of the app in TrueNAS), then choose a username and a password.",
+  "setup.text": "No username and password are set yet. To prove the NAS is yours, enter the setup code written in the log (docker logs, the logs of the app in TrueNAS or, without a container, journalctl -u hddfancontrol-webui), then choose a username and a password.",
   "setup.code": "Setup code",
   "setup.code_help": "A line such as “FIRST SETUP … setup code: 1a2b-3c4d-5e6f-7a8b”. A new code at every start.",
   "setup.confirm": "Repeat the password",

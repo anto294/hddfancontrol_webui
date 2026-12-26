@@ -186,6 +186,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   Alma, whose `python3` is 3.9, install `python3.12`; on Ubuntu 22.04 `python3.11-venv`.
 - On a hardened host, whose `umask` is 027 or 077, `install.sh` made a program that only root
   could read: the web server, which is not root, could not start.
+- `install.sh` says where the setup code of the first visit is and, where a firewall keeps the
+  other computers out of the page, as on Fedora Server, RHEL and openSUSE, how to open the port.
 - **HTTPS comes back after a first start on a full disk.** The two files of the self-signed
   certificate were left empty there, and nothing made them again: the web UI stayed without
   HTTPS at every start, until somebody deleted them by hand. A power cut right after the

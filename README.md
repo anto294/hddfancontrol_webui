@@ -156,6 +156,7 @@ Download `hddfancontrol-webui-<version>-linux-<arch>.tar.gz` from the [latest re
 tar xzf hddfancontrol-webui-*-linux-amd64.tar.gz
 cd hddfancontrol-webui-*-linux-amd64
 sudo ./install.sh
+sudo journalctl -u hddfancontrol-webui | grep 'FIRST SETUP'   # the setup code the first visit asks for
 ```
 
 To check first that the tarball was built by this repository's release workflow from the tagged source (with the [GitHub CLI](https://cli.github.com/)):
@@ -167,6 +168,7 @@ gh attestation verify hddfancontrol-webui-*-linux-amd64.tar.gz --repo anto294/hd
 The tarball carries static builds of hddfancontrol 2, hd-idle and sdparm, so the version of your distribution does not matter (Debian still ships hddfancontrol 1, whose options differ), and the Python packages it needs (aiohttp and its dependencies, checked against their hashes): the install downloads nothing. `install.sh` puts everything in `/opt/hddfancontrol-webui`, the settings in `/etc/hddfancontrol-webui/env`, the data in `/var/lib/hddfancontrol-webui`, and starts the `hddfancontrol-webui` service. Run it again from a newer tarball to update. An upgrade of the distribution that brings a newer Python needs nothing, unless it removes the one that `install.sh` took (`python3.11` on Ubuntu 22.04): then run `install.sh` again, as after any upgrade with an install of 0.17.0 or older, which no longer starts.
 
 - Logs: `journalctl -u hddfancontrol-webui`
+- If the page does not open from another computer, a firewall keeps it out. With firewalld (Fedora Server, RHEL, Rocky, Alma, openSUSE): `sudo firewall-cmd --permanent --add-port=28462/tcp && sudo firewall-cmd --reload`
 - Remove, keeping settings, history and the `hddfancontrol-webui` user that owns the login data: `sudo ./install.sh --uninstall`
 - Remove everything, the user too: `sudo ./install.sh --purge`
 

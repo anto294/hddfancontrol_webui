@@ -528,7 +528,7 @@
   "login.plain_http": "Esta página não é criptografada: a senha e a sessão trafegam pela rede em texto puro.",
   "login.use_https": "Abrir via HTTPS",
   "setup.title": "Primeira configuração",
-  "setup.text": "Ainda não há usuário e senha definidos. Para provar que o NAS é seu, digite o código de configuração escrito no log do contêiner (docker logs, ou os logs do app no TrueNAS) e depois escolha um usuário e uma senha.",
+  "setup.text": "Ainda não há usuário e senha definidos. Para provar que o NAS é seu, digite o código de configuração escrito no log (docker logs, os logs do app no TrueNAS ou, sem contêiner, journalctl -u hddfancontrol-webui) e depois escolha um usuário e uma senha.",
   "setup.code": "Código de configuração",
   "setup.code_help": "Uma linha como “FIRST SETUP … setup code: 1a2b-3c4d-5e6f-7a8b”. Um código novo a cada inicialização.",
   "setup.confirm": "Repita a senha",

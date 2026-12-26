@@ -528,7 +528,7 @@
   "login.plain_http": "このページは暗号化されていません。パスワードとセッションが平文でネットワークを流れます。",
   "login.use_https": "HTTPSで開く",
   "setup.title": "初期設定",
-  "setup.text": "ユーザー名とパスワードはまだ設定されていません。このNASの持ち主であることを確認するため、コンテナのログ（docker logs、またはTrueNASのアプリのログ）に書かれたセットアップコードを入力し、ユーザー名とパスワードを決めてください。",
+  "setup.text": "ユーザー名とパスワードはまだ設定されていません。このNASの持ち主であることを確認するため、ログ（docker logs、TrueNASのアプリのログ、コンテナを使っていない場合は journalctl -u hddfancontrol-webui）に書かれたセットアップコードを入力し、ユーザー名とパスワードを決めてください。",
   "setup.code": "セットアップコード",
   "setup.code_help": "「FIRST SETUP … setup code: 1a2b-3c4d-5e6f-7a8b」のような行です。起動のたびに新しいコードになります。",
   "setup.confirm": "パスワード（確認）",

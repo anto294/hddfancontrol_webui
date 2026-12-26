@@ -528,7 +528,7 @@
   "login.plain_http": "Cette page n’est pas chiffrée : le mot de passe et la session circulent en clair sur le réseau.",
   "login.use_https": "L’ouvrir en HTTPS",
   "setup.title": "Première configuration",
-  "setup.text": "Aucun nom d’utilisateur ni mot de passe n’est encore défini. Pour prouver que le NAS est bien le vôtre, saisissez le code de configuration écrit dans le journal du conteneur (docker logs, ou les journaux de l’app dans TrueNAS), puis choisissez un nom d’utilisateur et un mot de passe.",
+  "setup.text": "Aucun nom d’utilisateur ni mot de passe n’est encore défini. Pour prouver que le NAS est bien le vôtre, saisissez le code de configuration écrit dans le journal (docker logs, les journaux de l’app dans TrueNAS ou, sans conteneur, journalctl -u hddfancontrol-webui), puis choisissez un nom d’utilisateur et un mot de passe.",
   "setup.code": "Code de configuration",
   "setup.code_help": "Une ligne comme « FIRST SETUP … setup code: 1a2b-3c4d-5e6f-7a8b ». Un nouveau code à chaque démarrage.",
   "setup.confirm": "Confirmer le mot de passe",

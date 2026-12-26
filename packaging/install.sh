@@ -129,5 +129,13 @@ else
         *) scheme=http ;;
     esac
     say "Installed and started: $scheme://$(uname -n):${port:-28462}"
+    if [ ! -f "$DATA/web/auth.json" ] && ! grep -q '^WEBUI_PASSWORD=.' "$ETC/env"; then
+        say "The first visit asks for a setup code: journalctl -u hddfancontrol-webui | grep 'FIRST SETUP'"
+    fi
+    # firewalld, on by default in Fedora Server, RHEL and openSUSE, keeps the other hosts out of a new port.
+    if firewall-cmd --state >/dev/null 2>&1 && ! firewall-cmd --query-port="${port:-28462}/tcp" >/dev/null 2>&1; then
+        say "The firewall of this host lets nobody else in. To open the page from another one:"
+        say "  firewall-cmd --permanent --add-port=${port:-28462}/tcp && firewall-cmd --reload"
+    fi
 fi
 say "Settings: $ETC/env   Data: $DATA   Logs: journalctl -u hddfancontrol-webui"
