@@ -138,7 +138,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   a year, could answer after the one chosen next, and was drawn over it for up to a minute.
 - On a phone the page no longer slides sideways when the state in the header is long, as at
   the first start (**Waiting for settings**), or when a drive has a very long name: the title
-  and the state are cut, the buttons always fit.
+  and the state are cut, the buttons always fit. Nor does it when an alert names a drive with
+  a long name, or on an iPhone in **Settings**, where the menu of the names of a drive did it.
+- On an Android phone the ticks in the tables of **Settings** are under their title, not in the
+  middle of the space next to it.
 - The summary tells drives of the same model apart: one without a name of its own has
   `(sda)` after its model, as in the alerts.
 - A drive whose name in `/dev/disk/by-id` has a `#` or a `=` can be chosen: the settings

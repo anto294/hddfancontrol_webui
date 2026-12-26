@@ -432,7 +432,7 @@ footer .update-link {
 /* Cards and layout */
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   gap: 16px;
   margin-bottom: 16px;
 }
@@ -515,9 +515,11 @@ h2[data-icon] .icon {
   margin-top: 0.05rem;
 }
 
+/* The name of a drive may have 40 letters and no space. */
 .banner-body {
   min-width: 0;
   flex: 1;
+  overflow-wrap: anywhere;
 }
 
 .banner-actions {
@@ -690,6 +692,14 @@ select {
   max-width: 100%;
 }
 
+/* A long option shows what fits. WebKit (Safari, and every browser of an iPhone) takes the rest of it for a part of the
+   page, which then slides sideways: contain keeps it in. */
+select {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  contain: paint;
+}
+
 input:focus-visible,
 select:focus-visible,
 button:focus-visible {
@@ -751,7 +761,7 @@ button.link {
 
 .fields {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
   gap: 0.8rem 1rem;
 }
 
@@ -1199,7 +1209,7 @@ details.help p {
 /* Overview: summary tiles */
 .stats {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
   gap: 16px;
   margin-bottom: 16px;
 }
@@ -1662,7 +1672,7 @@ details.help p {
 /* SMART: the facts that matter every day, as small tiles. */
 .facts {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(7.5rem, 100%), 1fr));
   gap: 0.5rem;
   margin: 0.7rem 0;
 }
@@ -1849,7 +1859,7 @@ input.cron,
 
 /* Room for the expression and its button; an open composer takes the whole row. */
 .fields.schedules {
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
 }
 
 .field.composing {
@@ -2637,6 +2647,11 @@ input.cron,
     padding: 0;
     border: none;
     min-width: 0;
+  }
+
+  /* Under its title, and not in the middle of the cell (Chrome). */
+  .form-table input[type="checkbox"] {
+    align-self: flex-start;
   }
 
   .form-table td[data-label]:not([data-label=""])::before {

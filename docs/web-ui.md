@@ -81,6 +81,10 @@ The footer shows the running version and, when `status.update` names a newer rel
 - **Words stay whole.** The label column of a table (`.list.labels`) is as wide as its
   longest word, in every language; only names that are not ours (drives, fans, paths,
   smartctl's attributes: `.code`) may break anywhere.
+- **The page never slides sideways**, from 320 pixels up, in the engines of Firefox, Chrome
+  and Safari. They do not agree: WebKit counts the longest option of a menu (`contain` on
+  `select`), and Chrome stretches a tick over its cell. A change of the layout is tried in
+  all three.
 - **Rates in the page.** The hardware snapshot carries raw counters (I/O sectors, CPU
   ticks) and a monotonic `clock`; `updateRates` turns two snapshots into rates, so the
   server keeps no state per client.
