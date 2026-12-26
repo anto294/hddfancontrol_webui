@@ -372,6 +372,30 @@ async def test_daemon_restarts(tmp_path: Path, make_script: ScriptMaker, monkeyp
     await missing.stop()
 
 
+async def test_what_hddfancontrol_repeats_stays_out_of_the_log(
+    setup: tuple[Supervisor, Path], make_script: ScriptMaker
+) -> None:
+    """The lines of every measure (of 2.1.2) are left out: they would push everything else out of the log in a few hours."""
+    supervisor, _ = setup
+    kept = [
+        "INFO  [hddfancontrol::probe] Using probing method 'smartctl SCT' for drive 'sda ST4000VN006'",
+        "WARN  [hddfancontrol] Ignoring drive sda ST4000VN006 probe error (1/5): Failed to get drive sda ST4000VN006 temp",
+        "Error: Failed to get hwmon nct6775.656/1 temp",
+    ]
+    routine = [
+        "INFO  [hddfancontrol] Hwmon nct6775.656/1 temperature: 41°C",
+        "INFO  [hddfancontrol] All drives are spun down",
+        "INFO  [hddfancontrol::fan::cmd_fan] Fan /bin/true speed set to 33.3%",
+    ]
+    lines = [kept[0], *routine, kept[1], *routine, kept[2]]
+    supervisor.hddfancontrol.binary = make_script("talks", f"print({chr(10).join(lines)!r}, flush=True); time.sleep(60)")
+    await supervisor.start()
+    await wait_for(lambda: any(line["text"] == kept[2] for line in supervisor.logs.since(0)))
+    said = [line["text"] for line in supervisor.logs.since(0) if line["source"] == "hddfancontrol"]
+    assert said[0].startswith("Starting: ") and said[1:] == kept
+    await supervisor.stop()
+
+
 async def test_long_lines_and_kill(make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch) -> None:
     """Overlong lines are skipped; a program that ignores SIGTERM is killed."""
     monkeypatch.setattr(supervisor_module, "STOP_TIMEOUT", 0.2)

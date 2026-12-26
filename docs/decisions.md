@@ -880,6 +880,14 @@ and log lines cannot inject HTML. See [web-ui.md](web-ui.md). (2026-11-16)
 **Rates are computed by the page from counters.** Why: the server keeps no state per
 client, and the network delay does not skew the rates. (0.10.0, 2026-11-18)
 
+**What hddfancontrol repeats at every measure stays out of the log.** With an interval of 20
+seconds it was a line every time, "Fan /bin/true speed set to 33.3%", and one more for each
+extra sensor: 42 of the 59 lines of the first minute, tried with 2.1.2 and an interval of 2
+seconds. The Logs tab keeps 2000 lines (`LOG_BUFFER_LINES`), so in half a day at most the
+start, the warnings and the alerts were gone from it. And that speed is of no fan: whoever
+read it took it for the speed of theirs. Rejected: `-v WARN`, which also leaves out how each
+drive is measured, asked for in every support request. (2026-12-26)
+
 **The page asks for the log lines only while the Logs tab is open.** Opening the tab
 catches up with `after=` and then draws it. Why: every open page asked for them every 2
 s (`POLL_LOGS_MS`) on every tab, though only the Logs tab shows them; the server keeps

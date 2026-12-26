@@ -97,6 +97,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   `(sda)` after its model, as in the alerts.
 - A drive whose name in `/dev/disk/by-id` has a `#` or a `=` can be chosen: the settings
   refused its path.
+- **The log no longer fills with a line or more at every measure.** hddfancontrol wrote
+  `Fan /bin/true speed set to 33.3%`, the speed of a fan that does not exist, and the
+  temperature of each extra sensor: thousands of lines a day, which pushed the alerts and the
+  warnings out of the **Logs** tab in a few hours. The `[temps]` line says it all, when
+  something changes.
 - **Requests that are no valid HTTP no longer fill the log.** Each left a dozen lines, before
   any login: a scanner of the network, or a device that speaks something else on that port,
   pushed the lines that matter out of the **Logs** tab. Now there is one line an hour for

@@ -47,7 +47,10 @@ The same database keeps the last SMART summary per drive, the notes on alerts an
 small `meta` table (last summary sent, fan wear baselines, fans seen turning, self-test times).
 
 A `[temps]` line goes to the log when the temperatures change, and at least every
-`TEMPS_HEARTBEAT` (10 min).
+`TEMPS_HEARTBEAT` (10 min). hddfancontrol says the same at every measure, a line for each
+extra sensor and one for the speed of its fan, which is only a command that does nothing
+(`FAN_CMD_NOOP`): those stay out of the log (`_EVERY_MEASURE` of `supervisor.py`;
+[why](decisions.md#page)).
 
 `GET /metrics` gives the same values in the Prometheus text format, behind the login.
 
