@@ -42,6 +42,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **A drive that begins to fail raises its alert also when `/config` is full.** The
   first SMART reading that could not be saved ended the round: the other drives were not
   read, and neither the alerts nor the page knew of anything new.
+- **A hot drive is one alert, also when it is measured seldom.** With an **Interval** of
+  more than ten minutes the alert was over ten minutes after each measure and began again
+  at the next: every time an urgent notification, and one that said that all was well with
+  the drive as hot as before.
 - **With a full `/config` the summary is sent once.** The web UI could not write down
   that it had sent it, and sent it again every 30 seconds until there was room. In the
   same way a scheduled short self-test started again as soon as the one before was over,

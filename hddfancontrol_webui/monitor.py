@@ -59,9 +59,10 @@ SMART_COUNTS = (
     "crc_errors",
     "media_errors",
 )
-# Drive temperatures older than this say nothing about now (the safety
-# alert of the fan controller covers them).
+# Drive temperatures older than this, and than FRESH_SAMPLE_INTERVALS intervals of the settings, say nothing about
+# now (the safety alert of the fan controller, which goes by them for as many intervals, covers them).
 FRESH_SAMPLE_SECONDS = 600.0
+FRESH_SAMPLE_INTERVALS = 3
 # The meta key of the last summary sent, as "<expression>|<timestamp>". A
 # summary covers the time since the run before (at most MAX_SUMMARY_DAYS).
 SUMMARY_KEY = "summary_last"
@@ -693,7 +694,9 @@ class Monitor:
         count = self._sensors()  # before the sample
         latest = self.temp_log.latest()
         age = None if latest is None else time.time() - datetime.fromisoformat(latest["time"]).timestamp()
-        if latest is not None and age is not None and age < FRESH_SAMPLE_SECONDS and settings.drives:
+        # With an interval of 10 minutes or more every sample gets older than FRESH_SAMPLE_SECONDS before the next one.
+        fresh = max(FRESH_SAMPLE_SECONDS, FRESH_SAMPLE_INTERVALS * settings.interval_s)
+        if latest is not None and age is not None and age < fresh and settings.drives:
             self._hot_sample_at = now - max(0.0, age)
             # A null reading (sleeping, or a probe that failed during a scrub) keeps the drive's last
             # temperature for NULL_HOLD_INTERVALS, as for the fans: a failed probe must not end the
@@ -719,7 +722,7 @@ class Monitor:
         elif latest is None and settings.drives and self._hot_sample_at is not None:
             # hddfancontrol just started again (settings saved, restart, PWM test): no sample is not a
             # drive that cooled down, so the alert waits for the next one, as long as a sample is fresh.
-            if now - self._hot_sample_at < FRESH_SAMPLE_SECONDS:
+            if now - self._hot_sample_at < fresh:
                 for key, alert in list(active.items()):
                     if alert["kind"] == KIND_DRIVE_HOT:
                         found[key] = (KIND_DRIVE_HOT, dict(alert["params"]))

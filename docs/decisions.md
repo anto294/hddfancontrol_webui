@@ -712,7 +712,10 @@ samples of the run before (`TempLog.fence`), so a save of the settings ended the
 a hot drive, sent "over", and raised it again a minute later. The alert now waits for the
 next sample, until the last one is `FRESH_SAMPLE_SECONDS` (600 s) old. Why not for good:
 without temperatures for that long the alert would say something nobody measured; the
-safety alert covers that case. (2026-12-17)
+safety alert covers that case. (2026-12-17) With an interval of more than ten minutes every
+sample got that old before the next one, and the alert ended and began again each time. Now
+it also has to be older than `FRESH_SAMPLE_INTERVALS` (3) intervals, as many as the fans go
+by it. (2026-12-26)
 
 **A restart does not send again what was taken note of, unless it is urgent.** Why: the
 user already knows of a SMART warning or a worn fan, and an update of the image must not

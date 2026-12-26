@@ -8,6 +8,7 @@ import socket
 import sqlite3
 import threading
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -403,6 +404,36 @@ def test_conditions_hot_drive(tmp_path: Path, fake_sys: Path, fake_dev: Path, mo
     assert HOT not in monitor.conditions({})  # 40 under its own 60
     monkeypatch.setattr("hddfancontrol_webui.monitor.FRESH_SAMPLE_SECONDS", 1)
     assert HOT not in monitor.conditions({})  # an old sample says nothing
+    monitor.history.close()
+
+
+async def test_a_hot_drive_measured_seldom_is_one_alert(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With an interval of 15 minutes the last sample is older than 10 most of the time: it still says what is known.
+
+    The alert was over 10 minutes after each sample, and started again at
+    the next: two messages per interval, one of them untrue.
+    """
+    start = 1_800_000_000
+    clock = {"now": start}
+    monkeypatch.setattr("hddfancontrol_webui.monitor.time.time", lambda: clock["now"])
+    monitor = conditions_monitor(tmp_path, fake_sys, fake_dev)
+    monitor._settings = lambda: from_dict({"drives": [DRIVE], "drive_temp_max": 50, "interval_s": 900})
+    began: list[int] = []
+    alerts = Alerts(monitor._settings, lambda line: began.append(clock["now"] - start), clock=lambda: clock["now"])
+    monitor.alerts = alerts
+    for now in range(0, 2700, 30):
+        clock["now"] = start + now
+        if now % 900 == 0:
+            when = datetime.fromtimestamp(clock["now"], UTC).isoformat()
+            sample = {"time_utc": when, "measures": [{"device": "sda ST", "temp_celcius": 55.0}]}
+            monitor.temp_log.path.write_text(json.dumps(sample) + "\n")
+        await alerts.update(monitor.conditions({}, now=clock["now"]))
+    assert began == [0]  # and it was never over
+    clock["now"] = start + 1800 + 2700  # three intervals without a sample
+    await alerts.update(monitor.conditions({}, now=clock["now"]))
+    assert began == [0, 4500] and not alerts.active
     monitor.history.close()
 
 
