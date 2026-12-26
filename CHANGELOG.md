@@ -82,10 +82,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **The choice between giving the fans back and leaving them at full speed at the stop
   counts at once.** Saved just before a stop, while the web UI was still restarting, the
   old one was used, and the log said the opposite of what it did.
-- **A hot drive is one alert, also when it is measured seldom.** With an **Interval** of
-  more than ten minutes the alert was over ten minutes after each measure and began again
-  at the next: every time an urgent notification, and one that said that all was well with
-  the drive as hot as before.
+- **A hot drive is one alert, also when it is measured seldom.** With **Measure every** at more
+  than ten minutes the alert was over ten minutes after each measure and began again at the
+  next: every time an urgent notification, and one that said that all was well with the drive
+  as hot as before.
 - **A NAS that sleeps sends no false alarm when it wakes up.** The last temperatures were
   hours old, and about every other time the web UI warned, before the next measure some
   seconds later, that the fans ran at full speed for safety: an urgent notification, and
@@ -169,8 +169,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   pushed the lines that matter out of the **Logs** tab. Now there is one line an hour for
   each address. The answer to such a request named the versions of Python and aiohttp too.
 - **The drives are measured at least every minute while you move the fans by hand, and
-  during a PWM test**, which could be over before the first measure of a long **Interval**:
-  no hot drive would have stopped it.
+  during a PWM test**. With a long **Measure every** the test could be over before the first
+  measure: no hot drive would have stopped it.
 - **The history works on mergerfs** (usual on OpenMediaVault) also with `cache.files=off`, and on
   other file systems that cannot share memory between programs. There was none, nor the SMART
   data and the notes on the alerts after a restart, and the log said `disk I/O error`.
