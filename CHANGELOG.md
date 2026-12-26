@@ -170,6 +170,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   HTTPS at every start, until somebody deleted them by hand. A power cut right after the
   first start could do the same. Now an empty certificate is made again, and with the disk
   still full the web UI starts over plain HTTP, as it says in the log.
+- **With an address in `WEBUI_HOST` the container is no longer unhealthy.** Its health check
+  asked 127.0.0.1, where the web UI does not listen then. And `WEBUI_HOST=::` stands for every
+  address now, IPv4 and IPv6: it took IPv6 alone.
 - **With a full `/config` the summary is sent once.** The web UI could not write down
   that it had sent it, and sent it again every 30 seconds until there was room. In the
   same way a scheduled short self-test started again as soon as the one before was over,

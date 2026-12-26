@@ -186,7 +186,7 @@ def test_refused_hint() -> None:
     """A refused global IPv6 address gets the /64 to allow; others nothing."""
     hint = gateway_module.refused_hint("2a02:1210:2c00:aa00:1:2:3:4")
     assert "WEBUI_ALLOW=private 2a02:1210:2c00:aa00::/64" in hint
-    assert gateway_module.refused_hint("8.8.8.8") == ""
+    assert gateway_module.refused_hint("8.8.8.8") == "" == gateway_module.refused_hint("::ffff:8.8.8.8")
     assert gateway_module.refused_hint("fd00::1") == ""
     assert gateway_module.refused_hint("?") == ""
 

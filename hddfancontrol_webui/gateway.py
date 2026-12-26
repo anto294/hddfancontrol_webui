@@ -483,7 +483,7 @@ def refused_hint(address: str) -> str:
         ip = ipaddress.ip_address(address)
     except ValueError:
         return ""
-    if ip.version != 6 or not ip.is_global:
+    if not isinstance(ip, ipaddress.IPv6Address) or ip.ipv4_mapped is not None or not ip.is_global:
         return ""
     network = ipaddress.ip_network(f"{ip}/64", strict=False)
     return f" (a global IPv6 address: if it is your LAN's, set WEBUI_ALLOW=private {network})"

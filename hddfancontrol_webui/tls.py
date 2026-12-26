@@ -369,9 +369,10 @@ class DualListener:
         return sum(self._open.values())
 
     async def start(self) -> None:
-        """Listen, and accept in the background."""
+        """Listen, and accept in the background; "::" is every address, IPv4 too, as for most servers and not for Python."""
         family = socket.AF_INET6 if ":" in self._host else socket.AF_INET
-        self._sock = socket.create_server((self._host, self._port), family=family, backlog=128)
+        both = self._host == "::" and socket.has_dualstack_ipv6()
+        self._sock = socket.create_server((self._host, self._port), family=family, backlog=128, dualstack_ipv6=both)
         self._sock.setblocking(False)
         self._accepting = asyncio.create_task(self._accept(self._sock))
 

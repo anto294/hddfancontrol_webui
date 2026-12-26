@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import errno
 import shutil
+import socket
 import ssl
 import stat
 from pathlib import Path
@@ -185,6 +186,29 @@ async def test_plain_http_without_tls() -> None:
     async with aiohttp.ClientSession() as session:
         async with session.get(f"http://127.0.0.1:{listener.port}/") as response:
             assert await response.text() == "secure=False"
+    await listener.close()
+    await server.shutdown()
+
+
+@pytest.mark.skipif(not socket.has_dualstack_ipv6(), reason="no IPv6 here")
+async def test_every_address_is_ipv4_too() -> None:
+    """With WEBUI_HOST=:: the port took IPv6 clients only: the browsers and the health check of the container found it closed."""
+    seen: list[str] = []
+
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response(text="ok")
+
+    def admit(address: str) -> bool:
+        seen.append(address)
+        return True
+
+    server = web.Server(handler)
+    listener = DualListener(server, "::", 0, None, admit=admit)
+    await listener.start()
+    async with aiohttp.ClientSession() as session:
+        async with session.get(f"http://127.0.0.1:{listener.port}/") as response:
+            assert await response.text() == "ok"
+    assert seen == ["::ffff:127.0.0.1"]
     await listener.close()
     await server.shutdown()
 

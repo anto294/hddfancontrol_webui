@@ -918,6 +918,12 @@ deadline for headers: a client outside the allowed networks could hold thousands
 one-byte connections until the gateway ran out of file descriptors and the container
 turned unhealthy. (2026-11-20)
 
+**`WEBUI_HOST=::` takes IPv4 too, and the health check asks where the web UI listens.**
+Why: most servers on Linux take `::` for every address, but Python opens such a socket for
+IPv6 only: the browsers of the LAN found the port closed, and so did the health check. That
+one asked 127.0.0.1 whatever the setting, so with an address of the host the container was
+unhealthy though all worked. (2026-12-26)
+
 **Refuse an address, only slow down its IPv6 /64.** Why: the /64 was the client before,
 so ten wrong passwords from one host of a SLAAC or ULA LAN (and every `fe80::` address)
 locked out every other host of it, the owner too; and a right password of the owner

@@ -55,6 +55,10 @@ count, aiohttp's keep-alive ends it. aiohttp itself waits for headers and bodies
 ever, so slow connections could run the gateway out of file descriptors, `/healthz`
 included.
 
+It listens on `WEBUI_HOST`, every IPv4 address by default. `::` stands for every address
+of both families: an IPv4 client then appears as `::ffff:192.168.1.5`, and counts as the
+IPv4 address it is in `WEBUI_ALLOW` and for the limits on wrong passwords.
+
 The gateway's middlewares run in this order:
 
 1. **`network_filter`**: the client address must be in `WEBUI_ALLOW` (private, loopback,

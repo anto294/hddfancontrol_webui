@@ -118,8 +118,9 @@ ENV APP_VERSION=${APP_VERSION} \
     PYTHONPATH=/app
 VOLUME /config
 EXPOSE 28462
+# Asked at the address of WEBUI_HOST, or at 127.0.0.1 when that stands for all of them.
 HEALTHCHECK --interval=60s --timeout=5s --start-period=60s \
-  CMD ["/bin/sh", "-c", "wget -q -O /dev/null \"http://127.0.0.1:${WEBUI_PORT:-28462}/healthz\" || exit 1"]
+  CMD ["/bin/sh", "-c", "case \"${WEBUI_HOST:-::}\" in 0.0.0.0 | ::) h=127.0.0.1 ;; *:*) h=\"[$WEBUI_HOST]\" ;; *) h=$WEBUI_HOST ;; esac; wget -q -O /dev/null \"http://$h:${WEBUI_PORT:-28462}/healthz\" || exit 1"]
 # tini reaps the processes that hddfancontrol starts (hdparm, smartctl) and
 # passes SIGTERM on, so the fans are given back when the container stops.
 ENTRYPOINT ["/sbin/tini", "--"]
