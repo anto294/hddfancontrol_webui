@@ -873,6 +873,8 @@ async def test_bays_api(make_client: ClientMaker) -> None:
     assert await (await client.get("/api/bays")).json() == {"rows": 0, "cols": 0, "slots": []}
     response = await client.put("/api/bays", json={"rows": 1, "cols": 2, "slots": [DRIVE, ""]}, headers=FETCH)
     assert response.status == 200 and (await response.json())["slots"] == [DRIVE, ""]
+    wide = await client.put("/api/bays", json={"rows": 50, "cols": 1, "slots": [""] * 50}, headers=FETCH)
+    assert wide.status == 400 and (await wide.json())["problems"][0]["params"] == {"min": 0, "max": 12}
     bad = await client.put("/api/bays", json={"rows": 1, "cols": 1, "slots": ["/tmp/x"]}, headers=FETCH)
     assert bad.status == 400 and (await bad.json())["error"] == "invalid_dev_path"
 

@@ -144,6 +144,19 @@ process.stdout.write(JSON.stringify(out));
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_an_error_says_its_values() -> None:
+    """A map of 50 rows of bays: "Must be between 0 and 12.", never with its placeholders."""
+    program = language_source("en") + function_source("app.js", "errorText") + """
+const answer = (...problems) => ({ data: { error: "out_of_range", problems } });
+const texts = [answer({ field: "rows", code: "out_of_range", params: { min: 0, max: 12 } }), { data: { error: "busy", problems: [] } }, { data: { error: "busy" } }, new TypeError("x"), null];
+process.stdout.write(JSON.stringify(texts.map(errorText)));
+"""
+    texts = json.loads((STATIC / "i18n" / "en.json").read_text(encoding="utf-8"))
+    network = texts["error.network"]
+    assert run_node(program) == ["Must be between 0 and 12.", texts["error.busy"], texts["error.busy"], network, network]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_every_survives_a_failing_round() -> None:
     """A round of every() that throws is logged and the next round is still scheduled."""
     program = function_source("app.js", "every") + """

@@ -27,21 +27,23 @@ MAX_SIDE = 12
 #   BayError
 # ---------------------------
 class BayError(ValueError):
-    """A bay map that cannot be stored; the code is translated by the web UI."""
+    """A bay map that cannot be stored: code is error.<code> of the web UI, params its placeholders."""
 
-    def __init__(self, code: str) -> None:
-        """Keep the code."""
+    def __init__(self, code: str, field: str = "", **params: Any) -> None:
+        """Keep the code, what of the map is wrong, and the values that the text needs."""
         self.code = code
+        self.problems = [{"field": field, "code": code, "params": params}]
         super().__init__(code)
 
 
 # ---------------------------
 #   _side
 # ---------------------------
-def _side(value: Any) -> int:
-    """A number of rows or columns, from 0 to MAX_SIDE."""
+def _side(data: dict[str, Any], name: str) -> int:
+    """The number of rows or of columns of a map, from 0 to MAX_SIDE."""
+    value = data.get(name)
     if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_SIDE:
-        raise BayError("out_of_range")
+        raise BayError("out_of_range", name, min=0, max=MAX_SIDE)
     return value
 
 
@@ -52,7 +54,7 @@ def check_bays(data: Any) -> dict[str, Any]:
     """Check a bay map {rows, cols, slots}: slots has rows × cols entries, each a drive path or ""."""
     if not isinstance(data, dict):
         raise BayError("invalid_document")
-    rows, cols, slots = _side(data.get("rows")), _side(data.get("cols")), data.get("slots", [])
+    rows, cols, slots = _side(data, "rows"), _side(data, "cols"), data.get("slots", [])
     if not isinstance(slots, list) or len(slots) != rows * cols:
         raise BayError("invalid_document")
     if not all(isinstance(slot, str) and (not slot or is_dev_path(slot)) for slot in slots):

@@ -70,9 +70,12 @@ def test_codes_of_the_server_are_translated() -> None:
     """Error codes, modes, states, statuses and kinds of alert that the server sends have a text."""
     en = load("en")
     source = "\n".join(p.read_text() for p in (STATIC.parent).glob("*.py"))
-    codes = set(re.findall(r'(?:add\([^,]+, |_json_error\(\d+, |AuthError\(|CronError\()"([a-z_]+)"', source))
+    codes = set(re.findall(r'(?:add\([^,]+, |_json_error\(\d+, |AuthError\(|CronError\(|BayError\()"([a-z_]+)"', source))
     assert codes, "no code found"
     assert {c for c in codes if f"error.{c}" not in en} == set()
+    # A text that names values never goes out without them: the page would show "{min}".
+    alone = set(re.findall(r'(?:json_error\(\d+, |AuthError\(|CronError\(|BayError\()"([a-z_]+)"\)', source))
+    assert {c for c in alone if "{" in en[f"error.{c}"]} == set()
     for prefix, values in {
         "mode": ["running", "waiting", "pwm_test", "stopped", "manual", "read_only", "fans_missing", "curve", "auto"],
         "daemon": ["running", "stopped", "restarting", "failed"],
