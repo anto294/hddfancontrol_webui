@@ -238,6 +238,11 @@ networks (`10/8`, `192.168/16`, `fc00::/7`…) stay allowed.
   force. One that is delivered more than `LATE_S` (5 min) after it was written begins with
   that day and time; one that is not urgent waits for the end of the quiet hours if they
   have begun meanwhile. No reminders are sent meanwhile: those of a day would arrive together.
+- **Long messages** go out in parts of `MESSAGE_BYTES` (4000 bytes) at most, cut between two
+  lines (`parts`). ntfy takes 4096 bytes in a message: a longer one arrives as a file, or is
+  refused (HTTP 400) by a server of one's own that takes no files, as it does unless told
+  otherwise. The messages held in a night, or a summary of many drives, can be longer, above
+  all in the languages whose letters take two or three bytes.
 - **Reminders:** an alert that is still active is sent again every `notify_repeat_h` hours, unless
   someone took note of it.
 - **Restart:** the alerts that are on are sent again at a start, because the list of

@@ -268,8 +268,8 @@ def _sensor_speed(latest: dict[str, Any] | None, hwmons: tuple[Hwmon, ...]) -> f
     The hwmon inputs are the last values of a sample, in the order of the
     settings. Like the curve of hddfancontrol, a sensor asks for nothing up
     to its minimum, for full speed from its maximum, and in proportion
-    between. A sensor without a range asks for nothing: its range is one
-    that hddfancontrol picks for itself.
+    between. A sensor without a range asks for nothing: the one that
+    hddfancontrol gets for it means nothing (hddfancontrol_args).
     """
     if not latest or not hwmons:
         return 0.0

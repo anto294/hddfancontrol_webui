@@ -182,8 +182,26 @@ a {
   gap: 0.6rem;
 }
 
+.brand > * {
+  flex-shrink: 0;
+}
+
 .brand img {
   border-radius: 8px;
+}
+
+/* On a narrow page the title gives way first, then the state: the buttons always fit. */
+.brand h1,
+.brand .pill {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.brand h1 {
+  flex-shrink: 1000;
 }
 
 .brand .open-wizard {
@@ -1797,6 +1815,8 @@ details.help p {
   background: var(--surface-2);
   font-size: 0.85rem;
   cursor: pointer;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .group-note {
@@ -2556,13 +2576,8 @@ input.cron,
     height: 30px;
   }
 
-  /* The title gives way first, so the buttons always fit. */
   .brand h1 {
     font-size: 1.05rem;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .brand .lang-button,

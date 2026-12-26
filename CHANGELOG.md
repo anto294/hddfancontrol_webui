@@ -65,13 +65,22 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   dropped by its controller, no drive had a temperature any more, until somebody took it out
   in **Settings**: no alert for another one that got hot, no history, an empty page. Now the
   others are measured, and an alert of its own names the drive and says what to do. The
-  fans stay at full speed meanwhile, as before, since nobody knows how hot that drive gets;
-  they follow the drives again by themselves when it is back. A drive that is still there but
-  does not answer any more stops hddfancontrol as before: every fan at full speed, with an
-  alert, and the **Logs** tab says which drive to take out.
+  fans go to full speed within a minute, not only after five measures, since nobody knows
+  how hot that drive gets; they follow the drives again by themselves when it is back. A
+  drive that is still there but does not answer any more stops hddfancontrol as before:
+  every fan at full speed, with an alert, and the **Logs** tab says which drive to take out.
   The same holds for another temperature sensor of **Settings** that is there but gives no
   temperature hddfancontrol can read: an error, as a graphics card that sleeps may give, or
   one below zero.
+- **Another temperature sensor without a minimum and a maximum no longer stops the
+  measuring.** It should only be shown and recorded. But hddfancontrol then looks for the
+  critical temperature of the sensor, and ends when its chip gives none, as that of most AMD
+  processors and many of those of a motherboard: no drive was measured, and the fans ran at
+  full speed until the sensor was taken out or got a range.
+- **A chip that changes hwmon number while the web UI runs is found within a minute, also
+  when nobody writes to its fans.** In manual control a drive that got hot could find one of
+  them still slow, for a minute at most, and another temperature sensor was read at its old
+  path, which may be another chip's.
 - **The choice between giving the fans back and leaving them at full speed at the stop
   counts at once.** Saved just before a stop, while the web UI was still restarting, the
   old one was used, and the log said the opposite of what it did.
@@ -93,6 +102,17 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   come back. Now it is tried for up to a day, at once with the next message or when you put
   the address right, and one that arrives late says when it was written. Only an answer
   that will be the same tomorrow (a wrong address or token) ends the tries.
+- **A long notification arrives as text, and arrives.** ntfy takes 4096 bytes in a message.
+  What the quiet hours had held, or a summary of many drives, could be longer, above all in
+  Russian, Arabic, Hindi or Japanese: it came as a file, and a server of your own that takes
+  no files refused it, so it was lost. Now it comes in parts.
+- On a phone the page no longer slides sideways when the state in the header is long, as at
+  the first start (**Waiting for settings**), or when a drive has a very long name: the title
+  and the state are cut, the buttons always fit.
+- The summary tells drives of the same model apart: one without a name of its own has
+  `(sda)` after its model, as in the alerts.
+- A drive whose name in `/dev/disk/by-id` has a `#` or a `=` can be chosen: the settings
+  refused its path.
 - **Requests that are no valid HTTP no longer fill the log.** Each left a dozen lines, before
   any login: a scanner of the network, or a device that speaks something else on that port,
   pushed the lines that matter out of the **Logs** tab. Now there is one line an hour for

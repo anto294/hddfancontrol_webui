@@ -431,7 +431,25 @@ measure would ask for is unknown, as for a sensor that is not there (2026-12-18)
 that its controller dropped may go on turning. Rejected: letting the fans follow the drives
 that are left. It would be quieter until the new drive arrives, but it slows the fans down
 when less is known than before; whoever takes the drive out in **Settings** says so. The
-simulated host had no drive that goes: two rules more look at it now. (2026-12-26)
+simulated host had no drive that goes: two rules more look at it now. (2026-12-26) The
+supervisor looks for the drives itself, every `PLACE_PERIOD`. It waited for hddfancontrol to
+end, at the fifth probe that failed: with an interval of ten minutes the fans went on for
+most of an hour by the last temperature of a drive that was gone, while the alert said from
+the first minute that they were at full speed. (2026-12-26)
+
+**The look of every minute checks where the chips are, not only what failed.** Why: a chip that
+changed number was found when a write to one of its fans failed. In manual control the next
+write may be the one for a drive at its maximum: that fan stayed slow until the look after
+it. And hddfancontrol went on reading the old path of an extra sensor, which may be another
+chip's. It costs a few links read in `/sys`. Found by the simulated host, which has a rule for
+the sensors too now. (2026-12-26)
+
+**hddfancontrol gets a range for every extra sensor.** One without a minimum and a maximum is
+only shown and recorded, and hddfancontrol, which only measures, was given its path alone. It
+then works a range out from `tempN_crit`, and ends when the chip has none: the drives were not
+measured either, for a sensor that should have changed nothing. Why it went unnoticed since
+the first version: the fake hddfancontrol of the tests took any sensor. Read in its source and
+tried with 2.1.2 (an `lm75`, which has no critical temperature). (2026-12-26)
 
 **Whether the fans stay at full speed at the stop is up to the settings in force.** The
 supervisor tells the fan controller (`stop(leave=…)`), which went by the settings it had been

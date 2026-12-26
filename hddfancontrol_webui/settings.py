@@ -49,9 +49,10 @@ _URL = re.compile(r"https?://[^\s/?#]+(?:[/?#]\S*)?")
 SOURCE_ENV = "environment"
 SOURCE_FILE = "file"
 
-# Path components: letters, digits and the punctuation found in
-# /dev/disk/by-id names and sysfs paths. No "..", no whitespace.
-_COMPONENT = r"[A-Za-z0-9_:+@,.-]+"
+# Path components: letters, digits and the punctuation found in sysfs paths and
+# in /dev/disk/by-id names, where udev leaves "#+-.:=@_" (allow_listed_char_for_devnode
+# of systemd). No "..", no whitespace.
+_COMPONENT = r"[A-Za-z0-9_:+@,.#=-]+"
 _DEV_PATH = re.compile(rf"/dev(/{_COMPONENT})+")
 _SYS_PATH = re.compile(rf"/sys(/{_COMPONENT})+")
 _INTERFACE = re.compile(r"[a-z0-9]+")
@@ -775,10 +776,12 @@ def hddfancontrol_args(settings: Settings, temp_log: Path | None, measure_only: 
     args += ["--interval", f"{settings.interval_s}s"]
     args += ["--average", str(settings.average)]
     for hwmon in settings.hwmons:
-        if hwmon.temp_min is not None and hwmon.temp_max is not None:
-            args += ["--hwmons", f"{hwmon.path}:{hwmon.temp_min:g}:{hwmon.temp_max:g}"]
-        else:
-            args += ["--hwmons", hwmon.path]
+        low, high = hwmon.temp_min, hwmon.temp_max
+        if measure_only and (low is None or high is None):
+            # Without a range hddfancontrol works one out from tempN_crit, which many chips have not, and then it ends. The
+            # range is for the fans, and it drives none: any will do.
+            low, high = MIN_TEMP, MAX_TEMP
+        args += ["--hwmons", hwmon.path if low is None or high is None else f"{hwmon.path}:{low:g}:{high:g}"]
     if settings.restore_fan_settings:
         args.append("--restore-fan-settings")
     if temp_log is not None:

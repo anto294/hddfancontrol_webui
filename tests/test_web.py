@@ -1094,7 +1094,7 @@ async def test_support_hides_the_serial_numbers(make_client: ClientMaker) -> Non
 def test_mask_drives() -> None:
     """Every by-id name goes, with or without its folder; known ones become their kernel name."""
     names = {"/dev/disk/by-id/wwn-0x5000c500a1b2c3d4": "sdb"}
-    text = "wwn-0x5000c500a1b2c3d4, /dev/disk/by-id/scsi-SATA_X_Y1, (usb-Kingston_ABC-0:0) and sda"
+    text = "wwn-0x5000c500a1b2c3d4, /dev/disk/by-id/scsi-SATA_X_Y#1=2, (usb-Kingston_ABC-0:0) and sda"
     assert mask_drives(text, names) == "sdb, <drive>, (<drive>) and sda"
 
 

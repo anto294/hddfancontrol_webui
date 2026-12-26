@@ -1129,6 +1129,35 @@ async def test_reminders_and_quiet_hours() -> None:
     await alerts.stop()
 
 
+async def test_a_long_message_goes_out_in_parts() -> None:
+    """ntfy takes 4096 bytes: a night of alerts in Hindi is more, and a server that takes no files refused all of it."""
+    sent: list[str] = []
+
+    async def sender(url: str, fmt: str, text: str, urgent: bool) -> None:
+        sent.append(text)
+
+    clock = {"now": local(23)}
+    settings = Settings(notify_url="https://x.example/", notify_language="hi", notify_quiet="* 22-23,0-6 * * *")
+    alerts = Alerts(lambda: settings, lambda _: None, sender, clock=lambda: clock["now"], uptime=lambda: clock["now"])
+    worn = {f"wear:{n}": ("fan_wear", {"fan": f"Fan {n}", "percent": "17"}) for n in range(20)}
+    await alerts.update(worn)
+    clock["now"] = local(8, day=3)
+    await alerts.update(worn)
+    await alerts.flush()
+    assert len(sent) == 2 and all(len(text.encode()) <= alerts_module.MESSAGE_BYTES for text in sent)
+    lines = "\n".join(sent).split("\n")
+    assert len(lines) == 21 and all(f"Fan {n} " in lines[n + 1] for n in range(20))  # in order, none cut or lost
+    await alerts.stop()
+
+
+def test_the_parts_of_a_message(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cut between two lines, or within one that is too long by itself, but never within a character."""
+    monkeypatch.setattr(alerts_module, "MESSAGE_BYTES", 10)
+    assert alerts_module.parts("short") == ["short"] and alerts_module.parts("") == [""]
+    assert alerts_module.parts("12345\n6789\nabc") == ["12345\n6789", "abc"]
+    assert alerts_module.parts("a\n" + "à" * 12 + "\nb") == ["a", "à" * 5, "à" * 5, "àà\nb"]
+
+
 def test_quiet_hours_expression() -> None:
     """The quiet hours are the minutes the expression matches; empty means none."""
     from hddfancontrol_webui.alerts import in_quiet_hours

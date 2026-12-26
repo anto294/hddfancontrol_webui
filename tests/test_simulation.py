@@ -12,7 +12,7 @@ from tests.simulation import BREAKS, HOURS, RULES, Report, live_all
 # python -m tests.simulation looks further.
 SEEDS = range(1, 9)
 # With a mistake in the code, a life in which each of them shows within a day, and where to give up.
-BROKEN_SEED, BROKEN_HOURS = 1, 200.0
+BROKEN_SEED, BROKEN_HOURS = 6, 200.0
 
 
 @dataclass

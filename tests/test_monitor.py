@@ -388,9 +388,12 @@ def test_summary(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     assert due == local(18, 9)
     text = monitor.build_summary(due)
     assert text.splitlines()[0] == "hddfancontrol: from 17/11 09:00 to 18/11 09:00"
-    assert "ST4000VN006: highest 45 °C, average 43 °C" in text
+    assert "ST4000VN006 (sda): highest 45 °C, average 43 °C" in text  # a NAS often has several of one model
     assert "pwm1: 1000 RPM on average" in text and "Alerts: 1 raised, 0 still active" in text
     assert "SMART: 0 OK, 1 to check, 0 failing" in text
+    model = fake_sys / "class/block/sda/device/model"
+    model.unlink()
+    assert "\nsda: highest 45 °C" in monitor.build_summary(due)
     gone = "/dev/disk/by-id/ata-GONE"
     monitor.history.save_smart(gone, {"status": "ok"})  # what it said last, before it went
     monitor._settings = lambda: from_dict({**settings.to_dict(), "monitor_drives": [DRIVE, gone]})
