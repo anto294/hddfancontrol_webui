@@ -963,6 +963,13 @@ address for every ten tries at full speed. (2026-11-20)
 HTTPS share one port. Why: encrypted by default without any setup; HSTS would lock users
 out of a self-signed certificate for good. (0.7.0/0.9.0, 2026-11-17)
 
+**The session cookie has one name over HTTPS and another over plain HTTP.** Why: the one of
+HTTPS is `Secure`, and a browser that has it refuses another with the same name from plain HTTP,
+which the same port answers. Who had logged in over HTTPS and then opened `http://` got back to
+the login page after the right password, without a word, for as long as that cookie lasted. The
+name over HTTPS has the prefix `__Host-`: no other host of the same domain can set it.
+(2026-12-26)
+
 **The gateway writes the self-signed certificate that `openssl` prints.** Why: on a full
 disk `openssl` ends as if all were well, and leaves two empty files. They were there, so
 they were never made again, and HTTPS was off for good; without their folder the gateway

@@ -760,13 +760,33 @@ async def test_past_the_global_limit_the_right_password_still_logs_in(
     assert loop.time() - started < 20  # at once, but for a busy machine
 
 
-async def test_session_cookie_is_secure_behind_an_https_proxy(make_gateway: GatewayMaker) -> None:
-    """The session cookie is marked Secure when a reverse proxy says the browser used HTTPS."""
+async def test_https_and_plain_http_have_a_session_cookie_each(make_gateway: GatewayMaker) -> None:
+    """A browser that has the Secure cookie of HTTPS takes no other of its name from plain HTTP: the login there would not last.
+
+    Over HTTPS (here behind a proxy that says so) it is Secure, with the prefix that a browser checks.
+    """
     gw = await make_gateway(CREDENTIALS)
-    plain = await gw.client.post("/api/login", json=GOOD, headers=FETCH)
-    assert "Secure" not in plain.headers["Set-Cookie"]
     proxied = await gw.client.post("/api/login", json=GOOD, headers={**FETCH, "X-Forwarded-Proto": "https, http"})
-    assert "Secure" in proxied.headers["Set-Cookie"]
+    plain = await gw.client.post("/api/login", json=GOOD, headers=FETCH)
+    gw.client.session.cookie_jar.clear()  # which cookies go with a request is said below
+    secure, other = proxied.headers["Set-Cookie"], plain.headers["Set-Cookie"]
+    # A cookie with this prefix is taken only with Secure, for the whole host and with no domain.
+    assert (
+        secure.startswith("__Host-hfc_session=") and "; Secure" in secure and "; Path=/;" in secure and "Domain" not in secure
+    )
+    assert other.startswith("hfc_session_http=") and "Secure" not in other
+    both = [cookie.partition(";")[0] for cookie in (secure, other)]
+    for cookies in (both[0], both[1], "; ".join(both)):
+        assert (await gw.client.get("/api/status", headers={"Cookie": cookies})).status == 200
+    out = await gw.client.post("/api/logout", headers={**FETCH, "Cookie": "; ".join(both)})
+    ended = out.headers.getall("Set-Cookie")
+    assert [cookie.partition("=")[0] for cookie in ended] == ["__Host-hfc_session", "hfc_session_http"]
+    assert all("Max-Age=0" in cookie and "Path=/" in cookie for cookie in ended) and ["Secure" in c for c in ended] == [
+        True,
+        False,
+    ]
+    for cookie in both:
+        assert (await gw.client.get("/api/status", headers={"Cookie": cookie})).status == 401
 
 
 async def test_web_app_manifest(make_gateway: GatewayMaker) -> None:

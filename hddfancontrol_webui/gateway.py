@@ -46,7 +46,7 @@ import aiohttp
 from aiohttp import web, web_response
 from aiohttp.http_exceptions import HttpProcessingError
 
-from .auth import SESSION_COOKIE, SESSION_LIFETIME, AuthError, AuthStore
+from .auth import PLAIN_COOKIE, SECURE_COOKIE, SESSION_LIFETIME, AuthError, AuthStore
 from .const import (
     CORE_SOCKET_ENV,
     DEFAULT_PORT,
@@ -735,6 +735,15 @@ async def https_only(request: web.Request, handler: Handler) -> web.StreamRespon
 
 
 # ---------------------------
+#   _logged_in
+# ---------------------------
+def _logged_in(request: web.Request) -> bool:
+    """Whether a request has the cookie of an open session, that of HTTPS or that of plain HTTP; it counts as used now."""
+    auth = request.app[AUTH]
+    return any(auth.session_valid(request.cookies.get(name)) for name in (SECURE_COOKIE, PLAIN_COOKIE))
+
+
+# ---------------------------
 #   authentication
 # ---------------------------
 @web.middleware
@@ -757,7 +766,7 @@ async def authentication(request: web.Request, handler: Handler) -> web.StreamRe
         if path.startswith("/api/") or path == "/metrics":
             return json_error(401, "setup_required")
         raise web.HTTPFound("/login")
-    if auth.session_valid(request.cookies.get(SESSION_COOKIE)):
+    if _logged_in(request):
         return await handler(request)
     header = request.headers.get("Authorization", "")
     if header:
@@ -863,13 +872,14 @@ async def csrf(request: web.Request, handler: Handler) -> web.StreamResponse:
 # ---------------------------
 def _open_session(request: web.Request, response: web.Response) -> None:
     """Give the client a new session cookie."""
+    secure = _is_https(request)
     response.set_cookie(
-        SESSION_COOKIE,
+        SECURE_COOKIE if secure else PLAIN_COOKIE,
         request.app[AUTH].new_session(),
         max_age=SESSION_LIFETIME,
         httponly=True,
         samesite="Strict",
-        secure=_is_https(request),
+        secure=secure,
         path="/",
     )
 
@@ -888,7 +898,7 @@ async def index(request: web.Request) -> web.FileResponse:
 async def login_page(request: web.Request) -> web.StreamResponse:
     """Serve the login page (also the first setup), or the main page with a session."""
     auth = request.app[AUTH]
-    if auth.enabled and auth.session_valid(request.cookies.get(SESSION_COOKIE)):
+    if auth.enabled and _logged_in(request):
         raise web.HTTPFound("/")
     return web.FileResponse(STATIC_DIR / "login.html")
 
@@ -941,10 +951,12 @@ async def post_login(request: web.Request) -> web.Response:
 #   post_logout
 # ---------------------------
 async def post_logout(request: web.Request) -> web.Response:
-    """Close the session."""
-    request.app[AUTH].end_session(request.cookies.get(SESSION_COOKIE))
+    """Close the session: over HTTPS, which gets both cookies, that of plain HTTP too."""
     response = web.json_response({"ok": True})
-    response.del_cookie(SESSION_COOKIE, path="/")
+    for name, secure in ((SECURE_COOKIE, True), (PLAIN_COOKIE, False)):
+        if name in request.cookies:
+            request.app[AUTH].end_session(request.cookies[name])
+            response.del_cookie(name, path="/", secure=secure)
     return response
 
 
@@ -955,7 +967,7 @@ async def get_auth(request: web.Request) -> web.Response:
     """Whether credentials exist (else the setup is needed), where they come from, and the username for a session."""
     auth = request.app[AUTH]
     status = auth.status()
-    if not auth.session_valid(request.cookies.get(SESSION_COOKIE)):
+    if not _logged_in(request):
         # Before the login, nothing about the account.
         status["username"] = ""
     return web.json_response(status)
@@ -1005,7 +1017,7 @@ async def post_setup(request: web.Request) -> web.Response:
 async def put_auth(request: web.Request) -> web.Response:
     """Change the username and password (with a session). Every session ends; the caller gets a new one."""
     auth = request.app[AUTH]
-    if not auth.session_valid(request.cookies.get(SESSION_COOKIE)):
+    if not _logged_in(request):
         return json_error(401, "unauthorized")
     data = await read_json(request)
     if not isinstance(data, dict) or not all(isinstance(data.get(k, ""), str) for k in ("username", "password", "current")):

@@ -197,6 +197,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   used, and the log says so. When the port cannot be opened (another program has it, or it is
   under 1024 on bare metal), the log says that in a line, and not with a traceback at every try
   after a line that said it was listening.
+- **You can log in over plain HTTP also after a login over HTTPS.** The same port answers both,
+  but a browser that had logged in at `https://` came back to the login page at `http://`, with
+  the right password and without a word, for up to a week.
 - On an iPhone the page no longer grows when you tap a field, at the login already, where you had
   to make it smaller again by hand each time.
 - On a phone the login no longer fails for the capital letter that the keyboard of an iPhone

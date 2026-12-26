@@ -31,7 +31,10 @@ from typing import Any
 from .storage import write_atomic
 
 AUTH_FILE = "auth.json"
-SESSION_COOKIE = "hfc_session"
+# The cookie of a session over HTTPS, and over plain HTTP. One name would not do for both: a browser that has the first,
+# which is Secure, refuses another of its name from plain HTTP, and a login there would never last.
+SECURE_COOKIE = "__Host-hfc_session"
+PLAIN_COOKIE = "hfc_session_http"
 SESSION_LIFETIME = 7 * 86400
 # An open page asks for the status every few seconds, so only a closed one goes idle.
 SESSION_IDLE = 12 * 3600
