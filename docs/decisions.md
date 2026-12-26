@@ -431,7 +431,11 @@ measure would ask for is unknown, as for a sensor that is not there (2026-12-18)
 that its controller dropped may go on turning. Rejected: letting the fans follow the drives
 that are left. It would be quieter until the new drive arrives, but it slows the fans down
 when less is known than before; whoever takes the drive out in **Settings** says so. The
-simulated host had no drive that goes: two rules more look at it now. (2026-12-26)
+simulated host had no drive that goes: two rules more look at it now. (2026-12-26) The
+supervisor looks for the drives itself, every `PLACE_PERIOD`. It waited for hddfancontrol to
+end, at the fifth probe that failed: with an interval of ten minutes the fans went on for
+most of an hour by the last temperature of a drive that was gone, while the alert said from
+the first minute that they were at full speed. (2026-12-26)
 
 **Whether the fans stay at full speed at the stop is up to the settings in force.** The
 supervisor tells the fan controller (`stop(leave=…)`), which went by the settings it had been

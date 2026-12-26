@@ -87,11 +87,12 @@ is listed in `missing_drives` and left out of the command line (`_measured`), an
 are measured, with their ceiling, their alerts and their history. Meanwhile curve and auto
 run every fan at full speed (`start_control(drive_lost=True)`): one that was dropped may go
 on turning, and nobody knows how hot it gets ([why](decisions.md#fan-control)). The look of
-every `PLACE_PERIOD` finds both, a drive that went, since hddfancontrol does not stay up
-(`_astray`), and one that is back, and starts again. The settings keep the drive, and the
-alert `fan_drive_missing` says to take it out if it is gone for good. With every drive gone
-hddfancontrol gets them all: it needs one, and ends until one is there. A drive given by the
-name of an interface (`ata`) is not looked for: hddfancontrol takes those that are there.
+every `PLACE_PERIOD` finds both, a drive that went and one that is back (`_astray`), and
+starts again: left to itself hddfancontrol says that one is gone five intervals later, hours
+with a long one. The settings keep the drive, and the alert `fan_drive_missing` says to take
+it out if it is gone for good. With every drive gone hddfancontrol gets them all: it needs
+one, and ends until one is there. A drive given by the name of an interface (`ata`) is not
+looked for: hddfancontrol takes those that are there.
 
 A dead drive that is still in `/dev` is not left out. hddfancontrol ends with it, and at each
 new start too, so no drive is measured, every fan is at full speed and the alert is `safety`.

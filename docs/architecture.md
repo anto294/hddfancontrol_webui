@@ -126,8 +126,9 @@ another fan's now, the missing fan is kept, with its label, under a hwmon number
 nothing has (`_aside`), so that no path stands for two fans. When no fan is left to
 control, the mode is `fans_missing` rather than `running`. While the list is not
 empty, or a chip may have gone or changed number since the start (`_astray`: a fan cannot
-be written, or hddfancontrol, which exits when it cannot read an extra sensor or a drive,
-does not stay up), or a fan that is not driven any more is still owed its mode
+be written, or hddfancontrol, which exits when it cannot read an extra sensor, does not stay
+up; a drive that is not there counts too), or a fan that is not driven any more is still owed
+its mode
 ([Writing the PWM files](fan-control.md#writing-the-pwm-files)), the supervisor looks again
 every `PLACE_PERIOD` (60 s) and after each sensor scan of the page (`recheck_fans`), and
 restarts when something changed. The

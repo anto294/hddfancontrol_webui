@@ -1410,6 +1410,24 @@ async def test_a_drive_that_is_gone_is_not_measured(
     await supervisor.stop()
 
 
+async def test_a_drive_that_goes_is_missed_at_the_next_look(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """hddfancontrol gives up at the fifth probe that fails, after hours with a long interval: nobody waits for that."""
+    calls = tmp_path / "calls.log"
+    monkeypatch.setenv("FAKE_LOG", str(calls))
+    supervisor, fans, store = sensor_supervisor(tmp_path, fake_sys, fake_dev, make_script, [], place_period=0.05)
+    store.save(from_dict({**CONFIG, "drives": [DRIVE, "/dev/nvme0n1"], "interval_s": 3600}))
+    supervisor.settings, supervisor.source = store.load()
+    await supervisor.start()
+    await wait_for(lambda: supervisor.hddfancontrol.state == "running" and "--drives" in read(calls))
+    assert not supervisor._astray and not fans._drive_lost
+    (fake_dev / DRIVE.removeprefix("/dev/")).unlink()
+    await wait_for(lambda: "--drives /dev/nvme0n1 --fan-cmd" in read(calls) and fans.active)
+    assert supervisor.missing_drives == [DRIVE] and fans._drive_lost
+    await supervisor.stop()
+
+
 async def test_a_drive_that_goes_while_it_is_measured(
     tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
 ) -> None:

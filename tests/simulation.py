@@ -931,10 +931,10 @@ class Rules:
             yield from self._full("with an extra sensor or a drive missing")
 
     def drive(self) -> Iterator[str | None]:
-        """A drive that is gone: full speed as soon as it can be known, but by hand. hddfancontrol says it at the fifth probe."""
+        """A drive that is gone: full speed after a look of the supervisor, but by hand."""
         if self.core.busy or self.control.manual:
             return  # after a save the control of before goes on until the programs have stopped
-        reaction = 6 * self.interval + STOP_TIMEOUT + MARGIN_S
+        reaction = PLACE_PERIOD + self.interval + 2 * STOP_TIMEOUT + MARGIN_S
         since = max(self.host.drives_changed, self.control.since, self.programs.hangs_until, self.host.threads_end)
         if (away := self._away()) and max(since, self.core.faulty[1]) < self.now - reaction:
             yield from self._full(f"with {sorted(away)} gone")
@@ -1695,7 +1695,7 @@ def _ignore_lost(
     _start(self, settings)
 
 
-async def _none_away(self: supervisor.Supervisor, settings: Settings) -> list[str]:
+def _none_away(self: supervisor.Supervisor, settings: Settings) -> list[str]:
     """Supervisor._away that finds every drive."""
     return []
 

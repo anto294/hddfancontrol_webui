@@ -47,10 +47,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   dropped by its controller, no drive had a temperature any more, until somebody took it out
   in **Settings**: no alert for another one that got hot, no history, an empty page. Now the
   others are measured, and an alert of its own names the drive and says what to do. The
-  fans stay at full speed meanwhile, as before, since nobody knows how hot that drive gets;
-  they follow the drives again by themselves when it is back. A drive that is still there but
-  does not answer any more stops hddfancontrol as before: every fan at full speed, with an
-  alert, and the **Logs** tab says which drive to take out.
+  fans go to full speed within a minute, not only after five measures, since nobody knows
+  how hot that drive gets; they follow the drives again by themselves when it is back. A
+  drive that is still there but does not answer any more stops hddfancontrol as before:
+  every fan at full speed, with an alert, and the **Logs** tab says which drive to take out.
   The same holds for another temperature sensor of **Settings** that is there but gives no
   temperature hddfancontrol can read: an error, as a graphics card that sleeps may give, or
   one below zero.
