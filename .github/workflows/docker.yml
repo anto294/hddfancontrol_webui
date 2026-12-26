@@ -27,6 +27,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+    env:
+      # The version that the web UI shows: the release, or the branch with its commit.
+      APP_VERSION: ${{ github.event.release.tag_name || format('{0}-{1}', github.ref == 'refs/heads/experimental' && 'experimental' || 'edge', github.sha) }}
     steps:
       - name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -109,13 +112,35 @@ jobs:
             type=semver,pattern={{major}}.{{minor}},enable=${{ github.event_name == 'release' && !github.event.release.prerelease }}
             type=raw,value=latest,enable=${{ github.event_name == 'release' && !github.event.release.prerelease }}
 
+      - name: Build the arm64 image
+        # What the next steps try and then push: the builder keeps its layers.
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          platforms: linux/arm64
+          build-args: APP_VERSION=${{ env.APP_VERSION }}
+          tags: hddfancontrol_webui:arm64
+          cache-from: type=gha
+
+      - name: Start its programs
+        # Under emulation. build.yml starts the image of amd64 alone: no other check runs these.
+        run: |
+          run() { docker run --rm --platform linux/arm64 hddfancontrol_webui:arm64 "$@"; }
+          run python3 -m hddfancontrol_webui --version | grep -F "${APP_VERSION#v}"
+          run hddfancontrol --version
+          run sdparm --version
+          run smartctl --version
+          run hdparm -V
+          run sh -c 'hd-idle -h 2>&1 | grep usage'
+
       - name: Build and push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: true
           platforms: linux/amd64,linux/arm64
-          build-args: APP_VERSION=${{ github.event.release.tag_name || format('{0}-{1}', github.ref == 'refs/heads/experimental' && 'experimental' || 'edge', github.sha) }}
+          build-args: APP_VERSION=${{ env.APP_VERSION }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           annotations: ${{ steps.meta.outputs.annotations }}

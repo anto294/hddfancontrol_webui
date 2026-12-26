@@ -1129,6 +1129,12 @@ GitHub gives a status badge per workflow, not per job; with one `ci.yml` the REA
 could show only one light for everything, and a failing lint looked like a broken build.
 (2026-12-10)
 
+**The programs for arm64 are started before they are published.** `docker.yml` and
+`release.yml` run each of them once, under emulation, and publish nothing when one does not
+start. Why: they were compiled and pushed, and no check ran them: `build.yml` starts the image
+of amd64 alone. One that does not even start would have been found by the owner of a Raspberry
+Pi, after the release. (2026-12-27)
+
 **The tests of Python 3.11 run on the wheels of the bare metal tarball.** Why: those of
 aiohttp and of what it needs are all in Python there, while a plain `pip install`, like the
 image, brings the ones with parts in C. The two read an odd request in different ways, and
