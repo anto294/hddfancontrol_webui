@@ -49,9 +49,10 @@ _URL = re.compile(r"https?://[^\s/?#]+(?:[/?#]\S*)?")
 SOURCE_ENV = "environment"
 SOURCE_FILE = "file"
 
-# Path components: letters, digits and the punctuation found in
-# /dev/disk/by-id names and sysfs paths. No "..", no whitespace.
-_COMPONENT = r"[A-Za-z0-9_:+@,.-]+"
+# Path components: letters, digits and the punctuation found in sysfs paths and
+# in /dev/disk/by-id names, where udev leaves "#+-.:=@_" (allow_listed_char_for_devnode
+# of systemd). No "..", no whitespace.
+_COMPONENT = r"[A-Za-z0-9_:+@,.#=-]+"
 _DEV_PATH = re.compile(rf"/dev(/{_COMPONENT})+")
 _SYS_PATH = re.compile(rf"/sys(/{_COMPONENT})+")
 _INTERFACE = re.compile(r"[a-z0-9]+")

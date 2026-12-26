@@ -605,6 +605,7 @@ def test_an_unexpected_error_in_the_environment_gives_the_defaults(monkeypatch: 
     "path",
     [
         "/dev/disk/by-id/ata-ST4000VN006-3CW104_ZW627CWW",
+        "/dev/disk/by-id/usb-Ext+HDD_1.0@USB:3#A=1-0:0",
         "/dev/disk/by-path/pci-0000:00:17.0-ata-1",
         "/dev/sda",
         "/dev/sdab",

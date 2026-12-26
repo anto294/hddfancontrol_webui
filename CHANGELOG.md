@@ -84,6 +84,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   What the quiet hours had held, or a summary of many drives, could be longer, above all in
   Russian, Arabic, Hindi or Japanese: it came as a file, and a server of your own that takes
   no files refused it, so it was lost. Now it comes in parts.
+- A drive whose name in `/dev/disk/by-id` has a `#` or a `=` can be chosen: the settings
+  refused its path.
 - **Requests that are no valid HTTP no longer fill the log.** Each left a dozen lines, before
   any login: a scanner of the network, or a device that speaks something else on that port,
   pushed the lines that matter out of the **Logs** tab. Now there is one line an hour for
