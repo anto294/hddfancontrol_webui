@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import json
 import socket
@@ -20,7 +21,7 @@ from aiohttp.test_utils import TestServer
 from hddfancontrol_webui import alerts as alerts_module
 from hddfancontrol_webui import fancontrol
 from hddfancontrol_webui import notify as notify_module
-from hddfancontrol_webui.alerts import NOTE_GRACE_S, RAISED_KEY, URGENT_KINDS, Alerts, render
+from hddfancontrol_webui.alerts import GIVE_UP_S, LATE_S, NOTE_GRACE_S, RAISED_KEY, URGENT_KINDS, Alerts, render
 from hddfancontrol_webui.hardware import Hardware
 from hddfancontrol_webui.history import History
 from hddfancontrol_webui.monitor import FAN_STALL_SECONDS, FAN_WRITE_SECONDS, SPUN_KEY, Monitor
@@ -216,12 +217,182 @@ async def test_alerts_without_address_or_with_a_failing_one() -> None:
     await alerts.stop()
 
 
+async def test_a_message_that_cannot_be_delivered_now_is_tried_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """After a power cut the NAS is up before the router: what it has to say goes out as soon as it can, in order, with its time.
+
+    It was lost with the first try, and an alert that stays on is told once.
+    """
+    monkeypatch.setattr(alerts_module, "RETRY_S", 0.01)
+    monkeypatch.setattr(alerts_module, "RETRY_MAX_S", 0.02)
+    tries: list[tuple[str, str]] = []
+    logs: list[str] = []
+    clock, down = {"now": 1_800_000_000.0, "up": 50.0}, {"on": True}
+
+    async def sender(url: str, fmt: str, text: str, urgent: bool) -> None:
+        tries.append((url, text))
+        if down["on"]:
+            raise NotifyError("cannot connect", again=True)
+
+    async def tried(count: int) -> None:
+        for _ in range(500):
+            if len(tries) >= count:
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError(tries)
+
+    settings = Settings(notify_url="https://x.example/a")
+    alerts = Alerts(lambda: settings, logs.append, sender, clock=lambda: clock["now"], uptime=lambda: clock["up"])
+    await alerts.update({"hot:sda": ("drive_hot", {"drive": "sda", "temp": "51", "max": "50"})})
+    await alerts.update({})
+    await tried(4)
+    assert {text for _, text in tries} == {tries[0][1]} and tries[0][1].startswith("sda is at 51")  # the second one waits
+    # The clock was set meanwhile, and the address is another one: that of now, and the time by the clock of now.
+    clock["now"], clock["up"] = 1_900_000_000.0, 50.0 + LATE_S
+    settings = Settings(notify_url="https://x.example/b")
+    down["on"] = False
+    tries.clear()
+    await alerts.flush()
+    late = time.strftime("[%d/%m %H:%M] ", time.localtime(1_900_000_000.0 - LATE_S))
+    assert [url for url, _ in tries] == ["https://x.example/b"] * 2
+    assert tries[0][1].startswith(f"{late}sda is at 51") and tries[1][1].startswith(f"{late}Back to normal")
+    assert [line for line in logs if "notification" in line] == [
+        "WARNING: cannot send the notification, trying again: cannot connect",
+        "The notification that could not be sent was delivered",
+    ]
+    await alerts.stop()
+
+
+async def test_a_message_is_given_up_in_the_end(monkeypatch: pytest.MonkeyPatch) -> None:
+    """When it is a day old, when the server says that trying again is of no use, or when nobody wants messages any more."""
+    monkeypatch.setattr(alerts_module, "RETRY_S", 0.01)
+    tries: list[str] = []
+    logs: list[str] = []
+    clock, error = {"up": 0.0}, NotifyError("HTTP 503", again=True)
+
+    async def sender(url: str, fmt: str, text: str, urgent: bool) -> None:
+        tries.append(text)
+        raise error
+
+    settings = Settings(notify_url="https://x.example/")
+    alerts = Alerts(lambda: settings, logs.append, sender, uptime=lambda: clock["up"])
+    await alerts.update({"safety": ("safety", {})})
+    await asyncio.sleep(0.05)
+    assert len(tries) >= 2 and len(logs) == 2  # the alert, and the first failure alone
+    clock["up"] = GIVE_UP_S
+    await alerts.flush()
+    assert logs[-1] == "WARNING: cannot send the notification: HTTP 503"
+    tries.clear()
+    error = NotifyError("HTTP 404")
+    await alerts.update({})
+    await alerts.flush()
+    assert len(tries) == 1 and logs[-1] == "WARNING: cannot send the notification: HTTP 404"
+    error = NotifyError("timeout", again=True)
+    await alerts.update({"safety": ("safety", {})})
+    await asyncio.sleep(0.03)
+    settings = Settings()
+    await alerts.flush()
+    assert logs[-1] == "WARNING: cannot send the notification, trying again: timeout"
+    await alerts.stop()
+
+
+async def test_a_new_try_respects_the_quiet_hours(monkeypatch: pytest.MonkeyPatch) -> None:
+    """They begin while a message cannot be delivered: one that is not urgent goes with those of the night, at their end."""
+    monkeypatch.setattr(alerts_module, "RETRY_S", 0.01)
+    sent: list[str] = []
+    evening = time.mktime((2026, 12, 26, 21, 59, 0, 0, 0, -1))
+    clock, down = {"now": evening}, {"on": True}
+
+    async def sender(url: str, fmt: str, text: str, urgent: bool) -> None:
+        if down["on"]:
+            raise NotifyError("cannot connect", again=True)
+        sent.append(text)
+
+    settings = Settings(notify_url="https://x.example/", notify_quiet="* 22-23,0-6 * * *")
+    alerts = Alerts(lambda: settings, lambda _: None, sender, clock=lambda: clock["now"], uptime=lambda: clock["now"])
+    worn = {"wear:p": ("fan_wear", {"fan": "Back", "percent": "17"})}
+    await alerts.update(worn)
+    await asyncio.sleep(0.03)
+    clock["now"] += 3600
+    hot = {"hot:sda": ("drive_hot", {"drive": "sda", "temp": "51", "max": "50"})}
+    await alerts.update({**worn, **hot})
+    await asyncio.sleep(0.03)
+    down["on"] = False
+    await alerts.flush()
+    assert len(sent) == 1 and sent[0].startswith("sda is at 51")
+    clock["now"] = evening + 9 * 3600 + 60
+    await alerts.update({**worn, **hot})
+    await alerts.flush()
+    assert len(sent) == 2 and "[26/12 21:59] Back" in sent[1]
+    await alerts.stop()
+
+
+async def test_the_next_message_and_a_new_address_do_not_wait() -> None:
+    """The pause between two tries gets long: another message, or an address put right, ends it."""
+    tries: list[str] = []
+
+    async def sender(url: str, fmt: str, text: str, urgent: bool) -> None:
+        tries.append(url)
+        raise NotifyError("cannot connect", again=True)
+
+    settings = Settings(notify_url="https://x.example/a")
+    alerts = Alerts(lambda: settings, lambda _: None, sender)
+    for address, conditions in (("a", {"safety": ("safety", {})}), ("a", {}), ("a", {}), ("b", {}), ("b", {})):
+        settings = Settings(notify_url=f"https://x.example/{address}")
+        await alerts.update(conditions)
+        await asyncio.sleep(0.02)
+    assert tries == ["https://x.example/a", "https://x.example/a", "https://x.example/b"]
+    await alerts.stop()
+
+
+async def test_no_reminders_pile_up_behind_a_message(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hours without a line give the late message and one reminder, not one for each of those hours."""
+    monkeypatch.setattr(alerts_module, "RETRY_S", 0.01)
+    sent: list[str] = []
+    clock, down = {"now": local(12)}, {"on": True}
+
+    async def sender(url: str, fmt: str, text: str, urgent: bool) -> None:
+        if down["on"]:
+            raise NotifyError("cannot connect", again=True)
+        sent.append(text)
+
+    settings = Settings(notify_url="https://x.example/", notify_repeat_h=1)
+    alerts = Alerts(lambda: settings, lambda _: None, sender, clock=lambda: clock["now"], uptime=lambda: clock["now"])
+    hot = {"hot:sda": ("drive_hot", {"drive": "sda", "temp": "51", "max": "50"})}
+    for _ in range(6):
+        await alerts.update(hot)
+        await asyncio.sleep(0.03)
+        clock["now"] += 3600
+    down["on"] = False
+    await alerts.flush()
+    assert len(sent) == 1 and sent[0].startswith("[02/03 12:00] sda is at 51")
+    for _ in range(2):  # the second look has nothing to add
+        await alerts.update(hot)
+        await alerts.flush()
+    assert len(sent) == 2 and sent[1].startswith("Still going on after 6 h: sda")
+    await alerts.stop()
+
+
+@pytest.mark.parametrize(("status", "again"), [(500, True), (503, True), (429, True), (408, True), (404, False), (301, False)])
+async def test_what_may_work_later(allow_loopback: None, status: int, again: bool) -> None:
+    """A server that has trouble, or no time, may take the message later; one that refuses it will refuse it tomorrow too."""
+
+    async def answer(_: web.Request) -> web.Response:
+        return web.Response(status=status)
+
+    app = web.Application()
+    app.router.add_post("/", answer)
+    async with TestServer(app) as server:
+        with pytest.raises(NotifyError) as caught:
+            await send(str(server.make_url("/")), "json", "text", True)
+        assert caught.value.again is again
+        address = str(server.make_url("/"))
+    with pytest.raises(NotifyError) as gone:
+        await send(address, "json", "text", True)  # nobody listens there any more
+    assert gone.value.again
+
+
 async def test_slow_notifications_do_not_hold_the_monitor_up() -> None:
     """update() returns at once; messages go out in order; a full queue drops and logs."""
-    import asyncio
-
-    from hddfancontrol_webui import alerts as alerts_module
-
     gate = asyncio.Event()
     sent: list[str] = []
     logs: list[str] = []

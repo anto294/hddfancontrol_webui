@@ -610,6 +610,14 @@ the first drive whose reading could not be saved ended the round: the others wer
 read, and a drive that began to fail raised no alert, for as long as the disk was full.
 (2026-12-25)
 
+**A notification that cannot be delivered is tried again for a day.** Why: it was logged and
+lost, and an alert is sent only once. After a power cut the NAS is up minutes before the
+router and the line, and what did not survive the cut, a drive or a fan, is told in its first
+minute. Why a day: the line may take hours, and a dead drive is still news then; what is over
+by then goes out together with the message that says so. The time in front of a late one
+tells the two apart. Why in order, one at a time: the server is down for all of them, and an
+"over" before its alert would be read the wrong way round. (2026-12-26)
+
 **A drive that is gone keeps its last SMART data.** It is not read while it is not there. Why:
 the reading failed, as it had to, and the error was saved over the data: what a drive that
 died had said last was gone six hours later, and **Archive** kept the error. (2026-12-26)

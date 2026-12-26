@@ -32,6 +32,9 @@ TITLE = "hddfancontrol"
 # The error codes of NotifyError, translated as error.<code> by the page.
 NOTIFY_FAILED = "notify_failed"
 NOTIFY_FORBIDDEN = "notify_address_forbidden"
+# What a server answers when it cannot take the message now: too slow, too early, too many. With an answer of 500 or more
+# the fault is its own; any other says that the address or the token is wrong, and will be tomorrow.
+_LATER = frozenset({408, 425, 429})
 # "This network": Linux connects 0.0.0.x to the host itself.
 _THIS_NETWORK = ipaddress.ip_network("0.0.0.0/8")
 # Makes the resolver behind _GuardedResolver (a name for the tests to replace).
@@ -44,10 +47,11 @@ _new_resolver = aiohttp.DefaultResolver
 class NotifyError(RuntimeError):
     """The notification could not be delivered; code says why, for the page (error.<code>)."""
 
-    def __init__(self, text: str, code: str = NOTIFY_FAILED) -> None:
-        """A short reason for the log, and the code of the page."""
+    def __init__(self, text: str, code: str = NOTIFY_FAILED, again: bool = False) -> None:
+        """A short reason for the log, the code of the page, and whether it may work later (alerts.py tries again then)."""
         super().__init__(text)
         self.code = code
+        self.again = again
 
 
 # ---------------------------
@@ -168,17 +172,17 @@ async def send(url: str, fmt: str, message: str, urgent: bool) -> None:
             async with request as response:
                 if response.status >= 300:
                     _LOGGER.warning("The notification server %s answered HTTP %d", where, response.status)
-                    raise NotifyError(f"HTTP {response.status}")
+                    raise NotifyError(f"HTTP {response.status}", again=response.status >= 500 or response.status in _LATER)
     except TimeoutError as err:
         _LOGGER.warning("The notification server %s did not answer in %g s", where, NOTIFY_TIMEOUT)
-        raise NotifyError("timeout") from err
+        raise NotifyError("timeout", again=True) from err
     except aiohttp.ClientError as err:
         if _forbidden_cause(err):
             _LOGGER.warning("Not sending the notification to %s: it resolves to a forbidden address", where)
             raise NotifyError("forbidden address", NOTIFY_FORBIDDEN) from err
         # The detail (TLS, DNS, refused) only here; the web UI's log and the page get a short reason.
         _LOGGER.warning("Cannot send the notification to %s: %s", where, type(err).__name__ + ": " + _without_query(str(err)))
-        raise NotifyError("cannot connect") from err
+        raise NotifyError("cannot connect", again=True) from err
 
 
 # ---------------------------

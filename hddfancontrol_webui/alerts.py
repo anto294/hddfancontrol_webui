@@ -17,7 +17,8 @@ before wait NOTE_GRACE_S for their alert to come back: the first look knows
 nothing yet of a hot drive (no sample) or of fan wear (not checked).
 
 Notifications go through a queue with one sender task, in order: a slow or
-dead server never holds up the monitor that raises the alerts.
+dead server never holds up the monitor that raises the alerts. A message that
+cannot be delivered now is tried again for up to a day (GIVE_UP_S).
 
 An alert still on, and not taken note of, is sent again every
 notify_repeat_h hours. One that was taken note of before a restart is not
@@ -93,6 +94,14 @@ STABLE_DRIVE = "/dev/disk/by-id/"
 NOTE_GRACE_S = 600.0
 # Messages waiting to be sent; more than this while the server is down are dropped.
 QUEUE_SIZE = 100
+# One that cannot be delivered is tried again after RETRY_S, then after twice as long each time up to RETRY_MAX_S, and at
+# once with the next message or a new address, until it is GIVE_UP_S old: after a power cut the NAS may be up long before
+# the router, the line or the server of the messages.
+RETRY_S = 15.0
+RETRY_MAX_S = 1800.0
+GIVE_UP_S = 86400.0
+# One delivered later than this says when it was written.
+LATE_S = 300.0
 # The starts of alerts are kept this long, for a summary (which covers at
 # most MAX_SUMMARY_DAYS of monitor.py), in the meta table under RAISED_KEY.
 RAISED_KEEP_S = 32 * 86400
@@ -118,7 +127,8 @@ MESSAGE_KEYS = ("alert.", "summary.", "smart.warn.")
 
 Condition = tuple[str, dict[str, Any]]
 Sender = Callable[[str, str, str, bool], Awaitable[None]]
-Message = tuple[str, str, str, bool]
+# When it was written (on the clock of Alerts._uptime), the text, whether it is urgent, and whether it goes out in the quiet hours.
+Message = tuple[float, str, bool, bool]
 
 
 # ---------------------------
@@ -197,6 +207,11 @@ class Alerts:
         self._recalled = uptime()
         self._queue: asyncio.Queue[Message] = asyncio.Queue(QUEUE_SIZE)
         self._worker: asyncio.Task[None] | None = None
+        # Set when a message that could not be delivered may work now: another one came, or the address changed.
+        self._nudge = asyncio.Event()
+        self._address = ""  # the one of the last look
+        # Whether a message waits for its next try (_deliver): no reminders meanwhile.
+        self._undelivered = False
         self._clock = clock
         # Texts held during the quiet hours.
         # The first HELD_LINES messages of the quiet hours, and how many there were in all.
@@ -269,6 +284,9 @@ class Alerts:
         """Raise the alerts that start now, remind of those still on, and end those that are over."""
         now = self._clock()
         settings = self._settings()
+        if settings.notify_url != self._address:
+            self._address = settings.notify_url
+            self._nudge.set()
         count = len(self.raised)
         if self._unread and self._store is not None:
             with suppress(sqlite3.Error):  # not yet: at the next look
@@ -322,8 +340,12 @@ class Alerts:
             self._store_failed = False
 
     def _remind(self, settings: Settings, now: float) -> None:
-        """Send again the alerts still on after notify_repeat_h hours, unless taken note of."""
-        if settings.notify_repeat_h <= 0:
+        """Send again the alerts still on after notify_repeat_h hours, unless taken note of.
+
+        Not while an older message cannot be delivered: those of a whole day
+        would arrive together. The first look after that one sends them.
+        """
+        if settings.notify_repeat_h <= 0 or self._undelivered:
             return
         for key, alert in self.active.items():
             if self.acks.get(key) == self.signature(key, alert["kind"], alert["params"]):
@@ -347,13 +369,17 @@ class Alerts:
         """Queue one message; in the quiet hours, hold it unless it is an urgent start. Never waits for the server."""
         if not settings.notify_url:
             return
-        if in_quiet_hours(settings, self._clock()) and not (urgent and kind in URGENT_KINDS):
-            # Only the first lines are kept: a night of flapping alerts must not grow without end.
-            if len(self._held) < HELD_LINES:
-                self._held.append(text)
-            self._held_count += 1
-            return
-        self._queue_message(settings.notify_url, settings.notify_format, text, urgent)
+        wakes = urgent and kind in URGENT_KINDS
+        if in_quiet_hours(settings, self._clock()) and not wakes:
+            self._hold(text)
+        else:
+            self._queue_message(text, urgent, wakes)
+
+    def _hold(self, text: str) -> None:
+        """Keep a message for the end of the quiet hours: only the first lines, or a night of flapping alerts would grow without end."""
+        if len(self._held) < HELD_LINES:
+            self._held.append(text)
+        self._held_count += 1
 
     def _send_held(self, settings: Settings) -> None:
         """Send what the quiet hours held, as one message."""
@@ -362,33 +388,68 @@ class Alerts:
         lines = held + (["…"] if count > len(held) else [])
         text = render(settings.notify_language, "alert.held", {"count": count}) + "\n" + "\n".join(lines)
         if settings.notify_url:
-            self._queue_message(settings.notify_url, settings.notify_format, text, False)
+            self._queue_message(text, False, False)
 
     def send_summary(self, text: str) -> None:
         """Send a summary (held in the quiet hours like any message that is not urgent)."""
         self._notify(self._settings(), "summary", text, urgent=False)
 
-    def _queue_message(self, url: str, fmt: str, text: str, urgent: bool) -> None:
+    def _queue_message(self, text: str, urgent: bool, wakes: bool) -> None:
         """Put a message in the queue of the sender, starting it if needed."""
         if self._worker is None or self._worker.done():
             self._worker = asyncio.create_task(self._send_queued(), name="notify")
         try:
-            self._queue.put_nowait((url, fmt, text, urgent))
+            self._queue.put_nowait((self._uptime(), text, urgent, wakes))
         except asyncio.QueueFull:
             self._log("WARNING: too many notifications waiting, one is dropped")
+        else:
+            self._nudge.set()
 
     async def _send_queued(self) -> None:
         """Send the queued messages one after the other; a failure is logged, never raised."""
         while True:
-            url, fmt, text, urgent = await self._queue.get()
+            message = await self._queue.get()
             try:
-                await self._send(url, fmt, text, urgent)
-            except NotifyError as err:
-                self._log(f"WARNING: cannot send the notification: {err}")
+                await self._deliver(*message)
             except Exception as err:  # the sender must go on
                 self._log(f"WARNING: cannot send the notification: {err!r}")
             finally:
+                self._undelivered = False
                 self._queue.task_done()
+
+    async def _deliver(self, written: float, text: str, urgent: bool, wakes: bool) -> None:
+        """Send a message to the address in force, and again while it may work later (NotifyError.again), until it is too old.
+
+        The others wait for it: they stay in order, and a server that is down
+        for one is down for all. One that comes late says when it was
+        written, by a clock that may have been set since; and when the quiet
+        hours have begun meanwhile, one that is not for them waits for their end.
+        """
+        wait, failed = RETRY_S, False
+        while (settings := self._settings()).notify_url:  # taken away meanwhile: nobody wants it any more
+            age = self._uptime() - written
+            when = f"[{time.strftime('%d/%m %H:%M', time.localtime(self._clock() - age))}] " if age >= LATE_S else ""
+            if not wakes and in_quiet_hours(settings, self._clock()):
+                self._hold(when + text)
+                return
+            self._nudge.clear()
+            try:
+                await self._send(settings.notify_url, settings.notify_format, when + text, urgent)
+            except NotifyError as err:
+                again = err.again and age < GIVE_UP_S
+                if not failed or not again:
+                    self._log(f"WARNING: cannot send the notification{', trying again' if again else ''}: {err}")
+                if not again:
+                    return
+            else:
+                if failed:
+                    self._log("The notification that could not be sent was delivered")
+                return
+            failed = self._undelivered = True
+            with suppress(TimeoutError):
+                async with asyncio.timeout(wait):
+                    await self._nudge.wait()
+            wait = min(2 * wait, RETRY_MAX_S)
 
     async def flush(self) -> None:
         """Wait until every queued message was sent or failed."""

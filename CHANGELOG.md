@@ -67,6 +67,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **A drive that is gone keeps its last SMART data.** The next scheduled reading wrote an
   error over them, so the card of a drive that died lost what it had said last, and
   **Archive** kept the error. The card now says that the drive is not there.
+- **A notification that cannot be delivered is tried again.** It was lost: after a power
+  cut, when the NAS is up before the router, that was the message of the drive that did not
+  come back. Now it is tried for up to a day, at once with the next message or when you put
+  the address right, and one that arrives late says when it was written. Only an answer
+  that will be the same tomorrow (a wrong address or token) ends the tries.
 - **The drives are measured at least every minute while you move the fans by hand, and
   during a PWM test**, which could be over before the first measure of a long **Interval**:
   no hot drive would have stopped it.

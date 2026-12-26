@@ -230,6 +230,14 @@ networks (`10/8`, `192.168/16`, `fc00::/7`…) stay allowed.
 - `Alerts` queues the messages (at most `QUEUE_SIZE`, 100) for one sender task, so the
   monitor never waits for the notification server. A failed message is logged, never
   raised.
+- **New tries** ([why](decisions.md#data)): a message that cannot be delivered but may be
+  later (`NotifyError.again`: no connection, no answer in time, HTTP 408, 425, 429 or 5xx) is
+  tried again after `RETRY_S` (15 s), then after twice as long each time up to `RETRY_MAX_S`
+  (30 min), until it is `GIVE_UP_S` (a day) old. The others wait behind it, in order. The
+  next message, or a change of the address, ends the pause; each try takes the address in
+  force. One that is delivered more than `LATE_S` (5 min) after it was written begins with
+  that day and time; one that is not urgent waits for the end of the quiet hours if they
+  have begun meanwhile. No reminders are sent meanwhile: those of a day would arrive together.
 - **Reminders:** an alert that is still active is sent again every `notify_repeat_h` hours, unless
   someone took note of it.
 - **Restart:** the alerts that are on are sent again at a start, because the list of
