@@ -1091,6 +1091,15 @@ fitted). The pure wheels of aiohttp and its dependencies serve every architectur
 Python version at once; their C speedups are not needed for one page on a LAN.
 (2026-11-20)
 
+**On bare metal the packages are in a folder of no Python version.** `install.sh` puts them in
+`/opt/hddfancontrol-webui/lib` (`pip install --target`), and the service finds them there with
+`PYTHONPATH`. Why: in a venv they are in `lib/python3.11`, or whatever it was made with. After
+an upgrade of the distribution (Debian 12 to 13, Proxmox VE 8 to 9, each new Fedora, Arch) the
+service looked for them in the folder of the new version and did not start, and nobody
+controlled the fans. They are pure Python, so any version can use them. The venv stays, empty:
+it keeps the Python packages of the distribution out, which would be taken otherwise (another
+aiohttp, or aiodns, which aiohttp uses when it finds it). (2026-12-26)
+
 **Three CI workflows: Lint, Test, Build.** `lint.yml` (black, flake8, ruff, mypy, the
 JSON and JavaScript checks, Bandit, shellcheck, hadolint, actionlint), `test.yml`
 (pytest on Python 3.11 and 3.14, coverage at least 95 %) and `build.yml` (the image,

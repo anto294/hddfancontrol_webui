@@ -177,6 +177,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **With `/config` on a Windows share somebody can log in.** The credentials of the first setup
   could not be saved there. They last until the next start now, as on a FAT drive: the README
   says where to keep `/config`.
+- **On bare metal the web UI starts also after an upgrade of the distribution.** Its packages were
+  in a folder of the Python that it was installed with. With a newer one (Debian 12 to 13,
+  Proxmox VE 8 to 9, each new Fedora, Arch) the service did not start any more, and nobody
+  controlled the fans. Run `install.sh` of this release once, also when yours no longer starts:
+  from then on an upgrade needs nothing.
+- `install.sh` takes a newer Python that is installed next to an old one: on RHEL 9, Rocky and
+  Alma, whose `python3` is 3.9, install `python3.12`; on Ubuntu 22.04 `python3.11-venv`.
 - **HTTPS comes back after a first start on a full disk.** The two files of the self-signed
   certificate were left empty there, and nothing made them again: the web UI stayed without
   HTTPS at every start, until somebody deleted them by hand. A power cut right after the

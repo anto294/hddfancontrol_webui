@@ -12,7 +12,9 @@ Environment=PATH=/opt/hddfancontrol-webui/bin:/usr/local/sbin:/usr/local/bin:/us
 Environment=LOAD_SENSOR_MODULES=false
 # Values in this file win over the ones above.
 EnvironmentFile=-/etc/hddfancontrol-webui/env
-ExecStart=/opt/hddfancontrol-webui/venv/bin/hddfancontrol-webui
+# The packages are in lib, not in the venv: see install.sh.
+Environment=PYTHONPATH=/opt/hddfancontrol-webui/lib
+ExecStart=/opt/hddfancontrol-webui/venv/bin/python3 -P -m hddfancontrol_webui
 StateDirectory=hddfancontrol-webui
 # 0711: the gateway's user may reach its own folder (web/), nothing else.
 StateDirectoryMode=0711

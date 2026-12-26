@@ -118,6 +118,38 @@ def test_the_tarball_carries_the_dependencies_and_install_uses_only_them() -> No
     assert any("--require-hashes" in line and "requirements.txt" in line for line in installs)
 
 
+def test_a_newer_python_does_not_stop_the_service() -> None:
+    """The packages were in the venv, in a folder named after its Python: after an upgrade of the distribution nothing found them."""
+    script = re.sub(r"\\\n\s*", " ", INSTALL.read_text(encoding="utf-8"))
+    installs = [line for line in script.splitlines() if '/pip" install' in line]
+    assert len(installs) == 2 and all('--target "$PREFIX/lib"' in line for line in installs)
+    assert 'rm -rf "$PREFIX/venv" "${PREFIX:?}/lib"\n' in script  # an update mixes nothing
+    unit = (ROOT / "packaging" / "hddfancontrol-webui.service").read_text(encoding="utf-8").splitlines()
+    assert "Environment=PYTHONPATH=/opt/hddfancontrol-webui/lib" in unit
+    assert "ExecStart=/opt/hddfancontrol-webui/venv/bin/python3 -P -m hddfancontrol_webui" in unit
+
+
+def test_install_takes_a_newer_python_next_to_an_old_one(tmp_path: Path) -> None:
+    """RHEL 9 has Python 3.9 as python3, and newer ones as packages of their own: the first that is new enough is used."""
+    script = INSTALL.read_text(encoding="utf-8")
+    part = script[script.index('python=""\n') : script.index('"$python" -c \'import venv')]
+    program = 'die() { echo "error: $*"; exit 1; }\n' + part + 'echo "$python"\n'
+
+    def found(**versions: str) -> str:
+        folder = tmp_path / "-".join(versions)
+        folder.mkdir()
+        for name, code in versions.items():
+            file = folder / name.replace("_", ".")
+            file.write_text(f"#!/bin/sh\nexit {code}\n")
+            file.chmod(0o755)
+        return subprocess.run(["/bin/sh", "-c", program], env={"PATH": str(folder)}, capture_output=True, text=True).stdout
+
+    assert found(python3="0", python3_12="0") == "python3\n"
+    assert found(python3="1", python3_11="0", python3_12="0") == "python3.12\n"
+    assert found(python3_11="0") == "python3.11\n"
+    assert found(python3="1", python3_9="0").startswith("error: Python 3.11 or later is needed")
+
+
 def test_the_user_is_removed_only_with_its_files() -> None:
     """--uninstall keeps the user with the data it owns; --purge deletes the data first, then the user.
 
