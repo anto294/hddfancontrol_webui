@@ -246,6 +246,8 @@ def _prepare_web_dir(config_dir: Path, user: WebUser, log: logging.Logger) -> Pa
         web_dir.chmod(0o700)  # not a link (checked above), in root's /config
     if user.uid is not None and info.st_uid != user.uid:
         _give(web_dir, user)
+        if not _open_to(user, web_dir.lstat()):  # a Windows share takes the change without an error, and ignores it
+            raise OSError(errno.EPERM, "its file system has no owners", str(web_dir))
     for name in (AUTH_FILE, TLS_DIR):
         old, new = config_dir / name, web_dir / name
         if old.exists() and not os.path.lexists(new):
@@ -265,6 +267,16 @@ def _prepare_web_dir(config_dir: Path, user: WebUser, log: logging.Logger) -> Pa
 
 
 # ---------------------------
+#   _open_to
+# ---------------------------
+def _open_to(user: WebUser, info: os.stat_result) -> bool:
+    """Whether the gateway's user could write a folder with this owner and mode."""
+    mode = stat.S_IMODE(info.st_mode)
+    group = bool(mode & stat.S_IWGRP) and info.st_gid == user.gid
+    return info.st_uid == user.uid or group or bool(mode & stat.S_IWOTH)
+
+
+# ---------------------------
 #   _close_config
 # ---------------------------
 def _close_config(config_dir: Path, user: WebUser, log: logging.Logger) -> None:
@@ -275,14 +287,12 @@ def _close_config(config_dir: Path, user: WebUser, log: logging.Logger) -> None:
     gateway could write (its own, its group's, or everyone's, with the
     sticky bit too: it only protects names that exist, and the gateway
     could create pwm-state.json or templog/ before root) is given to root
-    and closed to writes by others.
+    and closed to writes by others. A file system without modes of its own
+    may take that without an error and ignore it: then the log says so.
     """
     info = config_dir.stat()
     mode = stat.S_IMODE(info.st_mode)
-    own = info.st_uid == user.uid
-    group = bool(mode & stat.S_IWGRP) and info.st_gid == user.gid
-    everyone = bool(mode & stat.S_IWOTH)
-    if not (own or group or everyone):
+    if not _open_to(user, info):
         return
     log.error(
         "%s: the gateway could write it (owner %d, group %d, mode %o): giving it to root and closing it to writes by others",
@@ -292,11 +302,15 @@ def _close_config(config_dir: Path, user: WebUser, log: logging.Logger) -> None:
         mode,
     )
     try:
-        if own:
+        if info.st_uid == user.uid:
             os.chown(config_dir, 0, -1)
         config_dir.chmod(mode & ~(stat.S_IWGRP | stat.S_IWOTH))
     except OSError as err:
         raise ConfigOpen(f"{config_dir} is writable by the gateway's user and cannot be closed: {err}") from err
+    if _open_to(user, config_dir.stat()):
+        log.error(
+            "%s: its file system ignored that: the gateway can still write it. Keep it on ext4, XFS, Btrfs or ZFS", config_dir
+        )
 
 
 # ---------------------------

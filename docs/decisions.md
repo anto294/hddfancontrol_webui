@@ -956,6 +956,14 @@ ended, over and over. Written like the other files of `/config`, they are whole 
 there. A pair that holds something but cannot be loaded is left alone: whoever put a
 certificate of their own in that folder must not lose its key. (2026-12-26)
 
+**Whether the gateway can write its folder is looked at after giving it.** Why: a Windows share
+takes a `chown` without an error and ignores it. The gateway could not write in its folder, so
+the credentials of the first setup could not be saved, and nobody could log in. It gets a
+temporary folder then, as where the change is refused (FAT): the credentials last until the
+next start. On a share that is open to everyone (`dir_mode=0777`) the folder is of use, and
+stays the one. The mode of `/config` is looked at after closing it too, and the log no longer
+says that it was closed when it was not. (2026-12-26)
+
 **A certificate given as a symbolic link is copied, after a check of every step.** Why:
 certbot gives its certificates as links (`live/` to `archive/`), and refusing a last link
 left HTTPS off for a reason hard to guess. The link was refused because a gateway taken

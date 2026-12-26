@@ -174,6 +174,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **The history works on mergerfs** (usual on OpenMediaVault) also with `cache.files=off`, and on
   other file systems that cannot share memory between programs. There was none, nor the SMART
   data and the notes on the alerts after a restart, and the log said `disk I/O error`.
+- **With `/config` on a Windows share somebody can log in.** The credentials of the first setup
+  could not be saved there. They last until the next start now, as on a FAT drive: the README
+  says where to keep `/config`.
 - **HTTPS comes back after a first start on a full disk.** The two files of the self-signed
   certificate were left empty there, and nothing made them again: the web UI stayed without
   HTTPS at every start, until somebody deleted them by hand. A power cut right after the

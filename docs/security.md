@@ -37,9 +37,11 @@ gateway could write (its own, its group's, or everyone's, even with the sticky b
 which protects only names that already exist) is given to root and closed at start
 (`_close_config`). When the host refuses (NFS with `root_squash`, an ACL), there is no
 gateway at all: the core drives the fans alone, as with a missing `WEBUI_USER`, and
-the log says why. Even so, `PwmWriter` reads back from `pwm-state.json` only PWM
-outputs (`is_pwm_path`) with numbers from 0 to 255, and checks the path again before
-each write.
+the log says why. A file system without owners and modes of its own may take the change
+and ignore it (a Windows share mounted with `dir_mode=0777`, FAT with `umask=0`): the
+folder stays open to the gateway then, and the log says so. In any case `PwmWriter` reads
+back from `pwm-state.json` only PWM outputs (`is_pwm_path`) with numbers from 0 to 255,
+and checks the path again before each write.
 
 ## A request, step by step
 
