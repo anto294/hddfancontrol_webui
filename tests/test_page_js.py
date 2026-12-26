@@ -134,6 +134,18 @@ def test_no_form_can_reach_an_address() -> None:
     assert button is not None and " disabled" in button.group(0)
 
 
+def test_a_tapped_field_does_not_enlarge_the_page() -> None:
+    """Safari on an iPhone enlarges the page for a field with text under 16 px, and leaves it so: on a touch screen there is none."""
+    css = re.sub(r"/\*.*?\*/", "", (STATIC / "style.css").read_text(encoding="utf-8"), flags=re.DOTALL)
+    rule = re.search(r"@media \(pointer: coarse\) \{\s*([^{}]+)\{\s*font-size: 1rem;\s*\}\s*\}", css)
+    assert rule is not None
+    large = {selector.strip() for selector in rule.group(1).split(",")}
+    pages = "".join(file.read_text(encoding="utf-8") for file in (*STATIC.glob("*.html"), *STATIC.glob("*.js")))
+    kinds = set(re.findall(r"""type(?:=|: )"(date|email|number|password|search|tel|text|time|url)\"""", pages))
+    assert kinds >= {"number", "password", "text", "time", "url"}
+    assert large == {f'input[type="{kind}"]' for kind in kinds} | {"select"}
+
+
 def test_a_phone_leaves_what_is_typed_as_it_is() -> None:
     """The keyboard of an iPhone begins a text with a capital letter and corrects it: a username, a path or cron would be wrong."""
     pages = "".join((STATIC / name).read_text(encoding="utf-8") for name in ("login.html", "index.html"))
