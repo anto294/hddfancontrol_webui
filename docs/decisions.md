@@ -422,6 +422,13 @@ only the mode, is not tried every minute: it is safe, and its chip would refuse 
 like the clock of the samples above, by running the supervisor with a clock of its own
 through random faults, for days of its time. (2026-12-25)
 
+**A terminal that is closed stops the core in order.** SIGHUP and SIGQUIT give the fans back
+like SIGTERM. Why: a web UI started by hand, or with `docker run` without `-d`, has a
+terminal that can be closed, or an SSH connection that can drop. The core ended at once then,
+with the fans in manual mode at their last speed and nobody to change it, however hot the
+drives got. With `nohup` SIGHUP is ignored, and stays so: whoever uses it wants the program to
+go on. (2026-12-26)
+
 **Every start looks for the chips first, and so does the watch when one seems gone.**
 `_start_daemons` calls `_look_again` before it starts anything; and the watch of the
 missing chips (`PLACE_PERIOD`) also looks while a fan cannot be written, or while

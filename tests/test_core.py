@@ -150,10 +150,12 @@ Ask = Callable[..., Awaitable[Any]]
 
 
 @contextlib.asynccontextmanager
-async def running_core(tmp_path: Path, make_script: ScriptMaker, short_path: Path) -> AsyncIterator[tuple[Ask, Path, Any]]:
+async def running_core(
+    tmp_path: Path, make_script: ScriptMaker, short_path: Path, stop: signal.Signals = signal.SIGTERM, nohup: bool = False
+) -> AsyncIterator[tuple[Ask, Path, Any]]:
     """Run the core with its /config in tmp_path: how to ask it for something, its log, and its process.
 
-    At the end it is stopped with SIGTERM. The event loop must have opened
+    At the end it is stopped with a signal. The event loop must have opened
     no file, every fan is as its chip had it, nothing that it started still
     runs, and no other user can read what is in /config.
     """
@@ -180,7 +182,7 @@ async def running_core(tmp_path: Path, make_script: ScriptMaker, short_path: Pat
     log = tmp_path / "log"
     with log.open("w") as out:
         core = subprocess.Popen(  # noqa: ASYNC220  # it starts at once
-            [sys.executable, "-c", CORE, str(tmp_path)],
+            ["sh", "-c", 'trap "" HUP; exec "$@"' if nohup else 'exec "$@"', "sh", sys.executable, "-c", CORE, str(tmp_path)],
             env=environment,
             stdout=out,
             stderr=subprocess.STDOUT,
@@ -203,7 +205,7 @@ async def running_core(tmp_path: Path, make_script: ScriptMaker, short_path: Pat
         while not await page_answers(port):
             assert time.monotonic() < end, log.read_text()
             await asyncio.sleep(0.05)
-        core.send_signal(signal.SIGTERM)
+        core.send_signal(stop)
         assert await asyncio.to_thread(core.wait, 20) == 0, log.read_text()
         assert not await page_answers(port) and still_running(tmp_path) == []
         await until(lambda: not path.parent.exists(), 1)  # the folder of the socket
@@ -250,6 +252,24 @@ async def test_the_event_loop_opens_no_file(
         core.send_signal(signal.SIGUSR1)
         await until(lambda: speed(fan) == 255)
         await until(lambda: "The web UI goes on" in log.read_text() and 0 < speed(fan) < 255)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="as root the gateway needs the user of the image")
+async def test_the_fans_are_given_back_when_the_terminal_is_closed(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, short_path: Path
+) -> None:
+    """SIGHUP and SIGQUIT ended the core at once: its fans stayed at their last speed for good. With nohup it goes on."""
+    (tmp_path / "temp").write_text("36")
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/settings.json").write_text(json.dumps(SETTINGS))
+    fan = fake_sys / "class/hwmon/hwmon2/pwm1"
+    async with running_core(tmp_path, make_script, short_path, signal.SIGHUP):
+        await until(lambda: 0 < speed(fan) < 255)
+    async with running_core(tmp_path, make_script, short_path, signal.SIGQUIT, nohup=True) as (_ask, _log, core):
+        await until(lambda: 0 < speed(fan) < 255 and fan.with_name("pwm1_enable").read_text() == "1\n")
+        core.send_signal(signal.SIGHUP)
+        await asyncio.sleep(0.5)
+        assert core.poll() is None and 0 < speed(fan) < 255
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes in a folder whatever its mode")

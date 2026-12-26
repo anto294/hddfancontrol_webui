@@ -79,6 +79,9 @@ PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 # A failed start of fan control is tried again after this long, doubling up to the maximum.
 START_RETRY_S = 5.0
 START_RETRY_MAX_S = 60.0
+# What stops the core, which gives the fans back first. SIGHUP comes when the terminal that it runs in is closed, SIGQUIT
+# with Ctrl+\ there: left alone they end a program at once, and the fans stay at their last speed with nobody to change it.
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT)
 # How often /config is tried after the start, and while it cannot be written.
 CONFIG_CHECK_S = 600.0
 CONFIG_RETRY_S = 60.0
@@ -366,7 +369,7 @@ async def startup(
 #   serve
 # ---------------------------
 async def serve(core: Core) -> None:
-    """Serve the core on its socket and run the gateway, until SIGTERM or SIGINT; then give the fans back and clean up.
+    """Serve the core on its socket and run the gateway, until one of STOP_SIGNALS; then give the fans back and clean up.
 
     The fans go back first (Supervisor.release_fans), before the gateway
     and the daemons, which may take STOP_TIMEOUT each to stop: Docker
@@ -379,8 +382,10 @@ async def serve(core: Core) -> None:
     await runner.setup()
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
-    for signum in (signal.SIGINT, signal.SIGTERM):
-        loop.add_signal_handler(signum, stop.set)
+    for signum in STOP_SIGNALS:
+        # nohup has SIGHUP ignored: then the web UI is to go on without its terminal.
+        if signum != signal.SIGHUP or signal.getsignal(signum) is not signal.SIG_IGN:
+            loop.add_signal_handler(signum, stop.set)
     try:
         if core.gateway is not None and core.socket_path is not None and core.user is not None:
             await web.UnixSite(runner, str(core.socket_path)).start()
@@ -402,7 +407,7 @@ async def serve(core: Core) -> None:
 #   main
 # ---------------------------
 def main() -> None:
-    """Run until SIGTERM or SIGINT, which stop the daemons and give the fans back."""
+    """Run until one of STOP_SIGNALS, which stop the daemons and give the fans back."""
     logging.basicConfig(level=logging.INFO, format="[webui] %(levelname)s %(name)s: %(message)s", handlers=[LogHandler()])
     # Everything the core writes in /config (history, settings, labels) is root's alone.
     os.umask(0o077)

@@ -191,6 +191,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   minutes on some hosts. Stopped before that, it left them at their last speed, maybe a
   low one, with nothing watching them until the next start or a reboot. Now they go back
   to the motherboard at the stop too.
+- **Closing the terminal gives the fans back.** Started by hand, or with `docker run` without
+  `-d`, the web UI ended at once when its terminal was closed or the SSH connection dropped:
+  the fans stayed at their last speed, with nobody to change it when the drives got hotter.
+  Now it stops in order, as with `docker stop`. With `nohup` it goes on.
 - **A fan that another program gives back to the motherboard is taken again.** The web UI
   put its fans in manual mode once. When `fancontrol` was stopped after that, or the
   module of the fan chip was loaded again, they went back to automatic mode, and many

@@ -246,7 +246,8 @@ cancelled at the stop; `checks` in the status is empty until they end.
    look of every `PLACE_PERIOD` (60 s) starts everything again (`_up`, `recheck_fans`).
 4. `Monitor.start`: recording, SMART, alerts.
 
-Stop (SIGTERM or SIGINT):
+Stop (one of `STOP_SIGNALS`: SIGTERM, SIGINT, SIGQUIT, or SIGHUP, which comes when the
+terminal that it runs in is closed, unless nohup has it ignored):
 
 1. `Supervisor.release_fans`: cancels a PWM test, ends manual control, gives every fan
    back (`fans.stop(final=True)`), and those that a killed run left too when the start,
