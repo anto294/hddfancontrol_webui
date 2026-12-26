@@ -1032,6 +1032,14 @@ rebase: both branches are published. Why: the testers of `:experimental` must ge
 fix and function of `main` too (the support request first of all), and a branch that
 drifts apart costs more to bring back the longer it waits. (2026-11-19)
 
+**The image takes what Alpine has fixed since its base image.** `apk upgrade` runs before
+`apk add`. Why: only the packages that the Dockerfile names were as new as the build. Ten
+days after Alpine 3.25.1 its busybox had four holes that Alpine had already closed. The
+web UI does not use what they are in, but a scanner of images lists them all the same, and
+whoever sees them cannot tell. The digest of the base image no longer says all that is in
+ours, but it never did for the packages added to it: the SBOM of each image has the
+versions. (2026-12-26)
+
 **The release builds from hashed tools, and only its upload step holds the token.**
 Why: a new release of `build` or `setuptools` (taken unpinned before) ran in the job
 that holds `contents: write`; it could change the wheel that `install.sh` runs as root,

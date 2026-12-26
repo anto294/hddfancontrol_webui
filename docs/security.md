@@ -176,6 +176,11 @@ whose source the Dockerfile takes from Debian's pool. hd-idle and hddfancontrol 
 change of this project each, `packaging/hd-idle.patch` and `packaging/hddfancontrol.patch`
 ([fan-control.md](fan-control.md#spin-down)).
 
+The image starts from Alpine's, pinned by its digest, which Dependabot updates. Its
+packages and those that the Dockerfile adds are the newest that Alpine has on the day of
+the build (`apk upgrade`, `apk add`), for every image that is published. An image that is
+out does not change: what Alpine fixes later comes with the next release.
+
 The bare metal tarball holds a wheel that `install.sh` runs as root, so the release
 workflow (`release.yml`) builds it only from tools pinned with their hashes:
 `packaging/build-requirements.txt` (`build`, `packaging`, `pyproject-hooks`,

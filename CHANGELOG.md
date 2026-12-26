@@ -115,6 +115,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **Settings** and the guided setup now say that the drives that hold `/config` never sleep:
   the web UI writes the temperatures and the history there. On a NAS whose apps are on its
   hard drives nothing told why they were never spun down. An SSD is the place for it.
+- The Docker image has the packages of Alpine as they are on the day it is built, also those
+  of the base image. A scanner found holes in its busybox that Alpine had already closed;
+  the web UI does not use what they are in.
 - The colours of the light theme are a little darker: links, buttons and above all the
   warnings, orange on cream, were hard to read in the sun or for whoever does not see well.
   In the dark theme the text of the buttons was.

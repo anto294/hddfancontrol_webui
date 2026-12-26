@@ -79,7 +79,11 @@ ARG APP_VERSION=dev
 # python3 and aiohttp come built from Alpine for every architecture: no
 # compiler, no pip, nothing downloaded at start. Without tzdata a TZ such as
 # Europe/Rome is silently UTC.
-RUN apk add --no-cache \
+# The packages of the base image are as old as it is: apk upgrade takes what
+# Alpine has fixed since. This runs again for every image that is published,
+# never from a cached layer: APP_VERSION above is another one each time.
+RUN apk upgrade --no-cache \
+ && apk add --no-cache \
       hdparm \
       kmod \
       lm-sensors-detect \
