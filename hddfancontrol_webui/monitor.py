@@ -885,7 +885,8 @@ class Monitor:
         """Read the SMART data of these drives and keep it, and note which run a self-test. _smart_lock is held.
 
         One that is gone keeps its last data, the last there will ever be of
-        a drive that died: the alert says that it is not there.
+        a drive that died: the alert says that it is not there. One that
+        sleeps keeps its last data too, marked as asleep.
         """
         previous = await asyncio.to_thread(self.smart)
         gone = await asyncio.to_thread(self.gone, previous)
@@ -901,8 +902,9 @@ class Monitor:
                 self._failed(job, err)
                 data = {"status": STATUS_ERROR, "messages": [f"{type(err).__name__}: {err}"]}
             self._note_test(device, data, now)
-            if data.get("status") == STATUS_STANDBY and device in previous:
-                old = previous[device]
+            old = previous.get(device)
+            # That it could not be read before is nothing to keep: it answers that it sleeps.
+            if data.get("status") == STATUS_STANDBY and old is not None and old.get("status") != STATUS_ERROR:
                 ts = old.pop("time")
                 old.update(asleep=True, testing=False)
                 await asyncio.to_thread(self._save_smart, device, old, ts, {})
