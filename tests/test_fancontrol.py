@@ -331,8 +331,8 @@ async def test_a_lost_sensor_or_drive_asks_for_full_speed(fake_sys: Path, fast: 
 
 
 async def test_auto_mode_failsafe(fake_sys: Path, fast: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Without recent temperatures, full speed; when they come back, control resumes."""
-    current: dict[str, Any] = {"value": sample({"sda": 30.0}, age=3600)}
+    """Without a temperature for an hour, full speed; when they come, control resumes."""
+    current: dict[str, Any] = {"value": None}
     lines: list[str] = []
     monkeypatch.setattr(fancontrol, "time", _Later())
     fans = FanController(PwmWriter(fake_sys), lambda: current["value"], lines.append)
@@ -1663,17 +1663,17 @@ async def test_the_ceiling_wins_over_the_settings_in_every_mode(fake_sys: Path, 
     await fans.stop()
 
 
-def test_a_sample_is_not_fresh_again_when_the_clock_reaches_it(monkeypatch: pytest.MonkeyPatch, fake_sys: Path) -> None:
-    """Taken just before the clock went back five minutes, then hddfancontrol hangs: old for good, whatever the clock says."""
-    clock = {"wall": 0.0, "steady": 1000.0}
+def host_clocks(monkeypatch: pytest.MonkeyPatch) -> dict[str, float]:
+    """Give fancontrol the two clocks of a host, which the test sets: the one on the wall, and the steady one."""
+    clock = {"wall": 1_800_000_000.0, "steady": 1000.0}
 
     class Host(datetime):
-        """The clock of the host."""
+        """The clock on the wall."""
 
         @classmethod
         def now(cls, tz: Any = None) -> Host:  # type: ignore[override]  # matches datetime.now
             """The time of the test."""
-            return cls.fromtimestamp(1_800_000_000 + clock["wall"], tz)
+            return cls.fromtimestamp(clock["wall"], tz)
 
     class Steady:
         """The monotonic clock."""
@@ -1685,8 +1685,14 @@ def test_a_sample_is_not_fresh_again_when_the_clock_reaches_it(monkeypatch: pyte
 
     monkeypatch.setattr(fancontrol, "datetime", Host)
     monkeypatch.setattr(fancontrol, "time", Steady)
+    return clock
+
+
+def test_a_sample_is_not_fresh_again_when_the_clock_reaches_it(monkeypatch: pytest.MonkeyPatch, fake_sys: Path) -> None:
+    """Taken just before the clock went back five minutes, then hddfancontrol hangs: old for good, whatever the clock says."""
+    clock = host_clocks(monkeypatch)
     fans = FanController(PwmWriter(fake_sys), lambda: None, lambda text: None)
-    taken = {"time": Host.now(UTC).isoformat(), "temps": {"sda": 30.0}}
+    taken = {"time": fancontrol.datetime.now(UTC).isoformat(), "temps": {"sda": 30.0}}
     assert not fans._stale(taken, 120) and fans._stale(None, 120)
     clock["wall"] -= 300
     assert fans._stale(taken, 120)
@@ -1695,7 +1701,50 @@ def test_a_sample_is_not_fresh_again_when_the_clock_reaches_it(monkeypatch: pyte
         clock["steady"] += 30
         assert fans._stale(taken, 120)
     # A new one counts at once.
-    assert not fans._stale({"time": Host.now(UTC).isoformat(), "temps": {"sda": 30.0}}, 120)
+    assert not fans._stale({"time": fancontrol.datetime.now(UTC).isoformat(), "temps": {"sda": 30.0}}, 120)
+
+
+@pytest.mark.parametrize("leap", [8 * 3600, -3600])
+def test_a_host_that_slept_is_no_failure(monkeypatch: pytest.MonkeyPatch, fake_sys: Path, leap: float) -> None:
+    """The host slept, or its clock was set: full speed until the next sample, but no warning unless none comes in time."""
+    clock = host_clocks(monkeypatch)
+    current: dict[str, Any] = {}
+    lines: list[str] = []
+    fans = FanController(PwmWriter(fake_sys), lambda: current["sample"], lines.append)
+    controllers, started = {PWM1: PiController(40, 50, 0.2)}, clock["steady"]
+
+    def measured() -> None:
+        """hddfancontrol writes a sample, dated by the clock on the wall."""
+        temps = {"sda": 30.0, "coretemp.0/1": 60.0}
+        current["sample"] = {"time": fancontrol.datetime.now(UTC).isoformat(), "temps": temps}
+
+    def later(seconds: float) -> tuple[str, bool]:
+        """The value of the fan and whether it is a failure, at the look of the control after so long."""
+        clock["wall"] += seconds
+        clock["steady"] += seconds
+        fans._control_step(SETTINGS, controllers, {}, 20, 120, started)
+        return read(fake_sys, "pwm1"), fans.auto.failsafe
+
+    measured()
+    for _ in range(12):  # long after the start, which has its own time to wait
+        later(20)
+        measured()
+    assert later(1) == ("111", False)  # 20 %, the minimum
+    clock["wall"] += leap
+    assert later(19) == ("255", False)
+    measured()
+    assert later(1)[0] != "255" and not fans.auto.failsafe and lines == []
+    # Again, and hddfancontrol says nothing more.
+    clock["wall"] += leap
+    assert later(100) == ("255", False) and later(30) == ("255", True)
+    assert lines == ["WARNING: no recent drive temperature, fans at full speed"]
+    # A sample that is old already when it comes ends nothing: it was written before the clock was set once more.
+    measured()
+    clock["wall"] += leap
+    assert later(1) == ("255", True)
+    measured()
+    assert later(20)[0] != "255" and not fans.auto.failsafe
+    assert lines[1:] == ["Drive temperatures are back, fan control resumes"]
 
 
 async def test_a_sample_from_the_future_is_stale(fake_sys: Path, fast: None) -> None:

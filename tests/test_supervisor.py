@@ -642,7 +642,12 @@ async def test_full_speed_while_hddfancontrol_is_down(
     store = SettingsStore(tmp_path / "config", {})
     store.save(from_dict({**CONFIG, "drive_temp_min": 30, "drive_temp_max": 50}))
     logs = LogBuffer(echo=False)
-    sample = {"value": {"time": "2999-01-01T00:00:00+00:00", "temps": {"sda X": 20.0}}}
+
+    def measured() -> dict[str, Any]:
+        """A sample of now."""
+        return {"time": datetime.now(UTC).isoformat(), "temps": {"sda X": 20.0}}
+
+    sample = {"value": measured()}
     fans = FanController(PwmWriter(fake_sys), lambda: sample["value"], lambda text: logs.add("fan-control", text))
     supervisor = Supervisor(store, logs, None, fans, hddfancontrol=make_script("crash", "sys.exit(3)"), hdidle="/bin/true")
     value = fake_sys / "class" / "hwmon" / "hwmon2" / "pwm1"
@@ -651,8 +656,8 @@ async def test_full_speed_while_hddfancontrol_is_down(
     assert any("until it measures again" in line["text"] for line in logs.since(0))
     # A newer sample: control resumes.
     supervisor.hddfancontrol._on_exit = None
-    sample["value"] = {"time": "2999-01-01T00:01:00+00:00", "temps": {"sda X": 20.0}}
-    await wait_for(lambda: not fans.auto.failsafe)
+    sample["value"] = measured()
+    await wait_for(lambda: not fans.auto.failsafe and value.read_text().strip() not in ("", "255"))
     await supervisor.stop()
     assert (fake_sys / "class" / "hwmon" / "hwmon2" / "pwm1_enable").read_text().strip() == "5"
 
@@ -2189,8 +2194,8 @@ async def test_full_speed_in_manual_control_when_hddfancontrol_ends(
     store = SettingsStore(tmp_path / "config", {})
     store.save(from_dict({**CONFIG, "drives": ["/dev/sda"], "drive_temp_max": 50}))
     logs = LogBuffer(echo=False)
-    # A sample from the future: never stale by age, so only the end of hddfancontrol can count.
-    sample = {"time": "2999-01-01T00:00:00+00:00", "temps": {"sda X": 20.0}}
+    # A sample of now, which is not old before the test ends: only the end of hddfancontrol can count.
+    sample = {"time": datetime.now(UTC).isoformat(), "temps": {"sda X": 20.0}}
     fans = FanController(
         PwmWriter(fake_sys), lambda: sample, lambda text: logs.add("fan-control", text), lambda: {"/dev/sda": "sda"}
     )

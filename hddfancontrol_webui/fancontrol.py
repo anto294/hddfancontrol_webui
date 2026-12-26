@@ -1073,12 +1073,15 @@ class FanController:
     ) -> None:
         """Read the temperatures once and set the speed of each fan. started is on the monotonic clock."""
         latest = self._latest()
-        waiting = time.monotonic() - started < stale_after
         if self._lost is not None and latest and latest["time"] != self._lost:
             self._lost = None
         lost = self._lost is not None
         if lost or self._stale(latest, stale_after):
-            failsafe = lost or not waiting
+            # A sample may be on its way: the first one, or the next one when the newest looks old by its own time alone.
+            # The host slept since, or its clock was set: nothing is wrong, though the fans run at full speed meanwhile.
+            waiting = time.monotonic() - max(started, self._newest[1]) < stale_after
+            # Once it is a failure, only a sample that is not old ends it.
+            failsafe = self.auto.failsafe or lost or not waiting
             # The fans first, the log after: nothing may come between a failsafe and full speed.
             for pwm in settings.pwms:
                 self._write(pwm, 1.0)

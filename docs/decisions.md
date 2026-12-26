@@ -312,6 +312,19 @@ sample is measured on the monotonic clock. The age of a sample is measured on bo
 one taken just before the clock went back is in the future, thus stale, but was fresh again
 when the clock reached it, with a hddfancontrol that had hung meanwhile. (2026-12-25)
 
+**A host that slept raises no alarm.** Unraid and OpenMediaVault have plugins that suspend
+the NAS when nobody uses it. When it wakes up, the last sample is hours old by its own
+time, though none is late: hddfancontrol does not count the hours that it slept either. The
+control of the fans looks before the next measure more often than not, and it warned that no
+temperature came: an urgent notification about every other time, and one that all was well
+right after it. The same happened on a board without a battery for its clock, when the
+network set the time after the start. Now that is a failure, for the log and the alerts,
+only once no sample has come for as long as at a start (`waiting` in `_control_step`). The
+fans are at full speed until then as before: nobody knows how warm the drives are.
+Rejected: to look at the time asleep that Linux counts (`CLOCK_BOOTTIME`), which says
+nothing of a clock that was set; and a delay for the alert, which would delay the true one
+too. (2026-12-26)
+
 **A sample is counted with the sensors of the run that wrote it.** `Supervisor.sensors`
 is what hddfancontrol was last started with, and it changes right after the fence, not
 when new settings come into force. Why: `apply` puts the settings in force, then stops

@@ -11,8 +11,8 @@ from tests.simulation import BREAKS, HOURS, RULES, Report, live_all
 # Always the same lives, so that a change is never blamed for what a new random one would have found before it too:
 # python -m tests.simulation looks further.
 SEEDS = range(1, 9)
-# With a mistake in the code, a life in which each of them shows within a day, and where to give up.
-BROKEN_SEED, BROKEN_HOURS = 6, 200.0
+# With a mistake in the code, a life in which each of them shows within two days, and where to give up.
+BROKEN_SEED, BROKEN_HOURS = 12, 200.0
 
 
 @dataclass

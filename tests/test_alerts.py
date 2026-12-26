@@ -548,6 +548,36 @@ def test_a_restart_of_fan_control_does_not_end_the_hot_alert(
     monitor.history.close()
 
 
+def test_a_host_that_slept_does_not_end_the_hot_alert(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The host slept, or its clock was set: the last sample looks old, but says no less than before. The next one counts."""
+    clock = {"now": 1_800_000_000.0}
+    monkeypatch.setattr("hddfancontrol_webui.monitor.time.time", lambda: clock["now"])
+    monitor = conditions_monitor(tmp_path, fake_sys, fake_dev, drive_temp_max=50)
+
+    def measured(temp: float) -> None:
+        """hddfancontrol writes a sample."""
+        when = datetime.fromtimestamp(clock["now"], UTC).isoformat()
+        with monitor.temp_log.path.open("a") as log:
+            log.write(json.dumps({"time_utc": when, "measures": [{"device": "sda ST", "temp_celcius": temp}]}) + "\n")
+
+    measured(55.0)
+    kind, params = monitor.conditions({}, now=0.0)[HOT]
+    assert monitor.alerts is not None
+    monitor.alerts.active[HOT] = {"kind": kind, "params": params, "since": 0}
+    clock["now"] += 8 * 3600
+    assert monitor.conditions({}, now=30.0)[HOT] == (kind, params)
+    measured(30.0)
+    assert HOT not in monitor.conditions({}, now=60.0)
+    # A sample that is old by every clock says nothing.
+    measured(55.0)
+    assert HOT in monitor.conditions({}, now=90.0)
+    clock["now"] += 8 * 3600
+    assert HOT not in monitor.conditions({}, now=90.0 + 8 * 3600)
+    monitor.history.close()
+
+
 def test_conditions_hot_drive(tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A fresh sample at the maximum raises drive_hot; it ends only under the maximum minus the margin."""
     monitor = conditions_monitor(tmp_path, fake_sys, fake_dev, drive_temp_min=30, drive_temp_max=40, target_temp=35)

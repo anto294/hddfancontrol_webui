@@ -783,6 +783,9 @@ class Rules:
         self._testing: float | None = None  # since when a PWM test runs
         self._tested: tuple[tuple[str | None, str | None], float] = ((None, None), 0.0)  # its output and its start; since when
         self._trouble = 0.0  # when a safety rule could last want full speed
+        self._pid: int | None = None  # that of hddfancontrol at the last look
+        self._silent = self.now  # when its samples could last not be had
+        self._alarmed = False  # whether the control said so at the last look
         self._left: dict[Output, float] = {}  # since when an output that nobody drives is not in its own mode
         self._held: dict[Output, str | None] = {}  # the value of each output that nobody drives
 
@@ -821,11 +824,17 @@ class Rules:
                 self._judge(rule, getattr(self, rule)())
 
     def _note_changes(self, last: float) -> None:
-        """Note since when hddfancontrol is down and a PWM test runs, and whether there was trouble since the last look."""
+        """Note since when hddfancontrol is down and a PWM test runs, and when there last was trouble, or no sample."""
         self._down = None if self.sup.hddfancontrol.pid is not None else self._down or self.now
         self._testing = (self._testing or self.now) if self.sup.test.running else None
         if (tested := (self.sup.test.current, self.sup.test.started_at)) != self._tested[0]:
             self._tested = (tested, self.now)
+        pid, self._pid = self._pid, self.sup.hddfancontrol.pid
+        # The newest one of the look before: another may have come just after the control had waited for too long.
+        newest = max((sample.at for sample in self.programs.samples if sample.at < last), default=0.0)
+        late = newest < self.now - max(3 * self.sup.settings.interval_s, 120.0) + LOOK_PERIOD
+        if self._pid is None or self._pid != pid or late or self.now < self.host.disk_hangs_until:
+            self._silent = self.now
         read = [sample.drives for sample in self.programs.samples if sample.at >= last]
         if self._troubled() or any(map(self._warm, read)):
             self._trouble = self.now
@@ -966,6 +975,13 @@ class Rules:
             for output in self.ready:
                 mode = f"{output} is under control in mode {self.host.read(output, '_enable')}, at {self.host.read(output)}"
                 yield None if self.host.in_manual(output) else mode
+
+    def alarm(self) -> Iterator[str | None]:
+        """The control says that no temperature comes, which is an alert, only when none does: not of a host that slept."""
+        before, self._alarmed = self._alarmed, self.core.fans.auto.failsafe
+        if self._alarmed and not before:
+            false = max(self._silent, self.core.faulty[1]) < self.now - self.interval - MARGIN_S
+            yield "the control says that no temperature comes, and it does" if false else None
 
     # The rules of the whole: with or without control.
 
@@ -1134,7 +1150,7 @@ class Rules:
                 self._judge("stop", [None if left or self._let_go(output) else f"{output} is at {mode} after the stop"])
 
 
-CONTROL_RULES = ("hot", "stale", "stopped", "failed", "sensor", "drive", "calm", "taken")
+CONTROL_RULES = ("hot", "stale", "stopped", "failed", "sensor", "drive", "calm", "taken", "alarm")
 LOOK_RULES = ("followed", "measured", "own", "foreign", "given_back", "pwm_test", "manual_ends", "spin_down", "told", "error")
 RULES = (*CONTROL_RULES, *LOOK_RULES, "still", "slider", "saved", "stop")
 
@@ -1153,7 +1169,21 @@ def _limit(settings: Settings, kernel: str) -> float:
 EVENTS = {
     8: ("heat", "cool", "plug", "save", "slider"),
     5: ("spike", "sleep", "renumber", "unplug", "accept", "hang", "manual", "automatic", "page", "insert"),
-    3: ("crash", "down", "set_clock", "swap", "late", "backup", "meddle", "restart", "test", "stop", "pull", "sensor"),
+    3: (
+        "crash",
+        "down",
+        "set_clock",
+        "suspend",
+        "swap",
+        "late",
+        "backup",
+        "meddle",
+        "restart",
+        "test",
+        "stop",
+        "pull",
+        "sensor",
+    ),
     2: (
         "refuse",
         "fault",
@@ -1405,6 +1435,15 @@ class Life:
         """The clock on the wall is set to another time."""
         self.clock.skew += self.rng.choice((-3600, -300, -30, 30, 300, 3600))
         self.clock.changed = self.clock.now
+
+    async def suspend(self, _core: Core) -> None:
+        """The host sleeps: no program notices, but the clock on the wall goes on, and the BIOS sets the chips up again."""
+        self.clock.skew += self.rng.choice((600, 3600, 8 * 3600))
+        self.clock.changed = self.clock.now
+        self.host.asleep.clear()  # the drives spin up with it
+        for output in OWN:
+            if output.chip in self.host.here():
+                self.host.take_back(output)
 
     async def full(self, _core: Core) -> None:
         """/config cannot be written for a while: its file system is full, or read only."""
@@ -1720,6 +1759,18 @@ def _ignore_lost(
     _start(self, settings)
 
 
+def _by_its_time_alone(
+    self: fancontrol.FanController,
+    latest: dict[str, Any] | None,
+    stale_after: float,
+    _stale: Callable[..., bool] = fancontrol.FanController._stale,
+) -> bool:
+    """FanController._stale that forgets when it first saw a sample."""
+    stale = _stale(self, latest, stale_after)
+    self._newest = ("", 0.0)
+    return stale
+
+
 def _none_away(self: supervisor.Supervisor, settings: Settings) -> list[str]:
     """Supervisor._away that finds every drive."""
     return []
@@ -1735,6 +1786,7 @@ BREAKS: dict[str, tuple[Any, str, Any]] = {
     "drive": (fancontrol.FanController, "start_control", _ignore_lost),
     "calm": (fancontrol, "MAX_DECREASE_PER_STEP", 0.0),
     "taken": (fancontrol.PwmWriter, "_take", _without_mode),
+    "alarm": (fancontrol.FanController, "_stale", _by_its_time_alone),
     "followed": (supervisor.Supervisor, "recheck_fans", _nothing),
     "measured": (supervisor.Supervisor, "_away", _none_away),
     "own": (supervisor.Supervisor, "_chip_moved", lambda self: False),

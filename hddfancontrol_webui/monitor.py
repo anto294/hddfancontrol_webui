@@ -730,9 +730,10 @@ class Monitor:
                 if temp >= limit:
                     label = self._drive_name(drive.ids if drive else [], name)
                     found[key] = (KIND_DRIVE_HOT, {"drive": label, "temp": f"{temp:g}", "max": f"{maximum:g}"})
-        elif latest is None and settings.drives and self._hot_sample_at is not None:
-            # hddfancontrol just started again (settings saved, restart, PWM test): no sample is not a
-            # drive that cooled down, so the alert waits for the next one, as long as a sample is fresh.
+        elif settings.drives and self._hot_sample_at is not None:
+            # hddfancontrol just started again (settings saved, restart, PWM test), or the last sample looks old because
+            # the host slept or its clock was set: that is not a drive that cooled down, so the alert waits for the next
+            # one, as long as a sample is fresh.
             if now - self._hot_sample_at < fresh:
                 for key, alert in list(active.items()):
                     if alert["kind"] == KIND_DRIVE_HOT:

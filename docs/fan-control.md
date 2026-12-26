@@ -284,7 +284,7 @@ These hold in every mode, whatever the settings. They must never be weakened.
 | --- | --- |
 | A drive at its maximum (its last reading, never the average) | Its fans at 255; in manual control, every fan |
 | A drive at `DRIVE_CEILING` 65 °C (`NVME_CEILING` 80 °C for NVMe), whatever its maximum | The same; the hot alert uses the same ceiling |
-| No sample newer than `max(3 × interval, 120 s)`, by its own time (one more than `FUTURE_TOLERANCE_S`, 60 s, ahead is no sample either) and by how long it has been the newest | Every fan at 255 (manual control: only when drives are chosen) |
+| No sample newer than `max(3 × interval, 120 s)`, by its own time (one more than `FUTURE_TOLERANCE_S`, 60 s, ahead is no sample either) and by how long it has been the newest | Every fan at 255 (manual control: only when drives are chosen). In the curve and auto modes the log warns of it, and an alert goes out, once no sample has come for that long: one that is old by its own time alone means that the host slept, or that its clock was set, and the next one is on its way |
 | hddfancontrol stops | Full speed until another sample; in manual control, every fan at 255 until it ends |
 | An unexpected error in the control or manual loop | Every fan at 255, `error` in the status, the loop goes on |
 | The core itself stands still: its event loop, for `PATIENCE_S` (30 s) | Every output that it has taken at 255, written by a thread that does nothing else (`watchdog.py`) and again every `BEAT_S` (5 s) until the loop goes on. The log says so |
@@ -321,20 +321,20 @@ mode: one is an nct6775, the other an it87 of the older ones, which ignores a va
 automatic mode and keeps 7 bits of the others (`DriverFile`). Random events follow one
 another: drives that warm up, fall asleep, are not read, go and come back, chips that go,
 come back and change hwmon number, outputs that refuse a value or a mode or that another
-program takes back, hddfancontrol that ends or hangs, a clock set to another time, a
-`/config` that is full or whose disk does not answer, a `settings.json` that cannot be
-read, threads that cannot be started, an error in the control loop, an event loop that
-stands still, settings saved, also from a page opened before a chip moved, sliders, PWM
-tests, some without an end and some cancelled as they begin, SMART self-tests, backups,
-stops, kills and reboots.
+program takes back, hddfancontrol that ends or hangs, a clock set to another time, a host
+that sleeps for hours, a `/config` that is full or whose disk does not answer, a
+`settings.json` that cannot be read, threads that cannot be started, an error in the
+control loop, an event loop that stands still, settings saved, also from a page opened
+before a chip moved, sliders, PWM tests, some without an end and some cancelled as they
+begin, SMART self-tests, backups, stops, kills and reboots.
 
 Every 5 seconds of that clock (`LOOK_PERIOD`) the rules are checked on the files of the
 fans, from what the simulation knows of its host and not from what the code believes:
 those of the table, those of the PWM test, and some that are not about safety. The fans
 do not stay at full speed once all is well, manual control ends with the page, a slider
 moves its fan, a save is for the fans that the page showed, the log says that a fan was
-taken back only when it was, hd-idle has the right drives, and an extra sensor is read from
-its own chip.
+taken back only when it was, and that no temperature comes only when none does, hd-idle
+has the right drives, and an extra sensor is read from its own chip.
 
 The tests live the same eight half days at every run, and for each rule one more with a
 mistake put in the code (`BREAKS`), which the rule must notice. After a change to the fan
