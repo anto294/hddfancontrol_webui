@@ -53,6 +53,10 @@ The footer shows the running version and, when `status.update` names a newer rel
   always runs `renderHeader`, `renderBanners` (the banners of the safety rules),
   `renderSmartState` (a SMART reading that ends reloads the data the bay map and the
   settings use), `wizardOnStatus`, `followScan` and `followSettings`.
+- **What was asked for is in sight.** The alerts are above every tab, and some of them fill a
+  phone. After a tap on a tab, and at each step of the guided setup, `showTop` scrolls to its
+  beginning, unless that is in the upper half of the screen already. When the page opens,
+  the alerts come first.
 - **What did not change is not drawn again.** `renderBanners` works the banners out anew at
   every poll, every 3 seconds, and `putNodes` changes only those that differ; so does the
   list of the PWM test. An alert put there anew would be read out by a screen reader each

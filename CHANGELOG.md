@@ -118,6 +118,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - The colours of the light theme are a little darker: links, buttons and above all the
   warnings, orange on cream, were hard to read in the sun or for whoever does not see well.
   In the dark theme the text of the buttons was.
+- **A tab that you tap comes into sight.** Below some alerts, above all on a phone, or with
+  the page scrolled down, its beginning stayed off the screen, as if nothing had happened.
+  The guided setup went back to the alerts at each step.
 - The alerts at the top of the page are no longer drawn again every 3 seconds when nothing
   changed: a screen reader read them out each time, the keyboard lost the button it was on,
   and their text could not be selected to copy it. The same for the fans of the **PWM test**.

@@ -296,6 +296,14 @@ function showTab(name) {
   if (name === "fans" || name === "overview") pollHardware();
 }
 
+// After a tap on a tab, or a step of the guided setup: with some alerts above it, or with the page scrolled as in the
+// tab before, its beginning may be out of sight, as if nothing had happened.
+function showTop(name) {
+  const top = $(`tab-${name}`).getBoundingClientRect().top;
+  const bar = document.querySelector("header").offsetHeight;
+  if (top < bar || top > window.innerHeight / 2) window.scrollBy(0, top - bar - 10);
+}
+
 // ---------------------------------------------------------------------------
 // Status, banners, overview
 // ---------------------------------------------------------------------------
@@ -392,7 +400,7 @@ function fillBanners(box, status) {
     );
   }
   if (status.mode === "waiting" && state.tab !== "setup") {
-    box.append(banner("info", t("banner.waiting"), el("button", { class: "link", text: t("wizard.open"), onclick: openWizard })));
+    box.append(banner("info", t("banner.waiting"), el("button", { class: "link", text: t("wizard.open"), onclick: startWizard })));
   }
   if (status.fans.auto.failsafe) box.append(banner("error", t("banner.failsafe")));
   if (status.fans.error) box.append(banner("error", t("banner.control_error", { error: status.fans.error })));
@@ -794,7 +802,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   applyIcons(document);
   renderWindows();
   for (const button of document.querySelectorAll("[data-tab]")) {
-    button.addEventListener("click", () => showTab(button.dataset.tab));
+    button.addEventListener("click", () => {
+      showTab(button.dataset.tab);
+      showTop(button.dataset.tab);
+    });
   }
   $("restart").addEventListener("click", async () => {
     try {
@@ -830,7 +841,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("support-copy").addEventListener("click", copySupport);
   $("auth-form").addEventListener("submit", saveCredentials);
   $("logout").addEventListener("click", logout);
-  for (const button of document.querySelectorAll(".open-wizard")) button.addEventListener("click", openWizard);
+  for (const button of document.querySelectorAll(".open-wizard")) button.addEventListener("click", startWizard);
   $("log-source").addEventListener("change", renderLogs);
   window.addEventListener("resize", () => {
     if (state.tab === "history") loadHistory();

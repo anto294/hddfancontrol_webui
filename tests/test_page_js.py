@@ -231,6 +231,24 @@ process.stdout.write(JSON.stringify(out));
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_a_tab_that_was_tapped_comes_into_sight() -> None:
+    """Below many alerts, or with the page scrolled past its beginning, it would seem that nothing happened."""
+    program = function_source("app.js", "showTop") + """
+const out = [];
+let top = 0;
+globalThis.$ = () => ({ getBoundingClientRect: () => ({ top }) });
+globalThis.document = { querySelector: () => ({ offsetHeight: 90 }) };
+globalThis.window = { innerHeight: 700, scrollBy: (x, y) => out.push(y) };
+for (top of [1120, -650, 0, 90, 200, 350, 351]) {
+  out.push(`${top}:`);
+  showTop("fans");
+}
+process.stdout.write(JSON.stringify(out));
+"""
+    assert run_node(program) == ["1120:", 1020, "-650:", -750, "0:", -100, "90:", "200:", "350:", "351:", 251]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_an_error_says_its_values() -> None:
     """A map of 50 rows of bays: "Must be between 0 and 12.", never with its placeholders."""
     program = language_source("en") + function_source("app.js", "errorText") + """
