@@ -71,6 +71,39 @@ def test_healthy_ata_with_crc_errors() -> None:
     assert len(summary["attributes"]) == 4
 
 
+# What smartctl calls the attributes that should stay at 0, by their number, and what the page is told.
+ERRORS = {
+    5: ("Reallocated_Sector_Ct", "reallocated_sectors"),
+    10: ("Spin_Retry_Count", "spin_retries"),
+    187: ("Reported_Uncorrect", "reported_uncorrectable"),
+    196: ("Reallocated_Event_Count", "reallocation_events"),
+    197: ("Current_Pending_Sector", "pending_sectors"),
+    198: ("Offline_Uncorrectable", "offline_uncorrectable"),
+    199: ("UDMA_CRC_Error_Count", "crc_errors"),
+}
+
+
+@pytest.mark.parametrize("wrong", [*ERRORS, 188])
+def test_each_kind_of_error_is_told_by_its_own_name(wrong: int) -> None:
+    """A pending sector is neither missed nor taken for a cable; Command_Timeout (188) counts nothing on many healthy drives."""
+    names = {number: name for number, (name, _) in ERRORS.items()} | {188: "Command_Timeout"}
+    table = [
+        {"id": number, "name": name, "raw": {"value": count, "string": str(count)}}
+        for number, name in names.items()
+        for count in [1 if number == wrong else 0]
+    ]
+    summary = summarize({"smart_status": {"passed": True}, "ata_smart_attributes": {"table": table}}, 0)
+    told = [ERRORS[wrong][1]] if wrong in ERRORS else []
+    assert summary["warnings"] == told and summary["status"] == ("warning" if told else "ok")
+    assert {key: summary[key] for _, key in ERRORS.values()} == {key: int([key] == told) for _, key in ERRORS.values()}
+
+
+@pytest.mark.parametrize(("passed", "code"), [(False, 0), (True, 8), (None, 8)])
+def test_a_drive_fails_when_it_says_so_or_smartctl_does(passed: bool | None, code: int) -> None:
+    """Either is enough: the answer of the drive, or the bit of the exit status."""
+    assert summarize({**ATA, "smart_status": {} if passed is None else {"passed": passed}}, code)["status"] == "failing"
+
+
 def test_failing_drive() -> None:
     """A failed SMART status or a failed attribute means failing."""
     data = json.loads(json.dumps(ATA))
@@ -96,6 +129,9 @@ def test_nvme() -> None:
     summary = summarize(data, 0)
     assert summary["warnings"] == ["worn_out", "media_errors"]
     assert summary["percentage_used"] == 93
+    for used, errors, warnings in ((89, 0, []), (90, 0, ["worn_out"]), (0, 1, ["media_errors"])):
+        log = {"percentage_used": used, "media_errors": errors, "critical_warning": 0}
+        assert summarize({**data, "nvme_smart_health_information_log": log}, 0)["warnings"] == warnings
     # The drive warns by itself (too hot, spare blocks used up, read only), though its self-assessment passes.
     log = {"percentage_used": 3, "media_errors": 0, "critical_warning": 1, "available_spare": 100}
     warned = summarize({**data, "nvme_smart_health_information_log": log}, 0)
