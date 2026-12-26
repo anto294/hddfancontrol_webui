@@ -72,6 +72,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   come back. Now it is tried for up to a day, at once with the next message or when you put
   the address right, and one that arrives late says when it was written. Only an answer
   that will be the same tomorrow (a wrong address or token) ends the tries.
+- **Requests that are no valid HTTP no longer fill the log.** Each left a dozen lines, before
+  any login: a scanner of the network, or a device that speaks something else on that port,
+  pushed the lines that matter out of the **Logs** tab. Now there is one line an hour for
+  each address. The answer to such a request named the versions of Python and aiohttp too.
 - **The drives are measured at least every minute while you move the fans by hand, and
   during a PWM test**, which could be over before the first measure of a long **Interval**:
   no hot drive would have stopped it.

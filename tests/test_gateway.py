@@ -6,6 +6,9 @@ import asyncio
 import base64
 import contextlib
 import json
+import logging
+import os
+import signal
 import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -809,8 +812,6 @@ def test_https_is_on_by_default(tmp_path: Path) -> None:
 
 async def test_serve_until_sigterm(tmp_path: Path, unused_tcp_port: int) -> None:
     """_serve answers on its port, over HTTP and (with a context) HTTPS, until SIGTERM."""
-    import os
-    import signal
     import ssl
 
     from hddfancontrol_webui.tls import ssl_context
@@ -840,8 +841,6 @@ async def test_serve_refuses_strangers_before_reading(
     tmp_path: Path, unused_tcp_port: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An address outside WEBUI_ALLOW is closed at accept, before a byte or a handshake, and logged once; also without TLS."""
-    import os
-    import signal
 
     real = gateway_module.allowed
     monkeypatch.setattr(
@@ -873,6 +872,48 @@ async def test_serve_refuses_strangers_before_reading(
     assert sum("Refused 127.0.0.1" in line for line in lines) == 1
     os.kill(os.getpid(), signal.SIGTERM)
     await asyncio.wait_for(task, 10)
+
+
+async def test_requests_that_are_no_http_leave_one_line(
+    tmp_path: Path, unused_tcp_port: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """aiohttp logged a traceback for each: a few hundred, before any login, pushed everything else out of the log.
+
+    Nor do its answers, which none of our code sees, name Python or aiohttp.
+    """
+    lines: list[str] = []
+    env = {
+        "HFC_CORE_SOCKET": str(tmp_path / "s"),
+        "HFC_WEB_DIR": str(tmp_path),
+        "WEBUI_PASSWORD": "a-long-password",
+        "ENABLE_TLS": "false",
+    }
+    app, _, _, context = gateway_module.build(env, lines.append)
+    task = asyncio.create_task(gateway_module._serve(app, "127.0.0.1", unused_tcp_port, context))
+    before = len(lines)
+
+    async def answer(request: bytes) -> bytes:
+        for _ in range(100):
+            with contextlib.suppress(ConnectionRefusedError):
+                reader, writer = await asyncio.open_connection("127.0.0.1", unused_tcp_port)
+                writer.write(request)
+                with contextlib.suppress(ConnectionResetError):
+                    return await asyncio.wait_for(reader.read(), 5)
+                writer.close()
+            await asyncio.sleep(0.02)
+        raise AssertionError("no answer")
+
+    for request in (b"GET / HTTP/9.9\r\n\r\n", b"GET /" + b"a" * 9000 + b" HTTP/1.1\r\n\r\n", b"GET /\r\n\r\n"):
+        text = await answer(request)
+        assert b" 400 " in text.split(b"\r\n")[0]
+        assert b"Server: hddfancontrol-webui\r\n" in text and b"aiohttp/" not in text
+    assert lines[before:] == ["Refused a request of 127.0.0.1: it is no valid HTTP (BadStatusLine)"]
+    assert not [record for record in caplog.records if record.name == "aiohttp.server"]
+    logging.getLogger("aiohttp.server").error("Error handling request from %s", "x", exc_info=ValueError("a bug of ours"))
+    assert [record.name for record in caplog.records if record.name == "aiohttp.server"] == ["aiohttp.server"]
+    os.kill(os.getpid(), signal.SIGTERM)
+    await asyncio.wait_for(task, 10)
+    assert not logging.getLogger("aiohttp.server").filters
 
 
 async def test_the_gateway_only_ever_sees_notify_url_masked(
