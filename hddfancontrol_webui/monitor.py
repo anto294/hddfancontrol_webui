@@ -118,6 +118,14 @@ def _fan_key(pwm: Pwm) -> str:
 
 
 # ---------------------------
+#   _model_name
+# ---------------------------
+def _model_name(drive: Drive) -> str:
+    """What a drive without a name of its own is called in the messages: its model, which many drives may share, and sdX."""
+    return f"{drive.model} ({drive.name})" if drive.model else drive.name
+
+
+# ---------------------------
 #   Monitor
 # ---------------------------
 class Monitor:
@@ -580,7 +588,9 @@ class Monitor:
             if kind != "temp":
                 continue
             drive = by_id.get(name)
-            fallback = drive.model if drive else name.split()[-1] if not name.startswith("/") else os.path.basename(name)
+            fallback = (
+                _model_name(drive) if drive else name.split()[-1] if not name.startswith("/") else os.path.basename(name)
+            )
             label = self._drive_name(drive.ids if drive else [name], fallback)
             lines.append(render(lang, "summary.drive", {"drive": label, "max": f"{high:.0f}", "avg": f"{avg:.0f}"}))
         chosen = {pwm.path for pwm in settings.pwms}
@@ -792,7 +802,7 @@ class Monitor:
                 continue
             drive = by_id.get(device)
             if data.get("status") == STATUS_ERROR:
-                fallback = f"{drive.model} ({drive.name})" if drive else os.path.basename(device)
+                fallback = _model_name(drive) if drive else os.path.basename(device)
                 messages = data.get("messages") or []
                 found[f"smart_error:{device}"] = (
                     KIND_SMART_ERROR,
@@ -805,7 +815,7 @@ class Monitor:
             kind = {"failing": KIND_SMART_FAILING, "warning": KIND_SMART_WARNING}.get(data.get("status", ""))
             if kind is None:
                 continue
-            fallback = f"{drive.model} ({drive.name})" if drive else os.path.basename(device)
+            fallback = _model_name(drive) if drive else os.path.basename(device)
             # The counts make a new error show again an alert that was taken note of.
             counts = {field: data[field] for field in SMART_COUNTS if data.get(field)}
             counts["failed"] = sorted(a.get("id") for a in data.get("attributes", []) if failed_now(a.get("failed")))
