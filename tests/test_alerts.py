@@ -993,6 +993,9 @@ async def test_notes_on_alerts(tmp_path: Path) -> None:
         {"smart:a": ("smart_warning", smart), "hot:sda": ("drive_hot", {"drive": "sda", "temp": "52", "max": "50"})}
     )
     assert all(a["acknowledged"] for a in alerts.status())  # a new temperature is the same alert
+    alerts.unack("smart:a")
+    assert {a["key"]: a["acknowledged"] for a in alerts.status()} == {"smart:a": False, "hot:sda": True}
+    assert alerts.ack("smart:a")
 
     uptime = {"now": 1000.0}
     again = Alerts(lambda: settings, lambda _: None, store=store, uptime=lambda: uptime["now"])
@@ -1234,6 +1237,38 @@ async def test_reminders_and_quiet_hours() -> None:
     held = next(text for text, _ in sent if text.startswith("During"))
     assert held.startswith("During the quiet hours (2):") and "Back" in held and "Weekly summary" in held
     assert [kind for _, kind in alerts.raised] == ["drive_hot", "fan_stalled", "drive_hot"]
+    await alerts.stop()
+
+
+async def test_a_reminder_that_is_not_urgent_waits_for_the_morning() -> None:
+    """In the quiet hours only what is urgent is said again. What was held is no urgent message, and neither is a summary."""
+    sent: list[tuple[str, bool]] = []
+    clock = {"now": local(21)}
+
+    async def sender(url: str, fmt: str, text: str, urgent: bool) -> None:
+        sent.append((text, urgent))
+
+    settings = Settings(notify_url="https://x.example/", notify_repeat_h=2, notify_quiet="* 22-23,0-6 * * *")
+    alerts = Alerts(lambda: settings, lambda _: None, sender, clock=lambda: clock["now"])
+    hot = {"hot:sda": ("drive_hot", {"drive": "sda", "temp": "51", "max": "50"})}
+    slower = {"wear:p": ("fan_wear", {"fan": "Back", "percent": "20"})}
+
+    async def look(hour: int, day: int, conditions: dict[str, Any]) -> list[tuple[str, bool]]:
+        sent.clear()
+        clock["now"] = local(hour, day=day)
+        await alerts.update(conditions)
+        await alerts.flush()
+        return [(text.split(":")[0], urgent) for text, urgent in sent]
+
+    assert len(await look(21, 2, {**hot, **slower})) == 2
+    assert await look(23, 2, {**hot, **slower}) == [("Still going on after 2 h", True)] and "sda" in sent[0][0]
+    assert await look(3, 3, slower) == []  # the hot drive is over: held
+    morning = await look(8, 3, slower)
+    assert sorted(morning) == [("During the quiet hours (1)", False), ("Still going on after 11 h", True)]
+    sent.clear()
+    alerts.send_summary("Weekly summary")
+    await alerts.flush()
+    assert sent == [("Weekly summary", False)]
     await alerts.stop()
 
 

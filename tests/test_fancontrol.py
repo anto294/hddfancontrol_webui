@@ -255,6 +255,11 @@ def test_null_drive_keeps_its_last_temperature_for_a_while() -> None:
     assert temps.hottest(at(160, None), 1) == 30.0
     assert temps.hottest(at(200, None), 1) == 30.0
     assert temps.hottest(None, 1) is None
+    # Awake again, its average begins anew: those of before it slept say nothing now.
+    average = DriveTemps(hold_s=100, average=3)
+    for seconds, value in ((0, 48.0), (60, 48.0), (120, None), (240, None)):
+        average.per_drive(at(seconds, value), 1)
+    assert average.per_drive(at(300, 33.0), 1) == {"sda A": 33.0, "sdb B": 30.0}
 
 
 def test_sensor_speed() -> None:
@@ -272,6 +277,7 @@ def test_sensor_speed() -> None:
     assert fancontrol._sensor_speed(latest, hwmons) == 0.5
     assert fancontrol._sensor_speed(sample({"sda A": 35.0, "a/1": 70.0, "b/1": 0.0, "c/1": 0.0}), hwmons) == 1.0
     assert fancontrol._sensor_speed(latest, ()) == 0.0
+    assert fancontrol._sensor_speed(sample({"sda A": 35.0, "a/1": None, "b/1": None, "c/1": None}), hwmons) == 0.0
     assert fancontrol._sensor_speed(None, hwmons) == 0.0
 
 
@@ -477,6 +483,8 @@ def test_drive_danger_checks_the_last_reading(fake_sys: Path) -> None:
         current["value"] = sample({"sda": temp, "coretemp.0/1": 50.0}, age=age)
         reason, hottest = fans.drive_danger(SETTINGS, temps, started, 3600)
     assert (reason, hottest) == ("hot", 52.0)
+    current["value"] = sample({"sda": 58.0, "sdb": 53.0, "coretemp.0/1": 50.0})
+    assert fans.drive_danger(SETTINGS, DriveTemps(60), started, 3600) == ("hot", 58.0)  # the hottest of them
 
 
 async def test_auto_mode_survives_an_error(fake_sys: Path, fast: None) -> None:
@@ -671,6 +679,47 @@ async def test_curve_mode_cools_down_before_slowing(fake_sys: Path, fast: None) 
     await fans.stop()
 
 
+async def test_a_fan_that_stands_still_gets_its_start_value(
+    fake_sys: Path, fast: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The value that keeps a fan turning does not get it going: the first one after a stop is the start value, once."""
+    current = {"temp": 30.0}
+    settings = from_dict(
+        {
+            "drives": [A],
+            "pwms": [{"path": PWM1, "start": 200, "stop": 75}],
+            "drive_temp_min": 30,
+            "drive_temp_max": 50,
+            "min_fan_speed_prct": 0,
+            "interval_s": 1,
+        }
+    )
+    writer = PwmWriter(fake_sys)
+    written: list[int] = []
+    real = writer.write
+
+    def write(path: str, value: int, chip: str | None = None) -> bool:
+        written.append(value)
+        return real(path, value, chip)
+
+    monkeypatch.setattr(writer, "write", write)
+    fans = FanController(
+        writer,
+        lambda: {"time": datetime.now(UTC).isoformat(), "temps": {"sda A": current["temp"]}},
+        lambda _: None,
+        lambda: NAMES,
+    )
+    fans.start_control(settings)
+    await steps(40)
+    assert written[-1] == 0 and 200 not in written
+    current["temp"] = 32.0  # 10 %
+    count = len(written)
+    await steps(10)
+    started = [value for value in written[count:] if value]
+    assert started[0] == 200 and set(started[1:]) == {93}
+    await fans.stop()
+
+
 async def test_fan_groups_and_drive_limits(fake_sys: Path, fast: None) -> None:
     """Each fan follows its own drives with their own limits; a fan of drives that are gone follows every drive."""
     settings = from_dict(
@@ -701,6 +750,8 @@ async def test_fan_groups_and_drive_limits(fake_sys: Path, fast: None) -> None:
     # sda is at its own maximum (40): full speed; sdb at 35 of 30-50: a quarter.
     assert fans.auto.speeds[PWM1] == 1.0
     assert fans.auto.speeds[PWM2] == pytest.approx(0.25)
+    # The page shows the hottest drive and the fastest fan.
+    assert fans.auto.hottest == 40.0 and fans.auto.speed == 1.0
     # Drive B is gone from the host: its fan follows every drive.
     names.pop(B)
     fans._names_at = -1e9
