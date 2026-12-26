@@ -409,7 +409,7 @@ The web UI is free software, made in spare time. If it is useful to you, the sim
 
 ## Credits and license
 
-- [hddfancontrol](https://github.com/desbma/hddfancontrol) by desbma (GPL-3.0) measures the drive temperatures without waking the drives.
+- [hddfancontrol](https://github.com/desbma/hddfancontrol) by desbma (GPL-3.0) measures the drive temperatures without waking the drives. It is built with one change, [`packaging/hddfancontrol.patch`](packaging/hddfancontrol.patch), which lets it go on while a SAS drive sleeps.
 - [hd-idle](https://github.com/adelolmo/hd-idle) by adelolmo (GPL-3.0) spins the drives down. It is built with one change, [`packaging/hd-idle.patch`](packaging/hd-idle.patch), which counts all the I/O of a drive.
 - [sdparm](https://sg.danny.cz/sg/sdparm.html) by Douglas Gilbert (BSD) reads the state of SAS drives.
 

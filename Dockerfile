@@ -13,16 +13,19 @@ ARG HDIDLE_COMMIT=8f720ada2f202327495ff07948b18232259eb0a3
 ARG SDPARM_VERSION=1.12
 ARG SDPARM_SHA256=c4c9efafdbeb662e2f9712707ec490932bd4d010bb1129ae7a99526546eeadbe
 
-# --- hddfancontrol, static, so the same file also ships in the bare metal tarball
+# --- hddfancontrol, static, so the same file also ships in the bare metal tarball.
+# With one change, which lets it go on while a SAS drive sleeps (docs/fan-control.md, Spin-down).
 FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS hddfancontrol
 ARG HDDFANCONTROL_VERSION
 ARG HDDFANCONTROL_COMMIT
 # A failing command inside a pipe must fail the build.
 SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
 RUN apk add --no-cache cargo git musl-dev
+COPY packaging/hddfancontrol.patch /
 WORKDIR /src
 RUN git clone --depth 1 --branch "${HDDFANCONTROL_VERSION}" https://github.com/desbma/hddfancontrol.git . \
- && test "$(git rev-parse HEAD)" = "${HDDFANCONTROL_COMMIT}"
+ && test "$(git rev-parse HEAD)" = "${HDDFANCONTROL_COMMIT}" \
+ && git apply /hddfancontrol.patch
 # With an explicit --target, RUSTFLAGS reaches only the program: the proc
 # macros and build scripts are built for the host and cannot be static.
 ENV RUSTFLAGS="-C target-feature=+crt-static" \

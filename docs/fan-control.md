@@ -386,6 +386,16 @@ those with the vendor `ATA`, which are SATA drives whatever they hang on, nor th
 USB or FireWire, whose bridge takes the command. These are stopped, and started again when
 they are used. A SAS drive that refuses the standby goes on spinning, and hd-idle logs it.
 
+hddfancontrol asks `hdparm` whether a drive sleeps, and `sdparm` where that does not work: a
+SAS drive, or a USB enclosure without ATA commands. The one in the image and in the bare
+metal tarball is 2.1.2 with one change
+([`packaging/hddfancontrol.patch`](../packaging/hddfancontrol.patch), applied by the
+Dockerfile). 2.1.2 takes the "Not ready" of a stopped drive for a failure, since `sdparm`
+exits with 2 then: it ended at the fifth in a row, and could not start again until the drive
+was awake, so no drive was measured and every fan ran at full speed. Changed, it goes on, and
+asks for the sense data first, the only thing that tells a drive in standby without waking it
+up.
+
 hd-idle tells whether a drive is in use from the counters of `/proc/diskstats`. The one in
 the image and in the bare metal tarball is 1.21 with one change
 ([`packaging/hd-idle.patch`](../packaging/hd-idle.patch), applied by the Dockerfile): it

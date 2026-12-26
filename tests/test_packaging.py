@@ -132,6 +132,19 @@ def test_the_patch_of_hd_idle_reaches_the_build() -> None:
     assert "diskstats/snapshot.go" in patch and "diskstats/disks_test.go" in patch
 
 
+def test_the_patch_of_hddfancontrol_reaches_the_build() -> None:
+    """The Dockerfile applies the change to hddfancontrol, or it would end whenever a SAS drive sleeps."""
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    stage = dockerfile.split(" AS hddfancontrol\n")[1].split("\nFROM ")[0]
+    assert "COPY packaging/hddfancontrol.patch /\n" in stage
+    assert stage.index("git rev-parse HEAD") < stage.index("git apply /hddfancontrol.patch") < stage.index("cargo build")
+    assert "!packaging/hddfancontrol.patch" in (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+    patch = (ROOT / "packaging" / "hddfancontrol.patch").read_text(encoding="utf-8")
+    assert re.findall(r"^\+\+\+ b/(.+)$", patch, flags=re.MULTILINE) == ["src/device/drive.rs"]
+    version = re.search(r"^ARG HDDFANCONTROL_VERSION=(.+)$", dockerfile, flags=re.MULTILINE)
+    assert version is not None and f"A change to hddfancontrol {version[1]} " in patch
+
+
 def test_upstream_watches_every_pinned_program() -> None:
     """upstream.yml checks hddfancontrol, hd-idle and sdparm, the three programs the Dockerfile pins by hand."""
     workflow = (ROOT / ".github" / "workflows" / "upstream.yml").read_text(encoding="utf-8")

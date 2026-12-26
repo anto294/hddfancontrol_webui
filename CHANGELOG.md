@@ -9,6 +9,22 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- **A SAS drive that was spun down wakes up again.** With the command type `scsi`, hd-idle
+  stopped it, and behind most controllers (LSI and Broadcom among them) Linux does not start
+  a stopped SAS drive again: whatever read it after the idle time got an I/O error, and the
+  drive could drop out of its pool. Now it goes in standby, as hd-idle advises, and wakes up
+  by itself in some seconds. If you spin SAS drives down, update, and restart the host if one
+  of them no longer answers. Nothing changes for SATA drives and USB enclosures.
+- **The fans follow the other drives while a SAS drive sleeps.** hddfancontrol ended a
+  minute or two after a SAS hard drive had been spun down, and did not start again until the
+  drive was awake: meanwhile no drive was measured, and every fan ran at full speed, with an
+  urgent notification. The same for a USB enclosure that takes no ATA commands. The image
+  and the bare metal tarball have hddfancontrol 2.1.2 with one change now, which solves it.
+- **A SAS drive that sleeps is no longer an alert.** Each scheduled SMART reading that found
+  one stopped raised "the SMART data cannot be read ()", without a reason, and its card lost
+  the last data; and a scheduled self-test was sent to it. The same for a USB enclosure that
+  takes no ATA commands. Now they are left alone, like the others. A SAS drive that is not
+  ready because it cannot start any more is still an alert, which now says why.
 - **The web UI starts also when `/config` is full or read only.** It ended at once, over
   and over, and nobody controlled the fans: a NAS that was started again with a full pool
   had neither the page nor the fan control. And a history that could not be opened for now
@@ -76,17 +92,6 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   right after it one that all was well. The same happened on a board without a battery for
   its clock, when the network set the time after the start. The fans run at full speed
   until the next measure as before.
-- **A SAS drive that was spun down wakes up again.** With the command type `scsi`, hd-idle
-  stopped it, and behind most controllers (LSI and Broadcom among them) Linux does not start
-  a stopped SAS drive again: whatever read it after the idle time got an I/O error, and the
-  drive could drop out of its pool. Now it goes in standby, as hd-idle advises, and wakes up
-  by itself in some seconds. If you spin SAS drives down, update, and restart the host if one
-  of them no longer answers. Nothing changes for SATA drives and USB enclosures.
-- **A SAS drive that sleeps is no longer an alert.** Each scheduled SMART reading that found
-  one stopped raised "the SMART data cannot be read ()", without a reason, and its card lost
-  the last data; and a scheduled self-test was sent to it. The same for a USB enclosure that
-  takes no ATA commands. Now they are left alone, like the others. A SAS drive that is not
-  ready because it cannot start any more is still an alert, which now says why.
 - **An odd answer of one drive no longer keeps the others from being read.** When the web
   UI could not make sense of the SMART data of a drive, those after it were not read, and
   one that began to fail raised no alert. Now it is an error of that drive alone.

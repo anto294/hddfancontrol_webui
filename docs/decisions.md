@@ -533,6 +533,22 @@ hd-idle stopped gives an I/O error, and one with `allow_restart` is read. A driv
 refuses the standby, as `scsi_debug` does, goes on spinning, and hd-idle says so in the
 log. The standby itself was not tried, nor any real SAS drive. (2026-12-26)
 
+**hddfancontrol ships with a change that lets it go on while a SAS drive sleeps.**
+`packaging/hddfancontrol.patch`, applied at each build of the image, so in the tarball
+too. Why: `sdparm --command=ready` exits with 2 for a drive that is not ready (in 1.10
+and in 1.12), and hddfancontrol 2.1.2 wants 0, also in its own test. A real SAS drive
+answers in the same words as a fake one once it is stopped (hddfancontrol's issue 67,
+where nobody looked at the exit status). With a SAS hard drive that hd-idle had stopped,
+the image published until then measured nothing any more after five checks, and every
+fan ran at full speed, with an alert, for as long as that drive slept. Rejected: to
+leave a sleeping drive out of hddfancontrol, since each change of its drives restarts
+it, and nobody would tell when the drive wakes up; a change to sdparm, whose exit status
+is right. The tests of hddfancontrol, with the new cases, pass, but not in the image
+build: under the emulation of arm64 they would take too long. Tried on a VM with two
+hard drives of `scsi_debug`, one of them stopped: the other one is measured on, also by
+a hddfancontrol that starts meanwhile, and the first one again when it is awake. To drop
+when a release of hddfancontrol has it. (2026-12-26)
+
 **A fan chip without a driver is a note in the Fans tab, shown only when nothing reads
 the chip.** Why: a motherboard with two fan chips showed three outputs at 0 RPM and no
 reason, while the BIOS showed every fan (issue 21); the scan had seen the other chip and

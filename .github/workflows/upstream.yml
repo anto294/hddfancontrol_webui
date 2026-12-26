@@ -45,7 +45,8 @@ jobs:
             gh issue create --title "$title" --label dependencies --body \
               "The Dockerfile pins \`$arg=$pinned\`, and [$repo](https://github.com/$repo/releases/tag/$latest) released \`$latest\`, commit \`$commit\` today. Read its changes, update \`$arg=$latest\` and \`$commit_arg=$commit\` (check the commit with \`git ls-remote https://github.com/$repo.git 'refs/tags/$latest^{}' 'refs/tags/$latest'\`: the build fails when the tag does not point to it), check that the command line in \`settings.py\` still matches, and add an entry to CHANGELOG.md.$note"
           }
-          check HDDFANCONTROL_VERSION HDDFANCONTROL_COMMIT desbma/hddfancontrol
+          check HDDFANCONTROL_VERSION HDDFANCONTROL_COMMIT desbma/hddfancontrol \
+            " Drop \`packaging/hddfancontrol.patch\` if the release goes on while a SAS drive sleeps, or make it apply again."
           check HDIDLE_VERSION HDIDLE_COMMIT adelolmo/hd-idle \
             " Drop \`packaging/hd-idle.patch\` if the release counts all the I/O of a disk, or make it apply again."
 
