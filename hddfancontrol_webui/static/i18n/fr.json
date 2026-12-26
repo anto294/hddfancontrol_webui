@@ -311,7 +311,7 @@
   "error.busy": "Un test PWM ou une recherche est en cours. Attendez qu’il se termine.",
   "error.settings_broken": "Les paramètres enregistrés sont inutilisables, ce sont donc les variables d’environnement qui s’appliquent : corrigez ou réinitialisez d’abord les paramètres enregistrés dans Paramètres, pour que cette modification ne les écrase pas.",
   "error.save_failed": "Impossible d’écrire dans /config. Le disque est-il plein ou monté en lecture seule ?",
-  "error.csrf": "Requête refusée.",
+  "error.csrf": "Requête refusée. Si vous accédez à l’interface web via un proxy inverse, les journaux du conteneur indiquent ce qu’il faut régler.",
   "error.invalid_json": "La requête n’est pas du JSON valide.",
   "error.unauthorized": "Reconnectez-vous.",
   "error.wrong_credentials": "Nom d’utilisateur ou mot de passe incorrect.",

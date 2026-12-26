@@ -532,6 +532,14 @@ def host_of(header: str | None) -> str | None:
 
 
 # ---------------------------
+#   _named
+# ---------------------------
+def _named(host: str, names: tuple[str, ...]) -> bool:
+    """Whether a host name is one of the names of WEBUI_HOSTS, or under one with "*."."""
+    return any(host == name or (name.startswith("*.") and host.endswith(name[1:])) for name in names)
+
+
+# ---------------------------
 #   host_allowed
 # ---------------------------
 def host_allowed(host: str, names: tuple[str, ...] | None) -> bool:
@@ -545,7 +553,7 @@ def host_allowed(host: str, names: tuple[str, ...] | None) -> bool:
         pass
     if host == "localhost" or "." not in host or host.endswith(LOCAL_SUFFIXES):
         return True
-    return any(host == name or (name.startswith("*.") and host.endswith(name[1:])) for name in names)
+    return _named(host, names)
 
 
 # ---------------------------
@@ -774,6 +782,42 @@ async def authentication(request: web.Request, handler: Handler) -> web.StreamRe
 
 
 # ---------------------------
+#   _page_address
+# ---------------------------
+def _page_address(origin: str) -> tuple[str, str | None]:
+    """The host and port of an Origin, and the host alone; ("", None) when it is no address ("null", "http://[")."""
+    try:
+        address = urlsplit(origin).netloc.lower()
+    except ValueError:
+        return "", None
+    return address, host_of(address)
+
+
+# ---------------------------
+#   _own_page
+# ---------------------------
+def _own_page(request: web.Request, origin: str) -> bool:
+    """Whether the page of an Origin is this web UI: its address is the one that the request came to.
+
+    A reverse proxy may change that one. It may leave out the port (Nginx
+    Proxy Manager before 2.17), or put its own name for the web UI there:
+    Apache then gives the browser's in X-Forwarded-Host, and with nginx,
+    which says nothing, only WEBUI_HOSTS tells the name. A page of another
+    site gains nothing from this: it cannot send that header, nor
+    CSRF_HEADER.
+    """
+    page, name = _page_address(origin)
+    if name is None:
+        return False
+    forwarded = request.headers.get("X-Forwarded-Host", "").split(",")[0].strip()
+    for address in (request.host.lower(), forwarded.lower()):
+        if address and (page == address or page.startswith(f"{address}:")):
+            return True
+    names = request.app[HOSTS]
+    return names is not None and _named(name, names)
+
+
+# ---------------------------
 #   csrf
 # ---------------------------
 @web.middleware
@@ -782,7 +826,9 @@ async def csrf(request: web.Request, handler: Handler) -> web.StreamResponse:
 
     A change needs the X-Requested-With header, which a page of another
     site cannot send without a CORS preflight (never accepted here), and,
-    when the browser sends one, an Origin that matches the host.
+    when the browser sends one, an Origin that is this web UI (_own_page).
+    One that is not is logged once an hour, with what to set: behind a
+    reverse proxy it may well be the user's own page.
 
     The API and /metrics also refuse any request, a GET too, that the
     browser marks as sent by another site (Sec-Fetch-Site same-site or
@@ -799,11 +845,15 @@ async def csrf(request: web.Request, handler: Handler) -> web.StreamResponse:
     if request.headers.get(CSRF_HEADER) != "fetch":
         return json_error(403, "csrf")
     origin = request.headers.get("Origin")
-    try:
-        foreign = origin is not None and urlsplit(origin).netloc != request.host
-    except ValueError:  # not an address ("http://["): no browser sends it, and it matches no host
-        foreign = True
-    if foreign:
+    if origin is not None and not _own_page(request, origin):
+        origin = origin[:100]
+        if first_this_hour(request.app[REFUSED_HOSTS], origin):
+            name = _page_address(origin)[1]
+            hint = f", or set WEBUI_HOSTS={name}" if name else ""
+            request.app[REFUSAL_LOG].write(
+                f"Refused a change: the page is {origin!r}, the request came to {request.host[:100]!r} "
+                f"(if a reverse proxy is in between, let it pass the Host of the browser{hint})"
+            )
         return json_error(403, "csrf")
     return await handler(request)
 

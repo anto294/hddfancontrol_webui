@@ -311,7 +311,7 @@
   "error.busy": "Um teste PWM ou uma busca está em andamento. Aguarde terminar.",
   "error.settings_broken": "As configurações salvas não podem ser usadas, por isso valem as variáveis de ambiente: primeiro corrija ou redefina as configurações salvas em Configurações, para que esta alteração não as sobrescreva.",
   "error.save_failed": "Não foi possível gravar em /config. O disco está cheio ou montado como somente leitura?",
-  "error.csrf": "Solicitação recusada.",
+  "error.csrf": "Solicitação recusada. Se você acessa a interface web por um proxy reverso, veja nos logs do contêiner o que configurar.",
   "error.invalid_json": "A solicitação não é um JSON válido.",
   "error.unauthorized": "Entre novamente.",
   "error.wrong_credentials": "Usuário ou senha incorretos.",

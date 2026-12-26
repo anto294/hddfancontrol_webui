@@ -311,7 +311,7 @@
   "error.busy": "Ein PWM-Test oder eine Suche läuft. Warte, bis sie beendet ist.",
   "error.settings_broken": "Die gespeicherten Einstellungen sind unbrauchbar, daher gelten die Umgebungsvariablen: Korrigiere die gespeicherten zuerst unter „Einstellungen“ oder setze sie zurück, damit diese Änderung sie nicht überschreibt.",
   "error.save_failed": "In /config kann nicht geschrieben werden. Ist das Laufwerk voll oder schreibgeschützt eingebunden?",
-  "error.csrf": "Anfrage abgelehnt.",
+  "error.csrf": "Anfrage abgelehnt. Wenn du die Weboberfläche über einen Reverse-Proxy erreichst, steht im Protokoll des Containers, was einzustellen ist.",
   "error.invalid_json": "Die Anfrage ist kein gültiges JSON.",
   "error.unauthorized": "Melde dich erneut an.",
   "error.wrong_credentials": "Falscher Benutzername oder falsches Passwort.",

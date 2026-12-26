@@ -93,13 +93,18 @@ The gateway's middlewares run in this order:
    down (every address of it waits 2 s, doubled for every 10 more failures, at most
    30 s): a LAN often shares one /64, and a host that takes a new address for each try
    still cannot guess at full speed. Past 100 failures overall it slows down only the
-   clients that failed. Nobody is ever locked out by others.
+   clients that failed. Nobody is ever locked out by others, but for those who come through
+   the same reverse proxy: its address is the only one that the gateway sees.
 6. **`csrf`**: every request that is not a GET needs `X-Requested-With: fetch` (a
-   header other sites cannot send without a preflight) and a matching `Origin`. The API
-   and `/metrics` refuse any request, GETs too, that the browser marks as sent by
-   another site (`Sec-Fetch-Site: same-site` or `cross-site`, `FOREIGN_SITES`):
-   `SameSite=Strict` counts sites, not ports, so another app of the same NAS could
-   otherwise keep manual control alive with an `<img>` of `/api/status`.
+   header other sites cannot send without a preflight) and, when the browser sends one,
+   an `Origin` that is this web UI (`_own_page`): the `Host` that the request came to, with
+   its port or without one, which is how some reverse proxies pass it; the
+   `X-Forwarded-Host` of a proxy, which no page can send either; or a name of
+   `WEBUI_HOSTS`. A change refused for its `Origin` is logged, once an hour for each, with
+   the name to set. The API and `/metrics` refuse any request, GETs too, that the browser
+   marks as sent by another site (`Sec-Fetch-Site: same-site` or `cross-site`,
+   `FOREIGN_SITES`): `SameSite=Strict` counts sites, not ports, so another app of the same
+   NAS could otherwise keep manual control alive with an `<img>` of `/api/status`.
 
 Then the gateway answers its own endpoints (`/api/login`, `/api/logout`, `/api/setup`,
 `/api/auth`) and pages, or forwards `/api/…` and `/metrics` to the core with

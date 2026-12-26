@@ -311,7 +311,7 @@
   "error.busy": "A PWM test or a scan is running. Wait until it ends.",
   "error.settings_broken": "The saved settings cannot be used, so the environment variables are in force: fix or reset the settings in Settings first, so that this change does not overwrite them.",
   "error.save_failed": "Cannot write to /config. Is its disk full, or mounted read only?",
-  "error.csrf": "Request refused.",
+  "error.csrf": "Request refused. If you reach the web UI through a reverse proxy, the logs of the container say what to set.",
   "error.invalid_json": "The request is not valid JSON.",
   "error.unauthorized": "Log in again.",
   "error.wrong_credentials": "Wrong username or password.",

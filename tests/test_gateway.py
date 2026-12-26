@@ -406,6 +406,69 @@ async def test_csrf(make_gateway: GatewayMaker) -> None:
     assert (await gw.client.post("/api/restart", headers=FETCH)).status == 200
 
 
+@pytest.mark.parametrize(
+    ("host", "forwarded", "origin"),
+    [
+        (
+            "fans.example.com:8443",
+            None,
+            "https://fans.example.com:8443",
+        ),  # the proxy passes the browser's Host: Caddy, Traefik
+        ("fans.example.com", None, "https://fans.example.com"),
+        ("nas.lan", None, "https://nas.lan:8443"),  # without the port: Nginx Proxy Manager before 2.17
+        ("[fd00::1]", None, "https://[fd00::1]:8443"),
+        ("webui:28462", "nas.lan:8443", "https://nas.lan:8443"),  # its own name, and the browser's: Apache
+        ("webui:28462", "nas.lan, proxy.lan", "https://nas.lan"),
+        ("webui:28462", None, "https://fans.example.com:8443"),  # its own name alone: nginx, with WEBUI_HOSTS
+        ("webui:28462", None, "https://a.lab.example.org"),
+        ("NAS.lan:28462", None, "http://nas.lan:28462"),
+    ],
+)
+async def test_a_change_gets_through_a_reverse_proxy(
+    make_gateway: GatewayMaker, host: str, forwarded: str | None, origin: str
+) -> None:
+    """Whatever name the proxy passes, the page of the web UI is known as its own."""
+    gw = await make_gateway(CREDENTIALS, hosts=parse_hosts("fans.example.com *.lab.example.org"))
+    headers = {**FETCH, "Host": host, "Origin": origin} | ({} if forwarded is None else {"X-Forwarded-Host": forwarded})
+    assert (await gw.client.post("/api/login", json=GOOD, headers=headers)).status == 200
+    assert not [line for line in gw.lines if line.startswith("Refused")]
+
+
+@pytest.mark.parametrize("webui_hosts", ["fans.example.com", "any"])
+async def test_a_page_that_is_not_ours_changes_nothing(make_gateway: GatewayMaker, webui_hosts: str) -> None:
+    """Another site, another port of the NAS or a name that only looks like ours is refused; the log says it once."""
+    gw = await make_gateway(CREDENTIALS, hosts=parse_hosts(webui_hosts))
+    host = "nas.lan:28462"
+    for origin in (
+        "http://evil.example",
+        "http://nas.lan:8080",  # another app of the same NAS
+        "http://nas.lan",
+        "http://nas.lan:284620",
+        "http://nas.lan.evil.example:28462",
+        "http://192.168.1.77",  # a name of the LAN is not one of the web UI's
+        "https://xfans.example.com",
+        "https://fans.example.com.evil.example",
+        "null",
+        "http://[",
+        "",
+    ):
+        for _ in range(2):
+            headers = {**FETCH, "Host": host, "Origin": origin, "X-Forwarded-Host": ""}
+            response = await gw.client.post("/api/login", json=GOOD, headers=headers)
+            assert response.status == 403 and (await response.json())["error"] == "csrf", origin
+        assert len([line for line in gw.lines if line.startswith(f"Refused a change: the page is {origin!r}, ")]) == 1
+    assert gw.seen == []
+    refused = [line for line in gw.lines if line.startswith("Refused")]
+    assert refused[0] == (
+        "Refused a change: the page is 'http://evil.example', the request came to 'nas.lan:28462' "
+        "(if a reverse proxy is in between, let it pass the Host of the browser, or set WEBUI_HOSTS=evil.example)"
+    )
+    assert refused[-1].endswith("let it pass the Host of the browser)")  # no name to set
+    # A page without an address of its own, as long as a header may be, leaves a line of the usual length.
+    await gw.client.post("/api/login", json=GOOD, headers={**FETCH, "Origin": "https://" + "x" * 7000 + ".example"})
+    assert len(gw.lines[-1]) < 400
+
+
 async def test_requests_of_other_sites_never_reach_the_api(make_gateway: GatewayMaker) -> None:
     """A browser marks a request sent by a page of another site (another port of the NAS too): no API, no metrics, even a GET.
 

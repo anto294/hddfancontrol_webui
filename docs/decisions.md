@@ -945,6 +945,14 @@ IPv6 only: the browsers of the LAN found the port closed, and so did the health 
 one asked 127.0.0.1 whatever the setting, so with an address of the host the container was
 unhealthy though all worked. (2026-12-26)
 
+**The page of the web UI is known behind a reverse proxy that changes the host name.** Its
+`Origin` had to be the `Host` of the request. But nginx and Apache by themselves put their own
+name for the web UI there, and Nginx Proxy Manager left out the port until 2.17: the login page
+opened, the login answered only "Request refused.", and the log said nothing.
+Why this is no weaker: what stops a page of another site is the header that it cannot send
+without a preflight, and `Sec-Fetch-Site`; it cannot send `X-Forwarded-Host` either. An `Origin`
+with another port is still refused when the `Host` has one, as without a proxy. (2026-12-26)
+
 **Refuse an address, only slow down its IPv6 /64.** Why: the /64 was the client before,
 so ten wrong passwords from one host of a SLAAC or ULA LAN (and every `fe80::` address)
 locked out every other host of it, the owner too; and a right password of the owner

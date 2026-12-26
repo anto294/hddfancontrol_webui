@@ -54,6 +54,7 @@ Open `https://<host>:28462` (the certificate is self-signed: accept it once), ty
   - [Schedules](#schedules)
 - [Security](#security)
   - [HTTPS](#https)
+  - [Behind a reverse proxy](#behind-a-reverse-proxy)
 - [Environment variables](#environment-variables)
 - [Resource use](#resource-use)
 - [Troubleshooting](#troubleshooting)
@@ -278,7 +279,7 @@ The container runs privileged, because the fans and the drives need it, so the w
 
 - **Two processes.** The core, which drives the fans and the drives, runs as root and listens only on a Unix socket. The web server (the gateway) runs as an unprivileged user and passes on only the requests of a logged-in user.
 - **No open first start.** Creating the credentials needs a one-time code written in the container's log.
-- **Private networks and names of the LAN only**, by default: other addresses and other host names get a bare 403. Behind a reverse proxy with a public domain, set `WEBUI_HOSTS`; for other networks, `WEBUI_ALLOW`.
+- **Private networks and names of the LAN only**, by default: other addresses and other host names get a bare 403. [Behind a reverse proxy](#behind-a-reverse-proxy) with a public domain, set `WEBUI_HOSTS`; for other networks, `WEBUI_ALLOW`.
 - **Every change** needs a valid session, a header other sites cannot send and a matching origin, and goes to the audit log.
 
 To reach the web UI from outside your network, use a VPN, or a reverse proxy with HTTPS in your LAN. The details, and how to report a vulnerability, are in [SECURITY.md](SECURITY.md).
@@ -290,6 +291,20 @@ The web UI speaks HTTPS on its own port (`ENABLE_TLS=false` turns it off). Witho
 The same port still answers plain HTTP, so an old bookmark keeps working; with `FORCE_HTTPS=true` a page requested over HTTP sends the browser to the same address over HTTPS, and the API and `/metrics` refuse plain HTTP (403). `/healthz` stays on HTTP for the container health check. Behind a reverse proxy that terminates HTTPS, `FORCE_HTTPS` alone does the same for the requests the proxy marks as HTTP (`X-Forwarded-Proto`). The move to HTTPS is made by the browser from its own address bar, never from the `Host` header, which a client can forge. The web UI sends no `Strict-Transport-Security`: with a self-signed certificate the browser would then refuse the page instead of warning.
 
 If the certificate cannot be read or made, the web UI starts over plain HTTP (no redirect) and says why in the log: the fans are controlled either way. Opened over plain HTTP from another host, the login page warns that the password would cross the network in clear text, with a link to the same address over HTTPS.
+
+### Behind a reverse proxy
+
+Give the web UI a host name of its own, such as `fans.example.com` (a folder, such as `example.com/fans/`, does not work), and write that name in `WEBUI_HOSTS`, unless it is a name of the LAN such as `fans.lan`. Point the proxy to `http://<host>:28462`. Caddy, Traefik, Nginx Proxy Manager and Apache need nothing else. nginx by itself does not pass on the name that the browser uses, nor that it uses HTTPS:
+
+```nginx
+location / {
+    proxy_pass http://192.168.1.10:28462;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+For the web UI every browser then has the address of the proxy. Ten wrong passwords in 15 minutes stop the logins through it, whoever sent them, until the 15 minutes are over. The pages that are open go on, and you can still log in at `https://<host>:28462`.
 
 ## Environment variables
 
