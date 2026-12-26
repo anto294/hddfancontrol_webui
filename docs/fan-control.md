@@ -165,7 +165,9 @@ Tried with 2.1.2 and a drive of `scsi_debug` set offline.
   unknown, and its old value alone would leave it in manual mode at the speed of that
   moment. And so does one whose chip refuses the old mode (adt7475 refuses the automatic
   one when its module was loaded again with the output in manual mode): nobody would
-  drive it at its last value.
+  drive it at its last value. But a mode that can only ever be written (no read bit in its
+  permissions) is that of `dell_smm`, on some Dell laptops: 2 gives the fans back to the
+  BIOS, as the documentation of the driver says.
 - At the final stop with `RESTORE_FAN_SETTINGS=false`, the fans stay at full speed
   instead. Every other stop (apply, a mode change) always restores; otherwise the next
   run would save "manual, 255" as the chip's own state and the fans would never go back

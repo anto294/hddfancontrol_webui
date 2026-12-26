@@ -1721,18 +1721,25 @@ def test_writer_with_a_mode_that_is_no_text(fake_sys: Path) -> None:
     assert read(fake_sys, "pwm1_enable") == "1" and read(fake_sys, "pwm1") == "255"
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
-def test_writer_with_an_enable_file_it_cannot_read(fake_sys: Path) -> None:
+@pytest.mark.parametrize(("mode", "given_back"), [(0o644, ("1", "255")), (0o200, ("2", "40"))])
+def test_writer_with_an_enable_file_it_cannot_read(
+    fake_sys: Path, monkeypatch: pytest.MonkeyPatch, mode: int, given_back: tuple[str, str]
+) -> None:
     """An enable file that exists but cannot be read is still switched to manual; giving it back means full speed.
 
     Its old mode is unknown, so restore cannot put it back: writing only the
     old value would leave the fan in manual mode at a speed the chip had
-    picked for that moment, for good.
+    picked for that moment, for good. But the mode of dell_smm can only be
+    written, and its documentation says that 2 gives the fans back to the BIOS.
     """
-    enable = fake_sys / "class/hwmon/hwmon2/pwm1_enable"
-    enable.chmod(0o200)  # writable, not readable
+    enable, read_file = fake_sys / "class/hwmon/hwmon2/pwm1_enable", PwmWriter._read
+    enable.chmod(mode)
+    # Not by its permissions alone: root reads any file here, but not such a one in the real /sys.
+    monkeypatch.setattr(PwmWriter, "_read", lambda self, path: None if path.endswith("_enable") else read_file(self, path))
     writer = PwmWriter(fake_sys)
+    writer.write(PWM1, 200)
     writer.write(PWM1, 40)
-    writer.restore()
     enable.chmod(0o644)
-    assert read(fake_sys, "pwm1_enable") == "1" and read(fake_sys, "pwm1") == "255"
+    assert (read(fake_sys, "pwm1_enable"), read(fake_sys, "pwm1")) == ("1", "40")
+    writer.restore()
+    assert (read(fake_sys, "pwm1_enable"), read(fake_sys, "pwm1")) == given_back
