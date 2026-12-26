@@ -775,7 +775,7 @@ async def test_a_sleeping_drive_is_no_error_any_more(tmp_path: Path, fake_sys: P
     assert f"smart_error:{DRIVE}" in monitor.conditions({})
     answer = {"status": "standby"}
     asleep = (await monitor.refresh_smart())[DRIVE]
-    assert asleep.pop("time") > 0 and asleep == {"status": "standby"}
+    assert asleep == {"status": "standby", "time": asleep["time"]} and asleep["time"] > 0
     assert not [key for key in monitor.conditions({}) if key.startswith("smart")]
     answer = {"status": "warning", "warnings": ["pending_sectors"]}
     await monitor.refresh_smart()
