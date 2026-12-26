@@ -56,8 +56,8 @@ EXIT_OPEN_FAILED = 0x02
 EXIT_SMART_FAILING = 0x08
 # The modes in which smartctl leaves a drive alone (-n standby), as its messages name them; the last one of a SAS drive.
 ASLEEP_MODES = ("STANDBY", "SLEEP", "LOW POWER")
-# A SAS drive that was stopped, as hd-idle does with the command type scsi, is not in such a mode but not ready: smartctl
-# gives up, and says it in its text alone. It says the same of a drive that cannot start any more: sdparm tells which.
+# A SAS drive that was stopped, or a USB enclosure without ATA commands, is in no such mode, but it is not ready: smartctl
+# gives up, and says so in its text alone. It says the same of a drive that cannot start any more: sdparm tells which.
 _NOT_READY = re.compile(r"device is NOT READY|device becoming ready", re.I)
 _STOPPED = re.compile(r"initializing command required|becoming ready|standby|low power", re.I)
 
@@ -192,7 +192,7 @@ def _selftest(data: dict[str, Any]) -> dict[str, Any] | None:
 #   summarize
 # ---------------------------
 def summarize(data: dict[str, Any], exit_code: int) -> dict[str, Any]:
-    """Reduce the JSON of 'smartctl -j -a -l scttemp' to what the web UI shows."""
+    """Reduce the JSON of 'smartctl --json=o -a -l scttemp' to what the web UI shows."""
     if exit_code & (EXIT_COMMAND_FAILED | EXIT_OPEN_FAILED) and "smart_status" not in data:
         return {"status": STATUS_STANDBY} if _asleep(data, exit_code) else {"status": STATUS_ERROR, "messages": _why(data)}
 

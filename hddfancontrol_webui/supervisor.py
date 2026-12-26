@@ -1076,7 +1076,10 @@ class Supervisor:
             names = await asyncio.to_thread(self.hardware.kernel_names)
             kernel = {names.get(drive, drive) for drive in awake}
             awake.update(drive for drive in self.settings.drives if names.get(drive, drive) in kernel)
-        return hdidle_args(self.settings, awake)
+        sas: Collection[str] = ()
+        if self.settings.spin_down_command == "scsi" and self.hardware is not None:
+            sas = self.hardware.sas_drives(self.settings.drives)
+        return hdidle_args(self.settings, awake, sas)
 
     async def keep_awake(self, drives: Collection[str]) -> None:
         """Do not spin these drives down until told otherwise: they run a SMART self-test (Monitor.follow_selftests).

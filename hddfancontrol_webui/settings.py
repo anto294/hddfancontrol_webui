@@ -73,6 +73,10 @@ _INTERVAL = re.compile(r"\s*([0-9]{1,9})\s*(s|sec|secs|m|min|mins|h|hr|hrs)?\s*"
 _INTERVAL_FACTORS = {"": 1, "s": 1, "sec": 1, "secs": 1, "m": 60, "min": 60, "mins": 60, "h": 3600, "hr": 3600, "hrs": 3600}
 _FALSE = ("0", "false", "no", "off", "")
 
+# The power condition that hd-idle asks of a SAS drive (-p): STANDBY, from which it wakes up when it is read. Without one
+# hd-idle stops the drive, and behind most controllers Linux does not start it again: every access is an I/O error.
+SCSI_STANDBY = "3"
+
 MAX_INTERVAL_S = 3600
 MAX_AVERAGE = 100
 MAX_SPIN_DOWN_S = 86400
@@ -791,14 +795,15 @@ def hddfancontrol_args(settings: Settings, temp_log: Path | None, measure_only: 
 # ---------------------------
 #   hdidle_args
 # ---------------------------
-def hdidle_args(settings: Settings, awake: Collection[str] = ()) -> list[str] | None:
+def hdidle_args(settings: Settings, awake: Collection[str] = (), sas: Collection[str] = ()) -> list[str] | None:
     """Build the arguments of hd-idle, or None when it must not run.
 
     hd-idle watches every disk of the system with its default idle time, so
     the default is set to 0 and only the chosen drives get a spin-down time,
     their own or the common one. A drive with 0 never spins down, nor does
     one of awake for now. Drives given as an interface name ('ata') are not
-    files, and hd-idle cannot use them.
+    files, and hd-idle cannot use them. sas are those that speak SCSI
+    themselves (Hardware.sas_drives): they go in standby, and are not stopped.
     """
     drives = [(d, settings.spin_down_of(d)) for d in settings.drives if d.startswith("/") and d not in awake]
     drives = [(d, seconds) for d, seconds in drives if seconds > 0]
@@ -809,6 +814,8 @@ def hdidle_args(settings: Settings, awake: Collection[str] = ()) -> list[str] | 
         args.append("-d")
     for drive, seconds in drives:
         args += ["-a", drive, "-i", str(seconds), "-c", settings.spin_down_command]
+        if settings.spin_down_command == "scsi" and drive in sas:
+            args += ["-p", SCSI_STANDBY]
     return args
 
 

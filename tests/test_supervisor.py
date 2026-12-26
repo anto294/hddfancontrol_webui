@@ -172,6 +172,29 @@ async def test_old_temperature_logs_are_deleted_at_the_start(
     await supervisor.stop()
 
 
+async def test_hd_idle_puts_a_sas_drive_in_standby(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker
+) -> None:
+    """Stopped, as a SATA drive is, most controllers would not start it again when it is read (Hardware.sas_drives)."""
+    sda, other = "/dev/disk/by-id/wwn-0x5000c500e0000001", "/dev/disk/by-id/nvme-Samsung_980_S64"
+    (fake_sys / "class/block/sda/device/vendor").write_text("SEAGATE \n")
+    supervisor = Supervisor(
+        SettingsStore(tmp_path / "config", {}),
+        LogBuffer(echo=False),
+        None,
+        FanController(PwmWriter(fake_sys), lambda: None, lambda _: None),
+        hddfancontrol=make_script("hddfancontrol", FAKE_HDDFANCONTROL),
+        hdidle=make_script("hd-idle", "time.sleep(60)"),
+        hardware=Hardware(fake_dev, fake_sys),
+    )
+    await supervisor.apply(from_dict({**CONFIG, "drives": [sda, other], "spin_down_command": "scsi"}))
+    first, second = ["-a", sda, "-i", "600", "-c", "scsi", "-p", "3"], ["-a", other, "-i", "600", "-c", "scsi"]
+    assert supervisor.hdidle.args == ["-i", "0", *first, *second]
+    await supervisor.keep_awake([other])
+    assert supervisor.hdidle.args == ["-i", "0", *first]
+    await supervisor.stop()
+
+
 async def test_hd_idle_leaves_a_drive_under_test_alone(
     tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker
 ) -> None:

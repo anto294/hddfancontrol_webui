@@ -514,6 +514,25 @@ sleep: on those kernels nothing changes. Checked on Linux 6.12 and 7.3 with fake
 drives (`scsi_debug`) in eight layouts, with partitions, LVM, thin volumes and LUKS. To
 drop when a release of hd-idle has it. (2026-12-24)
 
+**A SAS drive goes in standby, and is not stopped.** With the command type `scsi`
+hd-idle sends START STOP UNIT, which stops a drive for good unless a power condition
+comes with it. Linux starts a stopped drive again only where the driver of the
+controller asks for it (`allow_restart`): for SATA drives, for USB ones (`usb-storage`),
+and for SAS ones with `libsas` and `smartpqi`, but not with `mpt3sas` (LSI and Broadcom,
+the usual controller of a NAS), `megaraid_sas`, `hpsa` and `aacraid` (read in Linux
+6.12). There the first access after the idle time was an I/O error, and so was every one
+after it, which can throw the drive out of its pool. The documentation of hd-idle says
+so and advises `-p 3`, and its users found the same (issues 92 and 122, with LSI
+controllers). Rejected: `-p 3` for every drive, since Linux refuses a power condition
+for a SATA drive, and a USB bridge may not know it; `allow_restart` set by the web UI,
+since that start is a repair of the kernel, which holds up every drive of the
+controller, and goes on to resets when the drive has not started within 10 seconds,
+twice; a command type of its own for SAS, since those who had chosen `scsi`, as the page
+advised, would have kept the errors. Tried on Linux 7.3 with `scsi_debug`: a drive that
+hd-idle stopped gives an I/O error, and one with `allow_restart` is read. A drive that
+refuses the standby, as `scsi_debug` does, goes on spinning, and hd-idle says so in the
+log. The standby itself was not tried, nor any real SAS drive. (2026-12-26)
+
 **A fan chip without a driver is a note in the Fans tab, shown only when nothing reads
 the chip.** Why: a motherboard with two fan chips showed three outputs at 0 RPM and no
 reason, while the BIOS showed every fan (issue 21); the scan had seen the other chip and
@@ -678,14 +697,15 @@ hddfancontrol 2.1.2). With one file it renames nothing. The option is as old as 
 **SMART with `-n standby`.** Why: reading SMART must never be the reason a drive spins
 up. A sleeping drive keeps its previous data. (2026-11-16)
 
-**sdparm says whether a SAS drive that is not ready only sleeps.** hd-idle stops a SAS
-drive with START STOP UNIT, and smartctl then gives up with "device is NOT READY (e.g.
-spun down, busy)", in its text and in no message of its JSON: every reading of a sleeping
-drive was an alert, without a reason. Why sdparm: smartctl says the same of a drive that
-cannot start any more, and that one must not pass for asleep, for good and in silence. The
-additional sense tells them apart, and hddfancontrol needs sdparm for these drives anyway.
-Tried with smartctl 7.5, sdparm 1.12 and a drive of `scsi_debug`: awake, stopped, and with
-the sense of a broken one. Not tried on a real SAS drive. (2026-12-26)
+**sdparm says whether a SAS drive that is not ready only sleeps.** Of a SAS drive that
+was stopped, or a USB enclosure without ATA commands, smartctl gives up with "device is
+NOT READY (e.g. spun down, busy)", in its text and in no message of its JSON: every
+reading of a sleeping drive was an alert, without a reason. Why sdparm: smartctl says
+the same of a drive that cannot start any more, and that one must not pass for asleep,
+for good and in silence. The additional sense tells them apart, and hddfancontrol needs
+sdparm for these drives anyway. Tried with smartctl 7.5, sdparm 1.12 and a drive of
+`scsi_debug`: awake, stopped, and with the sense of a broken one. Not tried on a real
+SAS drive. (2026-12-26)
 
 **A drive that runs a self-test is not spun down.** Why: a long test takes hours and does
 no I/O that hd-idle could see, so with the default spin-down time (600 s) the drive was

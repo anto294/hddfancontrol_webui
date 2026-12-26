@@ -76,12 +76,17 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   right after it one that all was well. The same happened on a board without a battery for
   its clock, when the network set the time after the start. The fans run at full speed
   until the next measure as before.
-- **A SAS drive that sleeps is no longer an alert.** hd-idle stops a SAS drive in another way
-  than a SATA one, and smartctl then says only that it is not ready. Each scheduled SMART
-  reading that found one asleep raised "the SMART data cannot be read ()", without a reason,
-  and its card lost the last data; and a scheduled self-test was sent to it. Now it is left
-  alone, like the others. A SAS drive that is not ready because it cannot start any more is
-  still an alert, which now says why.
+- **A SAS drive that was spun down wakes up again.** With the command type `scsi`, hd-idle
+  stopped it, and behind most controllers (LSI and Broadcom among them) Linux does not start
+  a stopped SAS drive again: whatever read it after the idle time got an I/O error, and the
+  drive could drop out of its pool. Now it goes in standby, as hd-idle advises, and wakes up
+  by itself in some seconds. If you spin SAS drives down, update, and restart the host if one
+  of them no longer answers. Nothing changes for SATA drives and USB enclosures.
+- **A SAS drive that sleeps is no longer an alert.** Each scheduled SMART reading that found
+  one stopped raised "the SMART data cannot be read ()", without a reason, and its card lost
+  the last data; and a scheduled self-test was sent to it. The same for a USB enclosure that
+  takes no ATA commands. Now they are left alone, like the others. A SAS drive that is not
+  ready because it cannot start any more is still an alert, which now says why.
 - **An odd answer of one drive no longer keeps the others from being read.** When the web
   UI could not make sense of the SMART data of a drive, those after it were not read, and
   one that began to fail raised no alert. Now it is an error of that drive alone.

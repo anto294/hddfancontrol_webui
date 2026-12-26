@@ -163,6 +163,8 @@ def test_drive_connection(tmp_path: Path) -> None:
         "sda": ("0000:00:17.0", "ahci", "ata3/host2/target2:0:0/2:0:0:0/block/sda"),
         "sdb": ("0000:01:00.0", "mpt3sas", "host0/port-0:0/end_device-0:0/target0:0:0/0:0:0:0/block/sdb"),
         "sdc": ("0000:00:14.0", "xhci_hcd", "usb2/2-1/2-1:1.0/host6/target6:0:0/6:0:0:0/block/sdc"),
+        "sdd": ("0000:01:00.0", "mpt3sas", "host0/port-0:1/end_device-0:1/target0:0:1/0:0:1:0/block/sdd"),
+        "sde": ("0000:03:00.0", "megaraid_sas", "host7/target7:2:0/7:2:0:0/block/sde"),
         "nvme0n1": ("0000:02:00.0", "nvme", "nvme/nvme0/nvme0n1"),
     }
     for name, (address, driver, rest) in places.items():
@@ -170,7 +172,8 @@ def test_drive_connection(tmp_path: Path) -> None:
         place = pci / rest
         place.mkdir(parents=True)
         (drivers / driver).mkdir(parents=True, exist_ok=True)
-        (pci / "driver").symlink_to(drivers / driver)
+        if not (pci / "driver").exists():
+            (pci / "driver").symlink_to(drivers / driver)
         (sys_root / "class" / "block").mkdir(parents=True, exist_ok=True)
         (sys_root / "class" / "block" / name).symlink_to(place)
         (dev_root / name).write_text("")
@@ -185,8 +188,24 @@ def test_drive_connection(tmp_path: Path) -> None:
         "sda": ("sata", "ahci", ""),
         "sdb": ("sas", "mpt3sas", ""),
         "sdc": ("usb", "xhci_hcd", ""),
+        "sdd": ("sas", "mpt3sas", ""),
+        "sde": ("", "megaraid_sas", ""),
         "nvme0n1": ("nvme", "nvme", "8.0 GT/s PCIe x4"),
     }
+    # Those that speak SCSI themselves: not a SATA drive on the same controller, nor one behind a USB bridge.
+    for name, vendor in {
+        "sda": "ATA     ",
+        "sdb": "SEAGATE ",
+        "sdc": "WD      ",
+        "sdd": "ATA     ",
+        "sde": "HGST    ",
+    }.items():
+        device = (sys_root / "class" / "block" / name).resolve() / "device"
+        device.mkdir()
+        (device / "vendor").write_text(f"{vendor}\n")
+    paths = [f"/dev/disk/by-id/id-{name}" for name in places]
+    sas = Hardware(dev_root, sys_root).sas_drives([*paths, "/dev/sdb", "/dev/disk/by-id/gone", "ata"])
+    assert sas == {"/dev/disk/by-id/id-sdb", "/dev/sdb", "/dev/disk/by-id/id-sde"}
 
 
 def test_kernel_names(fake_sys: Path, fake_dev: Path) -> None:

@@ -377,6 +377,15 @@ spin-down time; a drive with 0 never spins down. Drives given as an interface na
 files, and hd-idle cannot use them. While a drive runs a SMART self-test, hd-idle runs
 without it (`Supervisor.keep_awake`, [monitoring.md](monitoring.md)).
 
+With the command type `scsi`, a drive that speaks SCSI itself, as a SAS drive does, gets
+`-p 3` too (`SCSI_STANDBY`): the power condition STANDBY, from which it wakes up by itself
+when it is read or written. Without it hd-idle stops the drive, and most controllers leave
+it so: every access is an I/O error until somebody starts it
+([why](decisions.md#fan-control)). `Hardware.sas_drives` finds these drives in `/sys`: not
+those with the vendor `ATA`, which are SATA drives whatever they hang on, nor those behind
+USB or FireWire, whose bridge takes the command. These are stopped, and started again when
+they are used. A SAS drive that refuses the standby goes on spinning, and hd-idle logs it.
+
 hd-idle tells whether a drive is in use from the counters of `/proc/diskstats`. The one in
 the image and in the bare metal tarball is 1.21 with one change
 ([`packaging/hd-idle.patch`](../packaging/hd-idle.patch), applied by the Dockerfile): it

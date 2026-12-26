@@ -210,7 +210,7 @@ These hold in every mode, whatever the settings:
 
 ## Spin-down
 
-hd-idle spins the chosen drives down after an idle time. One time applies to every drive, and the drive list of **Settings** can set another per drive, where 0 keeps that drive spinning. Drives that are not chosen are never spun down. Use `scsi` as the command type for SAS drives and for USB enclosures that do not pass ATA commands.
+hd-idle spins the chosen drives down after an idle time. One time applies to every drive, and the drive list of **Settings** can set another per drive, where 0 keeps that drive spinning. Drives that are not chosen are never spun down. Use `scsi` as the command type for SAS drives and for USB enclosures that do not pass ATA commands. A SAS drive goes in standby and wakes up by itself when something uses it, which takes some seconds.
 
 **Keep `/config` off the drives that have to sleep.** The web UI writes the temperatures and the history there two or three times a minute, so the drive that holds it, and with it every drive of its pool, never becomes idle. An SSD or the system drive will do.
 

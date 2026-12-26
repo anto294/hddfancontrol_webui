@@ -72,11 +72,11 @@ the button off meanwhile and reads `GET /api/smart` when it is over.
   `/metrics` its `smart_ok` is 0 with the status `missing`.
 - `-n standby` never wakes a sleeping drive: it keeps its previous data, marked
   `asleep`, but not an error of the reading before, which is over when it answers that
-  it sleeps. A SAS drive that hd-idle stopped is only "NOT READY" for smartctl, which
-  says so in its text (`--json=o` adds it to the JSON) and says the same of one that
-  cannot start any more. `sdparm -v --command=ready` tells which (`_not_ready`):
-  "initializing command required" is a drive that was stopped, any other reason is an
-  error, and the alert names it.
+  it sleeps. A SAS drive that was stopped, or a USB enclosure without ATA commands, is
+  only "NOT READY" for smartctl, which says so in its text (`--json=o` adds it to the
+  JSON) and says the same of one that cannot start any more. `sdparm -v --command=ready`
+  tells which (`_not_ready`): "initializing command required" is a drive that was
+  stopped, any other reason is an error, and the alert names it.
 - `summarize` keeps what the page shows and the attribute table; warnings are codes
   translated by the page (`smart.warn.<code>`).
 - `-l scttemp` gives the temperature limits the drive itself recommends, shown as a
