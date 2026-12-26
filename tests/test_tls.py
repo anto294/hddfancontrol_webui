@@ -60,6 +60,38 @@ def test_openssl_fails(tmp_path: Path) -> None:
     failing.write_text("not a script")
     with pytest.raises(TlsError, match="cannot make"):
         make_certificate(tmp_path / "c.pem", tmp_path / "k.pem", str(failing))
+    failing.write_text("#!/bin/sh\nexit 0\n")
+    with pytest.raises(TlsError, match="openssl ended with 0"):  # and printed nothing
+        make_certificate(tmp_path / "c.pem", tmp_path / "k.pem", str(failing))
+    assert not (tmp_path / "c.pem").exists() and not (tmp_path / "k.pem").exists()
+
+
+@needs_openssl
+def test_a_pair_left_empty_is_made_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """openssl left two empty files on a full disk, without an error: HTTPS was off at every start from then on."""
+    folder = tmp_path / "tls"
+    folder.mkdir()
+    for names in (["cert.pem", "key.pem"], ["cert.pem"], ["key.pem"]):
+        for name in names:
+            (folder / name).write_text("")
+        assert isinstance(ssl_context(tmp_path), ssl.SSLContext), names
+        (folder / "cert.pem").unlink()
+    (folder / "key.pem").unlink()
+
+    def full(path: Path, text: str) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(tls, "write_atomic", full)
+        with pytest.raises(TlsError, match="cannot write the certificate: .*No space left"):
+            ssl_context(tmp_path)
+    assert list(folder.iterdir()) == []
+    assert isinstance(ssl_context(tmp_path), ssl.SSLContext)  # there is room again
+    # Two files that hold something may be the user's: they are never replaced.
+    (folder / "key.pem").write_text("nothing")
+    with pytest.raises(TlsError, match="delete both"):
+        ssl_context(tmp_path)
+    assert (folder / "key.pem").read_text() == "nothing"
 
 
 @needs_openssl

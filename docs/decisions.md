@@ -928,6 +928,13 @@ address for every ten tries at full speed. (2026-11-20)
 HTTPS share one port. Why: encrypted by default without any setup; HSTS would lock users
 out of a self-signed certificate for good. (0.7.0/0.9.0, 2026-11-17)
 
+**The gateway writes the self-signed certificate that `openssl` prints.** Why: on a full
+disk `openssl` ends as if all were well, and leaves two empty files. They were there, so
+they were never made again, and HTTPS was off for good; without their folder the gateway
+ended, over and over. Written like the other files of `/config`, they are whole or not
+there. A pair that holds something but cannot be loaded is left alone: whoever put a
+certificate of their own in that folder must not lose its key. (2026-12-26)
+
 **A certificate given as a symbolic link is copied, after a check of every step.** Why:
 certbot gives its certificates as links (`live/` to `archive/`), and refusing a last link
 left HTTPS off for a reason hard to guess. The link was refused because a gateway taken

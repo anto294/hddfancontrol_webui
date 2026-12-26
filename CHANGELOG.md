@@ -161,6 +161,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **The drives are measured at least every minute while you move the fans by hand, and
   during a PWM test**, which could be over before the first measure of a long **Interval**:
   no hot drive would have stopped it.
+- **HTTPS comes back after a first start on a full disk.** The two files of the self-signed
+  certificate were left empty there, and nothing made them again: the web UI stayed without
+  HTTPS at every start, until somebody deleted them by hand. A power cut right after the
+  first start could do the same. Now an empty certificate is made again, and with the disk
+  still full the web UI starts over plain HTTP, as it says in the log.
 - **With a full `/config` the summary is sent once.** The web UI could not write down
   that it had sent it, and sent it again every 30 seconds until there was room. In the
   same way a scheduled short self-test started again as soon as the one before was over,

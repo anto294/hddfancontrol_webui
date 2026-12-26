@@ -141,6 +141,11 @@ A pair that is not copied is passed as given, and HTTPS stays off unless the gat
 read it as its own user. The copy is made at start, so a renewed certificate needs a
 restart.
 
+The self-signed pair is printed by `openssl` and written by the gateway, each file whole
+or not at all (`write_atomic`). A file that is empty counts as missing, and with one of
+them missing the pair is made again. Two files that hold something are never replaced,
+since they may be the user's: when they cannot be loaded, the log says to delete them.
+
 `DualListener` serves HTTP and HTTPS on the same port: it peeks at the first byte of
 each connection, and `0x16` (a TLS handshake) goes to TLS. There is no HSTS on purpose:
 it would lock users out of a self-signed certificate. A certificate that fails leaves
