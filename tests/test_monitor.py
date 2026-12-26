@@ -208,10 +208,14 @@ async def test_loops_survive_errors(tmp_path: Path, fake_sys: Path, fake_dev: Pa
     async def reader(device: str) -> dict[str, Any]:
         raise RuntimeError("smartctl broke")
 
+    async def keep_awake(_: frozenset[str]) -> None:
+        raise RuntimeError("no hd-idle")
+
     monkeypatch.setattr(monitor_module.asyncio, "sleep", quick)
     lines: list[str] = []
     monitor = make_monitor(tmp_path, fake_sys, fake_dev, from_dict({"drives": [DRIVE]}), reader)
     monitor._log = lines.append
+    monitor._keep_awake = keep_awake
     updates: list[Any] = []
 
     class FakeAlerts:
@@ -243,11 +247,44 @@ async def test_loops_survive_errors(tmp_path: Path, fake_sys: Path, fake_dev: Pa
     assert all(not task.done() for task in monitor._tasks)
     assert sum("recording failed" in line for line in lines) == 1
     assert sum("SMART refresh failed" in line for line in lines) == 1
+    assert sum("reading the SMART data of ata-ST4000VN006-3CW104_ZW627CWW failed" in line for line in lines) == 1
     assert len(updates) > 1  # the alerts ran although recording failed
     broken["on"] = False
     await until(lambda: any("recording works again" in line for line in lines))
     assert any("recording works again" in line for line in lines)
     await monitor.stop()
+    monitor.history.close()
+
+
+async def test_one_drive_never_keeps_the_others_from_being_read(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """A reading that ends with an error nobody expects (an answer of smartctl like no other) is that drive's alone.
+
+    It ended the round: the drives after it were not read, and one that
+    began to fail raised no alert.
+    """
+    odd, failing = DRIVE, "/dev/disk/by-id/nvme-Samsung_980_S64"
+    broken = {"on": True}
+
+    async def reader(device: str) -> dict[str, Any]:
+        if device == odd and broken["on"]:
+            raise AttributeError("'NoneType' object has no attribute 'get'")
+        return {"status": "failing" if device == failing else "ok", "model": "M"}
+
+    lines: list[str] = []
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, from_dict({"monitor_drives": [odd, failing]}), reader)
+    monitor._log = lines.append
+    await monitor.refresh_smart()
+    await monitor.refresh_smart()
+    assert {device: data["status"] for device, data in monitor.smart().items()} == {odd: "error", failing: "failing"}
+    assert {kind for kind, _ in monitor.conditions({}).values()} == {"smart_error", "smart_failing"}
+    assert [line for line in lines if "failed" in line] == [
+        f"ERROR: reading the SMART data of {Path(odd).name} failed, trying again: "
+        "AttributeError: 'NoneType' object has no attribute 'get'"
+    ]
+    broken["on"] = False
+    await monitor.refresh_smart()
+    assert monitor.smart()[odd]["status"] == "ok"
+    assert lines[-1] == f"reading the SMART data of {Path(odd).name} works again"
     monitor.history.close()
 
 

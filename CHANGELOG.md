@@ -46,6 +46,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   more than ten minutes the alert was over ten minutes after each measure and began again
   at the next: every time an urgent notification, and one that said that all was well with
   the drive as hot as before.
+- **An odd answer of one drive no longer keeps the others from being read.** When the web
+  UI could not make sense of the SMART data of a drive, those after it were not read, and
+  one that began to fail raised no alert. Now it is an error of that drive alone.
 - **With a full `/config` the summary is sent once.** The web UI could not write down
   that it had sent it, and sent it again every 30 seconds until there was room. In the
   same way a scheduled short self-test started again as soon as the one before was over,

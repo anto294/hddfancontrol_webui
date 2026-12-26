@@ -66,7 +66,7 @@ def parse_line(line: str) -> dict[str, Any] | None:
                 return None
             temps[str(measure["device"])] = temp
             measures.append([str(measure["device"]), temp])
-    except (ValueError, KeyError, TypeError, AttributeError):
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError):  # OverflowError: a number of 400 digits
         return None
     if time.tzinfo is None:
         time = time.replace(tzinfo=UTC)

@@ -27,7 +27,7 @@ def test_parse_line() -> None:
     assert parse_line("not json") is None
     # A value that is no finite number would slip past every maximum (NaN >= 65 is false): the line is not a sample,
     # so a run of them ends in the stale failsafe, never in a drive left out.
-    for bad in ("NaN", "Infinity", "-Infinity", '"nan"', '"inf"'):
+    for bad in ("NaN", "Infinity", "-Infinity", '"nan"', '"inf"', "9" * 400):  # the last one is too large for a float
         text = '{"time_utc": "2026-02-13T12:50:01Z", "measures": [{"device": "sda", "temp_celcius": %s}]}' % bad
         assert parse_line(text) is None, bad
     assert parse_line('{"time_utc": "2026-02-13T12:50:01"}') is None

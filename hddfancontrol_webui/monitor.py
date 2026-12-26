@@ -868,7 +868,13 @@ class Monitor:
         """Read the SMART data of these drives and keep it, and note which run a self-test. _smart_lock is held."""
         previous = await asyncio.to_thread(self.smart)
         for device in devices:
-            data = await self._smart_reader(device)
+            job = f"reading the SMART data of {os.path.basename(device)}"
+            try:
+                data = await self._smart_reader(device)
+                self._worked(job)
+            except Exception as err:  # one drive never keeps the others from being read
+                self._failed(job, err)
+                data = {"status": STATUS_ERROR, "messages": [f"{type(err).__name__}: {err}"]}
             self._note_test(device, data, now)
             if data.get("status") == STATUS_STANDBY and device in previous:
                 old = previous[device]

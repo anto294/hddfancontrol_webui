@@ -1709,6 +1709,17 @@ async def test_a_sample_from_the_future_is_stale(fake_sys: Path, fast: None) -> 
     assert fancontrol._is_stale(None, 120.0) and fancontrol._is_stale(121.0, 120.0)
 
 
+def test_writer_with_a_mode_that_is_no_text(fake_sys: Path) -> None:
+    """Bytes that are no text are no mode: the output is taken and given back like one whose mode cannot be read."""
+    enable = fake_sys / "class/hwmon/hwmon2/pwm1_enable"
+    enable.write_bytes(b"\xff\xfe\n")
+    writer = PwmWriter(fake_sys)
+    writer.write(PWM1, 40)
+    assert read(fake_sys, "pwm1_enable") == "1" and read(fake_sys, "pwm1") == "40"
+    writer.restore()
+    assert read(fake_sys, "pwm1_enable") == "1" and read(fake_sys, "pwm1") == "255"
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
 def test_writer_with_an_enable_file_it_cannot_read(fake_sys: Path) -> None:
     """An enable file that exists but cannot be read is still switched to manual; giving it back means full speed.

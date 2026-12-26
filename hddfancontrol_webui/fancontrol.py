@@ -405,10 +405,10 @@ class PwmWriter:
         return self._sys / path.removeprefix("/sys/")
 
     def _read(self, path: str) -> str | None:
-        """Read a sysfs file, or None."""
+        """Read a sysfs file, or None (also when it holds no text)."""
         try:
             return self._file(path).read_text(encoding="utf-8").strip()
-        except OSError:
+        except (OSError, ValueError):
             return None
 
     def _where(self, path: str) -> str | None:
