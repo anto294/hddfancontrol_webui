@@ -9,6 +9,14 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- **The web UI starts also when `/config` is full or read only.** It ended at once, over
+  and over, and nobody controlled the fans: a NAS that was started again with a full pool
+  had neither the page nor the fan control. And a history that could not be opened for now
+  was taken for corrupt, and set aside as `history.db.corrupt-…` though nothing was wrong
+  with it. Now the web UI starts without the history, which goes on by itself once there is
+  room. The fans run at full speed meanwhile, since the drive temperatures cannot be written
+  there, and a banner says why, also when `/config` fills up later. A full disk under `/tmp`
+  does not stop the start any more either.
 - **The fans are controlled, and given back at the stop, also when the disk of `/config`
   does not answer** (its pool is suspended, for example, or its NFS server is gone). The
   web UI could end up waiting for that disk with all the rest of its work: the fans kept

@@ -19,7 +19,8 @@ Every method blocks, and the web server calls them from worker threads. The
 database itself is used by one thread of its own (storage.DiskThread), which
 nobody waits for longer than PATIENCE_S: when the disk of /config does not
 answer they raise sqlite3.OperationalError, and the alerts, the page and the
-rest go on without the history.
+rest go on without the history. So they do from the start when the database
+cannot be opened (a /config that is full or read only): each use tries again.
 """
 
 from __future__ import annotations
@@ -47,6 +48,10 @@ PATIENCE_S = 30.0
 LONG_PATIENCE_S = 120.0
 
 KINDS = ("temp", "pwm", "rpm")
+
+# What SQLite answers for a file that is no history of ours, now or ever: damaged, no database, or with other tables.
+# Anything else is about the disk or about somebody who has the file open: it may be over at the next try.
+_NOT_A_HISTORY = (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB, sqlite3.SQLITE_ERROR)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS series (
@@ -150,32 +155,60 @@ class History:
     """Store and read the samples."""
 
     def __init__(self, path: Path) -> None:
-        """Open, or create, the database; a corrupt one is set aside and a new one made.
+        """Open, or create, the database. When it cannot be used now, the error is logged and every use tries again.
 
-        The history is not worth a core that does not start: a file that
-        SQLite cannot open (a power cut on a bad disk, a stray copy) is
-        renamed history.db.corrupt-<time>, with its -wal and -shm files,
-        and the error is logged.
+        The history is not worth a core that does not start: it controls
+        the fans, and a NAS may well start with a /config that is full.
         """
-        path.parent.mkdir(parents=True, exist_ok=True)
+        self._path = path
         self._disk = DiskThread("history", PATIENCE_S)
         self._series: dict[tuple[str, str], int] = {}
+        self._connection: sqlite3.Connection | None = None
         try:
-            self._db = self._open(path)
-        except sqlite3.DatabaseError as err:
-            stamp = time.strftime("%Y%m%d-%H%M%S")
-            for suffix in ("", "-wal", "-shm"):
-                part = path.with_name(path.name + suffix)
-                if part.exists():
-                    part.rename(path.with_name(f"{path.name}.corrupt-{stamp}{suffix}"))
-            _LOGGER.error(
-                "%s is corrupt (%s): set aside as %s.corrupt-%s, starting a new history", path, err, path.name, stamp
-            )
-            self._series.clear()
-            self._db = self._open(path)
+            self._connection = self._connect()
+        except sqlite3.Error as err:
+            _LOGGER.error("%s cannot be used: %s. The web UI goes on without the history, and tries again", path, err)
+
+    @property
+    def _db(self) -> sqlite3.Connection:
+        """The database, opened now when it could not be before. Raises sqlite3.Error. Only for the disk thread."""
+        if self._connection is None:
+            self._connection = self._connect()
+            _LOGGER.info("%s can be used now: the history goes on", self._path)
+        return self._connection
+
+    def _connect(self) -> sqlite3.Connection:
+        """Open, or create, the database; a corrupt one is set aside and a new one made. Raises sqlite3.Error.
+
+        A file that is no history (a power cut on a bad disk, a stray copy)
+        is renamed history.db.corrupt-<time>, with its -wal and -shm files,
+        and the error is logged. One that only cannot be used now stays: the
+        disk is full or read only, or another program has it.
+        """
+        path = self._path
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                return self._open(path)
+            except sqlite3.DatabaseError as err:
+                code = getattr(err, "sqlite_errorcode", None)  # None: a text that Python cannot decode
+                if code is not None and code & 0xFF not in _NOT_A_HISTORY:  # the low byte of an extended code
+                    raise
+                stamp = time.strftime("%Y%m%d-%H%M%S")
+                for suffix in ("", "-wal", "-shm"):
+                    part = path.with_name(path.name + suffix)
+                    if part.exists():
+                        part.rename(path.with_name(f"{path.name}.corrupt-{stamp}{suffix}"))
+                _LOGGER.error(
+                    "%s is corrupt (%s): set aside as %s.corrupt-%s, starting a new history", path, err, path.name, stamp
+                )
+            return self._open(path)
+        except OSError as err:  # the folder cannot be made, or the file cannot be renamed
+            raise sqlite3.OperationalError(str(err)) from err
 
     def _open(self, path: Path) -> sqlite3.Connection:
         """Connect to the database, set it up and read the series. Raises sqlite3.DatabaseError."""
+        self._series.clear()
         db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         try:
             # WAL writes a sample without waiting for the disk; NORMAL is safe with WAL.
@@ -191,14 +224,15 @@ class History:
 
     @_on_disk()
     def close(self) -> None:
-        """Close the database."""
-        self._db.close()
+        """Close the database, if it is open."""
+        if self._connection is not None:
+            self._connection.close()
 
     def _series_id(self, kind: str, name: str) -> int:
         """Return the id of a series, creating it the first time. Only for the methods that run on the disk thread."""
-        key = (kind, name)
+        key, db = (kind, name), self._db  # first: opened only now, it reads the series that the file has
         if key not in self._series:
-            cursor = self._db.execute("INSERT INTO series (kind, name) VALUES (?, ?)", key)
+            cursor = db.execute("INSERT INTO series (kind, name) VALUES (?, ?)", key)
             if cursor.lastrowid is None:
                 raise sqlite3.DatabaseError(f"No id for the series {key}")
             self._series[key] = cursor.lastrowid

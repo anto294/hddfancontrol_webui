@@ -2,7 +2,8 @@
 
 Its event loop controls the fans, and stands still while it opens a file or
 starts a program whose disk does not answer (docs/decisions.md). So once the
-web UI works it may do neither, whatever happens: threads do.
+web UI works it may do neither, whatever happens: threads do. And it starts,
+and controls the fans, whatever /config is like.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -25,9 +26,20 @@ import aiohttp
 import pytest
 from conftest import ScriptMaker
 
+from hddfancontrol_webui.history import History
+
 DRIVE = "/dev/disk/by-id/ata-ST4000VN006-3CW104_ZW627CWW"
 PWM1 = "/sys/class/hwmon/hwmon2/pwm1"
 REPO = Path(__file__).parent.parent
+SETTINGS = {
+    "drives": [DRIVE],
+    "monitor_drives": [DRIVE],
+    "pwms": [{"path": PWM1, "start": 80, "stop": 60}],
+    "interval_s": 1,
+    "drive_temp_min": 35,
+    "drive_temp_max": 50,
+    "notify_url": "http://192.0.2.1/x",
+}
 
 # The core with these trees, faster loops, and a list of what its event loop opens from the end of the start to when the
 # fans have been given back. SIGUSR1 makes it stand still; while the file "fails" is there, no sample can be recorded.
@@ -45,9 +57,9 @@ def hook(event, args):
             if not str(args[0]).startswith(fine):
                 opened.append(f"{event} {args[0]}")
 
-async def startup(*args):
+async def startup(*args, **more):
     global watching
-    await start(*args)
+    await start(*args, **more)
     asyncio.get_running_loop().add_signal_handler(signal.SIGUSR1, time.sleep, 1.5)
     watching = True
 
@@ -66,7 +78,9 @@ core.startup, supervisor.Supervisor.release_fans, history.History.record = start
 core.Hardware = functools.partial(hardware.Hardware, base / "dev", base / "sys")
 core.PwmWriter = functools.partial(core.PwmWriter, base / "sys")
 hardware._IS_DRIVE_NODE = stat.S_ISREG
+core.Supervisor = functools.partial(supervisor.Supervisor, place_period=0.2)
 monitor.RECORD_PERIOD = monitor.SMART_CHECK_PERIOD = 0.2
+core.CONFIG_RETRY_S = supervisor.RESTART_DELAY_MIN = 0.2
 watchdog.BEAT_S, watchdog.PATIENCE_S = 0.1, 0.5
 sys.addaudithook(hook)
 core.main()
@@ -107,12 +121,17 @@ async def until(what: Callable[[], Any], seconds: float = 20.0) -> Any:
     return found
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="as root the gateway needs the user of the image")
-async def test_the_event_loop_opens_no_file(
-    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, short_path: Path
-) -> None:
-    """Every request of the page, a failing drive, a database that fails, a loop that stands still, and the stop."""
-    (tmp_path / "temp").write_text("36")
+# Asks the core for something and expects this status, as the gateway does: ask(method, url, body, status).
+Ask = Callable[..., Awaitable[Any]]
+
+
+@contextlib.asynccontextmanager
+async def running_core(tmp_path: Path, make_script: ScriptMaker, short_path: Path) -> AsyncIterator[tuple[Ask, Path, Any]]:
+    """Run the core with its /config in tmp_path: how to ask it for something, its log, and its process.
+
+    At the end it is stopped with SIGTERM. The event loop must have opened
+    no file, and every fan is as its chip had it.
+    """
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -142,59 +161,98 @@ async def test_the_event_loop_opens_no_file(
             stderr=subprocess.STDOUT,
             start_new_session=True,
         )
-    fan = fake_sys / "class/hwmon/hwmon2/pwm1"
     try:
-        path = await until(lambda: next(short_path.glob("*/core.sock"), None))
+        path = await until(lambda: next(short_path.glob("*/core.sock"), None) or core.poll() is not None)
+        assert isinstance(path, Path), log.read_text()
         async with aiohttp.ClientSession(connector=aiohttp.UnixConnector(str(path))) as session:
 
-            async def ask(method: str, url: str, body: Any = None) -> Any:
+            async def ask(method: str, url: str, body: Any = None, status: int = 200) -> Any:
                 async with session.request(method, f"http://core/api/{url}", json=body) as answer:
                     text = await answer.text()
-                    assert answer.status < 300, (method, url, answer.status, text)
+                    assert answer.status // 100 == status // 100, (method, url, answer.status, text)
                     return json.loads(text) if "json" in answer.content_type else text
 
-            settings = {"drives": [DRIVE], "monitor_drives": [DRIVE], "pwms": [{"path": PWM1, "start": 80, "stop": 60}]}
-            settings |= {"interval_s": 1, "drive_temp_min": 35, "drive_temp_max": 50, "notify_url": "http://192.0.2.1/x"}
-            settings |= {"selftest_short": "* * * * *", "notify_summary": "* * * * *"}
-            await ask("PUT", "settings", settings)
-            await until(lambda: 0 < int(fan.read_text()) < 255)
-            for url in (
-                "status",
-                "hardware",
-                "history?hours=1",
-                "history.csv",
-                "smart",
-                f"smart/history?device={DRIVE}",
-                "logs",
-            ):
-                await ask("GET", url)
-            for url in ("drives/archived", "labels", "bays", "settings", "support", "cron?expr=0+3+*+*+*"):
-                await ask("GET", url)
-            await ask("POST", "backup", await ask("GET", "backup"))
-            await ask("PUT", "labels", {"key": PWM1, "label": "Front"})
-            await ask("PUT", "bays", {"rows": 1, "cols": 1, "slots": [DRIVE]})
-            await ask("POST", "smart")
-            await until(lambda: "ALERT: " in log.read_text())
-            await ask("PUT", "alerts/ack", {"key": f"smart:{DRIVE}", "acknowledged": True})
-            (tmp_path / "fails").touch()
-            await until(lambda: "sqlite3.OperationalError: made up" in log.read_text())  # with its traceback
-            (tmp_path / "fails").unlink()
-            await ask("PUT", "manual", {"enabled": True})
-            await ask("PUT", "manual/pwm", {"path": PWM1, "value": 100})
-            await ask("PUT", "manual", {"enabled": False})
-            await ask("POST", "pwm-test", {"paths": [PWM1]})
-            await until(lambda: "start/stop thresholds" in log.read_text())
-            await ask("DELETE", "pwm-test")
-            await ask("POST", "restart")
-            await until(lambda: 0 < int(fan.read_text() or 0) < 255)
-            core.send_signal(signal.SIGUSR1)
-            await until(lambda: fan.read_text() == "255\n")
-            await until(lambda: "The web UI goes on" in log.read_text() and 0 < int(fan.read_text() or 0) < 255)
+            yield ask, log, core
         core.send_signal(signal.SIGTERM)
         assert await asyncio.to_thread(core.wait, 20) == 0, log.read_text()
     finally:
         with contextlib.suppress(ProcessLookupError):  # it has ended, and all that it started
             os.killpg(core.pid, signal.SIGKILL)
         core.wait()
-    assert fan.with_name("pwm1_enable").read_text() == "5\n"  # the mode of its chip
+    assert (tmp_path / "sys/class/hwmon/hwmon2/pwm1_enable").read_text() == "5\n"  # the mode of its chip
     assert json.loads((tmp_path / "opened.json").read_text()) == [], log.read_text()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="as root the gateway needs the user of the image")
+async def test_the_event_loop_opens_no_file(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, short_path: Path
+) -> None:
+    """Every request of the page, a failing drive, a database that fails, a loop that stands still, and the stop."""
+    (tmp_path / "temp").write_text("36")
+    fan = fake_sys / "class/hwmon/hwmon2/pwm1"
+    async with running_core(tmp_path, make_script, short_path) as (ask, log, core):
+        await ask("PUT", "settings", SETTINGS | {"selftest_short": "* * * * *", "notify_summary": "* * * * *"})
+        await until(lambda: 0 < int(fan.read_text()) < 255)
+        for url in ("status", "hardware", "history?hours=1", "history.csv", "smart", f"smart/history?device={DRIVE}", "logs"):
+            await ask("GET", url)
+        for url in ("drives/archived", "labels", "bays", "settings", "support", "cron?expr=0+3+*+*+*"):
+            await ask("GET", url)
+        await ask("POST", "backup", await ask("GET", "backup"))
+        await ask("PUT", "labels", {"key": PWM1, "label": "Front"})
+        await ask("PUT", "bays", {"rows": 1, "cols": 1, "slots": [DRIVE]})
+        await ask("POST", "smart")
+        await until(lambda: "ALERT: " in log.read_text())
+        await ask("PUT", "alerts/ack", {"key": f"smart:{DRIVE}", "acknowledged": True})
+        (tmp_path / "fails").touch()
+        await until(lambda: "sqlite3.OperationalError: made up" in log.read_text())  # with its traceback
+        (tmp_path / "fails").unlink()
+        await ask("PUT", "manual", {"enabled": True})
+        await ask("PUT", "manual/pwm", {"path": PWM1, "value": 100})
+        await ask("PUT", "manual", {"enabled": False})
+        await ask("POST", "pwm-test", {"paths": [PWM1]})
+        await until(lambda: "start/stop thresholds" in log.read_text())
+        await ask("DELETE", "pwm-test")
+        await ask("POST", "restart")
+        await until(lambda: 0 < int(fan.read_text() or 0) < 255)
+        core.send_signal(signal.SIGUSR1)
+        await until(lambda: fan.read_text() == "255\n")
+        await until(lambda: "The web UI goes on" in log.read_text() and 0 < int(fan.read_text() or 0) < 255)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes in a folder whatever its mode")
+async def test_it_starts_whatever_config_is_like(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, short_path: Path
+) -> None:
+    """With a /config that cannot be written the fans are at full speed and the page says why; then all goes on by itself.
+
+    A full disk, or a file system that is read only, does the same at the
+    start of a NAS. The core ended there, again and again, and what it could
+    not write was taken for corrupt.
+    """
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "settings.json").write_text(json.dumps(SETTINGS))
+    before = History(config / "history.db")
+    before.record(int(time.time()) - 1800, [("rpm", PWM1, 777.0)])
+    before.close()
+    (tmp_path / "temp").write_text("36")
+    fan = fake_sys / "class/hwmon/hwmon2/pwm1"
+    config.chmod(0o500)
+    try:
+        async with running_core(tmp_path, make_script, short_path) as (ask, log, _core):
+            await until(lambda: fan.read_text() == "255\n" and fan.with_name("pwm1_enable").read_text() == "1\n")
+            await until(lambda: "ERROR: recording failed" in log.read_text())
+            status = await ask("GET", "status")
+            assert status["mode"] == "running" and "config_not_writable" in [check["code"] for check in status["checks"]]
+            assert (await ask("GET", "history?hours=1", status=503))["error"] == "history_unavailable"
+            assert fan.read_text() == "255\n"
+            config.chmod(0o700)
+            await until(lambda: 0 < int(fan.read_text() or 0) < 255)  # hddfancontrol measures: the fans follow the drives
+            await until(lambda: "recording works again" in log.read_text())
+            points = {s["name"]: s["points"] for s in (await ask("GET", "history?hours=1"))["series"] if s["kind"] == "rpm"}
+            assert points[PWM1][0][1] == 777.0 and len(points[PWM1]) > 1  # the history of the runs before goes on
+            await until(lambda: "/config can be written again" in log.read_text())
+            assert "config_not_writable" not in [check["code"] for check in (await ask("GET", "status"))["checks"]]
+    finally:
+        config.chmod(0o700)
+    assert not [path.name for path in config.iterdir() if "corrupt" in path.name]

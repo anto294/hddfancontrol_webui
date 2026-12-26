@@ -718,6 +718,48 @@ async def test_a_restart_keeps_the_notes(tmp_path: Path) -> None:
     store.close()
 
 
+async def test_notes_are_read_as_soon_as_they_can_be(tmp_path: Path) -> None:
+    """A database that cannot be opened at the start (a full /config) stops nothing; its notes and counts come later.
+
+    Until then what was taken note of shows again. A note of this run counts
+    more than the one saved, and those of alerts that are over end after
+    the same wait as at a start.
+    """
+    settings = Settings()
+    path = tmp_path / "history.db"
+    wear = {"wear:p": ("fan_wear", {"fan": "Back", "percent": "17"})}
+    crc = {"smart:a": ("smart_warning", {"drive": "a", "counts": {"crc_errors": 5}})}
+    worse = {"smart:a": ("smart_warning", {"drive": "a", "counts": {"crc_errors": 6}})}
+    store = History(path)
+    first = Alerts(lambda: settings, lambda _: None, store=store, clock=lambda: 1000.0)
+    await first.update({**wear, **crc, "gone": ("safety", {})})
+    assert all(first.ack(key) for key in ("wear:p", "smart:a", "gone"))
+    store.close()
+
+    aside = path.rename(tmp_path / "aside")
+    path.mkdir()
+    store, uptime = History(path), {"now": 0.0}
+    again = Alerts(lambda: settings, lambda _: None, store=store, clock=lambda: 2000.0, uptime=lambda: uptime["now"])
+    await again.update({**wear, **worse})
+    assert [alert["acknowledged"] for alert in again.status()] == [False, False]
+    again.acks["smart:a"] = again.signature("smart:a", *worse["smart:a"])  # noted, though it could not be saved
+    path.rmdir()
+    aside.rename(path)
+    uptime["now"] = 5000.0
+    await again.update({**wear, **worse})
+    assert [alert["acknowledged"] for alert in again.status()] == [True, True]
+    assert set(again.acks) == {"wear:p", "smart:a", "gone"}
+    assert again.raised == [(1000.0, "fan_wear"), (1000.0, "smart_warning"), (1000.0, "safety")] + [
+        (2000.0, "fan_wear"),
+        (2000.0, "smart_warning"),
+    ]
+    assert json.loads(store.get_meta(RAISED_KEY) or "") == [[ts, kind] for ts, kind in again.raised]
+    uptime["now"] += NOTE_GRACE_S
+    await again.update({**wear, **worse})
+    assert set(again.acks) == set(store.notes()) == {"wear:p", "smart:a"}
+    store.close()
+
+
 async def test_notes_follow_the_drive_and_not_its_letter(tmp_path: Path) -> None:
     """After a boot sda can be sdb: the note of a by-id drive stays, one under a name that can move does not pass on."""
     settings = Settings()

@@ -26,8 +26,14 @@ Every hour `purge` drops samples older than `history_days` and empty series, and
 `forget_smart` drops the SMART data of drives no longer monitored; while `settings.json`
 is broken (the environment stands in) neither runs, and the log says so once. With months
 to drop, because `history_days` was made shorter, `purge` takes a day of samples at a
-time, and nobody waits for the end of it. A corrupt database is set aside and a new one
-started, so the start never fails on it.
+time, and nobody waits for the end of it.
+
+At the start a file that is no history (damaged, no database, or with other tables:
+`_NOT_A_HISTORY`) is set aside as `history.db.corrupt-<time>`, and a new one is started.
+One that only cannot be opened then stays where it is: its disk is full or read only, or
+another program has it. The web UI starts without the history, and each use tries to open
+it again (`History._db`). The notes on alerts and the starts of the runs before are read as
+soon as they can be (`Alerts._recall`); until then what was taken note of shows again.
 
 While the web UI runs, a database that cannot be used (its disk does not answer or is
 full, the file was damaged since) takes only the history away. The error is logged once,

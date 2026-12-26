@@ -25,6 +25,7 @@ that same user and nothing changes owner.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import logging
 import os
@@ -46,6 +47,8 @@ SOCKET_FILE = "core.sock"
 GATEWAY_MODULE = "hddfancontrol_webui.gateway"
 GATEWAY_HOME = "/nonexistent"
 TEMP_WEB_PREFIX = "hddfancontrol-webui-web-"
+# Where a temporary folder goes when the usual place (tempfile) has no room or cannot be written: in memory, as a rule.
+SPARE_TEMP = ("/dev/shm", "/run")  # noqa: S108  # nosec B108  # only through mkdtemp: a random name, the owner's alone
 GIVEN_TLS_DIR = "web-tls"
 GIVEN_CERT = "cert.pem"
 GIVEN_KEY = "key.pem"
@@ -133,6 +136,24 @@ class ConfigOpen(OSError):
 
 
 # ---------------------------
+#   _temp_dir
+# ---------------------------
+def _temp_dir(prefix: str) -> Path:
+    """A new temporary folder, open to its owner only. Raises OSError when there is no place for one.
+
+    The usual place may be on a disk that is full: in a container without a
+    tmpfs on /tmp it is that of the images, often the pool of /config too.
+    """
+    try:
+        return Path(tempfile.mkdtemp(prefix=prefix))
+    except OSError as err:
+        for spare in SPARE_TEMP:
+            with contextlib.suppress(OSError):
+                return Path(tempfile.mkdtemp(prefix=prefix, dir=spare))
+        raise OSError(f"no temporary folder can be made: {err}") from err
+
+
+# ---------------------------
 #   _give
 # ---------------------------
 def _give(path: Path, user: WebUser) -> None:
@@ -169,7 +190,8 @@ def prepare_web_dir(config_dir: Path, user: WebUser, log: logging.Logger | None 
     root_squash, an ACL of the host) gives None: the core keeps its
     settings, the fans' state and the temperature log there, and a gateway
     taken over could plant them. The core then drives the fans alone, as
-    with a missing WEBUI_USER.
+    with a missing WEBUI_USER. So it does when there is no place for the
+    temporary folder either.
     """
     log = log or _LOGGER
     try:
@@ -178,12 +200,16 @@ def prepare_web_dir(config_dir: Path, user: WebUser, log: logging.Logger | None 
         log.error("%s; no gateway, so no web UI: the core alone controls the fans. Fix the owner or mode of the folder", err)
         return None
     except OSError as err:
-        # The folders of earlier failed starts: only one is ever in use.
-        for stale in Path(tempfile.gettempdir()).glob(TEMP_WEB_PREFIX + "*"):
-            if stale.is_dir() and not stale.is_symlink():
+        try:
+            folder = _temp_dir(TEMP_WEB_PREFIX)
+            _give(folder, user)
+        except OSError as none:
+            log.error("Cannot prepare the gateway's folder in %s (%s), and %s: no web UI", config_dir, err, none)
+            return None
+        # The folders of earlier failed starts: only this one is in use.
+        for stale in folder.parent.glob(TEMP_WEB_PREFIX + "*"):
+            if stale != folder and stale.is_dir() and not stale.is_symlink():
                 shutil.rmtree(stale, ignore_errors=True)  # never follows links (fd based on Linux)
-        folder = Path(tempfile.mkdtemp(prefix=TEMP_WEB_PREFIX))
-        _give(folder, user)
         log.error("Cannot prepare the gateway's folder in %s (%s): it uses %s until the next start", config_dir, err, folder)
         return folder
 
@@ -202,6 +228,11 @@ def _prepare_web_dir(config_dir: Path, user: WebUser, log: logging.Logger) -> Pa
     another user. /config itself gets the search bit for others, so the
     gateway can reach its folder and nothing else, after _close_config
     made sure the gateway cannot write it.
+
+    Nothing that is already as it should be is written: on a /config that
+    is read only now, the folder of the runs before does, with the
+    credentials of the user. Without credentials in it it does not: those
+    of a setup could not be saved, and nobody could log in.
     """
     config_dir.mkdir(parents=True, exist_ok=True)
     if user.uid is not None:
@@ -210,8 +241,10 @@ def _prepare_web_dir(config_dir: Path, user: WebUser, log: logging.Logger) -> Pa
     if web_dir.is_symlink() or (web_dir.exists() and not web_dir.is_dir()):
         raise OSError(f"{web_dir} is not a folder")
     web_dir.mkdir(mode=0o700, exist_ok=True)
-    web_dir.chmod(0o700)  # not a link (checked above), in root's /config
-    if user.uid is not None and web_dir.lstat().st_uid != user.uid:
+    info = web_dir.lstat()
+    if stat.S_IMODE(info.st_mode) != 0o700:
+        web_dir.chmod(0o700)  # not a link (checked above), in root's /config
+    if user.uid is not None and info.st_uid != user.uid:
         _give(web_dir, user)
     for name in (AUTH_FILE, TLS_DIR):
         old, new = config_dir / name, web_dir / name
@@ -219,9 +252,11 @@ def _prepare_web_dir(config_dir: Path, user: WebUser, log: logging.Logger) -> Pa
             old.rename(new)
             _give(new, user)
             log.info("Moved %s to %s", old, new)
+    if not os.path.lexists(web_dir / AUTH_FILE) and not os.access(web_dir, os.W_OK):  # for root: a read-only file system
+        raise OSError(errno.EROFS, os.strerror(errno.EROFS), str(web_dir))
     _drop_old_copies(web_dir / TLS_DIR, log)
-    if user.uid is not None:
-        mode = stat.S_IMODE(config_dir.stat().st_mode)
+    mode = stat.S_IMODE(config_dir.stat().st_mode)
+    if user.uid is not None and not mode & stat.S_IXOTH:
         try:
             config_dir.chmod(mode | stat.S_IXOTH)
         except OSError as err:  # an ACL of the host may forbid it: the gateway then says what it cannot open
@@ -311,6 +346,7 @@ def _drop_old_copies(tls_dir: Path, log: logging.Logger) -> None:
     try:
         for name in OLD_COPIES:
             try:
+                os.stat(name, dir_fd=fd, follow_symlinks=False)  # on a file system that is read only, unlink fails without it
                 os.unlink(name, dir_fd=fd)
                 log.info("Removed the old copy %s", tls_dir / name)
             except FileNotFoundError:
@@ -399,6 +435,19 @@ def _read_pem(source: str) -> str:
 
 
 # ---------------------------
+#   _is_copy
+# ---------------------------
+def _is_copy(target: Path, text: str, gid: int | None) -> bool:
+    """Whether a file of root's /config/web-tls holds this text already, for this group alone."""
+    try:
+        info = target.lstat()
+        ours = gid is None or (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) == (0, gid, 0o640)
+        return ours and stat.S_ISREG(info.st_mode) and target.read_text(encoding="utf-8") == text
+    except (OSError, ValueError):
+        return False
+
+
+# ---------------------------
 #   given_tls
 # ---------------------------
 def given_tls(config_dir: Path, user: WebUser, cert: str, key: str, log: logging.Logger | None = None) -> tuple[str, str]:
@@ -410,7 +459,8 @@ def given_tls(config_dir: Path, user: WebUser, cert: str, key: str, log: logging
     (one in /config/web is the gateway's own: it reads it itself); links
     it cannot change are followed, such as those of certbot's live/. A half
     pair, or a pair that cannot be read, is returned as it was given: the
-    gateway then reports it and leaves HTTPS off.
+    gateway then reports it and leaves HTTPS off. Copies that are right
+    already stay as they are: they do on a /config that is full or read only.
     """
     log = log or _LOGGER
     folder = config_dir / GIVEN_TLS_DIR
@@ -428,13 +478,15 @@ def given_tls(config_dir: Path, user: WebUser, cert: str, key: str, log: logging
         folder.mkdir(mode=0o700, exist_ok=True)
         targets = []
         for source, name in ((real_cert, GIVEN_CERT), (real_key, GIVEN_KEY)):
-            target = folder / name
-            write_atomic(target, _read_pem(source))
-            if user.gid is not None:
-                os.chown(target, 0, user.gid, follow_symlinks=False)
-                target.chmod(0o640)
+            target, text = folder / name, _read_pem(source)
+            if not _is_copy(target, text, user.gid):
+                write_atomic(target, text)
+                if user.gid is not None:
+                    os.chown(target, 0, user.gid, follow_symlinks=False)
+                    target.chmod(0o640)
             targets.append(str(target))
-        if user.gid is not None:
+        info = folder.lstat()
+        if user.gid is not None and (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) != (0, user.gid, 0o750):
             os.chown(folder, 0, user.gid, follow_symlinks=False)
             folder.chmod(0o750)
     except (OSError, ValueError) as err:
@@ -448,8 +500,8 @@ def given_tls(config_dir: Path, user: WebUser, cert: str, key: str, log: logging
 #   socket_dir
 # ---------------------------
 def socket_dir(user: WebUser) -> Path:
-    """A new folder for the core's socket, which only root and the gateway's group can enter."""
-    folder = Path(tempfile.mkdtemp(prefix="hddfancontrol-webui-"))
+    """A new folder for the core's socket, which only root and the gateway's group can enter. Raises OSError."""
+    folder = _temp_dir("hddfancontrol-webui-")
     if user.gid is not None:
         os.chown(folder, 0, user.gid)
         folder.chmod(0o710)

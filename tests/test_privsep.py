@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
 import pwd
@@ -131,6 +132,93 @@ def test_prepare_web_dir_without_the_search_bit(tmp_path: Path, as_root: Any, mo
     assert prepare_web_dir(config, WebUser("web", 10001, 10001)).is_dir()
 
 
+def read_only(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
+    """Make a folder answer like one on a file system that is read only: also a change that would change nothing is refused."""
+
+    def refuse(path: Any) -> None:
+        if Path(path).is_relative_to(folder):
+            raise OSError(errno.EROFS, os.strerror(errno.EROFS), str(path))
+
+    access, chmod, mkdir, unlink = os.access, Path.chmod, Path.mkdir, os.unlink
+
+    def path_mkdir(self: Path, mode: int = 0o777, parents: bool = False, exist_ok: bool = False) -> None:
+        if not self.exists():
+            refuse(self)
+        mkdir(self, mode, parents, exist_ok)
+
+    def path_chmod(self: Path, mode: int) -> None:
+        refuse(self)
+        chmod(self, mode)
+
+    def os_unlink(path: Any, *, dir_fd: int | None = None) -> None:
+        if dir_fd is not None:  # by its name in a folder: here always one of the tests' /config
+            raise OSError(errno.EROFS, os.strerror(errno.EROFS), str(path))
+        unlink(path)
+
+    monkeypatch.setattr(Path, "mkdir", path_mkdir)
+    monkeypatch.setattr(Path, "chmod", path_chmod)
+    monkeypatch.setattr(privsep.os, "unlink", os_unlink)
+    monkeypatch.setattr(
+        privsep.os,
+        "access",
+        lambda path, mode: access(path, mode) and not (mode & os.W_OK and Path(path).is_relative_to(folder)),
+    )
+
+
+def test_prepare_web_dir_on_a_read_only_config(
+    tmp_path: Path, as_root: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The folder of the runs before does, with the credentials of the user; without any a setup needs a folder it can write."""
+    config, spare = tmp_path / "config", tmp_path / "tmp"
+    spare.mkdir()
+    monkeypatch.setattr(privsep.tempfile, "tempdir", str(spare))
+    config.mkdir(mode=0o711)
+    monkeypatch.setattr(privsep, "_close_config", lambda *_: None)  # the current user, whose the folder is, plays the gateway
+    user = WebUser("web", os.getuid(), os.getgid())
+    web_dir = prepare_web_dir(config, user)
+    assert web_dir == config / "web"
+    (web_dir / "tls").mkdir()
+    read_only(monkeypatch, config)
+    caplog.clear()
+    temporary = prepare_web_dir(config, user)
+    assert temporary is not None and temporary.parent == spare
+    assert "Read-only file system" in caplog.text
+    (web_dir / "auth.json").write_text("{}")
+    caplog.clear()
+    assert prepare_web_dir(config, user) == web_dir
+    assert not caplog.records
+
+
+def test_temporary_folders_go_where_there_is_room(
+    tmp_path: Path, as_root: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """With /tmp on a full disk they are made in memory; without any place there is no gateway, never no core."""
+    make, memory = privsep.tempfile.mkdtemp, tmp_path / "shm"
+    memory.mkdir()
+
+    def mkdtemp(prefix: str, dir: str | None = None) -> str:
+        if dir is None:
+            raise FileNotFoundError(errno.ENOENT, "No usable temporary directory found")
+        return str(make(prefix=prefix, dir=dir))
+
+    monkeypatch.setattr(privsep.tempfile, "mkdtemp", mkdtemp)
+    monkeypatch.setattr(privsep, "SPARE_TEMP", (str(tmp_path / "gone"), str(memory)))
+    user = WebUser("web", 10001, 10001)
+    folder = socket_dir(user)
+    assert folder.parent == memory and stat.S_IMODE(folder.stat().st_mode) == 0o710
+    config = tmp_path / "config"
+    config.write_text("no folder")
+    web_dir = prepare_web_dir(config, user)
+    assert web_dir is not None and web_dir.parent == memory
+
+    monkeypatch.setattr(privsep, "SPARE_TEMP", (str(tmp_path / "gone"),))
+    with pytest.raises(OSError, match="no temporary folder can be made"):
+        socket_dir(user)
+    caplog.clear()
+    assert prepare_web_dir(config, user) is None
+    assert "no web UI" in caplog.text
+
+
 def test_prepare_web_dir_not_root(tmp_path: Path) -> None:
     """Without root nothing changes owner and the config folder keeps its mode."""
     config = tmp_path / "config"
@@ -239,6 +327,42 @@ def test_given_tls_follows_the_links_the_gateway_cannot_change(tmp_path: Path, a
     key.symlink_to(key)
     assert given_tls(config, other, str(cert), str(key)) == (str(cert), str(key))
     assert not (config / "web-tls").exists()
+
+
+def test_given_tls_leaves_the_right_copies_alone(
+    tmp_path: Path, as_root: list[tuple[str, int, int]], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """On a /config that is full at the start HTTPS goes on with the copies of the run before; a new certificate needs room."""
+    config = tmp_path / "config"
+    config.mkdir()
+    cert, key = tmp_path / "cert.pem", tmp_path / "key.pem"
+    cert.write_text(CERT)
+    key.write_text(KEY)
+    other = WebUser("web", os.getuid() + 1, os.getgid() + 1)
+    pair = (str(cert), str(key))
+    copies = given_tls(config, other, *pair)
+    assert copies == (str(config / "web-tls" / "cert.pem"), str(config / "web-tls" / "key.pem"))
+    owners = {str(config / "web-tls"): 0o750, copies[0]: 0o640, copies[1]: 0o640}
+    real_lstat = Path.lstat
+
+    def lstat(self: Path) -> Any:
+        info = real_lstat(self)
+        if str(self) not in owners:
+            return info
+        # As root the copies would have these owners (chown is only recorded here).
+        return os.stat_result((info.st_mode, info.st_ino, info.st_dev, info.st_nlink, 0, other.gid, *info[6:]))
+
+    def full(path: Path, _: str) -> None:
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(path))
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+    monkeypatch.setattr(privsep, "write_atomic", full)
+    as_root.clear()
+    assert given_tls(config, other, *pair) == copies and not as_root
+    assert not [record for record in caplog.records if record.levelname == "ERROR"]
+    Path(copies[1]).chmod(0o644)  # open to everybody: not a copy to keep
+    assert given_tls(config, other, *pair) == pair
+    assert "No space left" in caplog.text and not (config / "web-tls").exists()
 
 
 def test_given_tls_refuses_a_folder_the_gateway_can_write(tmp_path: Path, as_root: Any) -> None:

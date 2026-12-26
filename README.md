@@ -368,6 +368,8 @@ The web UI is two Python processes with aiohttp, the core and the gateway, which
 
 **A yellow banner names a problem with permissions, devices or programs.** At start the web UI checks what it needs (root, a writable `/config`, the drives in `/dev`, the fan files, the capabilities for SMART and the sensor modules, the programs) and says what to do for each one it lacks; the log has the same lines (`startup check:`). Most are fixed by `privileged: true` and the volumes of the example; restart after the fix. **Hide** hides one in that browser while it says the same.
 
+**All the fans run at full speed.** The page says why. A drive may be at its maximum temperature, or the web UI does not know the temperatures: hddfancontrol does not run (the **Logs** tab has its last words), or `/config` is full or read only, and the temperatures cannot be written there. Then a banner names the error; make room on its disk, and the fans follow the drives again within a minute or two, without a restart.
+
 **The web UI says it is read only.** `/sys` is mounted read only, which is what Docker does for a container that is not privileged, so no fan can be written: hddfancontrol and hd-idle do not start, and manual control and the PWM test are off. Set `privileged: true` (on TrueNAS SCALE, tick **Privileged** in the app settings) and restart the container.
 
 **A fan does not react to its slider.** The header may be in DC mode, or the BIOS may hold it at a fixed speed. Set the header to PWM mode in the BIOS.

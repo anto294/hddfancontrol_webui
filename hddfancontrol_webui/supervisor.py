@@ -431,6 +431,8 @@ class Supervisor:
         self.missing_pwms: list[str] = []
         # Extra sensors that are not on the host now: hddfancontrol is started without them (_measured).
         self.missing_hwmons: list[str] = []
+        # Whether the folder of the temperature log could not be made (_temp_log).
+        self._unlogged = False
         # The extra sensors hddfancontrol was last started with (None: not started yet): see sensors.
         self._started_with: tuple[Hwmon, ...] | None = None
         self._place_period = place_period
@@ -588,8 +590,9 @@ class Supervisor:
         an error (not _up): this look may have asked for it, or the end of
         manual control or of a PWM test, with nobody there to press Restart.
         Like the first start (__main__.startup), it is tried again until it
-        works. Nothing is done during a PWM test or after release_fans: the
-        next look tries again.
+        works. And the folder of the temperature log is made, when it could
+        not be before (_temp_log). Nothing is done during a PWM test or after
+        release_fans: the next look tries again.
         """
         async with self._lock:
             if self.closing or self.read_only or self.test.running:
@@ -598,6 +601,8 @@ class Supervisor:
                 await self._restart()
                 self._log("The start of fan control works again")
                 return True
+            if self._unlogged:
+                await asyncio.to_thread(self._temp_log)  # hddfancontrol, which ends without it, starts again by itself
             if self._astray and await self._look_again():
                 await self._restart()  # its stop gives back what it can, too
                 return True
@@ -660,7 +665,7 @@ class Supervisor:
         failed = ""
         while not self.closing:
             await asyncio.sleep(self._place_period)
-            if self._up and not self._astray and not self.fans.writer.owed:
+            if self._up and not self._astray and not self._unlogged and not self.fans.writer.owed:
                 continue
             try:
                 await self.recheck_fans()
@@ -858,14 +863,26 @@ class Supervisor:
         self.fans.measuring_lost()
 
     def _temp_log(self) -> Path | None:
-        """The temperature log path, if its directory can be created, with the logs of days long gone deleted. Blocking."""
+        """The temperature log path, with its folder made and the logs of days long gone deleted. Blocking.
+
+        When the folder cannot be made (/config is full or read only),
+        hddfancontrol gets the path all the same: it ends at once, and the
+        fans run at full speed, until recheck_fans can make it. Without the
+        option it would stay up and measure for nobody.
+        """
         if self.temp_log is None:
             return None
         try:
             self.temp_log.parent.mkdir(parents=True, exist_ok=True)
         except OSError as err:
-            self._log(f"Cannot create {self.temp_log.parent}, temperatures are not recorded: {err}")
-            return None
+            if not self._unlogged:
+                self._log(
+                    f"ERROR: cannot create {self.temp_log.parent}, where hddfancontrol logs the temperatures, "
+                    f"trying again until it works: {err}"
+                )
+            self._unlogged = True
+            return self.temp_log
+        self._unlogged = False
         try:
             if dropped := drop_old_logs(self.temp_log):
                 self._log(f"Deleted {dropped} old temperature logs of hddfancontrol in {self.temp_log.parent}")

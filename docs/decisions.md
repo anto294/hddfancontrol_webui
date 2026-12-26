@@ -212,6 +212,13 @@ logged as errors when they fail, and the start goes on; an apply fails only when
 settings themselves cannot be saved. Why: after a reboot with a full or read-only
 `/config`, an `OSError` used to stop the whole start (no fan control, no hddfancontrol,
 mode "stopped") with no retry; the next start finds the chip again anyway. (2026-11-20)
+The core itself did not start then, all the same, up to 0.17.0: `History` could not open its
+database and ended it, in a container again and again, and the gateway's folder did so when
+`/tmp` had no room either. Tried with the image of 0.17.0 and a `/config` of 4 MB filled to
+the end. Whatever the start needs of `/config` or of a temporary folder now has a way to go
+on without, and `tests/test_core.py` starts the whole core on a `/config` that cannot be
+written. The fans are at full speed meanwhile: hddfancontrol ends when it cannot write its
+log, and without a sample nobody knows how hot the drives are. (2026-12-26)
 
 **A start of fan control that fails is tried again until it works.** `startup` waits 5 s,
 then twice as long up to a minute. Why: an error there was logged once and the fans
@@ -562,6 +569,14 @@ to delete a drive with a year of samples, takes under a second on a fast process
 may take `LONG_PATIENCE_S` (120 s). The write of a setting or a name waits for as long
 as the disk does, instead: given up, and then done by the disk hours later, it would
 come into force at the next start, after the page had said that it failed. (2026-12-25)
+
+**Only a file that is no history is set aside.** SQLite says why it cannot open a file
+(`sqlite_errorcode`). Damaged, no database, or with tables of something else: it never will be
+one, and it is renamed. Anything else is about the disk or about somebody who has the file
+open, and may be over a minute later. Why: every error at the start counted as corrupt. On a
+disk that was full a healthy history was renamed, a new one could not be made, and the next
+start renamed what was left of that. The files are still there for whoever looks for them,
+but the page began from nothing, and so did the notes on the alerts. (2026-12-26)
 
 **A SMART reading counts also when it cannot be saved.** It is kept in memory until the
 next one. Why: the alerts and the page went by `history.db` alone. With a full `/config`

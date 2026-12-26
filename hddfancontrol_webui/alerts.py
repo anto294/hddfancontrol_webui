@@ -187,11 +187,11 @@ class Alerts:
         self._store = store
         self.active: dict[str, dict[str, Any]] = {}
         # key -> signature of the alert when it was taken note of.
-        self.acks: dict[str, str] = self._saved_notes()
-        # The notes of the run before whose alert did not come back yet: kept until NOTE_GRACE_S after the start.
-        self._waiting: set[str] = set(self.acks)
+        self.acks: dict[str, str] = {}
+        # The notes of the run before whose alert did not come back yet: kept until NOTE_GRACE_S after they were read.
+        self._waiting: set[str] = set()
         self._uptime = uptime
-        self._started = uptime()
+        self._recalled = uptime()
         self._queue: asyncio.Queue[Message] = asyncio.Queue(QUEUE_SIZE)
         self._worker: asyncio.Task[None] | None = None
         self._clock = clock
@@ -202,9 +202,11 @@ class Alerts:
         self._store_failed = False
         # When each kind of alert started, for the summary: kept RAISED_KEEP_S, in the store across restarts.
         self.raised: list[tuple[float, str]] = []
+        # Whether what the run before left in the store is still to be read.
+        self._unread = store is not None
         if store is not None:
-            with suppress(ValueError, TypeError):
-                self.raised = [(float(ts), str(kind)) for ts, kind in json.loads(store.get_meta(RAISED_KEY) or "[]")]
+            with suppress(sqlite3.Error):  # a /config that is full or read only, now: update() tries again
+                self._recall(*self._saved(store))
 
     @staticmethod
     def signature(key: str, kind: str, params: dict[str, Any]) -> str:
@@ -219,18 +221,30 @@ class Alerts:
             about["kind"] = kind
         return json.dumps(about, sort_keys=True)
 
-    def _saved_notes(self) -> dict[str, str]:
-        """The notes of the store, with their signatures as signature() writes them now.
+    def _saved(self, store: History) -> tuple[dict[str, str], list[tuple[float, str]]]:
+        """What the run before left in the store: its notes, with their signatures as signature() writes them now, and its starts.
 
-        Those of 0.14.1 and before hold the name of the drive, and do not say
-        that a drive was failing: such a drive shows again once. Blocking.
+        The notes of 0.14.1 and before hold the name of the drive, and do not
+        say that a drive was failing: such a drive shows again once. Blocking.
         """
-        notes = self._store.notes() if self._store is not None else {}
+        notes = store.notes()
         for key, saved in notes.items():
             with suppress(ValueError, TypeError, AttributeError):
                 about = json.loads(saved)
                 notes[key] = self.signature(key, about.pop("kind", ""), about)
-        return notes
+        raised: list[tuple[float, str]] = []
+        with suppress(ValueError, TypeError):
+            raised = [(float(ts), str(kind)) for ts, kind in json.loads(store.get_meta(RAISED_KEY) or "[]")]
+        return notes, raised
+
+    def _recall(self, notes: dict[str, str], raised: list[tuple[float, str]]) -> None:
+        """Count what _saved read, at the start or as soon as the store can be read; what this run knows better stays."""
+        self._unread = False
+        self._recalled = self._uptime()
+        self._waiting |= notes.keys() - self.acks.keys()
+        for key, signature in notes.items():
+            self.acks.setdefault(key, signature)
+        self.raised = raised + self.raised
 
     def ack(self, key: str) -> bool:
         """Take note of an active alert. Blocking. False if unknown."""
@@ -253,6 +267,9 @@ class Alerts:
         now = self._clock()
         settings = self._settings()
         count = len(self.raised)
+        if self._unread and self._store is not None:
+            with suppress(sqlite3.Error):  # not yet: at the next look
+                self._recall(*await asyncio.to_thread(self._saved, self._store))
         for key, (kind, params) in conditions.items():
             if key in self.active and self.active[key]["kind"] == kind:
                 self.active[key]["params"] = params
@@ -268,7 +285,7 @@ class Alerts:
         # A note lasts while the alert does: the next time it starts, it shows again.
         # One of the run before waits for its alert first: a restart does not end it.
         self._waiting -= conditions.keys()
-        if self._uptime() - self._started >= NOTE_GRACE_S:
+        if self._uptime() - self._recalled >= NOTE_GRACE_S:
             self._waiting.clear()
         dropped = [k for k in self.acks if k not in conditions and k not in self._waiting]
         for key in dropped:

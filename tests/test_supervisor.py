@@ -119,6 +119,31 @@ async def test_curve_mode(setup: tuple[Supervisor, Path]) -> None:
     assert supervisor.hddfancontrol.pid is None
 
 
+async def test_the_folder_of_the_temperature_log_is_made_when_it_can_be(
+    setup: tuple[Supervisor, Path], fake_dev: Path, fake_sys: Path
+) -> None:
+    """Not at a start with a full or read-only /config: hddfancontrol is told where to log all the same, and ends without it.
+
+    It ran without the log before, and measured for nobody: the fans stayed
+    at full speed also once /config was fine, until somebody restarted.
+    """
+    supervisor, calls = setup
+    assert supervisor.temp_log is not None
+    folder, supervisor._place_period = supervisor.temp_log.parent, 0.02
+    supervisor.hardware = Hardware(fake_dev, fake_sys)
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    folder.write_text("in the way")
+    await supervisor.start()
+    await wait_for(lambda: f"--temp-log {supervisor.temp_log}" in read(calls))
+    await asyncio.sleep(0.1)
+    failures = [line["text"] for line in supervisor.logs.since(0) if "cannot create" in line["text"]]
+    assert len(failures) == 1 and str(folder) in failures[0]  # tried again since, and said once
+    folder.unlink()
+    await wait_for(folder.is_dir)
+    await wait_for(lambda: not supervisor._unlogged)
+    await supervisor.stop()
+
+
 async def test_old_temperature_logs_are_deleted_at_the_start(
     setup: tuple[Supervisor, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 from pathlib import Path
 
@@ -82,6 +83,25 @@ def test_every_problem_is_found(tmp_path: Path, fake_dev: Path, fake_sys: Path) 
     assert by_code["pwm_not_writable"]["path"] == PWM1
     assert by_code["program_missing"] == {"program": "smartctl", "what": "SMART"}
     assert all(message(p) for p in problems)
+
+
+def test_a_full_config_is_noticed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An empty file can still be made on many a full disk: the check writes, and leaves nothing behind."""
+    assert checks.config_problem(tmp_path) is None
+    written: list[int] = []
+
+    def fsync(handle: int) -> None:
+        written.append(os.fstat(handle).st_size)
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    monkeypatch.setattr(checks.os, "fsync", fsync)
+    problem = checks.config_problem(tmp_path)
+    assert problem == {
+        "code": "config_not_writable",
+        "params": {"path": str(tmp_path), "error": os.strerror(errno.ENOSPC)},
+    }
+    assert "full speed" in message(problem)
+    assert written == [checks.CONFIG_ROOM] and list(tmp_path.iterdir()) == []
 
 
 def test_without_root_or_drives(tmp_path: Path, fake_sys: Path) -> None:

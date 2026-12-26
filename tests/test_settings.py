@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import errno
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -295,7 +297,7 @@ def test_round_trip() -> None:
     assert from_dict(json.loads(json.dumps(settings.to_dict()))) == settings
 
 
-def test_store(tmp_path: Path) -> None:
+def test_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The file wins over the environment; reset goes back; a bad file falls back."""
     store = SettingsStore(tmp_path, UPSTREAM_ENV)
     settings, source = store.load()
@@ -314,6 +316,17 @@ def test_store(tmp_path: Path) -> None:
     store.path.write_text(json.dumps({"interval_s": 0}))
     settings, source = store.load()
     assert source == SOURCE_ENV and store.error is not None
+
+    with monkeypatch.context() as patch:  # a disk that fails: not even whether the file is there can be told
+
+        def fails(path: Path, *_: Any, **__: Any) -> Any:
+            raise OSError(errno.EIO, os.strerror(errno.EIO), str(path))
+
+        patch.setattr(Path, "stat", fails)
+        patch.setattr(Path, "open", fails)
+        settings, source = store.load()
+        assert source == SOURCE_ENV and store.error is not None
+        assert store.error.problems[0]["code"] == "unreadable_file"
 
     store.reset()
     assert not store.path.exists() and store.error is None

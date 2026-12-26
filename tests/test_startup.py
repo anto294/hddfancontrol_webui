@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from collections.abc import Callable
 from typing import Any
 
-from hddfancontrol_webui.__main__ import startup
+import pytest
+
+from hddfancontrol_webui import __main__ as main_module
+from hddfancontrol_webui.__main__ import startup, watch_config
 from hddfancontrol_webui.aio import cancel_and_wait
 from hddfancontrol_webui.sensors import SensorReport
 
@@ -96,3 +100,57 @@ async def test_without_scan_and_stopped_checks() -> None:
     assert started == ["fans"] and "sensors" not in state
     await cancel_and_wait(state["checks_task"])
     release.set()
+
+
+async def test_config_is_tried_again_after_the_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its disk fills up and has room again: the page and the log say it once each time, and the other problems stay."""
+    monkeypatch.setattr(main_module, "CONFIG_CHECK_S", 0.0)
+    monkeypatch.setattr(main_module, "CONFIG_RETRY_S", 0.0)
+    full = {"code": "config_not_writable", "params": {"path": "/config", "error": "No space left on device"}}
+    read_only = {"code": "config_not_writable", "params": {"path": "/config", "error": "Read-only file system"}}
+    other = {"code": "no_drives", "params": {}}
+    answers: list[Any] = [None, full, full, RuntimeError("can't start new thread"), read_only, None, None]
+    seen: list[list[Any]] = []
+    state: dict[str, Any] = {"checks": []}
+    lines: list[str] = []
+    over = asyncio.Event()
+
+    async def in_thread(check: Callable[[], Any], name: str) -> Any:
+        seen.append(state["checks"])
+        if not answers:
+            over.set()
+            await asyncio.sleep(60)
+        if isinstance(answer := answers.pop(0), Exception):
+            raise answer
+        return check() or answer
+
+    monkeypatch.setattr(main_module, "in_daemon_thread", in_thread)
+    task = asyncio.create_task(watch_config(state, lambda: None, lambda _, text: lines.append(text)))
+    state["checks"] = [other]
+    async with asyncio.timeout(5):
+        await over.wait()
+    await cancel_and_wait(task)
+    assert seen == [[other], [other], [full, other], [full, other], [full, other], [read_only, other], [other], [other]]
+    assert [line.split("(")[0].strip() for line in lines] == [
+        "WARNING: /config cannot be written",
+        "WARNING: /config cannot be written",
+        "/config can be written again",
+    ]
+
+
+async def test_the_start_goes_on_with_the_check_of_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    """In the task of the checks, which the stop cancels."""
+    monkeypatch.setattr(main_module, "CONFIG_CHECK_S", 0.01)
+    full = {"code": "config_not_writable", "params": {"path": "/config", "error": "No space left on device"}}
+    state: dict[str, Any] = {"checks": []}
+
+    async def start_fans() -> None:
+        pass
+
+    await startup(state, lambda: [], None, start_fans, lambda: None, lambda s, t: None, check_config=lambda: full)
+    for _ in range(500):
+        if state["checks"]:
+            break
+        await asyncio.sleep(0.01)
+    assert state["checks"] == [full] and not state["checks_task"].done()
+    await cancel_and_wait(state["checks_task"])

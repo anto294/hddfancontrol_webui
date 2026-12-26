@@ -1,11 +1,13 @@
-"""What the host or the container keeps the web UI from doing, looked for once at start.
+"""What the host or the container keeps the web UI from doing, looked for at start.
 
 A container without the right devices, capabilities or volumes starts
 anyway and fails later, one feature at a time: SMART says "permission
 denied", a fan is never written, the settings cannot be saved. Here the
 causes are looked for up front and each one is reported with what to do,
 in the log and in a banner of the page. Nothing is changed here: the
-fixes (privileged, a device, a volume) are the user's.
+fixes (privileged, a device, a volume) are the user's. They need a restart,
+so the checks run once, but for that of /config, whose disk may fill up at
+any time (watch_config in __main__).
 
 /sys mounted read only is not repeated here: it has its own mode and
 banner (read_only). A drive that is gone is the drive_missing alert's.
@@ -28,12 +30,16 @@ CAP_SYS_MODULE = 16
 CAP_SYS_RAWIO = 17
 CAP_SYS_ADMIN = 21
 CAPABILITY_NAMES = {CAP_SYS_MODULE: "CAP_SYS_MODULE", CAP_SYS_RAWIO: "CAP_SYS_RAWIO", CAP_SYS_ADMIN: "CAP_SYS_ADMIN"}
+# What the check of /config writes there: room for a few settings files, and for what SQLite needs to open the history.
+CONFIG_ROOM = 65536
+CONFIG_NOT_WRITABLE = "config_not_writable"
 
 # The English line of each problem in the log; the page translates the code (check.<code>).
 MESSAGES = {
     "not_root": "the core runs as uid {uid}, not root: it cannot control the fans or read SMART data. Run it as root.",
-    "config_not_writable": "{path} cannot be written ({error}): settings, names and history are not saved. "
-    "Mount a writable volume there.",
+    CONFIG_NOT_WRITABLE: "{path} cannot be written ({error}): settings, names and history are not saved, and the fans run at "
+    "full speed, because the drive temperatures are logged there too. Free some space on its disk, or mount a writable "
+    "volume there.",
     "no_drives": "/dev/disk/by-id lists no drive: the drives cannot be found. Give the container /dev "
     "(privileged: true, or a /dev:/dev volume).",
     "drive_not_readable": "{drive} cannot be opened ({error}): its temperature and SMART data cannot be read. "
@@ -72,17 +78,22 @@ def _problem(code: str, **params: Any) -> Problem:
 
 
 # ---------------------------
-#   _config_writable
+#   config_problem
 # ---------------------------
-def _config_writable(config_dir: Path) -> Problem | None:
-    """Write and remove a temporary file in /config, as the settings are written."""
+def config_problem(config_dir: Path) -> Problem | None:
+    """Write a temporary file in /config and remove it: whether it is read only, or has no room left. Blocking."""
     try:
         config_dir.mkdir(parents=True, exist_ok=True)
         handle, name = tempfile.mkstemp(dir=config_dir, prefix=".check-")
-        os.close(handle)
-        os.unlink(name)
+        try:
+            with os.fdopen(handle, "wb") as file:
+                file.write(os.urandom(CONFIG_ROOM))  # no zeros: a file system that compresses them always has room for them
+                file.flush()
+                os.fsync(file.fileno())
+        finally:
+            os.unlink(name)
     except OSError as err:
-        return _problem("config_not_writable", path=config_dir, error=err.strerror or err)
+        return _problem(CONFIG_NOT_WRITABLE, path=config_dir, error=err.strerror or err)
     return None
 
 
@@ -138,7 +149,7 @@ def startup_checks(
     problems: list[Problem] = []
     if euid != 0:
         problems.append(_problem("not_root", uid=euid))
-    if (found := _config_writable(config_dir)) is not None:
+    if (found := config_problem(config_dir)) is not None:
         problems.append(found)
     problems += _drives(hardware, settings)
     if euid == 0:
