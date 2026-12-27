@@ -87,11 +87,17 @@ function renderCurve() {
   box.append(chart);
 }
 
+// Whether there is a settings.json to delete, a broken one too: without it there is nothing to go back from.
+function settingsSaved() {
+  return state.settingsSource === "file" || Boolean(state.status && state.status.settings_error);
+}
+
 function renderSettings() {
   const settings = state.settings;
   if (!settings) return;
   const form = $("settings-form");
   $("settings-source").textContent = t(`settings.source_${state.settingsSource}`);
+  $("reset-settings").hidden = !settingsSaved();
   for (const name of ["control_mode", "drive_temp_min", "drive_temp_max", "target_temp", "min_fan_speed_prct", "interval_s", "average", "history_days", "history_write_s", "verbosity", "spin_down_time_s", "spin_down_command", "notify_url", "notify_format", "notify_language", "notify_repeat_h", ...CRON_FIELDS]) {
     form[name].value = settings[name];
   }

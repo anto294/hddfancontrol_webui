@@ -828,6 +828,20 @@ a.button {
   text-decoration: none;
 }
 
+.settings-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin-block-end: 14px;
+}
+
+.settings-head p {
+  margin: 0;
+  flex: 1 1 16rem;
+}
+
 .card-head .actions-inline {
   display: flex;
   flex-wrap: wrap;

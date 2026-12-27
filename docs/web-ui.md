@@ -190,7 +190,7 @@ the steps of the guided setup. SVG keeps its colours by itself.
 | Fans | Every PWM output, its speed, RPM and name, with a slider while it can be moved and a bar otherwise (`showSlider`); a note for each fan chip that no driver of this kernel reads (`no_driver` of `GET /api/hardware`); manual control; the hardware support request |
 | Drives | A card per drive with what matters every day: what it is, its temperature, its age, its self-test, the counters above 0, the failure risk on its scale; all the rest in its details; self-tests; a drive that is gone can be archived or deleted, and the archived ones restored |
 | History | Charts of temperatures, PWM and RPM, CSV export; a series has the name of its drive, fan or sensor on the overview (`seriesDriveName`, `pwmLabel`) |
-| Settings | Everything of `settings.json`, folded sections, a cron composer for each schedule, backup |
+| Settings | Everything of `settings.json`, folded sections, a cron composer for each schedule, backup; at the top where the settings come from and, when there is a file to delete (`settingsSaved`), **Back to environment variables** |
 | PWM test | Start and stop values of the fans, once a test has run |
 | Security | Credentials |
 | Logs | The last lines of every source |

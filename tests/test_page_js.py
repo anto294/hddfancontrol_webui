@@ -1201,6 +1201,18 @@ process.stdout.write(JSON.stringify(out));
 
 
 @pytest.mark.skipif(NODE is None, reason="needs node")
+def test_the_settings_go_back_only_from_saved_ones() -> None:
+    """The button is there with a settings.json, a broken one too: deleting it is a way out. Without one there is nothing to undo."""
+    program = function_source("settings.js", "settingsSaved") + """
+const out = [["file", null], ["environment", null], ["environment", { settings_error: "bad" }], ["environment", { settings_error: "" }]].map(
+  ([settingsSource, status]) => { globalThis.state = { settingsSource, status }; return settingsSaved(); },
+);
+process.stdout.write(JSON.stringify(out));
+"""
+    assert run_node(program) == [True, False, True, False]
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node")
 def test_the_results_of_a_pwm_test_show_once_there_are_some() -> None:
     """Before the first test there is no empty table, with a button that does nothing."""
     program = function_source("fans.js", "renderPwmTest") + """

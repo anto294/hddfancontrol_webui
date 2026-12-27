@@ -212,7 +212,11 @@
     <!-- Settings -->
     <section id="tab-settings" class="tab" hidden>
       <form id="settings-form" method="post" novalidate>
-        <p class="muted" id="settings-source"></p>
+        <!-- Where the settings come from, next to what goes back to the variables. The guided setup is in the header. -->
+        <div class="settings-head">
+          <p class="muted" id="settings-source"></p>
+          <button type="button" id="reset-settings" class="secondary" data-i18n="action.reset"></button>
+        </div>
 
         <article class="card">
           <h2 data-icon="thermometer" data-i18n="settings.mode"></h2>
@@ -462,8 +466,6 @@
 
         <div class="actions sticky">
           <button type="submit" data-i18n="action.save"></button>
-          <button type="button" id="reset-settings" class="secondary" data-i18n="action.reset"></button>
-          <button type="button" class="secondary open-wizard" data-icon="wizard" data-i18n="wizard.open"></button>
           <span id="save-result" class="small"></span>
         </div>
       </form>

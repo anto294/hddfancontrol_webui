@@ -43,6 +43,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **The overview says each thing once**, and the host has a card of its own.
 - **What cannot be used now is not there.** In **Fans** a slider shows only while it can be moved,
   and a bar otherwise; in **PWM test** the results come with the first test.
+- **In Settings the bar at the bottom has only Save and apply**, and covers less of a phone.
+  **Back to environment variables** is at the top, beside where the settings come from, and
+  only when there are saved ones; **Guided setup** is in the header, as in every tab.
 
 ### Fixed
 
