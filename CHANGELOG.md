@@ -36,6 +36,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **Livelier colours, and each with one use.** The bars and the edges have colours of their
   own: a warm drive is orange, and no longer brown. Green, orange and red say how something is,
   and nothing else. The bars of a phone's browser have the colour of the theme.
+- **The cards of the drives are shorter**, without boxes in the box. The highest temperature that
+  a drive is made for is in its **Details**.
 
 ### Fixed
 

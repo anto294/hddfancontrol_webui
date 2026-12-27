@@ -153,8 +153,8 @@
           <button id="smart-refresh" class="secondary" data-icon="restart" data-i18n="action.refresh_smart"></button>
         </div>
         <p class="muted small" data-i18n="smart.intro"></p>
-      </article>
-      <article class="card">
+        <!-- Said once for all of the cards below, when one of them has such numbers (drives.js). -->
+        <p class="muted small" id="smart-estimate" data-i18n="health.estimate" hidden></p>
         <details id="bay-edit">
           <summary data-i18n="bays.edit"></summary>
           <p class="muted small" data-i18n="bays.help"></p>
@@ -169,7 +169,7 @@
           </div>
         </details>
       </article>
-      <div id="smart-list" class="grid"></div>
+      <div id="smart-list" class="grid loose"></div>
       <details id="archived-drives" class="card" hidden>
         <summary id="archived-count"></summary>
         <p class="muted small" data-i18n="drive.archived_intro"></p>

@@ -1176,3 +1176,45 @@ process.stdout.write(JSON.stringify(out));
     box = {"class": "bar warm", "aria-hidden": "true"}
     fills = [[{"class": "fill", "width": width, "height": "100%", "rx": 4}] for width in ("43.2%", "100.0%")]
     assert run_node(program) == [[box, fills[0]], [box, fills[1]], [box, []], [box, []]]
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node")
+def test_the_risk_of_a_drive_in_words() -> None:
+    """The rate, how it compares, and the chance that a hard drive still works, each under its time; an SSD has its years of wear."""
+    program = language_source("en") + "".join(
+        function_source(script, name)
+        for script, name in (
+            ("app.js", "ltr"),
+            ("app.js", "fmtNumber"),
+            ("app.js", "fmtUnit"),
+            ("drives.js", "fmtAfr"),
+            ("drives.js", "fmtChance"),
+            ("drives.js", "riskText"),
+            ("drives.js", "riskVersus"),
+            ("drives.js", "survivalFact"),
+            ("drives.js", "lifeText"),
+        )
+    )
+    program += """
+globalThis.document = { documentElement: { dir: "ltr" } };
+const WARNING_BAND = 4;
+const words = (node) => (typeof node === "string" ? node : [node.text || "", ...node.children.map(words)].filter((text) => text.length).flat());
+globalThis.el = (tag, attrs, ...children) => ({ text: attrs.text, children });
+const say = (data, health) => [riskText(data, health), riskVersus(data, health)];
+process.stdout.write(JSON.stringify([
+  say({ status: "ok" }, { afr: 0.0136, times: 1, band: 0 }),
+  say({ status: "warning" }, { afr: 0.05, times: 3.7, band: 2 }),
+  say({ status: "failing" }, { afr: 0.4, times: 30, band: 6 }),
+  say({ status: "ok" }, { afr: null, band: 0 }),
+  words(survivalFact({ survival: [[1, 0.986], [3, 0.96], [5, 0.0934]] })),
+  [lifeText({ years: [11.3, 11.3] }), lifeText({ years: [2, 4.5] }), lifeText({ years: [0, 0] })],
+]));
+"""
+    assert run_node(program) == [
+        ["1.4 % a year", "like an average drive"],
+        ["5.0 % a year", "3.7× an average drive"],
+        ["Replace it soon", ""],
+        ["No warning from the drive", ""],
+        ["Chance it is still working", "1 year", "98.6 %", "3 years", "96.0 %", "5 years", "9 %"],
+        ["about 11.3 years", "2.0–4.5 years", "Rated wear used up"],
+    ]

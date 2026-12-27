@@ -76,7 +76,6 @@ function smartCard(device, data) {
   const health = data.missing ? null : data.health;
   if (present(data.temperature) && !data.missing) fact(t("smart.temperature"), fmtTemp(data.temperature), tempLevel(data.temperature, (state.hardware.drives.find((dr) => dr.ids.includes(device)) || {}).name));
   if (present(data.temp_lifetime_max)) fact(t("smart.temp_lifetime_max_short"), fmtTemp(data.temp_lifetime_max), limit !== null && data.temp_lifetime_max > limit ? "warm" : "");
-  if (limit !== null) fact(t("smart.temp_limit_short"), fmtTemp(limit));
   if (present(data.power_on_hours)) fact(t("smart.power_on_hours"), t("smart.years", { years: fmtNumber(data.power_on_hours / 8766, 1) }));
   if (present(data.percentage_used)) fact(t("smart.percentage_used"), ltr(`${data.percentage_used} %`), data.percentage_used >= 90 ? "hot" : "");
   // A counter above 0 takes the colour of how much it raises the risk (health.py), not always red.
@@ -91,15 +90,15 @@ function smartCard(device, data) {
     const running = data.testing ?? test.running;
     fact(t("smart.selftest"), running ? t("smart.selftest_running") : selftestResult(test), test && test.passed === false ? "hot" : "");
   }
-  // Failure rate and the chance the drive still works (health.py): statistics, said so on the card.
+  // Failure rate and the chance the drive still works (health.py): statistics, said so above the cards.
   if (health && health.band !== null) {
-    fact(t("health.risk"), riskText(data, health), `wide band-${health.band}`, riskScale(health.band));
+    const urgent = data.status === "failing" ? "wide hot" : "wide"; // otherwise the scale has the colour
+    fact(t("health.risk"), riskText(data, health), urgent, riskScale(health.band), el("span", { class: "muted small", text: riskVersus(data, health) }));
     // "Replace soon" is said once, by the risk.
-    if (health.life && health.life.basis !== "risk") fact(lifeLabel(health.life), lifeText(health.life), `wide band-${health.band}`);
+    if (health.life && health.life.basis === "age") facts.append(survivalFact(health.life));
+    else if (health.life && health.life.basis !== "risk") fact(t("health.life"), lifeText(health.life), "wide");
   }
   if (facts.children.length) card.append(facts);
-  // The life left is a statistical guess: said on the card itself, not only under Details.
-  if (health && health.life) card.append(el("p", { class: "muted small", text: t("health.estimate") }));
   if (health && health.growing.length) card.append(el("p", { class: "warning small", text: t("health.growing", { counters: health.growing.map((key) => t(`smart.${key}`)).join(", ") }) }));
 
   // The maximum of the settings should stay under what the drive is made for.
@@ -174,19 +173,23 @@ function smartCard(device, data) {
   // The trend of the counters, read when the details are opened.
   const trend = el("div", { class: "smart-trend" });
   details.append(el("h4", { text: t("smart.trend") }), trend);
-  card.append(
-    el("button", {
-      type: "button",
-      class: "secondary details-open",
-      text: t("smart.details"),
-      onclick: () => {
-        openDetails(smartTitle(device, data), details);
-        if (!trend.dataset.loaded) loadTrendOf(device, trend);
-      },
-    }),
-  );
   const note = data.asleep ? t("smart.asleep_note") : "";
-  card.append(el("p", { class: "muted small", text: `${t("smart.updated", { time: fmtTime(data.time) })} ${note}` }));
+  card.append(
+    el(
+      "div",
+      { class: "card-foot" },
+      el("p", { class: "muted small", text: `${t("smart.updated", { time: fmtTime(data.time) })} ${note}` }),
+      el("button", {
+        type: "button",
+        class: "secondary details-open",
+        text: t("smart.details"),
+        onclick: () => {
+          openDetails(smartTitle(device, data), details);
+          if (!trend.dataset.loaded) loadTrendOf(device, trend);
+        },
+      }),
+    ),
+  );
   return card;
 }
 
@@ -226,16 +229,12 @@ function connectionText(drive, data) {
 // Brand and line, what it is made for, and how it records (SMR is a poor fit for ZFS).
 function driveIdentity(device, data) {
   const info = data.catalog || {};
-  const box = el("div", { class: "identity" });
-  const name = [info.brand, info.line].filter(Boolean).join(" ");
-  if (name) box.append(el("span", { class: "badge", text: name }));
-  if (info.use) box.append(el("span", { class: "badge", text: t(`drive.use.${info.use}`) }));
-  if (info.recording) {
-    const badge = el("span", { class: `badge ${info.recording === "SMR" ? "warning" : "ok"}`, text: info.recording });
-    if (info.recording === "SMR") badge.title = t("drive.smr_hint");
-    box.append(badge);
-  }
-  return box;
+  const shingled = info.recording === "SMR";
+  const about = [[info.brand, info.line].filter(Boolean).join(" "), info.use ? t(`drive.use.${info.use}`) : "", shingled ? "" : info.recording];
+  const line = el("p", { class: "muted small identity", text: about.filter(Boolean).join(" · ") });
+  // Shingled drives are slow to rewrite: the one thing here to look out for.
+  if (shingled) line.append(el("span", { class: "badge warning", text: info.recording, title: t("drive.smr_hint") }));
+  return line.childNodes.length ? line : "";
 }
 
 function renderSmart(data) {
@@ -248,6 +247,8 @@ function renderSmart(data) {
     return ra - rb || na.localeCompare(nb);
   });
   list.replaceChildren(...entries.map(([device, info]) => smartCard(device, info)));
+  // The rate and the life left are statistics, and no promise: said on the page itself, not only under Details.
+  $("smart-estimate").hidden = !entries.some(([, info]) => !info.missing && info.health && info.health.life);
   if (!entries.length) list.append(el("p", { class: "muted", text: t("smart.none") }));
 }
 
@@ -272,12 +273,17 @@ function fmtChance(chance) {
   return ltr(`${fmtNumber(percent, percent >= 10 ? 1 : 0)} %`);
 }
 
-// "1.4 % a year · like an average drive", or what the drive itself says when it has no counters.
+// "1.4 % a year", or what the drive itself says when it has no counters.
 function riskText(data, health) {
   if (data.status === "failing") return t("health.replace_soon");
   if (health.afr === null) return t(health.band >= WARNING_BAND ? "health.nvme_warn" : "health.nvme_ok");
-  const versus = health.times < 1.5 ? t("health.like_average") : t("health.times_average", { times: fmtNumber(health.times, 1) });
-  return `${t("health.afr", { afr: fmtAfr(health.afr) })} · ${versus}`;
+  return t("health.afr", { afr: fmtAfr(health.afr) });
+}
+
+// "like an average drive", "3.7× an average drive"; nothing where there is no rate to compare.
+function riskVersus(data, health) {
+  if (data.status === "failing" || health.afr === null) return "";
+  return health.times < 1.5 ? t("health.like_average") : t("health.times_average", { times: fmtNumber(health.times, 1) });
 }
 
 // Seven segments from green to red, the drive's band lit: where it sits at a glance.
@@ -289,17 +295,16 @@ function riskScale(level) {
   return node;
 }
 
-function lifeLabel(life) {
-  return t(life.basis === "age" ? "health.survival_label" : "health.life");
+// The chance that a hard drive still works in 1, 3 and 5 years, each under its time.
+function survivalFact(life) {
+  const chances = life.survival.map(([years, chance]) =>
+    el("div", { class: "fact" }, el("span", { class: "muted small", text: fmtUnit(years, "year") }), el("strong", { text: fmtChance(chance) })),
+  );
+  return el("div", { class: "fact wide" }, el("span", { class: "muted small", text: t("health.survival_label") }), el("div", { class: "survival" }, ...chances));
 }
 
-// The chance a hard drive still works in 1, 3 and 5 years; the years of wear left of an SSD.
+// The years of wear left of an SSD.
 function lifeText(life) {
-  if (life.basis === "risk") return t("health.replace_soon");
-  if (life.basis === "age") {
-    const chance = Object.fromEntries(life.survival.map(([years, p]) => [years, fmtChance(p)]));
-    return t("health.survival", { one: chance[1], three: chance[3], five: chance[5] });
-  }
   const [low, high] = life.years;
   if (high === 0) return t("health.worn_out");
   if (low === high) return t("health.years_about", { years: fmtNumber(low, 1) });

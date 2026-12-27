@@ -474,10 +474,6 @@ dialog.details-dialog::backdrop {
   width: 100%;
 }
 
-.details-open {
-  margin-block-start: 0.5rem;
-}
-
 footer .update-link {
   font-weight: 600;
 }
@@ -502,6 +498,11 @@ footer .update-link {
 
 .grid > .card {
   margin-bottom: 0;
+}
+
+/* Cards side by side that say different things: each as high as what it holds. */
+.grid.loose {
+  align-items: start;
 }
 
 .card-head {
@@ -1764,33 +1765,21 @@ details.help p {
 }
 
 /* Drives: brand, line, use and recording */
-.identity {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.3rem;
-  margin: 0.2rem 0 0.5rem;
+.identity .badge {
+  margin-inline-start: 0.4rem;
 }
 
-.identity:empty {
-  display: none;
-}
-
-/* SMART: the facts that matter every day, as small tiles. */
+/* SMART: the facts that matter every day, each under its name. */
 .facts {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(7.5rem, 100%), 1fr));
-  gap: 0.5rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(7.2rem, 100%), 1fr));
+  gap: 0.7rem 0.9rem;
   margin: 0.7rem 0;
 }
 
 .fact {
   display: flex;
   flex-direction: column;
-  gap: 0.1rem;
-  padding: 0.45rem 0.6rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface-2);
   min-width: 0;
 }
 
@@ -1798,9 +1787,18 @@ details.help p {
   font-variant-numeric: tabular-nums;
 }
 
-/* The failure rate and the chance of a drive read as one line: the whole row. */
+.survival {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 0.9rem;
+  margin-block-start: 0.2rem;
+}
+
+/* The failure rate and the chance of a drive: the whole row, with a line over it. */
 .fact.wide {
   grid-column: 1 / -1;
+  padding-block-start: 0.6rem;
+  border-block-start: 1px solid var(--border);
 }
 
 .fact.warm strong {
@@ -1877,20 +1875,54 @@ details.help p {
 .risk-scale {
   display: block;
   inline-size: 100%;
-  block-size: 0.35rem;
-  margin-block-start: 0.25rem;
+  block-size: 0.4rem;
+  margin-block: 0.3rem 0.2rem;
 }
 
 .risk-scale .off {
   opacity: 0.22;
 }
 
+/* A card is a column: what it says of the drive, then when that was read, beside the button of the details. */
+.card.smart {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.card.smart > p {
+  margin: 0;
+}
+
+.card.smart > .facts {
+  margin: 0.2rem 0 0;
+}
+
 .card.smart.smart-failing {
-  border-color: var(--danger);
+  border-block-start: 3px solid var(--danger-fill);
 }
 
 .card.smart.smart-warning {
-  border-color: var(--warn);
+  border-block-start: 3px solid var(--warn-fill);
+}
+
+/* In line with the cards beside it, whose edge is 2px thinner. */
+.card.smart:is(.smart-failing, .smart-warning) > .card-head {
+  margin-block-start: -2px;
+}
+
+.card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.8rem;
+  padding-block-start: 0.5rem;
+}
+
+.card-foot p {
+  margin: 0;
+  flex: 1 1 7rem;
 }
 
 .card.smart h3 {
@@ -2784,6 +2816,11 @@ input.cron,
 
   .table-scroll {
     overflow-x: visible;
+  }
+
+  /* Half for the names: a serial number stays on one line. */
+  .details-dialog .list.labels td:first-child {
+    width: 50%;
   }
 
   /* Six columns on a phone: narrow gaps, so that the raw value is in sight. */

@@ -136,7 +136,7 @@ of the History tab.
 
 **Failure rate and the chance a drive still works** (`health.py`, `assess`, added to
 each drive of `GET /api/smart` as `health`). Statistics of hundreds of thousands of
-drives, not a forecast, and the card says so (`health.estimate`):
+drives, not a forecast, and the Drives tab says so above the cards (`health.estimate`):
 
 - **By age**, from Backblaze's Drive Stats of today's drives (the bathtub curve
   revisited with the 2025 fleet): `FLEET_AFR` (1.36 % a year) through most of a
@@ -157,8 +157,8 @@ drives, not a forecast, and the card says so (`health.estimate`):
   the trend.
 - **The drive's rate** is the rate of its age times that ratio (`AFR_MAX` at most); an
   SSD with ATA counters takes the rate of a young drive, since the age curve is the one
-  of hard drives. The page shows it as "1.4 % a year · like an average drive" or
-  "13 % a year · 9.4× an average drive" (`times`, the rate over `FLEET_AFR`).
+  of hard drives. The page shows it as "1.4 % a year", like an average drive, or
+  "13 % a year", 9.4× an average drive (`times`, the rate over `FLEET_AFR`).
 - **Colour**: seven bands from green to red (`band`, 0 to 6): the rate over
   `FLEET_AFR` moves up one band at each of `BAND_LIMITS` (1.5, 2.5, 4, 8, 16, 32). The
   card shows a scale of the seven with the drive's band lit, and each counter above 0
