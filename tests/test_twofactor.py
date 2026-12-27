@@ -310,8 +310,8 @@ def test_the_token_of_the_programs(tmp_path: Path) -> None:
     assert first.startswith("hfc_") and len(first) > 40 and first not in token.path.read_text()
     assert stat.S_IMODE(token.path.stat().st_mode) == 0o600
 
-    def basic(password: str) -> str:
-        return "Basic " + base64.b64encode(f"anyone:{password}".encode()).decode()
+    def basic(given: str) -> str:
+        return "Basic " + base64.b64encode(f"anyone:{given}".encode()).decode()
 
     again = AccessToken(tmp_path)
     for header in (f"Bearer {first}", f"Bearer  {first} ", basic(first)):

@@ -78,18 +78,16 @@ def hash_password(password: str, salt: bytes) -> bytes:
 
 
 # ---------------------------
-#   basic_credentials
+#   basic_text
 # ---------------------------
-def basic_credentials(header: str) -> tuple[str, str] | None:
-    """The username and password of an 'Authorization: Basic ...' header, None when it is no such header."""
+def basic_text(header: str) -> str | None:
+    """The "username:password" of an 'Authorization: Basic ...' header, None when it is no such header."""
     if not header.startswith("Basic "):
         return None
     try:
-        decoded = base64.b64decode(header[6:], validate=True).decode()
+        return base64.b64decode(header[6:], validate=True).decode()
     except (binascii.Error, ValueError):
         return None
-    username, _, password = decoded.partition(":")
-    return username, password
 
 
 # ---------------------------
@@ -136,8 +134,10 @@ class AccessToken:
         """Whether an Authorization header has the token: as Bearer, or as the password of Basic for what knows no other."""
         if self._data is None:
             return False
-        basic = basic_credentials(header)
-        given = header[7:].strip() if header.startswith("Bearer ") else basic[1] if basic else ""
+        if header.startswith("Bearer "):
+            given = header[7:].strip()
+        else:
+            given = (basic_text(header) or "").partition(":")[2]
         return hmac.compare_digest(hashlib.sha256(given.encode(errors="replace")).hexdigest(), self._data["hash"])
 
 
@@ -218,8 +218,11 @@ class AuthStore:
 
     def check_basic(self, header: str) -> bool:
         """Check an 'Authorization: Basic ...' header."""
-        credentials = basic_credentials(header)
-        return credentials is not None and self.check(*credentials)
+        text = basic_text(header)
+        if text is None:
+            return False
+        username, _, password = text.partition(":")
+        return self.check(username, password)
 
     def new_session(self) -> str:
         """Open a session and return its token; past MAX_SESSIONS the oldest ones end."""
@@ -278,7 +281,10 @@ class AuthStore:
         return username
 
     def replace_credentials(self, username: str, password: str) -> None:
-        """Set the stored credentials, whatever they were: whoever asks was checked before. Blocking. Raises AuthError, OSError."""
+        """Set the stored credentials, whatever they were: whoever asks was checked before. Blocking.
+
+        Raises AuthError, OSError.
+        """
         username = self.check_new(username, password)
         salt = secrets.token_bytes(16)
         data = {"username": username, "salt": salt.hex(), "hash": hash_password(password, salt).hex()}

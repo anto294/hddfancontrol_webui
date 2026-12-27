@@ -410,9 +410,14 @@ class SetupCode:
     """
 
     def __init__(self) -> None:
-        """Make a code of 16 hex digits (64 bits), in groups of four."""
+        """Make the code."""
+        self.code: str | None = self.new()
+
+    @staticmethod
+    def new() -> str:
+        """A code of 16 hex digits (64 bits), in groups of four."""
         raw = secrets.token_hex(8)
-        self.code: str | None = "-".join(raw[i : i + 4] for i in range(0, 16, 4))
+        return "-".join(raw[i : i + 4] for i in range(0, 16, 4))
 
     def check(self, given: str) -> bool:
         """Whether the code given is this one (dashes, spaces and case do not matter). Constant time."""
@@ -440,15 +445,15 @@ class ResetCode(SetupCode):
 
     def __init__(self) -> None:
         """No code until somebody asks for one."""
-        self.code = None
+        super().__init__()
+        self.used()
         self._until = 0.0
 
     def ask(self) -> str | None:
         """A new code, or None while there is one: whoever asks all the time neither ends it nor fills the log."""
         if self.code is not None and time.monotonic() < self._until:
             return None
-        super().__init__()
-        self._until = time.monotonic() + RESET_S
+        self.code, self._until = self.new(), time.monotonic() + RESET_S
         return self.code
 
     def check(self, given: str) -> bool:

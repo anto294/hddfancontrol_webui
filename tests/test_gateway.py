@@ -747,7 +747,8 @@ async def test_programs_and_the_two_factor_login(make_gateway: GatewayMaker, pho
     assert all((HEADER_PROGRAM in headers) is (n >= pages) for n, headers in enumerate(seen))
     assert len(seen) == pages + 4 and "Authorization" not in seen[-1]
     await said(client.post("/api/login", json={**GOOD, "code": recovery[0]}, headers=FETCH))
-    assert (await said(client.delete("/api/auth/token", headers=FETCH)))["token"] is None
+    state = await said(client.delete("/api/auth/token", headers=FETCH))
+    assert state["token"] is None
     client.session.cookie_jar.clear()
     assert (await client.get("/metrics", headers=bearer)).status == 401
 
@@ -869,7 +870,8 @@ async def test_what_changes_the_login_can_fail(
         assert (
             await said(client.post("/api/auth/token", json={"current": GOOD["password"]}, headers=FETCH), 500) == "save_failed"
         )
-        assert await said(client.delete("/api/auth/token", headers=FETCH), 500) == "save_failed"
+        error = await said(client.delete("/api/auth/token", headers=FETCH), 500)
+        assert error == "save_failed"
     assert (await said(client.get("/api/auth")))["two_factor"]["enabled"] is False
     await said(client.put("/api/auth/two-factor", json={"code": phone.code()}, headers=FETCH))
 
