@@ -47,6 +47,31 @@ def run_node(program: str) -> Any:
     return json.loads(result.stdout)
 
 
+# The blocks of the style sheet with the colours of each theme.
+THEMES = {"light": ":root", "dark": ':root[data-theme="dark"]'}
+
+
+def colours(selector: str) -> dict[str, str]:
+    """The colours that a block of the style sheet sets."""
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+    block = css[css.index(f"{selector} {{") :]
+    return dict(re.findall(r"--([\w-]+): (#[0-9a-f]{6});", block[: block.index("}")]))
+
+
+def light_of(colour: str) -> list[float]:
+    """How much red, green and blue light a colour gives, each from 0 to 1."""
+    parts = [int(colour[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+    return [p / 12.92 if p <= 0.04045 else ((p + 0.055) / 1.055) ** 2.4 for p in parts]
+
+
+def contrast(one: str, other: str) -> float:
+    """From 1, the same colour, to 21, black on white (WCAG 2)."""
+    dark, bright = sorted(
+        sum(k * c for k, c in zip((0.2126, 0.7152, 0.0722), light_of(colour), strict=True)) for colour in (one, other)
+    )
+    return (bright + 0.05) / (dark + 0.05)
+
+
 def test_the_logs_tab_lists_every_source() -> None:
     """Each source of the log (const.py) can be chosen alone in the Logs tab."""
     page = (STATIC / "index.html").read_text(encoding="utf-8")
@@ -98,28 +123,10 @@ def test_every_field_has_a_name() -> None:
 
 def test_every_text_can_be_read_on_its_background() -> None:
     """In both themes the colours of the texts have a contrast of 4.5 to 1 on every background (WCAG 2, level AA)."""
-    css = (STATIC / "style.css").read_text(encoding="utf-8")
-
-    def colours(selector: str) -> dict[str, str]:
-        """The colours that a block of the style sheet sets."""
-        block = css[css.index(f"{selector} {{") :]
-        return dict(re.findall(r"--([\w-]+): (#[0-9a-f]{6});", block[: block.index("}")]))
-
-    def luminance(colour: str) -> float:
-        """How bright a colour is, from 0 to 1."""
-        parts = [int(colour[i : i + 2], 16) / 255 for i in (1, 3, 5)]
-        red, green, blue = (p / 12.92 if p <= 0.04045 else ((p + 0.055) / 1.055) ** 2.4 for p in parts)
-        return 0.2126 * red + 0.7152 * green + 0.0722 * blue
-
-    def contrast(one: str, other: str) -> float:
-        """From 1, the same colour, to 21, black on white."""
-        dark, bright = sorted((luminance(one), luminance(other)))
-        return (bright + 0.05) / (dark + 0.05)
-
-    light, dark = colours(":root"), colours(':root[data-theme="dark"]')
+    light, dark = (colours(selector) for selector in THEMES.values())
     assert dark == colours(':root:not([data-theme="light"])') and dark.keys() == light.keys()
     texts = ["text", "muted", "accent", "ok", "warn", "danger", *(f"band{number}" for number in range(7))]
-    grounds = ["bg", "surface", "surface-2", "warn-bg", "danger-bg", "info-bg"]
+    grounds = ["bg", "surface", "surface-2", "ok-bg", "warn-bg", "danger-bg", "info-bg"]
     pairs = [(text, ground) for text in texts for ground in grounds] + [("button-text", "button")]
     faint = [
         f"{text} on {ground}, {name}"
@@ -128,6 +135,36 @@ def test_every_text_can_be_read_on_its_background() -> None:
         if contrast(theme[text], theme[ground]) < 4.5
     ]
     assert faint == []
+
+
+def test_what_is_filled_with_a_colour_stands_out() -> None:
+    """The bars, the edges of the bays and the risk scale have a contrast of 3 to 1 on their card (WCAG 2, level AA)."""
+    fills = ["accent-fill", "ok-fill", "warn-fill", "danger-fill", *(f"seg{number}" for number in range(7))]
+    faint = [
+        f"{fill}, {name}"
+        for name, theme in ((name, colours(selector)) for name, selector in THEMES.items())
+        for fill in fills
+        if contrast(theme[fill], theme["surface"]) < 3
+    ]
+    assert faint == []
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_the_browser_has_the_colours_of_the_page() -> None:
+    """What a phone draws around the page, or behind it while it starts, has the colours of the style sheet, and follows the theme."""
+    dark = colours(THEMES["dark"])
+    manifest = json.loads((STATIC / "manifest.webmanifest").read_text(encoding="utf-8"))
+    assert (manifest["theme_color"], manifest["background_color"]) == (dark["surface"], dark["bg"])
+    for page in ("index.html", "login.html"):
+        assert f'<meta name="theme-color" content="{dark["surface"]}">' in (STATIC / page).read_text(encoding="utf-8")
+    program = function_source("i18n.js", "applyTheme") + function_source("i18n.js", "paintBars") + """
+const meta = {};
+const root = { dataset: {} };
+globalThis.document = { documentElement: root, querySelector: (selector) => (selector === 'meta[name="theme-color"]' ? meta : null) };
+globalThis.getComputedStyle = (node) => ({ getPropertyValue: (name) => ` ${name} ${node.dataset.theme || "system"}` });
+process.stdout.write(JSON.stringify(["light", "dark", "auto"].map((theme) => { applyTheme(theme); return meta.content; })));
+"""
+    assert run_node(program) == ["--surface light", "--surface dark", "--surface system"]
 
 
 def test_what_a_colour_says_is_seen_with_forced_colours() -> None:
@@ -1069,3 +1106,16 @@ console.log(JSON.stringify(cards.map((data) => Object.values(cardState(data)))))
 """
     gone = ["error", "Not found"]
     assert run_node(program) == [["ok", "OK"], gone, gone, ["warning", "Warning"], ["error", "Not readable"]]
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node")
+def test_a_bar_is_as_long_as_its_value() -> None:
+    """In percent of the bar, whatever its width: a drawing stretched to that width had a point at its round end."""
+    program = function_source("app.js", "bar") + """
+globalThis.svg = (tag, attrs) => ({ tag, attrs, children: [], append(...nodes) { this.children.push(...nodes); } });
+const out = [0.432, 1.7, 0, -1].map((part) => { const node = bar(part, "warm"); return [node.attrs, node.children.map((fill) => fill.attrs)]; });
+process.stdout.write(JSON.stringify(out));
+"""
+    box = {"class": "bar warm", "aria-hidden": "true"}
+    fills = [[{"class": "fill", "width": width, "height": "100%", "rx": 4}] for width in ("43.2%", "100.0%")]
+    assert run_node(program) == [[box, fills[0]], [box, fills[1]], [box, []], [box, []]]

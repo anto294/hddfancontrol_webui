@@ -31,6 +31,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   everyone, or a FAT drive, there are no permissions that keep them from the part of the web UI
   that is on the network. Keep `/config` on ext4, XFS, Btrfs or ZFS.
 
+### Changed
+
+- **Livelier colours, and each with one use.** The bars and the edges have colours of their
+  own: a warm drive is orange, and no longer brown. Green, orange and red say how something is,
+  and nothing else. The bars of a phone's browser have the colour of the theme.
+
 ### Fixed
 
 - **A SAS drive that was spun down wakes up again.** With the command type `scsi`, hd-idle

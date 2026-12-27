@@ -157,9 +157,21 @@ support request stay left to right.
 
 Light, dark or the system's: `data-theme` on `<html>`, remembered in `localStorage`.
 `style.css` defines colours as variables, with the dark ones for the system setting and
-for `data-theme="dark"`. The colour of a text has a contrast of 4.5 to 1 at least on every
-background of its theme (a test computes it); those of the charts (`--c1` to `--c8`) are
-for lines and marks only.
+for `data-theme="dark"`. The bars that the browser of a phone draws around the page take the
+colour of the header (`paintBars` in `i18n.js`).
+
+Each colour has one use ([why](decisions.md#page)), and `tests/test_page_js.py` computes what
+is said here for both themes:
+
+- **Text**: `--text`, `--muted`, `--accent`, `--ok`, `--warn`, `--danger` and `--band0` to
+  `--band6` have a contrast of 4.5 to 1 at least on every background of their theme.
+- **What is filled** next to a text that says the same, such as a bar, an edge or the risk
+  scale: `--accent-fill`, `--ok-fill`, `--warn-fill`, `--danger-fill` and `--seg0` to `--seg6`
+  are livelier, with 3 to 1 on a card. Never for a text.
+- **Lines of the charts**: `--c1` to `--c8`, for lines and marks only.
+
+The green, the orange and the red of the first two say how something is, and nothing else: a
+name or a number that is only a fact stays in the colour of the text.
 
 With forced colours (the high contrast of Windows) the browser puts a few colours of its
 own in place of these, and shows borders that were transparent. What only a colour says has

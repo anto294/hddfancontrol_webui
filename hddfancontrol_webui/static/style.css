@@ -1,30 +1,45 @@
-/* Colors follow the logo: night blue, fan blue, green-cyan gauge, red thermometer. */
+/* The colours follow the logo: night blue, the blue of the fan, green, amber and the red of the thermometer. Each state
+   has two: one for its text, dark enough to be read (4.5 to 1 on every background), and a livelier one for what is filled
+   with it, a bar or a line, next to a number that says the same (-fill, --seg). */
 :root {
   color-scheme: light dark;
-  --bg: #eef2f8;
+  --bg: #f3f6fb;
   --surface: #ffffff;
-  --surface-2: #f4f6fb;
-  --text: #0e1626;
-  --muted: #5b6678;
-  --border: #d6dce8;
-  --accent: #0d68db;
-  --button: #0d68db;
+  --surface-2: #eff3f9;
+  --text: #101a2c;
+  --muted: #556076;
+  --border: #dfe5ef;
+  --border-strong: #bcc7d8;
+  --accent: #1260d2;
+  --accent-fill: #2f7fee;
+  --button: #1260d2;
   --button-text: #ffffff;
-  --ok: #117c49;
-  --warn: #9d5d00;
-  --warn-bg: #fff4e0;
-  --danger: #c7372a;
-  --danger-bg: #fdeceb;
-  /* Failure risk, seven bands from green to red (health.py BAND_LIMITS). */
-  --band0: #117c49;
+  --info-bg: #e8f0fd;
+  --ok: #0d7646;
+  --ok-fill: #1c9f65;
+  --ok-bg: #e4f5ed;
+  --warn: #8f5300;
+  --warn-fill: #c67900;
+  --warn-bg: #fff6e2;
+  --danger: #c03028;
+  --danger-fill: #e4493c;
+  --danger-bg: #fdeeec;
+  --band0: #0d7646;
   --band1: #357b25;
   --band2: #5f740d;
-  --band3: #826900;
-  --band4: #9d5d00;
-  --band5: #b64a19;
-  --band6: #c7372a;
-  --info-bg: #e7f0ff;
-  --grid: #e3e8f0;
+  --band3: #7f6700;
+  --band4: #8f5300;
+  --band5: #b0461a;
+  --band6: #c03028;
+  --seg0: #1c9f65;
+  --seg1: #57a53c;
+  --seg2: #879a1b;
+  --seg3: #ad8d00;
+  --seg4: #c67900;
+  --seg5: #dc6424;
+  --seg6: #e4493c;
+  --grid: #e8edf5;
+  --track: #e6ebf3;
   --c1: #1e7cf2;
   --c2: #e4572e;
   --c3: #14b88a;
@@ -33,36 +48,51 @@
   --c6: #0aa5c9;
   --c7: #d6408b;
   --c8: #6b7a90;
-  --radius: 10px;
+  --shadow: 0 1px 2px rgb(16 26 44 / 6%);
+  --radius: 12px;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
 /* Dark colors: from the system, unless the page is set to light; or set to dark. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #020a1a;
-    --surface: #0b1528;
-    --surface-2: #101d36;
-    --text: #e6ecf5;
-    --muted: #8f9bb0;
-    --border: #1f2d47;
-    --accent: #2f8cff;
-    --button: #1c6fdc;
+    --bg: #0a101b;
+    --surface: #121b2a;
+    --surface-2: #1b2739;
+    --text: #e8edf6;
+    --muted: #9aa7bc;
+    --border: #273449;
+    --border-strong: #43536d;
+    --accent: #62a8ff;
+    --accent-fill: #3a8af2;
+    --button: #1f6bd8;
     --button-text: #ffffff;
-    --ok: #3ccf8e;
-    --warn: #f0b44c;
-    --warn-bg: #2b2210;
-    --danger: #ff6b5e;
-    --danger-bg: #2e1513;
-    --band0: #3ccf8e;
-    --band1: #79d65a;
-    --band2: #b5d84a;
-    --band3: #ecd24a;
-    --band4: #f0b44c;
-    --band5: #ff8c4a;
-    --band6: #ff6b5e;
-    --info-bg: #10223f;
-    --grid: #18253d;
+    --info-bg: #152744;
+    --ok: #4fcf92;
+    --ok-fill: #2fb67b;
+    --ok-bg: #112a21;
+    --warn: #f1b654;
+    --warn-fill: #dc9a2a;
+    --warn-bg: #2a2214;
+    --danger: #ff8073;
+    --danger-fill: #e9574a;
+    --danger-bg: #301b1b;
+    --band0: #4fcf92;
+    --band1: #83d567;
+    --band2: #b8d755;
+    --band3: #e9cf55;
+    --band4: #f1b654;
+    --band5: #ff975c;
+    --band6: #ff8073;
+    --seg0: #2fb67b;
+    --seg1: #63b04a;
+    --seg2: #93ac3a;
+    --seg3: #c2a42f;
+    --seg4: #dc9a2a;
+    --seg5: #e5783c;
+    --seg6: #e9574a;
+    --grid: #202c40;
+    --track: #243248;
     --c1: #3d95ff;
     --c2: #ff7a4f;
     --c3: #2ddba6;
@@ -71,34 +101,49 @@
     --c6: #34c8e8;
     --c7: #f06fae;
     --c8: #9aa7bc;
+    --shadow: none;
   }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #020a1a;
-  --surface: #0b1528;
-  --surface-2: #101d36;
-  --text: #e6ecf5;
-  --muted: #8f9bb0;
-  --border: #1f2d47;
-  --accent: #2f8cff;
-  --button: #1c6fdc;
+  --bg: #0a101b;
+  --surface: #121b2a;
+  --surface-2: #1b2739;
+  --text: #e8edf6;
+  --muted: #9aa7bc;
+  --border: #273449;
+  --border-strong: #43536d;
+  --accent: #62a8ff;
+  --accent-fill: #3a8af2;
+  --button: #1f6bd8;
   --button-text: #ffffff;
-  --ok: #3ccf8e;
-  --warn: #f0b44c;
-  --warn-bg: #2b2210;
-  --danger: #ff6b5e;
-  --danger-bg: #2e1513;
-  --band0: #3ccf8e;
-  --band1: #79d65a;
-  --band2: #b5d84a;
-  --band3: #ecd24a;
-  --band4: #f0b44c;
-  --band5: #ff8c4a;
-  --band6: #ff6b5e;
-  --info-bg: #10223f;
-  --grid: #18253d;
+  --info-bg: #152744;
+  --ok: #4fcf92;
+  --ok-fill: #2fb67b;
+  --ok-bg: #112a21;
+  --warn: #f1b654;
+  --warn-fill: #dc9a2a;
+  --warn-bg: #2a2214;
+  --danger: #ff8073;
+  --danger-fill: #e9574a;
+  --danger-bg: #301b1b;
+  --band0: #4fcf92;
+  --band1: #83d567;
+  --band2: #b8d755;
+  --band3: #e9cf55;
+  --band4: #f1b654;
+  --band5: #ff975c;
+  --band6: #ff8073;
+  --seg0: #2fb67b;
+  --seg1: #63b04a;
+  --seg2: #93ac3a;
+  --seg3: #c2a42f;
+  --seg4: #dc9a2a;
+  --seg5: #e5783c;
+  --seg6: #e9574a;
+  --grid: #202c40;
+  --track: #243248;
   --c1: #3d95ff;
   --c2: #ff7a4f;
   --c3: #2ddba6;
@@ -107,6 +152,7 @@
   --c6: #34c8e8;
   --c7: #f06fae;
   --c8: #9aa7bc;
+  --shadow: none;
 }
 
 :root[data-theme="light"] {
@@ -334,20 +380,23 @@ a {
 
 .pill[data-mode="running"] {
   color: var(--ok);
-  border-color: var(--ok);
+  background: var(--ok-bg);
+  border-color: transparent;
 }
 
 .pill[data-mode="manual"],
 .pill[data-mode="pwm_test"],
 .pill[data-mode="waiting"] {
   color: var(--warn);
-  border-color: var(--warn);
+  background: var(--warn-bg);
+  border-color: transparent;
 }
 
 .pill[data-mode="stopped"],
 .pill[data-mode="fans_missing"] {
   color: var(--danger);
-  border-color: var(--danger);
+  background: var(--danger-bg);
+  border-color: transparent;
 }
 
 .tabs {
@@ -444,6 +493,7 @@ footer .update-link {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  box-shadow: var(--shadow);
   padding: 1rem;
   margin-bottom: 16px;
   min-width: 0;
@@ -493,7 +543,7 @@ button[data-icon] {
 }
 
 h2[data-icon] .icon {
-  color: var(--accent);
+  color: var(--muted);
 }
 
 .tabs button .icon {
@@ -509,7 +559,8 @@ h2[data-icon] .icon {
   border-radius: var(--radius);
   padding: 0.7rem 1rem;
   margin-bottom: 12px;
-  border: 1px solid var(--border);
+  border: 1px solid transparent;
+  border-inline-start: 4px solid var(--accent-fill);
 }
 
 .banner > .icon {
@@ -561,14 +612,17 @@ button.ack {
   background: var(--info-bg);
 }
 
+/* The text of an alert is in ink: its ground, its edge and its icon have the colour. */
 .banner.warning {
   background: var(--warn-bg);
-  border-color: var(--warn);
+  border-inline-start-color: var(--warn-fill);
+  color: var(--text);
 }
 
 .banner.error {
   background: var(--danger-bg);
-  border-color: var(--danger);
+  border-inline-start-color: var(--danger-fill);
+  color: var(--text);
 }
 
 /* Tables */
@@ -661,18 +715,21 @@ table.list {
 
 .badge.ok {
   color: var(--ok);
-  border-color: var(--ok);
+  background: var(--ok-bg);
+  border-color: transparent;
 }
 
 .badge.warning {
   color: var(--warn);
-  border-color: var(--warn);
+  background: var(--warn-bg);
+  border-color: transparent;
 }
 
 .badge.failing,
 .badge.error {
   color: var(--danger);
-  border-color: var(--danger);
+  background: var(--danger-bg);
+  border-color: transparent;
 }
 
 /* Forms */
@@ -690,8 +747,8 @@ input[type="number"],
 select {
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 0.35rem 0.5rem;
+  border-radius: 8px;
+  padding: 0.4rem 0.6rem;
   max-width: 100%;
 }
 
@@ -726,7 +783,7 @@ button {
   background: var(--button);
   color: var(--button-text);
   border: 1px solid var(--button);
-  border-radius: 6px;
+  border-radius: 8px;
   padding: 0.4rem 0.9rem;
   cursor: pointer;
 }
@@ -737,9 +794,14 @@ button:disabled {
 }
 
 button.secondary {
-  background: transparent;
-  color: var(--accent);
-  border-color: var(--accent);
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+button.secondary:hover:not(:disabled),
+a.button:hover {
+  background: var(--surface-2);
 }
 
 /* A link that looks like a secondary button (a download). */
@@ -747,10 +809,11 @@ a.button {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  border: 1px solid var(--accent);
-  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
   padding: 0.4rem 0.9rem;
-  color: var(--accent);
+  color: var(--text);
   text-decoration: none;
 }
 
@@ -762,9 +825,9 @@ a.button {
 }
 
 button.danger {
-  background: transparent;
+  background: var(--danger-bg);
   color: var(--danger);
-  border-color: var(--danger);
+  border-color: var(--danger-fill);
 }
 
 button.link {
@@ -1003,7 +1066,7 @@ details.help p {
 }
 
 .chart .ref.max {
-  stroke: var(--danger);
+  stroke: var(--danger-fill);
 }
 
 .chart .ref.target,
@@ -1240,6 +1303,7 @@ details.help p {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  box-shadow: var(--shadow);
   padding: 0.8rem 1rem;
 }
 
@@ -1265,14 +1329,8 @@ details.help p {
 }
 
 .stat-value {
-  font-size: 1.5rem;
-  font-variant-numeric: tabular-nums;
+  font-size: 1.6rem;
   line-height: 1.2;
-}
-
-.stat.cool .stat-value,
-.stat.mild .stat-value {
-  color: var(--ok);
 }
 
 .stat.warm .stat-value {
@@ -1286,6 +1344,7 @@ details.help p {
 .stat.cool .stat-icon,
 .stat.mild .stat-icon {
   color: var(--ok);
+  background: var(--ok-bg);
 }
 
 .stat.warm .stat-icon {
@@ -1407,29 +1466,26 @@ details.help p {
   width: 100%;
   height: 8px;
   display: block;
-}
-
-.bar .track {
-  fill: var(--surface-2);
-  stroke: var(--border);
-  stroke-width: 0.5;
+  border-radius: 4px;
+  background: var(--track);
+  overflow: hidden;
 }
 
 .bar.cool .fill,
 .bar.mild .fill {
-  fill: var(--ok);
+  fill: var(--ok-fill);
 }
 
 .bar.warm .fill {
-  fill: var(--warn);
+  fill: var(--warn-fill);
 }
 
 .bar.hot .fill {
-  fill: var(--danger);
+  fill: var(--danger-fill);
 }
 
 .bar.fan .fill {
-  fill: var(--accent);
+  fill: var(--accent-fill);
 }
 
 .meter.hot .meter-value {
@@ -1442,7 +1498,7 @@ details.help p {
 }
 
 .meter.fan > .icon {
-  color: var(--accent);
+  color: var(--accent-fill);
 }
 
 /* The fan icon turns with the fan; never for those who asked for less motion. */
@@ -1513,13 +1569,13 @@ details.help p {
 }
 
 .wizard-steps li.done {
-  background: var(--ok);
-  border-color: var(--ok);
+  background: var(--ok-fill);
+  border-color: var(--ok-fill);
 }
 
 .wizard-steps li.current {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
 }
 
 .wizard-body h2 {
@@ -1653,25 +1709,25 @@ details.help p {
 }
 
 .chart .marker.target {
-  stroke: var(--ok);
+  stroke: var(--ok-fill);
 }
 
 .chart .marker.max {
-  stroke: var(--danger);
+  stroke: var(--danger-fill);
 }
 
 .chart .now {
   stroke: var(--surface);
   stroke-width: 2;
-  fill: var(--ok);
+  fill: var(--ok-fill);
 }
 
 .chart .now.warm {
-  fill: var(--warn);
+  fill: var(--warn-fill);
 }
 
 .chart .now.hot {
-  fill: var(--danger);
+  fill: var(--danger-fill);
 }
 
 /* Drives: brand, line, use and recording */
@@ -1758,31 +1814,31 @@ details.help p {
 }
 
 .risk-scale .seg-0 {
-  fill: var(--band0);
+  fill: var(--seg0);
 }
 
 .risk-scale .seg-1 {
-  fill: var(--band1);
+  fill: var(--seg1);
 }
 
 .risk-scale .seg-2 {
-  fill: var(--band2);
+  fill: var(--seg2);
 }
 
 .risk-scale .seg-3 {
-  fill: var(--band3);
+  fill: var(--seg3);
 }
 
 .risk-scale .seg-4 {
-  fill: var(--band4);
+  fill: var(--seg4);
 }
 
 .risk-scale .seg-5 {
-  fill: var(--band5);
+  fill: var(--seg5);
 }
 
 .risk-scale .seg-6 {
-  fill: var(--band6);
+  fill: var(--seg6);
 }
 
 .risk-scale {
@@ -2016,7 +2072,7 @@ input.cron,
 
 .bay.cool,
 .bay.mild {
-  border-inline-start-color: var(--ok);
+  border-inline-start-color: var(--ok-fill);
 }
 
 .bay strong,
@@ -2088,11 +2144,11 @@ input.cron,
 }
 
 .bay.warm {
-  border-inline-start-color: var(--warn);
+  border-inline-start-color: var(--warn-fill);
 }
 
 .bay.hot {
-  border-inline-start-color: var(--danger);
+  border-inline-start-color: var(--danger-fill);
 }
 
 .bay.hot .bay-temp {
@@ -2105,7 +2161,7 @@ input.cron,
 }
 
 .bay.gone {
-  border-inline-start-color: var(--danger);
+  border-inline-start-color: var(--danger-fill);
   border-style: dashed;
 }
 
@@ -2181,7 +2237,7 @@ input.cron,
 }
 
 .drive-art .sheen {
-  stroke: var(--accent);
+  stroke: var(--accent-fill);
   stroke-width: 1.2;
   opacity: 0.7;
 }

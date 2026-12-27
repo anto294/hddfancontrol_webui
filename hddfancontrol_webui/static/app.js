@@ -432,12 +432,12 @@ function tempLevel(value, kernel) {
   return value < (low + high) / 2 ? "mild" : "warm";
 }
 
-// A bar as an SVG: its width is an attribute, so the CSP (no style attributes) allows it.
+// A bar as an SVG: its width is an attribute, so the CSP (no style attributes) allows it. In percent and without a
+// viewBox: stretched to the width of the bar, its round end would be a point.
 function bar(fraction, level) {
   const clamped = Math.max(0, Math.min(1, fraction));
-  const node = svg("svg", { class: `bar ${level}`, viewBox: "0 0 100 8", preserveAspectRatio: "none", "aria-hidden": "true" });
-  node.append(svg("rect", { class: "track", x: 0, y: 0, width: 100, height: 8, rx: 4 }));
-  if (clamped > 0) node.append(svg("rect", { class: "fill", x: 0, y: 0, width: (clamped * 100).toFixed(1), height: 8, rx: 4 }));
+  const node = svg("svg", { class: `bar ${level}`, "aria-hidden": "true" });
+  if (clamped > 0) node.append(svg("rect", { class: "fill", width: `${(clamped * 100).toFixed(1)}%`, height: "100%", rx: 4 }));
   return node;
 }
 

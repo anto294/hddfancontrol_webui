@@ -1081,6 +1081,14 @@ outdoors on a phone or for whoever does not see well. The colours are the same, 
 darker; in the dark theme only the fill of the buttons changed (`--button`), since there
 the blue of the links must stay bright. (2026-12-26)
 
+**A state has a colour for its text and another for what is filled with it.** The colours of
+the light theme had become darker to be read (above), and the bars, the edges of the bays and
+the risk scale had the same ones: a warm drive had a brown bar. A bar stands next to its
+number, so 3 to 1 is enough for it (WCAG 2, for what is no text), and it can be orange. Of
+three palettes drawn on the same page, night blue, a neutral grey and teal, the maintainer
+chose the first, the one of the logo and of the page as it was. Rejected: one lively colour
+for both, which is hard to read. (2026-12-27)
+
 **What hddfancontrol repeats at every measure stays out of the log.** With an interval of 20
 seconds it was a line every time, "Fan /bin/true speed set to 33.3%", and one more for each
 extra sensor: 42 of the 59 lines of the first minute, tried with 2.1.2 and an interval of 2
