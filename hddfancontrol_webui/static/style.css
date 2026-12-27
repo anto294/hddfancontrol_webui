@@ -3077,6 +3077,46 @@ input.cron,
   font-weight: 600;
 }
 
+#otp-other {
+  padding-inline: 0;
+}
+
+/* Security: the QR code, the recovery codes and the access token */
+.qr {
+  max-width: 230px;
+  margin: 0.8rem 0;
+}
+
+.qr svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+
+.codes {
+  list-style: none;
+  max-width: 420px;
+  margin: 0.8rem 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
+  gap: 0.4rem 1rem;
+}
+
+.codes code,
+#two-factor-secret,
+#token-value {
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+#two-factor form > p,
+#recovery > p {
+  max-width: 44rem;
+}
+
 /* With forced colours (the high contrast of Windows) the browser paints every border and background in its own: one
    that is transparent shows, and one that tells things apart by its colour no longer does. */
 @media (forced-colors: active) {
@@ -3089,7 +3129,8 @@ input.cron,
   }
 
   .legend i,
-  .wizard-steps li {
+  .wizard-steps li,
+  .qr svg {
     forced-color-adjust: none;
   }
 }

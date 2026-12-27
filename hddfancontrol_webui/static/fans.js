@@ -282,18 +282,7 @@ function openSupport() {
   window.open(supportUrl(fitSupport(support).fitted), "_blank", "noopener,noreferrer");
 }
 
-// The whole report, uncut. Over plain HTTP the clipboard is not available: the text is selected instead.
+// The whole report, uncut.
 async function copySupport() {
-  if (!support) return;
-  const result = $("support-result");
-  try {
-    await navigator.clipboard.writeText(supportText(support));
-    result.textContent = t("support.copied");
-  } catch {
-    const range = document.createRange();
-    range.selectNodeContents($("support-text"));
-    getSelection().removeAllRanges();
-    getSelection().addRange(range);
-    result.textContent = t("support.select");
-  }
+  if (support) await copyText($("support-text"), $("support-result"), supportText(support));
 }

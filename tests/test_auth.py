@@ -47,8 +47,8 @@ def test_environment_password_goes_through_scrypt(tmp_path: Path, monkeypatch: p
     auth = AuthStore(tmp_path, {"WEBUI_PASSWORD": "s3cret-pass"})
     assert "s3cret-pass" not in repr(vars(auth))
     calls: list[str] = []
-    real = auth_module._hash
-    monkeypatch.setattr(auth_module, "_hash", lambda password, salt: calls.append(password) or real(password, salt))
+    real = auth_module.hash_password
+    monkeypatch.setattr(auth_module, "hash_password", lambda password, salt: calls.append(password) or real(password, salt))
     assert not auth.check("admin", "guess") and calls == ["guess"]
 
 

@@ -991,6 +991,35 @@ fixed. The sticky bit does not make a folder closed: it does not stop new names.
 printed in the log; credentials can be changed, never removed. Why: someone who merely
 reaches the port must not be able to claim the installation. (0.8.0, 2026-11-17)
 
+**The two-factor login is TOTP, with a QR code drawn here.** Why TOTP: every authenticator app
+and password manager knows it, and it needs no Internet and no server of others, unlike a push
+message or an SMS. Not passkeys, for now: browsers allow them only over HTTPS with a certificate
+that they trust, and for a name, never an address, which a NAS on a LAN seldom has. Why our own
+QR code (`qr.py`): the secret must not pass through a service of others, and a library is one more
+dependency, in the image and in the tarball, for 200 lines that never change. (2026-12-27)
+
+**The login does not say which part was wrong.** One form for username, password and code, one
+error for all three, the same work whatever is wrong. Why: a page that asks for the code only
+after a right password tells whoever tries passwords that one is right. The price is a user who
+does not know which one to correct; the log says it. (2026-12-27)
+
+**With the two-factor login a password alone opens nothing, not even `/metrics`.** Programs get an
+access token that only reads. Why: HTTP Basic with the password would be a way around the second
+step, and a scraper cannot type a code. Why it only reads: it lies in the configuration of other
+programs, in clear text. Whoever drives the fans from a script (`PUT /api/manual/pwm`) has to do
+without the second step. (2026-12-27)
+
+**A lost login is reset with a code of the log.** Why: the log is what tells the owner from
+whoever only reaches the port, as for the first setup; before, the way was to delete
+`/config/web/auth.json` by hand, which few would find. Why anybody may ask for the code: nobody can
+be asked to log in for it, and it is worth nothing to who cannot read the log. Why no limit
+holds for it, neither that on wrong passwords nor one of its own: whoever forgot the password has
+tried many before asking, nobody guesses 64 bits in a quarter of an hour, and with a limit anybody
+could end the code of the owner. Why the page does not show it in its log: a session that was
+stolen would become the login. Rejected: an e-mail, which needs a server and an address; a
+variable that turns the second step off, which stays set. The file can still be deleted by hand:
+whoever can do that is root on the NAS anyway. (2026-12-27)
+
 **Private networks and LAN host names only, by default** (`WEBUI_ALLOW`,
 `WEBUI_HOSTS`). Why: a NAS web UI is a LAN service; the host check stops DNS rebinding
 from a web page. (0.8.0–0.9.0, 2026-11-17)

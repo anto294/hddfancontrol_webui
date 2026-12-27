@@ -107,6 +107,20 @@ def test_log_buffer(capsys: pytest.CaptureFixture[str]) -> None:
     assert "[x] line 2" in capsys.readouterr().out
 
 
+def test_a_code_of_the_login_is_only_in_the_log_of_the_container(capsys: pytest.CaptureFixture[str]) -> None:
+    """The page shows the log to every session, and to programs with the access token: there it would be worth the login."""
+    logs = LogBuffer()
+    logs.add("gateway", "LOGIN RESET: this code sets a new username: 1a2b-3c4d-5e6f-7a8b. If it was not you")
+    logs.add("webui", "1a2b-3c4d-5e6f-7a8b")
+    logs.close()
+    texts = [line["text"] for line in logs.since(0)]
+    assert texts == [
+        "LOGIN RESET: this code sets a new username: (only in the log of the container). If it was not you",
+        "1a2b-3c4d-5e6f-7a8b",  # no other source writes one
+    ]
+    assert "username: 1a2b-3c4d-5e6f-7a8b. If" in capsys.readouterr().out
+
+
 async def test_curve_mode(setup: tuple[Supervisor, Path]) -> None:
     """hddfancontrol only measures, the fan controller runs the curve, hd-idle runs, and all stop."""
     supervisor, calls = setup

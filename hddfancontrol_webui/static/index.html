@@ -507,11 +507,85 @@
             <input type="password" name="password" autocomplete="new-password" minlength="8"></label>
           <label class="field"><span data-i18n="security.confirm"></span>
             <input type="password" name="confirm" autocomplete="new-password"></label>
+          <label class="field with-code"><span data-i18n="login.code"></span>
+            <input type="text" name="otp" autocomplete="one-time-code" maxlength="40" spellcheck="false" autocapitalize="off" autocorrect="off">
+            <small class="muted" data-i18n="two_factor.code_help"></small></label>
           <div class="actions">
             <button type="submit" data-i18n="action.save_credentials"></button>
-            <span id="auth-result" class="small"></span>
+            <span id="auth-result" class="small" role="status"></span>
           </div>
         </form>
+      </article>
+
+      <!-- The code of an app at the login: turned on in two steps, the second with what the app shows. -->
+      <article class="card" id="two-factor">
+        <h2 data-icon="phone" data-i18n="two_factor.title"></h2>
+        <p id="two-factor-state"></p>
+        <p id="two-factor-warning" class="warning small" hidden></p>
+        <form id="two-factor-form" class="fields narrow" method="post" novalidate autocomplete="off">
+          <label class="field"><span data-i18n="security.current"></span>
+            <input type="password" name="current" autocomplete="current-password"></label>
+          <label class="field with-code"><span data-i18n="login.code"></span>
+            <input type="text" name="otp" autocomplete="one-time-code" maxlength="40" spellcheck="false" autocapitalize="off" autocorrect="off">
+            <small class="muted" data-i18n="two_factor.code_help"></small></label>
+          <div class="actions">
+            <button type="submit" id="two-factor-do"></button>
+            <button type="button" class="danger with-code" id="two-factor-off" data-i18n="two_factor.turn_off"></button>
+          </div>
+        </form>
+        <form id="two-factor-confirm" method="post" novalidate autocomplete="off" hidden>
+          <p data-i18n="two_factor.scan"></p>
+          <div class="qr" id="two-factor-qr"></div>
+          <p class="small"><a id="two-factor-link" data-i18n="two_factor.open"></a></p>
+          <p class="small"><span data-i18n="two_factor.secret"></span> <code id="two-factor-secret" dir="ltr"></code>
+            <button type="button" class="link" id="two-factor-copy" data-i18n="support.copy"></button></p>
+          <div class="fields narrow">
+            <label class="field"><span data-i18n="login.code"></span>
+              <input type="text" name="otp" autocomplete="one-time-code" inputmode="numeric" maxlength="40" spellcheck="false" autocapitalize="off" autocorrect="off">
+              <small class="muted" data-i18n="login.code_help"></small></label>
+          </div>
+          <div class="actions">
+            <button type="submit" data-i18n="two_factor.confirm"></button>
+            <button type="button" class="link" id="two-factor-cancel" data-i18n="two_factor.cancel"></button>
+          </div>
+        </form>
+        <div id="recovery" hidden>
+          <h3 data-i18n="two_factor.recovery"></h3>
+          <p data-i18n="two_factor.recovery_text"></p>
+          <ul class="codes" id="recovery-codes"></ul>
+          <div class="actions">
+            <button type="button" id="recovery-copy" data-i18n="support.copy"></button>
+            <button type="button" id="recovery-file" data-icon="download" data-i18n="two_factor.save_file"></button>
+            <button type="button" class="link" id="recovery-done" data-i18n="two_factor.saved"></button>
+          </div>
+        </div>
+        <p id="two-factor-result" class="small" role="status"></p>
+      </article>
+
+      <!-- What reads /metrics and the API without a login of its own. -->
+      <article class="card" id="token">
+        <h2 data-icon="key" data-i18n="token.title"></h2>
+        <p class="muted small" data-i18n="token.text"></p>
+        <p id="token-state"></p>
+        <form id="token-form" class="fields narrow" method="post" novalidate autocomplete="off">
+          <label class="field"><span data-i18n="security.current"></span>
+            <input type="password" name="current" autocomplete="current-password"></label>
+          <label class="field with-code"><span data-i18n="login.code"></span>
+            <input type="text" name="otp" autocomplete="one-time-code" maxlength="40" spellcheck="false" autocapitalize="off" autocorrect="off">
+            <small class="muted" data-i18n="two_factor.code_help"></small></label>
+          <div class="actions">
+            <button type="submit" id="token-make"></button>
+            <button type="button" class="danger" id="token-delete" data-i18n="token.delete" hidden></button>
+          </div>
+        </form>
+        <div id="token-new" hidden>
+          <p data-i18n="token.once"></p>
+          <p><code id="token-value" dir="ltr"></code></p>
+          <div class="actions">
+            <button type="button" id="token-copy" data-i18n="support.copy"></button>
+          </div>
+        </div>
+        <p id="token-result" class="small" role="status"></p>
       </article>
     </section>
 

@@ -121,9 +121,13 @@ HISTORY_MAX_HOURS = 24 * 365
 # any that a client sent.
 SOURCE_GATEWAY = "gateway"
 SOURCE_AUDIT = "audit"
+# A one-time code that the gateway writes in the log (gateway.SetupCode), which the page must not show (LogBuffer).
+LOGIN_CODE = re.compile(r"\b[0-9a-f]{4}(?:-[0-9a-f]{4}){3}\b")
 DEFAULT_WEB_USER = "hddfancontrol-webui"
 WEB_DIR = "web"
 CORE_SOCKET_ENV = "HFC_CORE_SOCKET"
 WEB_DIR_ENV = "HFC_WEB_DIR"
 HEADER_USER = "X-Webui-User"
 HEADER_CLIENT = "X-Webui-Client"
+# On a request with the access token: from a program, which is no open page (Supervisor.touch_manual).
+HEADER_PROGRAM = "X-Webui-Program"

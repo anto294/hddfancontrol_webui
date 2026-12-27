@@ -34,12 +34,14 @@ from .const import (
     HDDFANCONTROL_BIN,
     HDIDLE_BIN,
     LOG_BUFFER_LINES,
+    LOGIN_CODE,
     MANUAL_IDLE_TIMEOUT,
     MANUAL_WATCH_PERIOD,
     PLACE_PERIOD,
     RESTART_DELAY_MAX,
     RESTART_DELAY_MIN,
     RESTART_RESET_AFTER,
+    SOURCE_GATEWAY,
     SOURCE_HDDFANCONTROL,
     SOURCE_HDIDLE,
     SOURCE_PWM_TEST,
@@ -141,6 +143,11 @@ class LogBuffer:
     stdout that is full (a log FIFO nobody reads) nor fail with one that is
     gone (BrokenPipeError). Lines that do not fit are dropped from stdout
     only.
+
+    A code that the gateway writes for whoever can read the log of the
+    container (SetupCode, ResetCode) goes to stdout alone: the page shows
+    these lines to every session, and one that was stolen would be worth
+    the login.
     """
 
     def __init__(self, maxlen: int = LOG_BUFFER_LINES, echo: bool = True) -> None:
@@ -160,9 +167,10 @@ class LogBuffer:
     def add(self, source: str, text: str) -> None:
         """Add a line. Safe from any thread."""
         text = text.rstrip()
+        shown = LOGIN_CODE.sub("(only in the log of the container)", text) if source == SOURCE_GATEWAY else text
         with self._lock:
             self._seq += 1
-            self._lines.append({"seq": self._seq, "time": datetime.now(UTC).isoformat(), "source": source, "text": text})
+            self._lines.append({"seq": self._seq, "time": datetime.now(UTC).isoformat(), "source": source, "text": shown})
         if self._echo is not None:
             self._echo.put(lambda: f"[{source}] {text}")
 

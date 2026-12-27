@@ -53,6 +53,7 @@ Open `https://<host>:28462` (the certificate is self-signed: accept it once), ty
 - [Alerts](#alerts)
   - [Schedules](#schedules)
 - [Security](#security)
+  - [Two-factor login](#two-factor-login)
   - [HTTPS](#https)
   - [Behind a reverse proxy](#behind-a-reverse-proxy)
 - [Environment variables](#environment-variables)
@@ -71,7 +72,7 @@ Open `https://<host>:28462` (the certificate is self-signed: accept it once), ty
 - **Watch the drives.** SMART health, scheduled self-tests, what each drive is (NAS or desktop, CMR or SMR, how it is connected), and a map of the bays of the case with the drives in them.
 - **Know when something is wrong.** A hot drive, a stopped or worn fan, a SMART problem: a banner, a log line and, if you want, a message on your phone through ntfy, Gotify or a webhook.
 
-Also: spin-down of idle drives with hd-idle (reading their temperature and their SMART data wakes none of them), history charts from one hour to a year, names for fans and drives, settings backup, Prometheus metrics, a light and a dark theme, a phone layout, and eleven languages (English, Italian, Spanish, French, German, Brazilian Portuguese, Russian, Japanese, Chinese, Hindi, Arabic).
+Also: spin-down of idle drives with hd-idle (reading their temperature and their SMART data wakes none of them), history charts from one hour to a year, names for fans and drives, settings backup, a two-factor login, Prometheus metrics, a light and a dark theme, a phone layout, and eleven languages (English, Italian, Spanish, French, German, Brazilian Portuguese, Russian, Japanese, Chinese, Hindi, Arabic).
 
 <table>
   <tr>
@@ -178,7 +179,7 @@ On bare metal, `sensors-detect --auto` does not run at start, because on a real 
 
 On the first start, with no drive and no fan chosen, the web UI opens the **guided setup**: follow it and you are done. You can open it again from the header at any time. To set things up by hand instead:
 
-1. **Security:** the first visit asks for the setup code of the container's log and creates the username and password (or set `WEBUI_USERNAME` and `WEBUI_PASSWORD`). Change them later in the **Security** tab.
+1. **Security:** the first visit asks for the setup code of the container's log and creates the username and password (or set `WEBUI_USERNAME` and `WEBUI_PASSWORD`). Change them later in the **Security** tab, where you can also turn on the [two-factor login](#two-factor-login).
 2. **Fans:** check that the **Fans** tab lists your fan chip and its PWM outputs. If it does not, see [Troubleshooting](#troubleshooting).
 3. **PWM test:** in **PWM test**, tick the outputs with a fan and start the test. Each fan stops and starts several times, for a few minutes per fan; then **Use these values in the settings** copies what the test found. The drives stay safe meanwhile: if one reaches its maximum, or the temperatures stop coming in, the test stops and the fans go back under control. The test of one fan never lasts more than 10 minutes.
 4. **Settings:** tick the drives and the fans, choose a mode and its temperatures, and **Save and apply**.
@@ -233,17 +234,18 @@ The web UI fits a phone screen, and can go on its home screen as an app: in Safa
 
 ## Prometheus and Grafana
 
-`/metrics` gives the state in the Prometheus text format: drive temperatures (and whether each drive sleeps), PWM and RPM of every fan, the speed fan control asks of each chosen fan, SMART state and warnings, alerts in force by kind, and whether the fans run at full speed for safety. It needs the username and password, as HTTP Basic credentials:
+`/metrics` gives the state in the Prometheus text format: drive temperatures (and whether each drive sleeps), PWM and RPM of every fan, the speed fan control asks of each chosen fan, SMART state and warnings, alerts in force by kind, and whether the fans run at full speed for safety. Make an access token for it in the **Security** tab: it only reads, and works with the two-factor login too.
 
 ```yaml
 scrape_configs:
   - job_name: hddfancontrol
     static_configs:
       - targets: ["truenas.lan:28462"]
-    basic_auth:
-      username: admin
-      password: your-password
+    authorization:
+      credentials: hfc_your-token
 ```
+
+Without the two-factor login, the username and password work too (`basic_auth`). A program that knows no other way can send the token as the password of HTTP Basic, with any username.
 
 ## Alerts
 
@@ -283,9 +285,20 @@ The container runs privileged, because the fans and the drives need it, so the w
 - **Two processes.** The core, which drives the fans and the drives, runs as root and listens only on a Unix socket. The web server (the gateway) runs as an unprivileged user and passes on only the requests of a logged-in user.
 - **No open first start.** Creating the credentials needs a one-time code written in the container's log.
 - **Private networks and names of the LAN only**, by default: other addresses and other host names get a bare 403. [Behind a reverse proxy](#behind-a-reverse-proxy) with a public domain, set `WEBUI_HOSTS`; for other networks, `WEBUI_ALLOW`.
+- **A second step at the login**, if you turn it on: see [Two-factor login](#two-factor-login).
 - **Every change** needs a valid session, a header other sites cannot send and a matching origin, and goes to the audit log.
 
 To reach the web UI from outside your network, use a VPN, or a reverse proxy with HTTPS in your LAN. The details, and how to report a vulnerability, are in [SECURITY.md](SECURITY.md).
+
+### Two-factor login
+
+In **Security → Two-factor login**, enter your password and press **Turn it on**. Scan the QR code with an authenticator app (Aegis, 2FAS, Google Authenticator, a password manager…) and enter the code that it shows. From then on the login asks for a code too, also when the credentials come from `WEBUI_USERNAME` and `WEBUI_PASSWORD`. The codes depend on the time, so the clock of the NAS has to be right.
+
+**Keep the ten recovery codes** that the page shows at the end: each lets you in once without the phone. With the password and a code you can make new ones, or turn it all off.
+
+Programs that read `/metrics` or the API then need an **access token**, which you make in the same tab: a password alone is refused. The token only reads.
+
+**You forgot the password, or lost the phone and the recovery codes?** Press **Forgot the password, or lost the phone?** in the login page. A code appears in the log of the container, and only there (`docker logs hddfancontrol`; on TrueNAS **Apps → hddfancontrol → Logs**; on bare metal `sudo journalctl -u hddfancontrol-webui`): the last line with `LOGIN RESET`. With it, within 15 minutes, you choose a new username and password, and the two-factor login is off. Credentials set with `WEBUI_USERNAME` and `WEBUI_PASSWORD` stay as they are.
 
 ### HTTPS
 
@@ -392,6 +405,8 @@ The web UI is two Python processes with aiohttp, the core and the gateway, which
 **The Fans tab shows no PWM output.** The kernel module of the fan chip is not loaded. The web UI names the module it found and could not load; on TrueNAS, load it on the host as shown in [Installation](#truenas-scale). If `dmesg` then shows a resource conflict with ACPI, the chip also needs the kernel option `acpi_enforce_resources=lax`; on TrueNAS SCALE, run `midclt call system.advanced.update '{"kernel_extra_options": "acpi_enforce_resources=lax"}'` in the shell and reboot. For the driver `it87` (Gigabyte motherboards among others) its own option is enough from Linux 6.2, and changes nothing else: `modprobe it87 ignore_resource_conflict=1`.
 
 **The log says the gateway could write `/config`.** The settings folder must be writable by root only, since the core trusts what it finds there. The web UI gives it to root and removes the write permission of group and others by itself (also from a folder with the sticky bit, such as mode 1777); when the host refuses (an ACL, NFS with root squash), the web UI does not start at all: the fans are still controlled, but the page is not served until the folder is fixed. Fix the permissions of the dataset (owner root, no write for others) and restart. Where the file system has no permissions at all (a Windows share open to everyone, a FAT or exFAT drive), the page is served, and a yellow banner says that the files are not protected: move `/config` to ext4, XFS, Btrfs or ZFS.
+
+**You cannot log in any more.** Reset the login with a code from the log of the container: see [Two-factor login](#two-factor-login). If the code of your app is refused and the password is right, the clock of the NAS may be wrong: use a recovery code.
 
 **It asks for the setup code again after every restart.** `/config` is on a file system without owners (FAT, exFAT, a Windows share), where the web UI cannot keep its credentials: they last until the next start, as the log says. Keep `/config` on ext4, XFS, Btrfs or ZFS, or set `WEBUI_USERNAME` and `WEBUI_PASSWORD`. On a Windows share there is no history either, since SQLite cannot lock its file there.
 

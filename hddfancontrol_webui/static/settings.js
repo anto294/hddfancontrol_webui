@@ -549,11 +549,7 @@ async function testNotify() {
 async function exportSettings() {
   const doc = await api("GET", "/api/backup");
   const blob = new Blob([JSON.stringify(doc, null, 2)], { type: "application/json" });
-  const link = el("a", { href: URL.createObjectURL(blob), download: `hddfancontrol-settings-${new Date().toISOString().slice(0, 10)}.json` });
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  saveFile(blob, `hddfancontrol-settings-${new Date().toISOString().slice(0, 10)}.json`);
 }
 
 async function importSettings(file) {

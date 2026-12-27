@@ -13,6 +13,14 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   last lines of the new `docker-compose.yml`: add them to the YAML of an app that you already
   have (**Apps → hddfancontrol → Edit**). On Unraid the **WebUI** entry of the container and its
   icon come with the image.
+- **Two-factor login.** In **Security**, scan a QR code with an authenticator app: from then on the
+  login asks for its code too, so a stolen password alone lets nobody in. Ten recovery codes let
+  you in without the phone. It works with `WEBUI_USERNAME` and `WEBUI_PASSWORD` as well.
+- **A forgotten password or a lost phone** no longer means deleting files by hand: the login page
+  writes a one-time code in the log of the container, and with it you choose new credentials.
+- **An access token for programs** such as Prometheus and Home Assistant, in the place of your
+  password. It only reads `/metrics` and the API, and with the two-factor login it is their only
+  way in.
 - **The fans can go on without a dead drive.** By default they all run at full speed when a drive
   that they follow is gone, until it is back or you take it out in **Settings**. With the new
   variable `LEAVE_OUT_DEAD_DRIVES=true` they go on with the other drives within a few minutes,
@@ -26,6 +34,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   `/config`. With 8 drives its disk gets 56 MB of writes a day less, and a USB stick lasts
   longer. The log takes 256 KB of memory at most, and the old ones in `/config/templog` are
   deleted by themselves.
+- **The Logs tab does not show the one-time codes of the login**, that of the first setup among
+  them. They are in the log of the container, as before.
 
 ### Fixed
 

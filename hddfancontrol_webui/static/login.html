@@ -24,21 +24,28 @@
         <h1>hddfancontrol</h1>
       </div>
       <p id="plain-http" class="warning small" hidden><span data-i18n="login.plain_http"></span> <a id="plain-http-link" data-i18n="login.use_https"></a></p>
-      <div id="setup-intro" hidden>
-        <h2 data-i18n="setup.title"></h2>
-        <p class="muted small" data-i18n="setup.text"></p>
+      <div id="intro" hidden>
+        <h2 id="intro-title"></h2>
+        <p class="muted small" id="intro-text"></p>
       </div>
-      <label class="field" id="setup-code-field" hidden><span data-i18n="setup.code"></span>
-        <input type="text" name="code" autocomplete="one-time-code" spellcheck="false" autocapitalize="off" autocorrect="off">
-        <small class="muted" data-i18n="setup.code_help"></small></label>
-      <label class="field"><span data-i18n="security.username"></span>
+      <label class="field" id="setup-code-field" hidden><span id="setup-code-label"></span>
+        <input type="text" name="code" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off">
+        <small class="muted" id="setup-code-help"></small></label>
+      <label class="field" id="username-field"><span data-i18n="security.username"></span>
         <input type="text" name="username" autocomplete="username" spellcheck="false" required autofocus autocapitalize="off" autocorrect="off"></label>
-      <label class="field"><span data-i18n="security.password"></span>
+      <label class="field" id="password-field"><span data-i18n="security.password"></span>
         <input type="password" name="password" autocomplete="current-password" required></label>
       <label class="field" id="setup-confirm-field" hidden><span data-i18n="setup.confirm"></span>
         <input type="password" name="confirm" autocomplete="new-password"></label>
+      <div id="otp-field" hidden>
+        <label class="field"><span id="otp-label"></span>
+          <input type="text" name="otp" autocomplete="one-time-code" inputmode="numeric" maxlength="40" spellcheck="false" autocapitalize="off" autocorrect="off">
+          <small class="muted" id="otp-help"></small></label>
+        <button type="button" class="link small" id="otp-other"></button>
+      </div>
       <p class="error" id="login-error" role="alert"></p>
       <button type="submit" id="login-button" data-i18n="action.login" disabled></button>
+      <button type="button" class="link small" id="forgot" data-i18n="reset.forgot" hidden></button>
       <div class="page-prefs">
         <div class="lang"></div>
       </div>

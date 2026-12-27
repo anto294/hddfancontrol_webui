@@ -60,7 +60,8 @@ and every value that reaches a command line has been checked by `settings.from_d
 | `labels.py`, `bays.py` | Names of drives and fans, the bay map |
 | `backup.py` | The settings and the names in one document, exported and imported (`/api/backup`) |
 | `updates.py` | Once a day, the latest release on GitHub, for the footer of the page (`CHECK_UPDATES`) |
-| `privsep.py`, `tls.py`, `auth.py` | The gateway's user and folders, TLS, credentials |
+| `privsep.py`, `tls.py`, `auth.py` | The gateway's user and folders, TLS, credentials and the access token |
+| `twofactor.py`, `qr.py` | The codes of the two-factor login, and the QR code that brings its secret to the phone |
 | `watchdog.py` | A thread that puts the fans at full speed when the event loop stands still all the same |
 | `aio.py`, `storage.py`, `echo.py` | What must not hold the event loop: programs, a disk that does not answer, the lines on stdout and stderr (always UTF-8: `write_utf8`) |
 
@@ -99,7 +100,7 @@ cut never leaves an empty file. The core runs with umask 077.
 | `pwm-state.json` | core | The original mode of each PWM output and its chip, with the boot id |
 | `history.db` | core | SQLite (WAL): samples, SMART summaries, alert notes, `meta` |
 | `templog/` | hddfancontrol | Its temperature log, only on a host that has no place in memory for it ([Measuring](fan-control.md#measuring)) |
-| `web/` | gateway | `auth.json` (scrypt), the self-signed certificate |
+| `web/` | gateway | `auth.json` (scrypt), `two-factor.json`, `token.json`, the self-signed certificate |
 | `web-tls/` | core | Copies of `TLS_CERT`/`TLS_KEY`, readable by the gateway's group |
 
 Root never writes in or follows anything inside `web/`: a gateway taken over could
