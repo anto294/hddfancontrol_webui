@@ -247,6 +247,7 @@ async def get_status(request: web.Request) -> web.Response:
         sensors=report.to_dict(),
         latest=latest,
         smart_refreshing=app[MONITOR].smart_refreshing,
+        smart_readings=app[MONITOR].smart_readings,
         checks=app[STATE]["checks"],
         alerts=alerts.status() if alerts is not None else [],
         bmc=bmc.status() if bmc is not None else None,
@@ -417,8 +418,8 @@ async def post_smart(request: web.Request) -> web.Response:
 
     One drive alone may take SMARTCTL_TIMEOUT, and they are read one after
     the other: more than the gateway waits for the core (CORE_TIMEOUT_S).
-    The page follows smart_refreshing in the status and reads GET
-    /api/smart once it is over. A reading under way is not started twice.
+    The page follows smart_readings in the status and asks GET /api/smart
+    again when it changes. A reading under way is not started twice.
     """
     request.app[MONITOR].refresh_smart_soon()
     return web.json_response({"running": True}, status=202)

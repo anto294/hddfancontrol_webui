@@ -34,12 +34,43 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   some USB enclosures. The fans take such a drive for cold, however hot it gets, and
   stay at their minimum when they follow no other. The alert says what to do in **Settings**;
   the fans are controlled as before.
+- **SAS drives go to sleep after the guided setup too.** With `ata`, the usual command type,
+  they never did: a SAS drive does not know it. The new command type `auto` gives each drive
+  the one it knows, `scsi` to a SAS drive and `ata` to the others, and the guided setup chooses
+  it when there is a SAS drive among yours. Nothing changes in the settings that you have: if
+  your SAS drives never sleep, choose `auto` in **Settings → Spin-down**.
+- **The installer says when another service that drives fans is running**: `fancontrol` of
+  lm-sensors, hddfancontrol by itself, CoolerControl, fan2go or thinkfan. Two programs on the
+  same fans undo the work of each other.
 - **A banner says when the files of `/config` cannot be protected**: on a Windows share open to
   everyone, or a FAT drive, there are no permissions that keep them from the part of the web UI
   that is on the network. Keep `/config` on ext4, XFS, Btrfs or ZFS.
 
+### Changed
+
+- **Livelier colours, and each with one use.** The bars and the edges have colours of their
+  own: a warm drive is orange, and no longer brown. Green, orange and red say how something is,
+  and nothing else. The bars of a phone's browser have the colour of the theme.
+- **The cards of the drives are shorter**, without boxes in the box. The highest temperature that
+  a drive is made for is in its **Details**.
+- **In the bays a sign in the corner says that SMART has something to say**, and the edge only
+  tells of the temperature: with an orange one it was not clear which of the two it was.
+- **The overview says each thing once**, and the host has a card of its own.
+- **What cannot be used now is not there.** In **Fans** a slider shows only while it can be moved,
+  and a bar otherwise; in **PWM test** the results come with the first test.
+- **In Settings the bar at the bottom has only Save and apply**, and covers less of a phone.
+  **Back to environment variables** is at the top, beside where the settings come from, and
+  only when there are saved ones; **Guided setup** is in the header, as in every tab.
+- **An alert takes one line where there is room**, with what can be done at its end.
+- **On a phone the header shows the state of the fan control whole.** The name of the program
+  leaves it the room.
+
 ### Fixed
 
+- **The lines of the charts can be told apart by everyone, however many drives you have.** Two
+  of the eight colours were nearly the same to who does not see red or green. The ninth drive
+  had the same line as the first: now it is dashed, and dotted from the seventeenth on. The
+  speeds of the fans have no decimals there any more.
 - **A SAS drive that was spun down wakes up again.** With the command type `scsi`, hd-idle
   stopped it, and behind most controllers (LSI and Broadcom among them) Linux does not start
   a stopped SAS drive again: whatever read it after the idle time got an I/O error, and the
@@ -86,6 +117,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   fans are at full speed; the **Drives** and **History** tabs went on loading for ever.
   Now only the history is missing until the disk is back, and the page says so. The same
   holds for a database that is damaged while the web UI runs.
+- **A history that is damaged in one place mends itself.** After a power cut or a bad block the
+  charts could fail for good, and the old samples were not deleted any more, until you removed
+  the file by hand with all that it held. Now what can still be read, nearly all of it as a
+  rule, goes on in a new file within minutes, and the old one stays next to it as
+  `history.db.corrupt-…`: delete it when you like.
 - **A drive that begins to fail raises its alert also when `/config` is full.** The
   first SMART reading that could not be saved ended the round: the other drives were not
   read, and neither the alerts nor the page knew of anything new.
@@ -169,6 +205,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   of the charts have their colours again.
 - With larger text chosen in the browser, all of the page grows. Most of it stayed as it was:
   only the titles and the notes grew, and the names were smaller than the notes under them.
+  On a phone everything still fits, up to twice the usual size: the temperatures, the button to
+  leave and others would end up beyond the edge.
 - **The page says when the server no longer answers.** When the NAS was switched off or the
   network went away, it could go on showing the last temperatures for minutes as if they
   were those of now. Now it says so within about 20 seconds. The same when a proxy in front
@@ -181,6 +219,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   a long name, or on an iPhone in **Settings**, where the menu of the names of a drive did it.
 - On an iPhone the window with the details of a drive stays between the bars of Safari. It was
   a little higher than the room there is, and its close button could end up under them.
+- **A drive that you add to the monitored ones is in the Drives tab within a minute.** It was
+  not there until the next scheduled reading, up to 6 hours later, or until you pressed **Read
+  SMART now**. And the tab shows the new data after every reading: it missed the short ones.
 - On an Android phone the ticks in the tables of **Settings** are under their title, not in the
   middle of the space next to it.
 - The summary tells drives of the same model apart: one without a name of its own has

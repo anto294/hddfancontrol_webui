@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -45,6 +46,60 @@ def run_node(program: str) -> Any:
         [NODE or "node", "-e", program], capture_output=True, text=True, timeout=30, check=True
     )  # noqa: S603  # node and our own script
     return json.loads(result.stdout)
+
+
+# The blocks of the style sheet with the colours of each theme.
+THEMES = {"light": ":root", "dark": ':root[data-theme="dark"]'}
+
+# How red, green and blue are seen by who has every cone, by who lacks those for red and by who lacks those for green
+# (Machado, Oliveira and Fernandes, "A Physiologically-based Model for Simulation of Color Vision Deficiency", 2009).
+SIGHTS = {
+    "every cone": ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
+    "none for red": ((0.152286, 1.052583, -0.204868), (0.114503, 0.786281, 0.099216), (-0.003882, -0.048116, 1.051998)),
+    "none for green": ((0.367322, 0.860646, -0.227968), (0.280085, 0.672501, 0.047413), (-0.011820, 0.042940, 0.968881)),
+}
+
+
+def colours(selector: str) -> dict[str, str]:
+    """The colours that a block of the style sheet sets."""
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+    block = css[css.index(f"{selector} {{") :]
+    return dict(re.findall(r"--([\w-]+): (#[0-9a-f]{6});", block[: block.index("}")]))
+
+
+def light_of(colour: str) -> list[float]:
+    """How much red, green and blue light a colour gives, each from 0 to 1."""
+    parts = [int(colour[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+    return [p / 12.92 if p <= 0.04045 else ((p + 0.055) / 1.055) ** 2.4 for p in parts]
+
+
+def contrast(one: str, other: str) -> float:
+    """From 1, the same colour, to 21, black on white (WCAG 2)."""
+    dark, bright = sorted(
+        sum(k * c for k, c in zip((0.2126, 0.7152, 0.0722), light_of(colour), strict=True)) for colour in (one, other)
+    )
+    return (bright + 0.05) / (dark + 0.05)
+
+
+def seen(colour: str, sight: str) -> list[float]:
+    """Where a colour is for the eye, with a kind of sight: a distance of 1 is that of black from white (OKLab, Ottosson 2020)."""
+
+    def mix(matrix: tuple[tuple[float, ...], ...], values: list[float]) -> list[float]:
+        """The values, each mixed from all of them."""
+        return [sum(k * value for k, value in zip(row, values, strict=True)) for row in matrix]
+
+    light = [min(1.0, max(0.0, part)) for part in mix(SIGHTS[sight], light_of(colour))]
+    cones = (
+        (0.4122214708, 0.5363325363, 0.0514459929),
+        (0.2119034982, 0.6806995451, 0.1073969566),
+        (0.0883024619, 0.2817188376, 0.6299787005),
+    )
+    axes = (
+        (0.2104542553, 0.7936177850, -0.0040720468),
+        (1.9779984951, -2.4285922050, 0.4505937099),
+        (0.0259040371, 0.7827717662, -0.8086757660),
+    )
+    return mix(axes, [math.cbrt(part) for part in mix(cones, light)])
 
 
 def test_the_logs_tab_lists_every_source() -> None:
@@ -98,28 +153,10 @@ def test_every_field_has_a_name() -> None:
 
 def test_every_text_can_be_read_on_its_background() -> None:
     """In both themes the colours of the texts have a contrast of 4.5 to 1 on every background (WCAG 2, level AA)."""
-    css = (STATIC / "style.css").read_text(encoding="utf-8")
-
-    def colours(selector: str) -> dict[str, str]:
-        """The colours that a block of the style sheet sets."""
-        block = css[css.index(f"{selector} {{") :]
-        return dict(re.findall(r"--([\w-]+): (#[0-9a-f]{6});", block[: block.index("}")]))
-
-    def luminance(colour: str) -> float:
-        """How bright a colour is, from 0 to 1."""
-        parts = [int(colour[i : i + 2], 16) / 255 for i in (1, 3, 5)]
-        red, green, blue = (p / 12.92 if p <= 0.04045 else ((p + 0.055) / 1.055) ** 2.4 for p in parts)
-        return 0.2126 * red + 0.7152 * green + 0.0722 * blue
-
-    def contrast(one: str, other: str) -> float:
-        """From 1, the same colour, to 21, black on white."""
-        dark, bright = sorted((luminance(one), luminance(other)))
-        return (bright + 0.05) / (dark + 0.05)
-
-    light, dark = colours(":root"), colours(':root[data-theme="dark"]')
+    light, dark = (colours(selector) for selector in THEMES.values())
     assert dark == colours(':root:not([data-theme="light"])') and dark.keys() == light.keys()
     texts = ["text", "muted", "accent", "ok", "warn", "danger", *(f"band{number}" for number in range(7))]
-    grounds = ["bg", "surface", "surface-2", "warn-bg", "danger-bg", "info-bg"]
+    grounds = ["bg", "surface", "surface-2", "ok-bg", "warn-bg", "danger-bg", "info-bg"]
     pairs = [(text, ground) for text in texts for ground in grounds] + [("button-text", "button")]
     faint = [
         f"{text} on {ground}, {name}"
@@ -128,6 +165,63 @@ def test_every_text_can_be_read_on_its_background() -> None:
         if contrast(theme[text], theme[ground]) < 4.5
     ]
     assert faint == []
+
+
+def test_what_is_filled_with_a_colour_stands_out() -> None:
+    """The bars, the edges of the bays and the risk scale have a contrast of 3 to 1 on their card (WCAG 2, level AA)."""
+    fills = ["accent-fill", "ok-fill", "warn-fill", "danger-fill", *(f"seg{number}" for number in range(7))]
+    faint = [
+        f"{fill}, {name}"
+        for name, theme in ((name, colours(selector)) for name, selector in THEMES.items())
+        for fill in fills
+        if contrast(theme[fill], theme["surface"]) < 3
+    ]
+    assert faint == []
+
+
+def test_the_lines_of_a_chart_can_be_told_apart() -> None:
+    """Each of the eight colours is far from the next one, also for who does not see red or green."""
+    close = []
+    for name, selector in THEMES.items():
+        theme = colours(selector)
+        for sight in SIGHTS:
+            places = [seen(theme[f"c{number}"], sight) for number in range(1, 9)]
+            enough = 0.15 if sight == "every cone" else 0.08
+            close += [
+                f"c{number} and c{number + 1}, {name}, {sight}: {math.dist(one, other):.3f}"
+                for number, (one, other) in enumerate(zip(places, places[1:], strict=False), 1)
+                if math.dist(one, other) < enough
+            ]
+    assert close == []
+
+
+def test_a_series_past_the_eighth_has_another_line() -> None:
+    """More drives than colours that can be told apart: the ninth has the first one again, dashed in the chart and in its key."""
+    script, css = ((STATIC / name).read_text(encoding="utf-8") for name in ("history.js", "style.css"))
+    lines = re.search(r"^const LINES = (\[.*\]);$", script, re.MULTILINE)
+    assert lines is not None and json.loads(lines[1]) == ["", " dashed", " dotted"]
+    for place in (".chart .series", ".chart .swatch", ".legend i"):
+        assert [
+            name for name in ("dashed", "dotted", *(f"c{number}" for number in range(1, 9))) if f"{place}.{name}" not in css
+        ] == []
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_the_browser_has_the_colours_of_the_page() -> None:
+    """What a phone draws around the page, or behind it while it starts, has the colours of the style sheet, and follows the theme."""
+    dark = colours(THEMES["dark"])
+    manifest = json.loads((STATIC / "manifest.webmanifest").read_text(encoding="utf-8"))
+    assert (manifest["theme_color"], manifest["background_color"]) == (dark["surface"], dark["bg"])
+    for page in ("index.html", "login.html"):
+        assert f'<meta name="theme-color" content="{dark["surface"]}">' in (STATIC / page).read_text(encoding="utf-8")
+    program = function_source("i18n.js", "applyTheme") + function_source("i18n.js", "paintBars") + """
+const meta = {};
+const root = { dataset: {} };
+globalThis.document = { documentElement: root, querySelector: (selector) => (selector === 'meta[name="theme-color"]' ? meta : null) };
+globalThis.getComputedStyle = (node) => ({ getPropertyValue: (name) => ` ${name} ${node.dataset.theme || "system"}` });
+process.stdout.write(JSON.stringify(["light", "dark", "auto"].map((theme) => { applyTheme(theme); return meta.content; })));
+"""
+    assert run_node(program) == ["--surface light", "--surface dark", "--surface system"]
 
 
 def test_what_a_colour_says_is_seen_with_forced_colours() -> None:
@@ -549,6 +643,33 @@ process.stdout.write(JSON.stringify(wizardDocument()));
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
+@pytest.mark.parametrize(
+    ("chosen", "command", "expected"),
+    [
+        ("sda", "ata", "ata"),
+        ("sdb", "ata", "auto"),
+        ("sda sdb", "ata", "auto"),
+        ("sda sdb", "scsi", "scsi"),
+        ("sdb", "auto", "auto"),
+    ],
+)
+def test_the_wizard_picks_a_command_that_a_sas_drive_knows(chosen: str, command: str, expected: str) -> None:
+    """With ata, the usual one, a SAS drive never goes to sleep. What was chosen in Settings stays."""
+    program = function_source("wizard.js", "wizardDriveId") + function_source("wizard.js", "wizardDocument") + f"""
+globalThis.PRESETS = {{ cool: {{ min: 30, max: 45 }} }};
+globalThis.SPIN_DOWN = {{ short: 1200 }};
+globalThis.wizard = {{ preset: "cool", spinDown: "short", drives: new Set({json.dumps(chosen.split())}.map((name) => `/dev/disk/by-id/${{name}}`)), pwms: new Set(), measured: {{}} }};
+globalThis.state = {{
+  hardware: {{ drives: [{{ name: "sda", ids: ["/dev/disk/by-id/sda"], scsi: false }}, {{ name: "sdb", ids: ["/dev/disk/by-id/sdb"], scsi: true }}] }},
+  settings: {{ target_temp: 40, spin_down_command: "{command}" }},
+}};
+process.stdout.write(JSON.stringify(wizardDocument()));
+"""
+    settings = from_dict(run_node(program))
+    assert (settings.spin_down_command, settings.spin_down_time_s) == (expected, 1200)
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_wizard_ends_manual_control_when_the_fan_cannot_be_written() -> None:
     """identify() turns manual control on, then writes the fan: when that fails, manual control must not stay on."""
     program = function_source("wizard.js", "identify") + """
@@ -874,6 +995,26 @@ globalThis.api = async (method, path, body) => {
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_the_page_sees_a_smart_reading_shorter_than_its_polls() -> None:
+    """The SMART data is asked for again when the server has read a drive, whatever the status said meanwhile."""
+    program = function_source("drives.js", "renderSmartState") + """
+const button = {}; let loads = 0;
+globalThis.$ = () => button;
+globalThis.loadSmart = () => { loads += 1; };
+globalThis.state = { smartReadings: null };
+const seen = [[false, 4], [false, 4], [true, 4], [false, 5], [false, 5], [false, 6], [true, 6], [false, 0]].map(([refreshing, readings]) => {
+  state.status = { smart_refreshing: refreshing, smart_readings: readings };
+  renderSmartState();
+  return [button.disabled, loads];
+});
+process.stdout.write(JSON.stringify(seen));
+"""
+    # The first status only gives the count to start from; a server that started again (0) has data to show too.
+    expected = [[False, 0], [False, 0], [True, 0], [False, 1], [False, 1], [False, 2], [True, 2], [False, 3]]
+    assert run_node(program) == expected
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
 @pytest.mark.parametrize(
     ("lang", "windows"),
     [
@@ -959,17 +1100,17 @@ process.stdout.write(JSON.stringify([tests.map(selftestText), factors.map(formFa
     [
         (
             "en",
-            ["48.3 °C", "–", "1249.5", "4.0 TB", "16 TB", "47.5°", "47°", "812 RPM", "61.5 %", "1.4 %", "×28.3"],
+            ["48.3 °C", "–", "1249.5", "4.0 TB", "16 TB", "47.5°", "47°", "1068", "812 RPM", "61.5 %", "1.4 %", "×28.3"],
             "sda 4.0 is at 48.5 °C, at or above the maximum of 48 °C.",
         ),
         (
             "it",
-            ["48,3 °C", "–", "1249,5", "4,0 TB", "16 TB", "47,5°", "47°", "812 RPM", "61,5 %", "1,4 %", "×28,3"],
+            ["48,3 °C", "–", "1249,5", "4,0 TB", "16 TB", "47,5°", "47°", "1068", "812 RPM", "61,5 %", "1,4 %", "×28,3"],
             "sda 4.0 è a 48,5 °C: ha raggiunto o superato la temperatura massima di 48 °C.",
         ),
         (
             "de",
-            ["48,3 °C", "–", "1249,5", "4,0 TB", "16 TB", "47,5°", "47°", "812 U/min", "61,5 %", "1,4 %", "×28,3"],
+            ["48,3 °C", "–", "1249,5", "4,0 TB", "16 TB", "47,5°", "47°", "1068", "812 U/min", "61,5 %", "1,4 %", "×28,3"],
             None,
         ),
     ],
@@ -984,7 +1125,7 @@ def test_numbers_are_written_as_the_language_does(lang: str, shown: list[str], a
     program = language_source(lang) + "".join(function_source(script, name) for script, name in names)
     program += """
 globalThis.document = { documentElement: { dir: "ltr" } };
-const shown = [fmtTemp(48.25), fmtTemp(null), fmtNumber(1249.5), fmtBytes(4e12), fmtBytes(16e12), fmtValue(47.46, "°"), fmtValue(47, "°")];
+const shown = [fmtTemp(48.25), fmtTemp(null), fmtNumber(1249.5), fmtBytes(4e12), fmtBytes(16e12), fmtValue(47.46, "°"), fmtValue(47, "°"), fmtValue(1067.5, "")];
 shown.push(fmtRpm(812), fmtChance(0.615), fmtAfr(0.014), fmtRatio(28.3));
 const alert = alertText({ kind: "drive_hot", params: { drive: "sda 4.0", temp: "48.5", max: "48" } });
 process.stdout.write(JSON.stringify([shown, alert]));
@@ -1023,3 +1164,111 @@ console.log(JSON.stringify(cards.map((data) => Object.values(cardState(data)))))
 """
     gone = ["error", "Not found"]
     assert run_node(program) == [["ok", "OK"], gone, gone, ["warning", "Warning"], ["error", "Not readable"]]
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node")
+def test_a_bar_is_as_long_as_its_value() -> None:
+    """In percent of the bar, whatever its width: a drawing stretched to that width had a point at its round end."""
+    program = function_source("app.js", "bar") + """
+globalThis.svg = (tag, attrs) => ({ tag, attrs, children: [], append(...nodes) { this.children.push(...nodes); } });
+const out = [0.432, 1.7, 0, -1].map((part) => { const node = bar(part, "warm"); return [node.attrs, node.children.map((fill) => fill.attrs)]; });
+process.stdout.write(JSON.stringify(out));
+"""
+    box = {"class": "bar warm", "aria-hidden": "true"}
+    fills = [[{"class": "fill", "width": width, "height": "100%", "rx": 4}] for width in ("43.2%", "100.0%")]
+    assert run_node(program) == [[box, fills[0]], [box, fills[1]], [box, []], [box, []]]
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node")
+def test_a_slider_is_there_only_while_it_can_be_moved() -> None:
+    """In manual control, and not while the web UI has the fans at full speed for safety; otherwise a bar shows the speed."""
+    program = function_source("fans.js", "renderFansState") + function_source("fans.js", "showSlider") + """
+const range = { disabled: false, hidden: false };
+const bar = { toggleAttribute: (name, on) => { bar[name] = on; } };
+const line = { querySelector: (selector) => (selector === ".bar" ? bar : range) };
+const nodes = {};
+globalThis.$ = (id) => (nodes[id] ||= {});
+globalThis.t = (key) => key;
+globalThis.document = { querySelectorAll: () => [line] };
+globalThis.state = { hardware: { drives: [] } };
+const out = [[false, false], [true, false], [true, true]].map(([manual, safety]) => {
+  state.status = { manual, mode: manual ? "manual" : "running", read_only: false, fans: { safety, safety_reason: "" }, pwm_test: { running: false } };
+  renderFansState();
+  return [range.disabled, range.hidden, bar.hidden];
+});
+process.stdout.write(JSON.stringify(out));
+"""
+    assert run_node(program) == [[True, True, False], [False, False, True], [True, True, False]]
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node")
+def test_the_settings_go_back_only_from_saved_ones() -> None:
+    """The button is there with a settings.json, a broken one too: deleting it is a way out. Without one there is nothing to undo."""
+    program = function_source("settings.js", "settingsSaved") + """
+const out = [["file", null], ["environment", null], ["environment", { settings_error: "bad" }], ["environment", { settings_error: "" }]].map(
+  ([settingsSource, status]) => { globalThis.state = { settingsSource, status }; return settingsSaved(); },
+);
+process.stdout.write(JSON.stringify(out));
+"""
+    assert run_node(program) == [True, False, True, False]
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node")
+def test_the_results_of_a_pwm_test_show_once_there_are_some() -> None:
+    """Before the first test there is no empty table, with a button that does nothing."""
+    program = function_source("fans.js", "renderPwmTest") + """
+const nodes = {};
+globalThis.$ = (id) => (nodes[id] ||= { replaceChildren: () => {}, append: () => {} });
+globalThis.t = globalThis.pwmLabel = (text) => text;
+globalThis.headRow = globalThis.row = () => ({});
+const none = { running: false, paths: [], results: {}, current: null, stopped_by: "" };
+const out = [none, { ...none, running: true, paths: ["pwm1"] }, { ...none, paths: ["pwm1"], results: { pwm1: { status: "done", start: 90, stop: 70 } } }].map((test) => {
+  globalThis.state = { status: { read_only: false, pwm_test: test } };
+  renderPwmTest();
+  return [$("pwmtest-results-card").hidden, $("pwmtest-use").disabled];
+});
+process.stdout.write(JSON.stringify(out));
+"""
+    assert run_node(program) == [[True, True], [False, True], [False, False]]
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node")
+def test_the_risk_of_a_drive_in_words() -> None:
+    """The rate, how it compares, and the chance that a hard drive still works, each under its time; an SSD has its years of wear."""
+    program = language_source("en") + "".join(
+        function_source(script, name)
+        for script, name in (
+            ("app.js", "ltr"),
+            ("app.js", "fmtNumber"),
+            ("app.js", "fmtUnit"),
+            ("drives.js", "fmtAfr"),
+            ("drives.js", "fmtChance"),
+            ("drives.js", "riskText"),
+            ("drives.js", "riskVersus"),
+            ("drives.js", "survivalFact"),
+            ("drives.js", "lifeText"),
+        )
+    )
+    program += """
+globalThis.document = { documentElement: { dir: "ltr" } };
+const WARNING_BAND = 4;
+const words = (node) => (typeof node === "string" ? node : [node.text || "", ...node.children.map(words)].filter((text) => text.length).flat());
+globalThis.el = (tag, attrs, ...children) => ({ text: attrs.text, children });
+const say = (data, health) => [riskText(data, health), riskVersus(data, health)];
+process.stdout.write(JSON.stringify([
+  say({ status: "ok" }, { afr: 0.0136, times: 1, band: 0 }),
+  say({ status: "warning" }, { afr: 0.05, times: 3.7, band: 2 }),
+  say({ status: "failing" }, { afr: 0.4, times: 30, band: 6 }),
+  say({ status: "ok" }, { afr: null, band: 0 }),
+  words(survivalFact({ survival: [[1, 0.986], [3, 0.96], [5, 0.0934]] })),
+  [lifeText({ years: [11.3, 11.3] }), lifeText({ years: [2, 4.5] }), lifeText({ years: [0, 0] })],
+]));
+"""
+    assert run_node(program) == [
+        ["1.4 % a year", "like an average drive"],
+        ["5.0 % a year", "3.7× an average drive"],
+        ["Replace it soon", ""],
+        ["No warning from the drive", ""],
+        ["Chance it is still working", "1 year", "98.6 %", "3 years", "96.0 %", "5 years", "9 %"],
+        ["about 11.3 years", "2.0–4.5 years", "Rated wear used up"],
+    ]

@@ -30,7 +30,8 @@ from .storage import write_atomic
 _LOGGER = logging.getLogger(__name__)
 
 VERBOSITIES = ("TRACE", "DEBUG", "INFO", "WARN", "ERROR")
-COMMAND_TYPES = ("ata", "scsi")
+# auto: the one that each drive understands (hdidle_args).
+COMMAND_TYPES = ("auto", "ata", "scsi")
 # curve: hddfancontrol drives the fans between the two temperatures.
 # auto: the web UI keeps the hottest drive near a target (fancontrol.py).
 CONTROL_MODES = ("curve", "auto")
@@ -814,6 +815,9 @@ def hdidle_args(settings: Settings, awake: Collection[str] = (), sas: Collection
     one of awake for now. Drives given as an interface name ('ata') are not
     files, and hd-idle cannot use them. sas are those that speak SCSI
     themselves (Hardware.sas_drives): they go in standby, and are not stopped.
+    With the command type auto they get scsi and the others ata: a SAS drive
+    knows no ATA command, and a SATA drive that a SAS controller stops at a
+    SCSI command may not start again when it is read.
     """
     drives = [(d, settings.spin_down_of(d)) for d in settings.drives if d.startswith("/") and d not in awake]
     drives = [(d, seconds) for d, seconds in drives if seconds > 0]
@@ -823,8 +827,11 @@ def hdidle_args(settings: Settings, awake: Collection[str] = (), sas: Collection
     if settings.verbosity in ("TRACE", "DEBUG"):
         args.append("-d")
     for drive, seconds in drives:
-        args += ["-a", drive, "-i", str(seconds), "-c", settings.spin_down_command]
-        if settings.spin_down_command == "scsi" and drive in sas:
+        command = settings.spin_down_command
+        if command == "auto":
+            command = "scsi" if drive in sas else "ata"
+        args += ["-a", drive, "-i", str(seconds), "-c", command]
+        if command == "scsi" and drive in sas:
             args += ["-p", SCSI_STANDBY]
     return args
 

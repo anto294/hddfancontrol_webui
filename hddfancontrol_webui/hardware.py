@@ -90,6 +90,8 @@ class Drive:
     bus: str = ""
     controller: str = ""
     link: str = ""
+    # Whether it speaks SCSI itself, as a SAS drive does (sas_drives): behind a SAS controller there are SATA drives too.
+    scsi: bool = False
     io: DriveIo | None = None
 
 
@@ -317,6 +319,7 @@ class Hardware:
             bus=bus,
             controller=controller,
             link=link,
+            scsi=self._speaks_scsi(block),
             io=self._io(block),
         )
 
@@ -563,19 +566,24 @@ class Hardware:
     def sas_drives(self, paths: Iterable[str]) -> set[str]:
         """Those of these /dev paths that lead to a drive that speaks SCSI itself, as a SAS drive does.
 
-        Not a SATA drive, whatever it hangs on: the kernel gives it the
-        vendor "ATA". Nor one behind USB or FireWire: its bridge speaks. Only
-        links and small files of sysfs, for the event loop too.
+        Only links and small files of sysfs, for the event loop too.
         """
         names = self.kernel_names()
-        found = set()
-        for path in paths:
-            block = self._sys / "class" / "block" / names.get(path, "none")
-            with contextlib.suppress(OSError):
-                bridge = any(_BRIDGE_PORT.match(part) for part in block.resolve(strict=True).parts)
-                if not bridge and _read(block / "device" / "vendor") not in (None, "", "ATA"):
-                    found.add(path)
-        return found
+        blocks = self._sys / "class" / "block"
+        return {path for path in paths if path in names and self._speaks_scsi(blocks / names[path])}
+
+    @staticmethod
+    def _speaks_scsi(block: Path) -> bool:
+        """Whether a drive speaks SCSI itself, from its folder in /sys/class/block.
+
+        Not a SATA drive, whatever it hangs on: the kernel gives it the
+        vendor "ATA". Nor one behind USB or FireWire: its bridge speaks.
+        """
+        try:
+            bridge = any(_BRIDGE_PORT.match(part) for part in block.resolve(strict=True).parts)
+        except OSError:
+            return False
+        return not bridge and _read(block / "device" / "vendor") not in (None, "", "ATA")
 
     def dev_exists(self, path: str) -> bool:
         """Whether a /dev path (a by-id link or a device) leads to something now."""

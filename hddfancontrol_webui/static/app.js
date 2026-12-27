@@ -35,9 +35,9 @@ const state = {
   cpuUsage: null,
   // The counters of the snapshot the rates were taken from.
   counters: null,
-  // Whether the last status showed a SMART reading or a sensor scan under way:
-  // both run in the background, and their end is seen in the status.
-  smartRefreshing: false,
+  // How many SMART readings the last status counted, and whether it showed a sensor scan
+  // under way: both run in the background, and their end is seen in the status.
+  smartReadings: null,
   scanning: false,
 };
 
@@ -444,12 +444,12 @@ function tempLevel(value, kernel) {
   return value < (low + high) / 2 ? "mild" : "warm";
 }
 
-// A bar as an SVG: its width is an attribute, so the CSP (no style attributes) allows it.
+// A bar as an SVG: its width is an attribute, so the CSP (no style attributes) allows it. In percent and without a
+// viewBox: stretched to the width of the bar, its round end would be a point.
 function bar(fraction, level) {
   const clamped = Math.max(0, Math.min(1, fraction));
-  const node = svg("svg", { class: `bar ${level}`, viewBox: "0 0 100 8", preserveAspectRatio: "none", "aria-hidden": "true" });
-  node.append(svg("rect", { class: "track", x: 0, y: 0, width: 100, height: 8, rx: 4 }));
-  if (clamped > 0) node.append(svg("rect", { class: "fill", x: 0, y: 0, width: (clamped * 100).toFixed(1), height: 8, rx: 4 }));
+  const node = svg("svg", { class: `bar ${level}`, "aria-hidden": "true" });
+  if (clamped > 0) node.append(svg("rect", { class: "fill", width: `${(clamped * 100).toFixed(1)}%`, height: "100%", rx: 4 }));
   return node;
 }
 
@@ -603,6 +603,9 @@ function renderOverview() {
     line.querySelector(".bar").replaceWith(bar(pwm.value === null ? 0 : pwm.value / 255, "fan"));
     setText(line.querySelector(".pct"), fmtPct(pwm.value));
     setText(line.querySelector(".rpm"), fmtRpm(pwm.rpm));
+    // The line has the speed that the fan has; what fan control asks of it, each fan group its own, is a moment ahead.
+    const asked = (status.fans.auto.speeds || {})[pwm.path];
+    line.title = asked === undefined ? "" : `${t("overview.fan_speed", { fan: pwmLabel(pwm.path) })}: ${ltr(`${Math.round(asked * 100)} %`)}`;
     order.push(line);
   }
   putNodes(fans, order);  // moving a line out of the page and back would restart its icon too
@@ -613,10 +616,6 @@ function renderOverview() {
   const control = [row(t("overview.mode"), t(`mode.${status.mode}`)), row(t("settings.control_mode"), t(`mode.${status.control_mode}`))];
   if ((status.fans.mode === "auto" || status.fans.mode === "curve") && status.fans.auto.speed !== null) {
     control.push(row(t("overview.hottest"), fmtTemp(status.fans.auto.hottest)));
-    // With fan groups each fan has its own speed.
-    for (const [path, speed] of Object.entries(status.fans.auto.speeds || {})) {
-      control.push(row(t("overview.fan_speed", { fan: pwmLabel(path) }), ltr(`${Math.round(speed * 100)} %`)));
-    }
   }
   putNodes($("control-fans"), control);
   // The programs, next to the button that restarts them.
@@ -641,7 +640,7 @@ function renderOverview() {
     if (cpu.temp !== null) host.push(row(t("overview.cpu_temp"), el("span", { title: cpu.temp_path, text: fmtTemp(cpu.temp) })));
   }
   putNodes($("control-host"), host);
-  $("control-host-group").hidden = !host.length;
+  $("host-card").hidden = !host.length;
   renderBmc();
 }
 

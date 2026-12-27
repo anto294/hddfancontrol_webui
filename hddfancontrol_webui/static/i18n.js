@@ -235,9 +235,17 @@ function savedTheme() {
 function applyTheme(theme) {
   if (theme === "auto") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = theme;
+  paintBars();
+}
+
+// The bars that the browser of a phone, or an installed page, has around it take the colour of the header.
+function paintBars() {
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = getComputedStyle(document.documentElement).getPropertyValue("--surface").trim();
 }
 
 applyTheme(savedTheme());
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paintBars);
 
 // A button before every language picker that goes auto → light → dark.
 function setupThemeToggle() {

@@ -44,14 +44,28 @@ to drop, because `history_days` was made shorter, `purge` takes a day of samples
 time, and nobody waits for the end of it.
 
 At the start a file that is no history (damaged, no database, or with other tables:
-`_NOT_A_HISTORY`) is set aside as `history.db.corrupt-<time>`, and a new one is started.
+`_NOT_A_HISTORY`) is set aside as `history.db.corrupt-<time>`, and a new one is started, with
+what can still be read of it.
 One that only cannot be opened then stays where it is: its disk is full or read only, or
 another program has it. The web UI starts without the history, and each use tries to open
 it again (`History._db`). The notes on alerts and the starts of the runs before are read as
 soon as they can be (`Alerts._recall`); until then what was taken note of shows again.
 
+A part of the file may be damaged and the rest be fine: a block that the disk lost, a power cut.
+One such page out of hundreds was enough for every chart that reaches it to fail, and for the
+purge, so that the file grew for ever. Whoever comes upon it now (`_is_damage`: SQLite finds no
+sense in a page, or the disk cannot read it, which is what ZFS and Btrfs say of a block with a
+wrong checksum) has the database mended (`_mend`). The file is set aside as above, a new one
+goes on at once with the small tables, among them the notes on the alerts, and the next `flush`
+brings the samples, as far as they can be read (`_take_over`): past a damaged page it goes on a
+little later, then twice as far each time. A damaged page costs a few hours of one series. The
+samples of a year take a minute or so, more on a slow disk, during which the page says that the
+history cannot be read; a stop in the middle is made up for by the next run (`ASIDE_KEY` in
+`meta`). Not more than once a day (`MEND_PAUSE_S`), since each time leaves a copy, and not
+without room for one: then the history stays as it is, with the error in the log.
+
 While the web UI runs, a database that cannot be used (its disk does not answer or is
-full, the file was damaged since) takes only the history away. The error is logged once,
+full, the file is damaged and cannot be mended) takes only the history away. The error is logged once,
 until it works again. The alerts go by the temperature log, by the fans as they are read
 at that moment and by the SMART data read last (`Monitor.smart`), and so does
 `GET /metrics`; the page says that the history cannot be read. The drives are read at the
@@ -81,8 +95,15 @@ On demand, `POST /api/smart` answers 202 at once and the reading goes on in the
 background (`Monitor.refresh_smart_soon`; a reading under way is not started twice).
 The drives are read one after the other and each may take `SMARTCTL_TIMEOUT`
 (120 s), longer than the gateway waits for the core (`CORE_TIMEOUT_S`, 120 s). The
-status carries `smart_refreshing` (also during a scheduled reading); the page keeps
-the button off meanwhile and reads `GET /api/smart` when it is over.
+status carries `smart_refreshing` (also during a scheduled reading), and the page keeps
+the button off meanwhile. It asks for `GET /api/smart` again when `smart_readings`, the
+count of the readings since the start, changes: that of one drive may begin and end
+between two answers of the status.
+
+A monitored drive without any SMART data, as one just added, is read within a minute
+(`read_new_drives`), and not at the next run of the schedule: until then it was not even in
+the **Drives** tab. Once only: one that sleeps, or does not answer, waits for its turn. With
+an empty `smart_schedule` nothing is read but on demand, new drives included.
 
 - A drive that is gone is not read: it keeps its last data (`Monitor.gone`). Its card says
   that it is not there, with no word on its risk, the summary leaves it out, and in
@@ -115,7 +136,7 @@ of the History tab.
 
 **Failure rate and the chance a drive still works** (`health.py`, `assess`, added to
 each drive of `GET /api/smart` as `health`). Statistics of hundreds of thousands of
-drives, not a forecast, and the card says so (`health.estimate`):
+drives, not a forecast, and the Drives tab says so above the cards (`health.estimate`):
 
 - **By age**, from Backblaze's Drive Stats of today's drives (the bathtub curve
   revisited with the 2025 fleet): `FLEET_AFR` (1.36 % a year) through most of a
@@ -136,8 +157,8 @@ drives, not a forecast, and the card says so (`health.estimate`):
   the trend.
 - **The drive's rate** is the rate of its age times that ratio (`AFR_MAX` at most); an
   SSD with ATA counters takes the rate of a young drive, since the age curve is the one
-  of hard drives. The page shows it as "1.4 % a year · like an average drive" or
-  "13 % a year · 9.4× an average drive" (`times`, the rate over `FLEET_AFR`).
+  of hard drives. The page shows it as "1.4 % a year", like an average drive, or
+  "13 % a year", 9.4× an average drive (`times`, the rate over `FLEET_AFR`).
 - **Colour**: seven bands from green to red (`band`, 0 to 6): the rate over
   `FLEET_AFR` moves up one band at each of `BAND_LIMITS` (1.5, 2.5, 4, 8, 16, 32). The
   card shows a scale of the seven with the drive's band lit, and each counter above 0

@@ -1,112 +1,159 @@
-/* Colors follow the logo: night blue, fan blue, green-cyan gauge, red thermometer. */
+/* The colours follow the logo: night blue, the blue of the fan, green, amber and the red of the thermometer. Each state
+   has two: one for its text, dark enough to be read (4.5 to 1 on every background), and a livelier one for what is filled
+   with it, a bar or a line, next to a number that says the same (-fill, --seg). The eight of the charts can be told from
+   their neighbours also by who does not see red or green (docs/decisions.md). */
 :root {
   color-scheme: light dark;
-  --bg: #eef2f8;
+  --bg: #f3f6fb;
   --surface: #ffffff;
-  --surface-2: #f4f6fb;
-  --text: #0e1626;
-  --muted: #5b6678;
-  --border: #d6dce8;
-  --accent: #0d68db;
-  --button: #0d68db;
+  --surface-2: #eff3f9;
+  --text: #101a2c;
+  --muted: #556076;
+  --border: #dfe5ef;
+  --border-strong: #bcc7d8;
+  --accent: #1260d2;
+  --accent-fill: #2f7fee;
+  --button: #1260d2;
   --button-text: #ffffff;
-  --ok: #117c49;
-  --warn: #9d5d00;
-  --warn-bg: #fff4e0;
-  --danger: #c7372a;
-  --danger-bg: #fdeceb;
-  /* Failure risk, seven bands from green to red (health.py BAND_LIMITS). */
-  --band0: #117c49;
+  --info-bg: #e8f0fd;
+  --ok: #0d7646;
+  --ok-fill: #1c9f65;
+  --ok-bg: #e4f5ed;
+  --warn: #8f5300;
+  --warn-fill: #c67900;
+  --warn-bg: #fff6e2;
+  --danger: #c03028;
+  --danger-fill: #e4493c;
+  --danger-bg: #fdeeec;
+  --band0: #0d7646;
   --band1: #357b25;
   --band2: #5f740d;
-  --band3: #826900;
-  --band4: #9d5d00;
-  --band5: #b64a19;
-  --band6: #c7372a;
-  --info-bg: #e7f0ff;
-  --grid: #e3e8f0;
-  --c1: #1e7cf2;
-  --c2: #e4572e;
-  --c3: #14b88a;
-  --c4: #8b5cf6;
-  --c5: #e0a000;
-  --c6: #0aa5c9;
-  --c7: #d6408b;
-  --c8: #6b7a90;
-  --radius: 10px;
+  --band3: #7f6700;
+  --band4: #8f5300;
+  --band5: #b0461a;
+  --band6: #c03028;
+  --seg0: #1c9f65;
+  --seg1: #57a53c;
+  --seg2: #879a1b;
+  --seg3: #ad8d00;
+  --seg4: #c67900;
+  --seg5: #dc6424;
+  --seg6: #e4493c;
+  --grid: #e8edf5;
+  --track: #e6ebf3;
+  --c1: #257de0;
+  --c2: #f47230;
+  --c3: #00b894;
+  --c4: #f2a600;
+  --c5: #ee7fac;
+  --c6: #008a17;
+  --c7: #6a4ce2;
+  --c8: #ec4647;
+  --shadow: 0 1px 2px rgb(16 26 44 / 6%);
+  --radius: 12px;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
 /* Dark colors: from the system, unless the page is set to light; or set to dark. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #020a1a;
-    --surface: #0b1528;
-    --surface-2: #101d36;
-    --text: #e6ecf5;
-    --muted: #8f9bb0;
-    --border: #1f2d47;
-    --accent: #2f8cff;
-    --button: #1c6fdc;
+    --bg: #0a101b;
+    --surface: #121b2a;
+    --surface-2: #1b2739;
+    --text: #e8edf6;
+    --muted: #9aa7bc;
+    --border: #273449;
+    --border-strong: #43536d;
+    --accent: #62a8ff;
+    --accent-fill: #3a8af2;
+    --button: #1f6bd8;
     --button-text: #ffffff;
-    --ok: #3ccf8e;
-    --warn: #f0b44c;
-    --warn-bg: #2b2210;
-    --danger: #ff6b5e;
-    --danger-bg: #2e1513;
-    --band0: #3ccf8e;
-    --band1: #79d65a;
-    --band2: #b5d84a;
-    --band3: #ecd24a;
-    --band4: #f0b44c;
-    --band5: #ff8c4a;
-    --band6: #ff6b5e;
-    --info-bg: #10223f;
-    --grid: #18253d;
-    --c1: #3d95ff;
-    --c2: #ff7a4f;
-    --c3: #2ddba6;
-    --c4: #a78bfa;
-    --c5: #f5c242;
-    --c6: #34c8e8;
-    --c7: #f06fae;
-    --c8: #9aa7bc;
+    --info-bg: #152744;
+    --ok: #4fcf92;
+    --ok-fill: #2fb67b;
+    --ok-bg: #112a21;
+    --warn: #f1b654;
+    --warn-fill: #dc9a2a;
+    --warn-bg: #2a2214;
+    --danger: #ff8073;
+    --danger-fill: #e9574a;
+    --danger-bg: #301b1b;
+    --band0: #4fcf92;
+    --band1: #83d567;
+    --band2: #b8d755;
+    --band3: #e9cf55;
+    --band4: #f1b654;
+    --band5: #ff975c;
+    --band6: #ff8073;
+    --seg0: #2fb67b;
+    --seg1: #63b04a;
+    --seg2: #93ac3a;
+    --seg3: #c2a42f;
+    --seg4: #dc9a2a;
+    --seg5: #e5783c;
+    --seg6: #e9574a;
+    --grid: #202c40;
+    --track: #243248;
+    --c1: #338ced;
+    --c2: #e76624;
+    --c3: #00a888;
+    --c4: #d28e05;
+    --c5: #e24d8b;
+    --c6: #0aac23;
+    --c7: #9887ef;
+    --c8: #eb6263;
+    --shadow: none;
   }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #020a1a;
-  --surface: #0b1528;
-  --surface-2: #101d36;
-  --text: #e6ecf5;
-  --muted: #8f9bb0;
-  --border: #1f2d47;
-  --accent: #2f8cff;
-  --button: #1c6fdc;
+  --bg: #0a101b;
+  --surface: #121b2a;
+  --surface-2: #1b2739;
+  --text: #e8edf6;
+  --muted: #9aa7bc;
+  --border: #273449;
+  --border-strong: #43536d;
+  --accent: #62a8ff;
+  --accent-fill: #3a8af2;
+  --button: #1f6bd8;
   --button-text: #ffffff;
-  --ok: #3ccf8e;
-  --warn: #f0b44c;
-  --warn-bg: #2b2210;
-  --danger: #ff6b5e;
-  --danger-bg: #2e1513;
-  --band0: #3ccf8e;
-  --band1: #79d65a;
-  --band2: #b5d84a;
-  --band3: #ecd24a;
-  --band4: #f0b44c;
-  --band5: #ff8c4a;
-  --band6: #ff6b5e;
-  --info-bg: #10223f;
-  --grid: #18253d;
-  --c1: #3d95ff;
-  --c2: #ff7a4f;
-  --c3: #2ddba6;
-  --c4: #a78bfa;
-  --c5: #f5c242;
-  --c6: #34c8e8;
-  --c7: #f06fae;
-  --c8: #9aa7bc;
+  --info-bg: #152744;
+  --ok: #4fcf92;
+  --ok-fill: #2fb67b;
+  --ok-bg: #112a21;
+  --warn: #f1b654;
+  --warn-fill: #dc9a2a;
+  --warn-bg: #2a2214;
+  --danger: #ff8073;
+  --danger-fill: #e9574a;
+  --danger-bg: #301b1b;
+  --band0: #4fcf92;
+  --band1: #83d567;
+  --band2: #b8d755;
+  --band3: #e9cf55;
+  --band4: #f1b654;
+  --band5: #ff975c;
+  --band6: #ff8073;
+  --seg0: #2fb67b;
+  --seg1: #63b04a;
+  --seg2: #93ac3a;
+  --seg3: #c2a42f;
+  --seg4: #dc9a2a;
+  --seg5: #e5783c;
+  --seg6: #e9574a;
+  --grid: #202c40;
+  --track: #243248;
+  --c1: #338ced;
+  --c2: #e76624;
+  --c3: #00a888;
+  --c4: #d28e05;
+  --c5: #e24d8b;
+  --c6: #0aac23;
+  --c7: #9887ef;
+  --c8: #eb6263;
+  --shadow: none;
 }
 
 :root[data-theme="light"] {
@@ -334,20 +381,23 @@ a {
 
 .pill[data-mode="running"] {
   color: var(--ok);
-  border-color: var(--ok);
+  background: var(--ok-bg);
+  border-color: transparent;
 }
 
 .pill[data-mode="manual"],
 .pill[data-mode="pwm_test"],
 .pill[data-mode="waiting"] {
   color: var(--warn);
-  border-color: var(--warn);
+  background: var(--warn-bg);
+  border-color: transparent;
 }
 
 .pill[data-mode="stopped"],
 .pill[data-mode="fans_missing"] {
   color: var(--danger);
-  border-color: var(--danger);
+  background: var(--danger-bg);
+  border-color: transparent;
 }
 
 .tabs {
@@ -424,10 +474,6 @@ dialog.details-dialog::backdrop {
   width: 100%;
 }
 
-.details-open {
-  margin-block-start: 0.5rem;
-}
-
 footer .update-link {
   font-weight: 600;
 }
@@ -444,6 +490,7 @@ footer .update-link {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  box-shadow: var(--shadow);
   padding: 1rem;
   margin-bottom: 16px;
   min-width: 0;
@@ -451,6 +498,11 @@ footer .update-link {
 
 .grid > .card {
   margin-bottom: 0;
+}
+
+/* Cards side by side that say different things: each as high as what it holds. */
+.grid.loose {
+  align-items: start;
 }
 
 .card-head {
@@ -462,8 +514,17 @@ footer .update-link {
 }
 
 .card-head h2,
-.card-head h3 {
+.card-head h3,
+.card-head p {
   margin: 0;
+}
+
+.card > .card-head {
+  margin-block-end: 0.5rem;
+}
+
+.card.smart > .card-head {
+  margin-block-end: 0;
 }
 
 /* Icons (icons.js): stroked with the color of the text around them. */
@@ -493,7 +554,7 @@ button[data-icon] {
 }
 
 h2[data-icon] .icon {
-  color: var(--accent);
+  color: var(--muted);
 }
 
 .tabs button .icon {
@@ -509,7 +570,8 @@ h2[data-icon] .icon {
   border-radius: var(--radius);
   padding: 0.7rem 1rem;
   margin-bottom: 12px;
-  border: 1px solid var(--border);
+  border: 1px solid transparent;
+  border-inline-start: 4px solid var(--accent-fill);
 }
 
 .banner > .icon {
@@ -525,10 +587,25 @@ h2[data-icon] .icon {
   overflow-wrap: anywhere;
 }
 
+/* The links have some room around them for the finger, which is not to move them nor make their line higher. */
 .banner-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.2rem 1rem;
+  margin: -0.2rem;
+}
+
+/* What can be done stands at the end of the line, where there is room for both. */
+.banner-body:has(> .banner-actions) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 1.5rem;
+}
+
+.banner-body:has(> .banner-actions) > p {
+  flex: 1 1 24rem;
+  margin: 0;
 }
 
 button.ack {
@@ -561,14 +638,17 @@ button.ack {
   background: var(--info-bg);
 }
 
+/* The text of an alert is in ink: its ground, its edge and its icon have the colour. */
 .banner.warning {
   background: var(--warn-bg);
-  border-color: var(--warn);
+  border-inline-start-color: var(--warn-fill);
+  color: var(--text);
 }
 
 .banner.error {
   background: var(--danger-bg);
-  border-color: var(--danger);
+  border-inline-start-color: var(--danger-fill);
+  color: var(--text);
 }
 
 /* Tables */
@@ -661,18 +741,21 @@ table.list {
 
 .badge.ok {
   color: var(--ok);
-  border-color: var(--ok);
+  background: var(--ok-bg);
+  border-color: transparent;
 }
 
 .badge.warning {
   color: var(--warn);
-  border-color: var(--warn);
+  background: var(--warn-bg);
+  border-color: transparent;
 }
 
 .badge.failing,
 .badge.error {
   color: var(--danger);
-  border-color: var(--danger);
+  background: var(--danger-bg);
+  border-color: transparent;
 }
 
 /* Forms */
@@ -690,8 +773,8 @@ input[type="number"],
 select {
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 0.35rem 0.5rem;
+  border-radius: 8px;
+  padding: 0.4rem 0.6rem;
   max-width: 100%;
 }
 
@@ -726,7 +809,7 @@ button {
   background: var(--button);
   color: var(--button-text);
   border: 1px solid var(--button);
-  border-radius: 6px;
+  border-radius: 8px;
   padding: 0.4rem 0.9rem;
   cursor: pointer;
 }
@@ -737,9 +820,14 @@ button:disabled {
 }
 
 button.secondary {
-  background: transparent;
-  color: var(--accent);
-  border-color: var(--accent);
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+button.secondary:hover:not(:disabled),
+a.button:hover {
+  background: var(--surface-2);
 }
 
 /* A link that looks like a secondary button (a download). */
@@ -747,23 +835,39 @@ a.button {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  border: 1px solid var(--accent);
-  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
   padding: 0.4rem 0.9rem;
-  color: var(--accent);
+  color: var(--text);
   text-decoration: none;
+}
+
+.settings-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin-block-end: 14px;
+}
+
+.settings-head p {
+  margin: 0;
+  flex: 1 1 16rem;
 }
 
 .card-head .actions-inline {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
   align-items: center;
 }
 
 button.danger {
-  background: transparent;
+  background: var(--danger-bg);
   color: var(--danger);
-  border-color: var(--danger);
+  border-color: var(--danger-fill);
 }
 
 button.link {
@@ -962,8 +1066,31 @@ details.help p {
 
 .chart .series {
   fill: none;
-  stroke-width: 1.8;
+  stroke-width: 2;
   stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+/* The same eight colours again, for the drives past the eighth and past the sixteenth. */
+.chart .series.dashed {
+  stroke-dasharray: 9 5;
+}
+
+.chart .series.dotted {
+  stroke-dasharray: 0.1 4.5;
+}
+
+/* A series in the box of the values under the pointer: its line, in short. */
+.chart .swatch {
+  stroke-width: 3;
+}
+
+.chart .swatch.dashed {
+  stroke-dasharray: 5 2;
+}
+
+.chart .swatch.dotted {
+  stroke-dasharray: 2 3;
 }
 
 .legend {
@@ -997,12 +1124,12 @@ details.help p {
 
 /* Reference lines (maximum, target or minimum) and the hover cursor. */
 .chart .ref {
-  stroke-width: 1;
-  stroke-dasharray: 5 4;
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
 }
 
 .chart .ref.max {
-  stroke: var(--danger);
+  stroke: var(--danger-fill);
 }
 
 .chart .ref.target,
@@ -1062,13 +1189,23 @@ details.help p {
 
 .legend i {
   display: inline-block;
-  width: 12px;
+  width: 16px;
   height: 3px;
   border-radius: 2px;
 }
 
+/* As the line is in the chart: with gaps. */
+.legend i.dashed {
+  mask: linear-gradient(90deg, #000 6px, transparent 6px 10px, #000 10px);
+}
+
+.legend i.dotted {
+  mask: repeating-linear-gradient(90deg, #000 0 3px, transparent 3px 6px);
+}
+
 /* Series colors: classes, because the CSP blocks style attributes. */
-.chart .series.c1 {
+.chart .series.c1,
+.chart .swatch.c1 {
   stroke: var(--c1);
 }
 
@@ -1076,12 +1213,12 @@ details.help p {
   background: var(--c1);
 }
 
-.chart .swatch.c1,
 .chart .dot.c1 {
   fill: var(--c1);
 }
 
-.chart .series.c2 {
+.chart .series.c2,
+.chart .swatch.c2 {
   stroke: var(--c2);
 }
 
@@ -1089,12 +1226,12 @@ details.help p {
   background: var(--c2);
 }
 
-.chart .swatch.c2,
 .chart .dot.c2 {
   fill: var(--c2);
 }
 
-.chart .series.c3 {
+.chart .series.c3,
+.chart .swatch.c3 {
   stroke: var(--c3);
 }
 
@@ -1102,12 +1239,12 @@ details.help p {
   background: var(--c3);
 }
 
-.chart .swatch.c3,
 .chart .dot.c3 {
   fill: var(--c3);
 }
 
-.chart .series.c4 {
+.chart .series.c4,
+.chart .swatch.c4 {
   stroke: var(--c4);
 }
 
@@ -1115,12 +1252,12 @@ details.help p {
   background: var(--c4);
 }
 
-.chart .swatch.c4,
 .chart .dot.c4 {
   fill: var(--c4);
 }
 
-.chart .series.c5 {
+.chart .series.c5,
+.chart .swatch.c5 {
   stroke: var(--c5);
 }
 
@@ -1128,12 +1265,12 @@ details.help p {
   background: var(--c5);
 }
 
-.chart .swatch.c5,
 .chart .dot.c5 {
   fill: var(--c5);
 }
 
-.chart .series.c6 {
+.chart .series.c6,
+.chart .swatch.c6 {
   stroke: var(--c6);
 }
 
@@ -1141,12 +1278,12 @@ details.help p {
   background: var(--c6);
 }
 
-.chart .swatch.c6,
 .chart .dot.c6 {
   fill: var(--c6);
 }
 
-.chart .series.c7 {
+.chart .series.c7,
+.chart .swatch.c7 {
   stroke: var(--c7);
 }
 
@@ -1154,12 +1291,12 @@ details.help p {
   background: var(--c7);
 }
 
-.chart .swatch.c7,
 .chart .dot.c7 {
   fill: var(--c7);
 }
 
-.chart .series.c8 {
+.chart .series.c8,
+.chart .swatch.c8 {
   stroke: var(--c8);
 }
 
@@ -1167,7 +1304,6 @@ details.help p {
   background: var(--c8);
 }
 
-.chart .swatch.c8,
 .chart .dot.c8 {
   fill: var(--c8);
 }
@@ -1239,6 +1375,7 @@ details.help p {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  box-shadow: var(--shadow);
   padding: 0.8rem 1rem;
 }
 
@@ -1264,14 +1401,8 @@ details.help p {
 }
 
 .stat-value {
-  font-size: 1.5rem;
-  font-variant-numeric: tabular-nums;
+  font-size: 1.6rem;
   line-height: 1.2;
-}
-
-.stat.cool .stat-value,
-.stat.mild .stat-value {
-  color: var(--ok);
 }
 
 .stat.warm .stat-value {
@@ -1285,6 +1416,7 @@ details.help p {
 .stat.cool .stat-icon,
 .stat.mild .stat-icon {
   color: var(--ok);
+  background: var(--ok-bg);
 }
 
 .stat.warm .stat-icon {
@@ -1406,29 +1538,26 @@ details.help p {
   width: 100%;
   height: 8px;
   display: block;
-}
-
-.bar .track {
-  fill: var(--surface-2);
-  stroke: var(--border);
-  stroke-width: 0.5;
+  border-radius: 4px;
+  background: var(--track);
+  overflow: hidden;
 }
 
 .bar.cool .fill,
 .bar.mild .fill {
-  fill: var(--ok);
+  fill: var(--ok-fill);
 }
 
 .bar.warm .fill {
-  fill: var(--warn);
+  fill: var(--warn-fill);
 }
 
 .bar.hot .fill {
-  fill: var(--danger);
+  fill: var(--danger-fill);
 }
 
 .bar.fan .fill {
-  fill: var(--accent);
+  fill: var(--accent-fill);
 }
 
 .meter.hot .meter-value {
@@ -1441,7 +1570,7 @@ details.help p {
 }
 
 .meter.fan > .icon {
-  color: var(--accent);
+  color: var(--accent-fill);
 }
 
 /* The fan icon turns with the fan; never for those who asked for less motion. */
@@ -1512,13 +1641,13 @@ details.help p {
 }
 
 .wizard-steps li.done {
-  background: var(--ok);
-  border-color: var(--ok);
+  background: var(--ok-fill);
+  border-color: var(--ok-fill);
 }
 
 .wizard-steps li.current {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
 }
 
 .wizard-body h2 {
@@ -1652,55 +1781,43 @@ details.help p {
 }
 
 .chart .marker.target {
-  stroke: var(--ok);
+  stroke: var(--ok-fill);
 }
 
 .chart .marker.max {
-  stroke: var(--danger);
+  stroke: var(--danger-fill);
 }
 
 .chart .now {
   stroke: var(--surface);
   stroke-width: 2;
-  fill: var(--ok);
+  fill: var(--ok-fill);
 }
 
 .chart .now.warm {
-  fill: var(--warn);
+  fill: var(--warn-fill);
 }
 
 .chart .now.hot {
-  fill: var(--danger);
+  fill: var(--danger-fill);
 }
 
 /* Drives: brand, line, use and recording */
-.identity {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.3rem;
-  margin: 0.2rem 0 0.5rem;
+.identity .badge {
+  margin-inline-start: 0.4rem;
 }
 
-.identity:empty {
-  display: none;
-}
-
-/* SMART: the facts that matter every day, as small tiles. */
+/* SMART: the facts that matter every day, each under its name. */
 .facts {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(7.5rem, 100%), 1fr));
-  gap: 0.5rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(7.2rem, 100%), 1fr));
+  gap: 0.7rem 0.9rem;
   margin: 0.7rem 0;
 }
 
 .fact {
   display: flex;
   flex-direction: column;
-  gap: 0.1rem;
-  padding: 0.45rem 0.6rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface-2);
   min-width: 0;
 }
 
@@ -1708,9 +1825,18 @@ details.help p {
   font-variant-numeric: tabular-nums;
 }
 
-/* The failure rate and the chance of a drive read as one line: the whole row. */
+.survival {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 0.9rem;
+  margin-block-start: 0.2rem;
+}
+
+/* The failure rate and the chance of a drive: the whole row, with a line over it. */
 .fact.wide {
   grid-column: 1 / -1;
+  padding-block-start: 0.6rem;
+  border-block-start: 1px solid var(--border);
 }
 
 .fact.warm strong {
@@ -1757,50 +1883,84 @@ details.help p {
 }
 
 .risk-scale .seg-0 {
-  fill: var(--band0);
+  fill: var(--seg0);
 }
 
 .risk-scale .seg-1 {
-  fill: var(--band1);
+  fill: var(--seg1);
 }
 
 .risk-scale .seg-2 {
-  fill: var(--band2);
+  fill: var(--seg2);
 }
 
 .risk-scale .seg-3 {
-  fill: var(--band3);
+  fill: var(--seg3);
 }
 
 .risk-scale .seg-4 {
-  fill: var(--band4);
+  fill: var(--seg4);
 }
 
 .risk-scale .seg-5 {
-  fill: var(--band5);
+  fill: var(--seg5);
 }
 
 .risk-scale .seg-6 {
-  fill: var(--band6);
+  fill: var(--seg6);
 }
 
 .risk-scale {
   display: block;
   inline-size: 100%;
-  block-size: 0.35rem;
-  margin-block-start: 0.25rem;
+  block-size: 0.4rem;
+  margin-block: 0.3rem 0.2rem;
 }
 
 .risk-scale .off {
   opacity: 0.22;
 }
 
+/* A card is a column: what it says of the drive, then when that was read, beside the button of the details. */
+.card.smart {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.card.smart > p {
+  margin: 0;
+}
+
+.card.smart > .facts {
+  margin: 0.2rem 0 0;
+}
+
 .card.smart.smart-failing {
-  border-color: var(--danger);
+  border-block-start: 3px solid var(--danger-fill);
 }
 
 .card.smart.smart-warning {
-  border-color: var(--warn);
+  border-block-start: 3px solid var(--warn-fill);
+}
+
+/* In line with the cards beside it, whose edge is 2px thinner. */
+.card.smart:is(.smart-failing, .smart-warning) > .card-head {
+  margin-block-start: -2px;
+}
+
+.card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.8rem;
+  padding-block-start: 0.5rem;
+}
+
+.card-foot p {
+  margin: 0;
+  flex: 1 1 7rem;
 }
 
 .card.smart h3 {
@@ -2002,6 +2162,7 @@ input.cron,
 }
 
 .bay {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 0.1rem;
@@ -2015,7 +2176,7 @@ input.cron,
 
 .bay.cool,
 .bay.mild {
-  border-inline-start-color: var(--ok);
+  border-inline-start-color: var(--ok-fill);
 }
 
 .bay strong,
@@ -2087,11 +2248,11 @@ input.cron,
 }
 
 .bay.warm {
-  border-inline-start-color: var(--warn);
+  border-inline-start-color: var(--warn-fill);
 }
 
 .bay.hot {
-  border-inline-start-color: var(--danger);
+  border-inline-start-color: var(--danger-fill);
 }
 
 .bay.hot .bay-temp {
@@ -2104,18 +2265,24 @@ input.cron,
 }
 
 .bay.gone {
-  border-inline-start-color: var(--danger);
+  border-inline-start-color: var(--danger-fill);
   border-style: dashed;
 }
 
-.bay.smart-failing,
-.bay.smart-warning {
-  outline: 2px solid var(--warn);
-  outline-offset: -2px;
+/* What SMART says has a sign in the corner: the edge tells of the temperature. */
+.bay-mark {
+  position: absolute;
+  inset-block-start: 0.4rem;
+  inset-inline-end: 0.5rem;
+  color: var(--warn-fill);
+}
+
+.bay.smart-failing .bay-mark {
+  color: var(--danger-fill);
 }
 
 .bay.smart-failing {
-  outline-color: var(--danger);
+  background: var(--danger-bg);
 }
 
 .bay-text {
@@ -2180,7 +2347,7 @@ input.cron,
 }
 
 .drive-art .sheen {
-  stroke: var(--accent);
+  stroke: var(--accent-fill);
   stroke-width: 1.2;
   opacity: 0.7;
 }
@@ -2589,6 +2756,12 @@ input.cron,
   .drive-art {
     width: 1.8rem;
   }
+
+  /* Beside the drawing, which is in the middle of a narrow tile. */
+  .bay-mark {
+    inset-block-start: 0.2rem;
+    inset-inline-end: 0.25rem;
+  }
 }
 
 /* Phones: one column, smaller margins, a header that fits, wide tables that scroll by themselves. */
@@ -2606,8 +2779,12 @@ input.cron,
     height: 30px;
   }
 
-  .brand h1 {
-    font-size: 1.05rem;
+  /* The logo says whose page it is: the state needs the room. A screen reader still reads the name. */
+  .top .brand h1 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
   }
 
   .brand .lang-button,
@@ -2696,6 +2873,11 @@ input.cron,
     overflow-x: visible;
   }
 
+  /* Half for the names: a serial number stays on one line. */
+  .details-dialog .list.labels td:first-child {
+    width: 50%;
+  }
+
   /* Six columns on a phone: narrow gaps, so that the raw value is in sight. */
   .attrs {
     font-size: 0.78rem;
@@ -2729,6 +2911,11 @@ input.cron,
     font-size: 0.72rem;
   }
 
+  /* A temperature stays on one line in a third of the narrowest phone. */
+  .stat-value {
+    font-size: clamp(1.15rem, 6.2vw, 1.6rem);
+  }
+
   .meter.drive {
     grid-template-columns: 1.1rem minmax(0, 1fr) 3rem 1rem 4.4rem;
     gap: 0.4rem;
@@ -2737,6 +2924,64 @@ input.cron,
   .meter {
     grid-template-columns: 1.1rem minmax(0, 1fr) 4rem 4.6rem;
     gap: 0.45rem;
+  }
+}
+
+/* A phone whose browser is set to larger text. The width is in rem, which follow that setting: with ordinary text every
+   phone has 20 or more. What stands side by side goes under each other here, and a long word may be cut. */
+@media (max-width: 19.9rem) {
+  /* Two lines of large text and the tabs would hide too much of the page if they stayed. */
+  .top {
+    position: static;
+  }
+
+  .brand {
+    flex-wrap: wrap;
+  }
+
+  h1,
+  h2,
+  h3,
+  button {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    hyphens: auto;
+  }
+
+  .stats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .meter,
+  .meter.drive {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+  }
+
+  .meter .bar {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .meter-title {
+    white-space: normal;
+  }
+
+  .fan-line {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .fan-line input[type="range"],
+  .fan-line .bar {
+    grid-column: 1 / -1;
+  }
+
+  .cron-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .cron-row input {
+    width: 100%;
   }
 }
 
@@ -2824,7 +3069,7 @@ input.cron,
   margin-top: 0;
 }
 
-/* The three tables line up: the names take the same width in each. */
+/* The tables line up: the names take the same width in each. */
 #control-fans td:first-child,
 #control-services td:first-child,
 #control-host td:first-child {

@@ -371,13 +371,16 @@ it was given back. Other changes answer `Busy` during a test.
 
 ## Spin-down
 
-hd-idle gets `-i 0` (it watches every disk of the system, so its default must be
-"never") and one `-a <drive> -i <seconds> -c ata|scsi` per chosen drive with a
-spin-down time; a drive with 0 never spins down. Drives given as an interface name are no
-files, and hd-idle cannot use them. While a drive runs a SMART self-test, hd-idle runs
-without it (`Supervisor.keep_awake`, [monitoring.md](monitoring.md)).
+hd-idle gets `-i 0` (it watches every disk of the system, so its default must be "never")
+and one `-a <drive> -i <seconds> -c ata|scsi` per chosen drive with a spin-down time; a
+drive with 0 never spins down. The command type is that of the settings; with `auto` each
+drive gets the one it knows, `scsi` a drive that speaks SCSI itself and `ata` any other
+([why](decisions.md#fan-control)). The guided setup chooses `auto` when one of the drives
+is such a one (`scsi` of the drive in the hardware snapshot). Drives given as an interface
+name are no files, and hd-idle cannot use them. While a drive runs a SMART self-test,
+hd-idle runs without it (`Supervisor.keep_awake`, [monitoring.md](monitoring.md)).
 
-With the command type `scsi`, a drive that speaks SCSI itself, as a SAS drive does, gets
+With the command `scsi`, a drive that speaks SCSI itself, as a SAS drive does, gets
 `-p 3` too (`SCSI_STANDBY`): the power condition STANDBY, from which it wakes up by itself
 when it is read or written. Without it hd-idle stops the drive, and most controllers leave
 it so: every access is an I/O error until somebody starts it

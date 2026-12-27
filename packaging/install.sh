@@ -138,4 +138,11 @@ else
         say "  firewall-cmd --permanent --add-port=${port:-28462}/tcp && firewall-cmd --reload"
     fi
 fi
+# Two programs that write the same fans undo the work of each other: these are the ones that come as a service.
+for other in fancontrol hddfancontrol coolercontrold fan2go thinkfan; do
+    if systemctl is-active --quiet "$other.service"; then
+        say "warning: the service $other is running, and it drives fans too. Only one program can drive a fan."
+        say "  If the web UI is to drive them, turn it off: systemctl disable --now $other"
+    fi
+done
 say "Settings: $ETC/env   Data: $DATA   Logs: journalctl -u hddfancontrol-webui"

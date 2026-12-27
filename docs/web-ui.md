@@ -96,7 +96,10 @@ The footer shows the running version and, when `status.update` names a newer rel
   screen, a page `100dvh`.
 - **The text is as large as the browser is set to.** Its sizes are in `rem`, that of the body
   too, so all of them grow together. In the charts alone they are in pixels, like the room
-  that the labels have there.
+  that the labels have there. On a phone with text from 125 % up (`max-width: 19.9rem`, where
+  the rem of a media query follows the setting too) what stands side by side goes under each
+  other, long words are cut, and the header scrolls away with the page. Measured in every
+  language up to 200 %.
 - **Rates in the page.** The hardware snapshot carries raw counters (I/O sectors, CPU
   ticks) and a monotonic `clock`; `updateRates` turns two snapshots into rates, so the
   server keeps no state per client.
@@ -155,9 +158,25 @@ support request stay left to right.
 
 Light, dark or the system's: `data-theme` on `<html>`, remembered in `localStorage`.
 `style.css` defines colours as variables, with the dark ones for the system setting and
-for `data-theme="dark"`. The colour of a text has a contrast of 4.5 to 1 at least on every
-background of its theme (a test computes it); those of the charts (`--c1` to `--c8`) are
-for lines and marks only.
+for `data-theme="dark"`. The bars that the browser of a phone draws around the page take the
+colour of the header (`paintBars` in `i18n.js`).
+
+Each colour has one use ([why](decisions.md#page)), and `tests/test_page_js.py` computes what
+is said here for both themes:
+
+- **Text**: `--text`, `--muted`, `--accent`, `--ok`, `--warn`, `--danger` and `--band0` to
+  `--band6` have a contrast of 4.5 to 1 at least on every background of their theme.
+- **What is filled** next to a text that says the same, such as a bar, an edge or the risk
+  scale: `--accent-fill`, `--ok-fill`, `--warn-fill`, `--danger-fill` and `--seg0` to `--seg6`
+  are livelier, with 3 to 1 on a card. Never for a text.
+- **Lines of the charts**: `--c1` to `--c8`, in this order. Each is far from the next one, also
+  for who does not see red or green (0.08 at least in OKLab, 0.15 with full sight, where black
+  is 1 from white). A series past the eighth has the first ones again with a dashed line, then
+  a dotted one (`LINES` in `history.js`), in the chart, in the legend and in the box under the
+  pointer.
+
+The green, the orange and the red of the first two say how something is, and nothing else: a
+name or a number that is only a fact stays in the colour of the text.
 
 With forced colours (the high contrast of Windows) the browser puts a few colours of its
 own in place of these, and shows borders that were transparent. What only a colour says has
@@ -168,13 +187,13 @@ the steps of the guided setup. SVG keeps its colours by itself.
 
 | Tab | What |
 | --- | --- |
-| Overview | The Control card in three groups (fan control: state, mode, the speeds given; services: the programs and **Restart**; host: CPU), drives with bars and trends, the extra sensors after them (`latest.sensors` of the status names them: only the settings tell them from drives, and they count in no figure about the drives), fans, the bay map with animated drives (spinning platters, a head and a LED driven by real I/O; moving electrons for SSDs), the BMC state |
-| Fans | Every PWM output, its speed, RPM and name; a note for each fan chip that no driver of this kernel reads (`no_driver` of `GET /api/hardware`); manual control; the hardware support request |
-| Drives | SMART per drive, self-tests; a drive that is gone can be archived or deleted, and the archived ones restored |
+| Overview | The Control card in two groups (fan control: state, mode, the hottest drive that it follows; services: the programs and **Restart**), the card of the host (CPU), drives with bars and trends, the extra sensors after them (`latest.sensors` of the status names them: only the settings tell them from drives, and they count in no figure about the drives), fans with the speed that they have (the one asked for is in the title of the line), the bay map with animated drives (spinning platters, a head and a LED driven by real I/O; moving electrons for SSDs) |
+| Fans | Every PWM output, its speed, RPM and name, with a slider while it can be moved and a bar otherwise (`showSlider`); a note for each fan chip that no driver of this kernel reads (`no_driver` of `GET /api/hardware`); manual control; the hardware support request |
+| Drives | A card per drive with what matters every day: what it is, its temperature, its age, its self-test, the counters above 0, the failure risk on its scale; all the rest in its details; self-tests; a drive that is gone can be archived or deleted, and the archived ones restored |
 | History | Charts of temperatures, PWM and RPM, CSV export; a series has the name of its drive, fan or sensor on the overview (`seriesDriveName`, `pwmLabel`) |
-| Settings | Everything of `settings.json`, folded sections, a cron composer for each schedule, backup |
+| Settings | Everything of `settings.json`, folded sections, a cron composer for each schedule, backup; at the top where the settings come from and, when there is a file to delete (`settingsSaved`), **Back to environment variables** |
 | IPMI | Only with a BMC (experimental, [bmc.md](bmc.md)) |
-| PWM test | Start and stop values of the fans |
+| PWM test | Start and stop values of the fans, once a test has run |
 | Security | Credentials |
 | Logs | The last lines of every source |
 
@@ -207,7 +226,8 @@ A tile of the bay map (up to 12 in a row) holds the drawing of its drive and the
 it, or under it where it is too narrow for both: the text wraps by itself (`.bay-text`,
 `flex: 1 1 4.4em`), whatever the number of columns and the width of the screen. No tile gets
 narrower than `--bay-min`, the room for a temperature or a word of its state: a row that
-does not fit scrolls sideways, in the editor too.
+does not fit scrolls sideways, in the editor too. The edge of a tile tells of the temperature;
+a drive that SMART warns about has a sign in the corner (`.bay-mark`).
 
 In the bay map editor (Drives tab) the bays move like blocks: drag one by its grip onto
 another and the two swap their drives, or press one grip and then the other (the way for a

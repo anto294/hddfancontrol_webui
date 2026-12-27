@@ -546,6 +546,18 @@ hd-idle stopped gives an I/O error, and one with `allow_restart` is read. A driv
 refuses the standby, as `scsi_debug` does, goes on spinning, and hd-idle says so in the
 log. The standby itself was not tried, nor any real SAS drive. (2026-12-26)
 
+**`auto` is a command type of its own, and `ata` stays the usual one.** Why `auto`: a SAS
+drive knows no ATA command, so with `ata` it never slept, and the guided setup did not say
+so. One command for all of the drives is no answer where there are SATA drives too: behind a
+SAS controller, which translates for them, one that is stopped with a SCSI command can
+answer "not ready" until somebody starts it (mpt2sas, on the [list of
+Linux](https://lore.kernel.org/all/4FFB5A0F.30400@farcaster.org/T/), 2012). hd-idle takes a
+command for each drive. Why `ata` does not simply do the same: after an update the SAS
+drives of those who have `ata` now would begin to go to sleep, and nobody chose that. So
+only the guided setup writes `auto`, and only when there is a SAS drive among the chosen
+ones: a version up to 0.17.0 does not know the word, and would refuse the whole file after a
+step back. (2026-12-27)
+
 **hddfancontrol ships with a change that lets it go on while a SAS drive sleeps.**
 `packaging/hddfancontrol.patch`, applied at each build of the image, so in the tarball
 too. Why: `sdparm --command=ready` exits with 2 for a drive that is not ready (in 1.10
@@ -713,6 +725,21 @@ open, and may be over a minute later. Why: every error at the start counted as c
 disk that was full a healthy history was renamed, a new one could not be made, and the next
 start renamed what was left of that. The files are still there for whoever looks for them,
 but the page began from nothing, and so did the notes on the alerts. (2026-12-26)
+
+**A damaged history is mended by copying what can be read of it.** Why: the web UI set aside a
+file that SQLite could not open, and nothing else. With one damaged page further in, of 784 in
+the trial, the file opened, and then every chart that reached that page failed, and the hourly
+purge with it, for good: the answer was to delete the file by hand, with all of the history. Now
+it is set aside and what can be read goes on in a new one. In 630 trials with damage at random
+places one page cost 0.3 % of the samples as a rule and 4 % at most, and everything worked
+again; of a file that was cut short little is left, unless only its end is missing. Rejected:
+`VACUUM` and `REINDEX`, which stop at the first page that they cannot read; the `.recover` of
+the program `sqlite3`, which finds a little more but is not in Python, and would be one more
+program to carry; `PRAGMA integrity_check` at each start, which reads the whole file, 600 MB for
+a year. The new file takes the notes on the alerts at once, or those that were hidden would come
+back at that start, and the samples later, because the fans must not wait for them. SQLite does
+not see a few bytes that changed within a page: what cannot be a sample is left out, and a drive
+whose SMART data makes no sense is read again. (2026-12-27)
 
 **A SMART reading counts also when it cannot be saved.** It is kept in memory until the
 next one. Why: the alerts and the page went by `history.db` alone. With a full `/config`
@@ -1053,6 +1080,30 @@ of WCAG 2. In the light theme the links, the badges and the text of the warnings
 outdoors on a phone or for whoever does not see well. The colours are the same, a little
 darker; in the dark theme only the fill of the buttons changed (`--button`), since there
 the blue of the links must stay bright. (2026-12-26)
+
+**A state has a colour for its text and another for what is filled with it.** The colours of
+the light theme had become darker to be read (above), and the bars, the edges of the bays and
+the risk scale had the same ones: a warm drive had a brown bar. A bar stands next to its
+number, so 3 to 1 is enough for it (WCAG 2, for what is no text), and it can be orange. Of
+three palettes drawn on the same page, night blue, a neutral grey and teal, the maintainer
+chose the first, the one of the logo and of the page as it was. Rejected: one lively colour
+for both, which is hard to read. (2026-12-27)
+
+**The lines of the charts are told apart by everyone, and the ninth is dashed.** The seventh
+and the eighth colour were nearly the same to who does not see green: a distance of 0.06 in
+the light theme and 0.02 in the dark one, where 1 is that of black from white (OKLab, with the
+sight simulated as by Machado, Oliveira and Fernandes). Now no colour is nearer than 0.1 to the
+next one. And a ninth drive had the colour of the first: rather than more colours, nearer to
+each other, from there on the line changes. In the light theme four of the eight are paler
+than 3 to 1 on a card: the legend has the name and the value beside each. (2026-12-27)
+
+**The page says a thing once, and in a card there are no other boxes.** The speeds of the fans
+were in two cards of the overview, and the note that the risk is a statistic stood on the card
+of every drive, whose facts were a box each: at a width of 1300 pixels seven drives took 2137
+of height, and take 1641 now; on a phone 4965 and 3770. The most that a drive is made for is
+in its details, since a card says it anyway when the maximum of the settings is over it. The
+note is above the cards and not only in the details, because an estimate must never be taken
+for a promise. (2026-12-27)
 
 **What hddfancontrol repeats at every measure stays out of the log.** With an interval of 20
 seconds it was a line every time, "Fan /bin/true speed set to 33.3%", and one more for each

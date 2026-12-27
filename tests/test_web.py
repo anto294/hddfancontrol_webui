@@ -645,9 +645,11 @@ async def test_slow_smart_reads_and_sensor_scans_answer_at_once(make_client: Cli
     assert scan.status == 202 and (await scan.json())["state"] == "running"
     busy = await client.post("/api/sensors/scan", headers=FETCH)
     assert busy.status == 409
+    assert (await (await client.get("/api/status")).json())["smart_readings"] == 0
     release.set()
     await settled(client)
     assert list(await (await client.get("/api/smart")).json()) == [nvme]
+    assert (await (await client.get("/api/status")).json())["smart_readings"] == 1
 
 
 async def test_labels_api(make_client: ClientMaker) -> None:

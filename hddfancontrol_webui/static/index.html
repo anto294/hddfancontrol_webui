@@ -7,7 +7,7 @@
   <link rel="icon" href="/static/favicon.png" type="image/png">
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
   <link rel="manifest" href="/static/manifest.webmanifest">
-  <meta name="theme-color" content="#0b1528">
+  <meta name="theme-color" content="#121b2a">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="hddfancontrol">
@@ -80,14 +80,14 @@
         </div>
         <div class="meters columns" id="drive-temps"></div>
       </article>
-      <div class="grid">
+      <div class="grid loose">
         <article class="card">
           <h2 data-icon="fan" data-i18n="overview.fans"></h2>
           <div class="meters" id="fan-summary"></div>
         </article>
         <article class="card">
-          <h2 data-icon="chip" data-i18n="overview.control"></h2>
-          <!-- What drives the fans, the programs that run, then the host. -->
+          <h2 data-icon="settings" data-i18n="overview.control"></h2>
+          <!-- What drives the fans, then the programs that run. -->
           <h3 class="control-group" data-icon="fan" data-i18n="overview.regulation"></h3>
           <table class="list" id="control-fans"></table>
           <h3 class="control-group" data-icon="restart" data-i18n="overview.services"></h3>
@@ -95,10 +95,10 @@
           <div class="actions">
             <button id="restart" class="secondary" data-icon="restart" data-i18n="action.restart"></button>
           </div>
-          <div id="control-host-group" hidden>
-            <h3 class="control-group" data-icon="chip" data-i18n="overview.host"></h3>
-            <table class="list labels" id="control-host"></table>
-          </div>
+        </article>
+        <article class="card" id="host-card" hidden>
+          <h2 data-icon="chip" data-i18n="overview.host"></h2>
+          <table class="list labels" id="control-host"></table>
         </article>
       </div>
       <!-- EXPERIMENTAL: the BMC of a server (bmc.py) -->
@@ -164,8 +164,8 @@
           <button id="smart-refresh" class="secondary" data-icon="restart" data-i18n="action.refresh_smart"></button>
         </div>
         <p class="muted small" data-i18n="smart.intro"></p>
-      </article>
-      <article class="card">
+        <!-- Said once for all of the cards below, when one of them has such numbers (drives.js). -->
+        <p class="muted small" id="smart-estimate" data-i18n="health.estimate" hidden></p>
         <details id="bay-edit">
           <summary data-i18n="bays.edit"></summary>
           <p class="muted small" data-i18n="bays.help"></p>
@@ -180,7 +180,7 @@
           </div>
         </details>
       </article>
-      <div id="smart-list" class="grid"></div>
+      <div id="smart-list" class="grid loose"></div>
       <details id="archived-drives" class="card" hidden>
         <summary id="archived-count"></summary>
         <p class="muted small" data-i18n="drive.archived_intro"></p>
@@ -223,7 +223,11 @@
     <!-- Settings -->
     <section id="tab-settings" class="tab" hidden>
       <form id="settings-form" method="post" novalidate>
-        <p class="muted" id="settings-source"></p>
+        <!-- Where the settings come from, next to what goes back to the variables. The guided setup is in the header. -->
+        <div class="settings-head">
+          <p class="muted" id="settings-source"></p>
+          <button type="button" id="reset-settings" class="secondary" data-i18n="action.reset"></button>
+        </div>
 
         <article class="card">
           <h2 data-icon="thermometer" data-i18n="settings.mode"></h2>
@@ -298,7 +302,7 @@
               <small class="muted" data-i18n="settings.spin_down_help"></small>
               <small class="error" data-error="spin_down_time_s"></small></label>
             <label class="field"><span data-i18n="settings.spin_down_command"></span>
-              <select name="spin_down_command"><option>ata</option><option>scsi</option></select>
+              <select name="spin_down_command"><option>auto</option><option>ata</option><option>scsi</option></select>
               <small class="muted" data-i18n="settings.spin_down_command_help"></small></label>
           </div>
           <p class="muted small" data-i18n="settings.spin_down_config"></p>
@@ -473,8 +477,6 @@
 
         <div class="actions sticky">
           <button type="submit" data-i18n="action.save"></button>
-          <button type="button" id="reset-settings" class="secondary" data-i18n="action.reset"></button>
-          <button type="button" class="secondary open-wizard" data-icon="wizard" data-i18n="wizard.open"></button>
           <span id="save-result" class="small"></span>
         </div>
       </form>
@@ -550,7 +552,7 @@
           <button id="pwmtest-cancel" class="danger" data-i18n="action.cancel_test"></button>
         </div>
       </article>
-      <article class="card">
+      <article class="card" id="pwmtest-results-card" hidden>
         <h2 data-icon="check" data-i18n="pwmtest.results"></h2>
         <table class="list" id="pwmtest-results"></table>
         <p id="pwmtest-stopped" class="error" hidden></p>

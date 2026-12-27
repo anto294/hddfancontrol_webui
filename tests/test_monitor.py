@@ -99,6 +99,8 @@ def test_the_history_is_written_as_often_as_the_settings_say(
     assert looks(12, 300) == [10, 11, 12]
     full["disk"] = False
     assert looks(12, 300) == [1, 11]
+    monitor.history._aside = tmp_path / "history.db.corrupt-1"  # samples of a damaged file to take over: they do not wait
+    assert looks(3, 3600) == [1]
     rpm = next(
         series
         for series in monitor.history.query(24, now=30 * clock["look"], max_points=10**6)["series"]
@@ -141,6 +143,55 @@ async def test_refresh_smart_keeps_data_of_sleeping_drives(tmp_path: Path, fake_
     second = await monitor.refresh_smart()
     assert second[DRIVE]["model"] == "X" and second[DRIVE]["asleep"] is True
     assert second[DRIVE]["time"] == first[DRIVE]["time"]
+    monitor.history.close()
+
+
+async def test_a_drive_just_added_is_read_without_waiting_for_the_schedule(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whoever has just added one looks for it in the Drives tab, where it was not until the next run, hours later."""
+    other, third = "/dev/disk/by-id/nvme-Samsung_980_S64", "/dev/disk/by-id/ata-Third"
+    read: list[str] = []
+
+    async def reader(device: str) -> dict[str, Any]:
+        read.append(device)
+        return {"status": "standby"} if device == third else {"status": "ok"}
+
+    monitored = {"now": (DRIVE,)}
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, Settings(), reader)
+    monitor._settings = lambda: Settings(monitor_drives=monitored["now"], smart_schedule="0 0 1 1 *")
+    looks = iter(
+        [(DRIVE,), (DRIVE,), (DRIVE, other), (DRIVE, other), (DRIVE, other, third), (DRIVE, third), (DRIVE, other, third)]
+    )
+    seen: list[tuple[list[str], int]] = []
+
+    async def next_look(_: float) -> None:
+        seen.append((read.copy(), monitor.smart_readings))
+        read.clear()
+        try:
+            monitored["now"] = next(looks)
+        except StopIteration:
+            raise asyncio.CancelledError from None
+
+    monkeypatch.setattr(monitor_module.asyncio, "sleep", next_look)
+    with pytest.raises(asyncio.CancelledError):
+        await monitor._smart_loop()
+    # The first look reads them all, the others only what is new: what was read before is known when it comes back.
+    assert seen[1:] == [([DRIVE], 1), ([], 1), ([other], 2), ([], 2), ([third], 3), ([], 3), ([], 3)]
+
+    # A drive whose reading cannot be kept is not read at every look, but it is when it was taken out and added again.
+    monitor.history.forget_smart({DRIVE})
+    monkeypatch.setattr(monitor, "_save_smart", lambda *args: None)
+    monitored["now"] = (DRIVE, other)
+    await monitor.read_new_drives()
+    await monitor.read_new_drives()
+    assert read == [other]
+    monitored["now"] = (DRIVE,)
+    await monitor.read_new_drives()
+    monitored["now"] = (DRIVE, other)
+    await monitor.read_new_drives()
+    await monitor.read_new_drives()
+    assert read == [other, other]
     monitor.history.close()
 
 

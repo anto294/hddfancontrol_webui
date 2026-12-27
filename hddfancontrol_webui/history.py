@@ -22,6 +22,9 @@ everything of one drive, when the user deletes a drive that is gone.
 Long windows are answered by averaging the samples of equal time buckets in
 SQL, so a month never sends more than HISTORY_MAX_POINTS points per series.
 
+A file that turns out to be damaged is set aside, and a new one goes on with
+all that can still be read of it (_mend, _take_over).
+
 Every method but record() blocks, and the web server calls them from worker
 threads. The database itself is used by one thread of its own
 (storage.DiskThread), which nobody waits for longer than PATIENCE_S: when the
@@ -36,6 +39,8 @@ import contextlib
 import functools
 import json
 import logging
+import math
+import shutil
 import sqlite3
 import threading
 import time
@@ -43,7 +48,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Concatenate, ParamSpec, TypeVar
 
-from .const import HISTORY_MAX_POINTS
+from .const import AHEAD_MAX_S, HISTORY_MAX_HOURS, HISTORY_MAX_POINTS
 from .storage import DiskThread
 
 _LOGGER = logging.getLogger(__name__)
@@ -64,6 +69,54 @@ WAITING_MAX = 480
 # What SQLite answers for a file that is no history of ours, now or ever: damaged, no database, or with other tables.
 # Anything else is about the disk or about somebody who has the file open: it may be over at the next try.
 _NOT_A_HISTORY = (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB, sqlite3.SQLITE_ERROR)
+
+# A damaged database is mended once in this time at most: on a disk that goes bad it would be again and again, with a copy
+# each time. A taking over that fails (a full disk) waits TAKE_OVER_PAUSE_S for the next try, since it begins anew.
+MEND_PAUSE_S = 86400.0
+TAKE_OVER_PAUSE_S = 3600.0
+# How much later the reading of a series goes on after a damaged page, and twice as much each time until it can: a page
+# holds about two hours of samples.
+SKIP_S = 900
+# No sample is as large as this, in °C, % or RPM.
+VALUE_MAX = 1e6
+# The meta key with the name of the file whose samples are still to be taken over, for the next run.
+ASIDE_KEY = "aside"
+
+# How the small tables are taken over from a damaged database: from both ends, so that a damaged page costs little more
+# than what it held. What the new one has already is newer. Without its series a sample is worth nothing, and all of them
+# are in one page: the second time they are read from the index of their names, which has them too.
+_SMALL_TABLES = (
+    (
+        "SELECT id, kind, name FROM series ORDER BY id",
+        "SELECT id, kind, name FROM series ORDER BY kind, name",
+        "INSERT OR IGNORE INTO series (id, kind, name) VALUES (?, ?, ?)",
+    ),
+    (
+        "SELECT device, ts, data FROM smart ORDER BY rowid",
+        "SELECT device, ts, data FROM smart ORDER BY rowid DESC",
+        "INSERT OR IGNORE INTO smart (device, ts, data) VALUES (?, ?, ?)",
+    ),
+    (
+        "SELECT key, signature, ts FROM alert_notes ORDER BY rowid",
+        "SELECT key, signature, ts FROM alert_notes ORDER BY rowid DESC",
+        "INSERT OR IGNORE INTO alert_notes (key, signature, ts) VALUES (?, ?, ?)",
+    ),
+    (
+        "SELECT key, value FROM meta WHERE key != 'aside' ORDER BY rowid",  # ASIDE_KEY: of an older one
+        "SELECT key, value FROM meta WHERE key != 'aside' ORDER BY rowid DESC",
+        "INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)",
+    ),
+    (
+        "SELECT device, ts, key, value FROM smart_history ORDER BY device, key, ts",
+        "SELECT device, ts, key, value FROM smart_history ORDER BY device DESC, key DESC, ts DESC",
+        "INSERT OR IGNORE INTO smart_history (device, ts, key, value) VALUES (?, ?, ?, ?)",
+    ),
+    (
+        "SELECT device, ts FROM archived ORDER BY rowid",
+        "SELECT device, ts FROM archived ORDER BY rowid DESC",
+        "INSERT OR IGNORE INTO archived (device, ts) VALUES (?, ?)",
+    ),
+)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS series (
@@ -137,21 +190,65 @@ def time_window(hours: float, now: float | None, max_points: int) -> tuple[int, 
 
 
 # ---------------------------
+#   _is_damage
+# ---------------------------
+def _is_damage(err: sqlite3.DatabaseError) -> bool:
+    """Whether an error says that a part of the file is damaged: it makes no sense, or the disk cannot read it any more.
+
+    ZFS and Btrfs give an error for a block whose checksum is wrong. Any
+    other error of the disk may be over at the next try.
+    """
+    code = getattr(err, "sqlite_errorcode", None)
+    if code is None:  # an error of Python: of these, a text that is none any more
+        return str(err).startswith("Could not decode")
+    return bool(code & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB) or code == sqlite3.SQLITE_IOERR_READ)
+
+
+# ---------------------------
+#   _Readable
+# ---------------------------
+class _Readable:
+    """The rows of a query up to the first that cannot be read; broken says that there was one."""
+
+    def __init__(self, db: sqlite3.Connection, query: str, params: tuple[Any, ...] = ()) -> None:
+        """Ask nothing yet: the rows are read as they are taken."""
+        self._db, self._query, self._params = db, query, params
+        self.broken = False
+
+    def __iter__(self) -> Iterator[tuple[Any, ...]]:
+        """The rows, one after the other."""
+        try:
+            yield from self._db.execute(self._query, self._params)
+        except sqlite3.DatabaseError:
+            self.broken = True
+
+
+# ---------------------------
 #   _on_disk
 # ---------------------------
 def _on_disk(
-    patience: float | None = None,
+    patience: float | None = None, mend: bool = True
 ) -> Callable[[Callable[Concatenate[History, P], R]], Callable[Concatenate[History, P], R]]:
     """Run a method of History in the thread that uses the database, and wait patience seconds at most (None: PATIENCE_S).
 
     A method made so must not call another one: it would wait for itself.
+    When it finds the file damaged, and that can be mended (unless mend is
+    False), it runs once more.
     """
 
     def wrap(method: Callable[Concatenate[History, P], R]) -> Callable[Concatenate[History, P], R]:
+        def run(self: History, /, *args: P.args, **kwargs: P.kwargs) -> R:
+            try:
+                return method(self, *args, **kwargs)
+            except sqlite3.DatabaseError as err:
+                if not mend or not self._mend(err):
+                    raise
+            return method(self, *args, **kwargs)
+
         @functools.wraps(method)
         def call(self: History, /, *args: P.args, **kwargs: P.kwargs) -> R:
             try:
-                return self._disk.call(functools.partial(method, self, *args, **kwargs), patience)
+                return self._disk.call(functools.partial(run, self, *args, **kwargs), patience)
             except TimeoutError as err:  # for the callers, an error of the database like the others
                 raise sqlite3.OperationalError(str(err)) from None
 
@@ -179,6 +276,10 @@ class History:
         self._waiting: list[tuple[int, list[tuple[str, str, float]]]] = []
         self._lock = threading.Lock()
         self._series: dict[tuple[str, str], int] = {}
+        # The database set aside whose samples are still to be taken over, and when that may be tried (monotonic).
+        self._aside: Path | None = None
+        self._take_over_at = -math.inf
+        self._mended_at = -math.inf
         self._connection: sqlite3.Connection | None = None
         try:
             self._connection = self._connect()
@@ -197,9 +298,9 @@ class History:
         """Open, or create, the database; a corrupt one is set aside and a new one made. Raises sqlite3.Error.
 
         A file that is no history (a power cut on a bad disk, a stray copy)
-        is renamed history.db.corrupt-<time>, with its -wal and -shm files,
-        and the error is logged. One that only cannot be used now stays: the
-        disk is full or read only, or another program has it.
+        gives way to a new one, and the error is logged. One that only cannot
+        be used now stays: the disk is full or read only, or another program
+        has it.
         """
         path = self._path
         try:
@@ -210,17 +311,146 @@ class History:
                 code = getattr(err, "sqlite_errorcode", None)  # None: a text that Python cannot decode
                 if code is not None and code & 0xFF not in _NOT_A_HISTORY:  # the low byte of an extended code
                     raise
-                stamp = time.strftime("%Y%m%d-%H%M%S")
-                for suffix in ("", "-wal", "-shm"):
-                    part = path.with_name(path.name + suffix)
-                    if part.exists():
-                        part.rename(path.with_name(f"{path.name}.corrupt-{stamp}{suffix}"))
-                _LOGGER.error(
-                    "%s is corrupt (%s): set aside as %s.corrupt-%s, starting a new history", path, err, path.name, stamp
-                )
-            return self._open(path)
+                return self._start_again(err)
         except OSError as err:  # the folder cannot be made, or the file cannot be renamed
             raise sqlite3.OperationalError(str(err)) from err
+
+    def _start_again(self, err: sqlite3.DatabaseError) -> sqlite3.Connection:
+        """Set the file aside, and open a new one with what can be read of its small tables. Raises sqlite3.Error, OSError.
+
+        It is renamed history.db.corrupt-<time>, with its -wal and -shm
+        files. The small tables come at once, since the alerts look for
+        their notes at the start; the samples may take minutes, and nothing
+        waits for them there: flush() brings them (_take_over).
+        """
+        path = self._path
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        aside = path.with_name(f"{path.name}.corrupt-{stamp}")
+        for suffix in ("-wal", "-shm", ""):  # the database last: a new one must never find the -wal of another
+            part = path.with_name(path.name + suffix)
+            if part.exists():
+                part.rename(aside.with_name(aside.name + suffix))
+        _LOGGER.error("%s is corrupt (%s): set aside as %s, starting a new history", path, err, aside.name)
+        self._aside, self._take_over_at = aside, -math.inf
+        db = self._open(path)
+        with contextlib.suppress(sqlite3.Error):  # flush() tries again
+            with contextlib.closing(self._open_aside(aside)) as old:
+                self._take_small_tables(old, db)
+            db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (ASIDE_KEY, aside.name))
+        return db
+
+    @staticmethod
+    def _open_aside(aside: Path) -> sqlite3.Connection:
+        """The database set aside: nobody else needs it, and its file system may not share memory (_open)."""
+        old = sqlite3.connect(f"{aside.resolve().as_uri()}?mode=rw", uri=True, isolation_level=None)
+        old.execute("PRAGMA locking_mode=EXCLUSIVE")
+        old.execute("PRAGMA writable_schema=ON")  # or SQLite reads nothing at all of a file that was cut short
+        return old
+
+    def _take_small_tables(self, old: sqlite3.Connection, db: sqlite3.Connection) -> None:
+        """Bring all but the samples from the database set aside, as far as it can be read."""
+        db.execute("BEGIN")
+        try:
+            for forward, backward, insert in _SMALL_TABLES:
+                rows = _Readable(old, forward)
+                db.executemany(insert, rows)
+                if rows.broken:
+                    db.executemany(insert, _Readable(old, backward))
+            db.execute("COMMIT")
+        except sqlite3.Error:
+            if db.in_transaction:
+                with contextlib.suppress(sqlite3.Error):
+                    db.execute("ROLLBACK")
+            raise
+        self._read_series_ids(db)
+
+    def _read_series_ids(self, db: sqlite3.Connection) -> None:
+        """Know the series that the database has."""
+        self._series = {(kind, name): series_id for series_id, kind, name in db.execute("SELECT id, kind, name FROM series")}
+
+    def _mend(self, err: sqlite3.DatabaseError) -> bool:
+        """Go on with a new database when an error says that a part of this one is damaged. False when it does not, or not now.
+
+        One damaged page is enough for every chart that reaches it to fail,
+        and for the purge: the file then grew for ever.
+        """
+        now = time.monotonic()
+        if self._connection is None or not _is_damage(err) or now - self._mended_at < MEND_PAUSE_S:
+            return False
+        self._mended_at = now
+        try:
+            size = self._path.stat().st_size
+            if shutil.disk_usage(self._path.parent).free < size:
+                _LOGGER.error("%s is damaged (%s), and there is no room to copy what can be read of it", self._path, err)
+                return False
+            self._connection.close()
+            self._connection = None  # opened again at the next use when what follows fails
+            self._connection = self._start_again(err)
+        except OSError as failure:
+            raise sqlite3.OperationalError(str(failure)) from err
+        return True
+
+    @property
+    def behind(self) -> bool:
+        """Whether samples of a damaged database are still to be taken over, which flush() does now."""
+        return self._aside is not None and time.monotonic() >= self._take_over_at
+
+    def _take_over(self, aside: Path) -> None:
+        """Bring the samples of the database set aside, as far as they can be read. Raises sqlite3.Error.
+
+        What is there already is skipped: a stop in the middle costs only
+        time, since meta remembers the file.
+        """
+        self._take_over_at = time.monotonic() + TAKE_OVER_PAUSE_S
+        db, taken, known = self._db, 0, dict[int, tuple[str, str]]()
+        if aside.exists():
+            with contextlib.closing(self._open_aside(aside)) as old:
+                self._take_small_tables(old, db)
+                begin = int(time.time() - HISTORY_MAX_HOURS * 3600 - AHEAD_MAX_S)  # older ones are not kept anyway
+                first = next(iter(_Readable(old, "SELECT MIN(ts) FROM samples")), (None,))[0]
+                begin = max(begin, first) if isinstance(first, int) else begin
+                for query in _SMALL_TABLES[0][:2]:
+                    known = {row[0]: row[1:] for row in _Readable(old, query)} | known
+                for old_id, (kind, name) in known.items():
+                    taken += self._take_series(old, old_id, self._series_id(kind, name), begin)
+        db.execute("DELETE FROM meta WHERE key = ?", (ASIDE_KEY,))
+        self._aside = None
+        _LOGGER.warning("%d samples of %s could be read, and are in the new history", taken, aside.name)
+
+    def _take_series(self, old: sqlite3.Connection, old_id: int, new_id: int, begin: int) -> int:
+        """Bring the samples of one series from begin on; return how many. After a damaged page it goes on a little later.
+
+        SQLite does not see a few bytes that changed within a page: what
+        cannot be a sample is left out, or every chart would fail for it.
+        """
+        db, taken, after, skip, end = self._db, 0, begin - 1, SKIP_S, time.time() + AHEAD_MAX_S
+        while after < end:
+            rows = _Readable(old, "SELECT ts, value FROM samples WHERE series = ? AND ts > ? ORDER BY ts", (old_id, after))
+            before = after
+
+            def samples(rows: _Readable = rows) -> Iterator[tuple[int, int, float]]:
+                nonlocal after
+                for ts, value in rows:
+                    if isinstance(ts, int) and isinstance(value, float) and begin <= ts <= end and abs(value) < VALUE_MAX:
+                        after = ts
+                        yield new_id, ts, value
+
+            db.execute("BEGIN")
+            try:
+                taken += db.executemany(
+                    "INSERT OR IGNORE INTO samples (series, ts, value) VALUES (?, ?, ?)", samples()
+                ).rowcount
+                db.execute("COMMIT")
+            except sqlite3.Error:
+                if db.in_transaction:
+                    with contextlib.suppress(sqlite3.Error):
+                        db.execute("ROLLBACK")
+                raise
+            if not rows.broken:
+                break
+            skip = SKIP_S if after > before else 2 * skip
+            after += skip
+        return taken
 
     def _open(self, path: Path, alone: bool = False) -> sqlite3.Connection:
         """Connect to the database, set it up and read the series. Raises sqlite3.DatabaseError.
@@ -231,7 +461,6 @@ class History:
         gives an I/O error then. With alone no other program can open the
         database, and the index is in the memory of this one.
         """
-        self._series.clear()
         db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         try:
             if alone:
@@ -240,8 +469,9 @@ class History:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("PRAGMA synchronous=NORMAL")
             db.executescript(_SCHEMA)
-            for series_id, kind, name in db.execute("SELECT id, kind, name FROM series"):
-                self._series[(kind, name)] = series_id
+            self._read_series_ids(db)
+            if self._aside is None and (row := db.execute("SELECT value FROM meta WHERE key = ?", (ASIDE_KEY,)).fetchone()):
+                self._aside = path.with_name(Path(row[0]).name)  # the run before was stopped in the middle
         except sqlite3.DatabaseError as err:
             db.close()
             if not alone and getattr(err, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_IOERR:
@@ -251,7 +481,7 @@ class History:
             raise
         return db
 
-    @_on_disk()
+    @_on_disk(mend=False)
     def close(self) -> None:
         """Write the samples that wait and close the database, if it is open."""
         if self._connection is not None:
@@ -278,8 +508,15 @@ class History:
 
     @_on_disk()
     def flush(self) -> None:
-        """Write the samples that wait. When it fails (sqlite3.Error) they go on waiting, for the next time."""
+        """Write the samples that wait. When it fails (sqlite3.Error) they go on waiting, for the next time.
+
+        Then the samples of a damaged database are taken over, if there is
+        one. That can take minutes: whoever uses the history meanwhile is told
+        that the disk does not answer.
+        """
         self._write_waiting()
+        if self._aside is not None and self.behind:
+            self._take_over(self._aside)
 
     def _write_waiting(self) -> None:
         """Write the samples that wait, in one transaction. Only for the methods that run on the disk thread."""
@@ -383,8 +620,11 @@ class History:
     @_on_disk()
     def smart(self) -> dict[str, dict[str, Any]]:
         """Return the last SMART data of every drive, with its time."""
-        rows = self._db.execute("SELECT device, ts, data FROM smart").fetchall()
-        return {device: {"time": ts, **json.loads(data)} for device, ts, data in rows}
+        found = {}
+        for device, ts, data in self._db.execute("SELECT device, ts, data FROM smart").fetchall():
+            with contextlib.suppress(ValueError, TypeError):  # damaged: that drive is read again, and the others count
+                found[device] = {"time": ts, **json.loads(data)}
+        return found
 
     @_on_disk()
     def forget_smart(self, keep: set[str]) -> int:

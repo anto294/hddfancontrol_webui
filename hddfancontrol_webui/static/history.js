@@ -9,6 +9,9 @@
 
 const SVG = "http://www.w3.org/2000/svg";
 
+// Eight colors can be told apart. The series past them have the same ones again, dashed, then dotted (style.css).
+const LINES = ["", " dashed", " dotted"];
+
 // Series switched on or off in a legend, by "kind:name"; others follow their default.
 const seriesShown = new Map();
 
@@ -56,8 +59,9 @@ function usualStep(points) {
   return steps[steps.length >> 1];
 }
 
+// Without a unit, the revolutions of a fan or a counter of a drive: whole, though the chart may have an average of them.
 function fmtValue(value, unit) {
-  return ltr(`${fmtNumber(value, Number.isInteger(value) ? 0 : 1)}${unit}`);
+  return ltr(`${fmtNumber(value, unit === "" || Number.isInteger(value) ? 0 : 1)}${unit}`);
 }
 
 // A drive of the history: a /dev/disk/by-id path, or (before 0.2.0 and for
@@ -101,7 +105,7 @@ function drawChart(container, data, series, options) {
   // Colors follow the place in the full list, so they do not move when a series is hidden.
   const colored = series.map((s, index) => ({
     ...s,
-    color: `c${(index % 8) + 1}`,
+    color: `c${(index % 8) + 1}${LINES[Math.floor(index / 8) % LINES.length]}`,
     label: labelOf(s.name),
     step: Math.max(data.bucket, usualStep(s.points)),
   }));
@@ -209,7 +213,7 @@ function drawChart(container, data, series, options) {
     cursor.append(svgText({ x: left + 8, y: top + 15, class: "tip-time" }, timeText(rows[0].point[0], long)));
     lines.forEach(({ s, point }, index) => {
       const ty = top + 15 + (index + 1) * lineHeight;
-      cursor.append(svg("rect", { x: left + 8, y: ty - 8, width: 10, height: 3, rx: 1.5, class: `swatch ${s.color}` }));
+      cursor.append(svg("line", { x1: left + 8, x2: left + 20, y1: ty - 5, y2: ty - 5, class: `swatch ${s.color}` }));
       const name = s.label.length > 30 ? `${s.label.slice(0, 29)}…` : s.label;
       cursor.append(svgText({ x: left + 24, y: ty, class: "tip-text" }, name));
       cursor.append(svgText({ x: left + boxWidth - 8, y: ty, class: "tip-value", "text-anchor": "end" }, fmtValue(point[1], unit)));
