@@ -24,6 +24,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   to set a fan speed. The image now has `ipmitool`; `BMC=false` turns it
   off. The hardware support request carries what the web UI knows of the
   BMC: model, firmware, configuration, who drives the fans, every sensor.
+
+## [0.18.0] - 2026-12-27
+
+### Added
+
 - **You choose how often the history is written** on the disk of `/config`: **Write history
   every** in **Settings → Advanced**, or `HISTORY_WRITE_S`, from 30 seconds, as it was, to an
   hour. The values are taken as often as before and wait in memory, and the page shows them
@@ -185,7 +190,7 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - The Docker image has the packages of Alpine as they are on the day it is built, also those
   of the base image. A scanner found holes in its busybox that Alpine had already closed;
   the web UI does not use what they are in.
-- The colours of the light theme are a little darker: links, buttons and above all the
+- The texts of the light theme are a little darker: links, buttons and above all the
   warnings, orange on cream, were hard to read in the sun or for whoever does not see well.
   In the dark theme the text of the buttons was.
 - **A tab that you tap comes into sight.** Below some alerts, above all on a phone, or with
@@ -214,9 +219,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - In the **History** tab the charts are those of the window chosen last. A long one, such as
   a year, could answer after the one chosen next, and was drawn over it for up to a minute.
 - On a phone the page no longer slides sideways when the state in the header is long, as at
-  the first start (**Waiting for settings**), or when a drive has a very long name: the title
-  and the state are cut, the buttons always fit. Nor does it when an alert names a drive with
-  a long name, or on an iPhone in **Settings**, where the menu of the names of a drive did it.
+  the first start (**Waiting for settings**), or when a drive has a very long name: the
+  buttons always fit. Nor does it when an alert names a drive with a long name, or on an
+  iPhone in **Settings**, where the menu of the names of a drive did it.
 - On an iPhone the window with the details of a drive stays between the bars of Safari. It was
   a little higher than the room there is, and its close button could end up under them.
 - **A drive that you add to the monitored ones is in the Drives tab within a minute.** It was
@@ -1626,7 +1631,8 @@ First release.
   `RESTORE_FAN_SETTINGS` is on by default: when hddfancontrol stops, the fans
   get their previous settings back instead of running at full speed.
 
-[Unreleased]: https://github.com/anto294/hddfancontrol_webui/compare/v0.17.0...main
+[Unreleased]: https://github.com/anto294/hddfancontrol_webui/compare/v0.18.0...main
+[0.18.0]: https://github.com/anto294/hddfancontrol_webui/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/anto294/hddfancontrol_webui/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/anto294/hddfancontrol_webui/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/anto294/hddfancontrol_webui/compare/v0.14.3...v0.15.0
