@@ -171,6 +171,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   a long name, or on an iPhone in **Settings**, where the menu of the names of a drive did it.
 - On an iPhone the window with the details of a drive stays between the bars of Safari. It was
   a little higher than the room there is, and its close button could end up under them.
+- **A drive that you add to the monitored ones is in the Drives tab within a minute.** It was
+  not there until the next scheduled reading, up to 6 hours later, or until you pressed **Read
+  SMART now**. And the tab shows the new data after every reading: it missed the short ones.
 - On an Android phone the ticks in the tables of **Settings** are under their title, not in the
   middle of the space next to it.
 - The summary tells drives of the same model apart: one without a name of its own has

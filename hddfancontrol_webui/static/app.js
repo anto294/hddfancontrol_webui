@@ -35,9 +35,9 @@ const state = {
   cpuUsage: null,
   // The counters of the snapshot the rates were taken from.
   counters: null,
-  // Whether the last status showed a SMART reading or a sensor scan under way:
-  // both run in the background, and their end is seen in the status.
-  smartRefreshing: false,
+  // How many SMART readings the last status counted, and whether it showed a sensor scan
+  // under way: both run in the background, and their end is seen in the status.
+  smartReadings: null,
   scanning: false,
 };
 

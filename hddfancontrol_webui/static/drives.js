@@ -430,18 +430,18 @@ async function refreshSmart() {
   $("smart-refresh").disabled = true;
   try {
     await api("POST", "/api/smart");
-    state.smartRefreshing = true;
   } catch (error) {
     alertBanner(errorText(error));
     $("smart-refresh").disabled = false;
   }
 }
 
+// The reading of one drive may begin and end between two answers of the status: the server counts them.
 function renderSmartState() {
-  const refreshing = Boolean(state.status.smart_refreshing);
+  const { smart_refreshing: refreshing, smart_readings: readings } = state.status;
   $("smart-refresh").disabled = refreshing;
-  if (state.smartRefreshing && !refreshing) loadSmart();
-  state.smartRefreshing = refreshing;
+  if (state.smartReadings !== null && state.smartReadings !== readings) loadSmart();
+  state.smartReadings = readings;
 }
 
 // ---------------------------------------------------------------------------

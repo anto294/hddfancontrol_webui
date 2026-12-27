@@ -206,6 +206,10 @@ class Monitor:
         self._smart_lock = asyncio.Lock()
         # A reading asked by the page (refresh_smart_soon), which runs in the background.
         self._smart_task: asyncio.Task[None] | None = None
+        # How many times drives were read: the page asks for the SMART data again when it changes.
+        self.smart_readings = 0
+        # The monitored drives that had no SMART data, read out of turn since the start (read_new_drives).
+        self._introduced: set[str] = set()
         # Fans turning slower than their baseline: {path: drop}, checked daily.
         self.wear: dict[str, float] = {}
         self._wear_at = -WEAR_PERIOD
@@ -956,7 +960,23 @@ class Monitor:
                 continue  # the database may have data of this drive, and could not be read: they are not written over
             fresh = data.get("status") not in (STATUS_STANDBY, STATUS_ERROR)
             await asyncio.to_thread(self._save_smart, device, data, int(time.time()), trend_values(data) if fresh else {})
+        self.smart_readings += 1
         await self._tell_tests(now)
+
+    async def read_new_drives(self) -> None:
+        """Read the monitored drives that have no SMART data at all, once each: whoever has just added one looks for it.
+
+        Until the next run of smart_schedule, maybe hours later, it was not
+        even in the Drives tab.
+        """
+        monitored = self._settings().monitor_drives
+        self._introduced.intersection_update(monitored)  # taken out and added again: once more
+        known = await asyncio.to_thread(self.smart)
+        new = [device for device in monitored if device not in known and device not in self._introduced]
+        if new:
+            self._introduced.update(new)
+            async with self._smart_lock:
+                await self._read_drives(new, time.time())
 
     def gone(self, devices: Iterable[str]) -> set[str]:
         """Those of these drives that are not on the host. None without any drive listed: /dev is not readable then. Blocking."""
@@ -1061,6 +1081,7 @@ class Monitor:
         The expression is read again every SMART_CHECK_PERIOD, so a new one
         applies at once. The first read comes SMART_CHECK_PERIOD after the
         start; after it, a read is due when the expression ran since the last.
+        A drive added in between does not wait for that (read_new_drives).
         """
         last: float | None = None
         recalled = False
@@ -1083,6 +1104,11 @@ class Monitor:
                 last = min(last, now)  # in the future: the clock was set back since, and the next run counts from now
                 due = parse(expression).previous(now)
                 if due is None or due <= last:
+                    try:
+                        await self.read_new_drives()
+                        self._worked("reading the SMART data of a new drive")
+                    except Exception as err:  # the loop must outlive any error
+                        self._failed("reading the SMART data of a new drive", err)
                     continue
             try:
                 await self.refresh_smart()

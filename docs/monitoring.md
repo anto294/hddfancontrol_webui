@@ -81,8 +81,15 @@ On demand, `POST /api/smart` answers 202 at once and the reading goes on in the
 background (`Monitor.refresh_smart_soon`; a reading under way is not started twice).
 The drives are read one after the other and each may take `SMARTCTL_TIMEOUT`
 (120 s), longer than the gateway waits for the core (`CORE_TIMEOUT_S`, 120 s). The
-status carries `smart_refreshing` (also during a scheduled reading); the page keeps
-the button off meanwhile and reads `GET /api/smart` when it is over.
+status carries `smart_refreshing` (also during a scheduled reading), and the page keeps
+the button off meanwhile. It asks for `GET /api/smart` again when `smart_readings`, the
+count of the readings since the start, changes: that of one drive may begin and end
+between two answers of the status.
+
+A monitored drive without any SMART data, as one just added, is read within a minute
+(`read_new_drives`), and not at the next run of the schedule: until then it was not even in
+the **Drives** tab. Once only: one that sleeps, or does not answer, waits for its turn. With
+an empty `smart_schedule` nothing is read but on demand, new drives included.
 
 - A drive that is gone is not read: it keeps its last data (`Monitor.gone`). Its card says
   that it is not there, with no word on its risk, the summary leaves it out, and in

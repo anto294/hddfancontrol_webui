@@ -873,6 +873,26 @@ globalThis.api = async (method, path, body) => {
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_the_page_sees_a_smart_reading_shorter_than_its_polls() -> None:
+    """The SMART data is asked for again when the server has read a drive, whatever the status said meanwhile."""
+    program = function_source("drives.js", "renderSmartState") + """
+const button = {}; let loads = 0;
+globalThis.$ = () => button;
+globalThis.loadSmart = () => { loads += 1; };
+globalThis.state = { smartReadings: null };
+const seen = [[false, 4], [false, 4], [true, 4], [false, 5], [false, 5], [false, 6], [true, 6], [false, 0]].map(([refreshing, readings]) => {
+  state.status = { smart_refreshing: refreshing, smart_readings: readings };
+  renderSmartState();
+  return [button.disabled, loads];
+});
+process.stdout.write(JSON.stringify(seen));
+"""
+    # The first status only gives the count to start from; a server that started again (0) has data to show too.
+    expected = [[False, 0], [False, 0], [True, 0], [False, 1], [False, 1], [False, 2], [True, 2], [False, 3]]
+    assert run_node(program) == expected
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
 @pytest.mark.parametrize(
     ("lang", "windows"),
     [
