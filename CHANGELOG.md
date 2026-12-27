@@ -154,6 +154,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   of the charts have their colours again.
 - With larger text chosen in the browser, all of the page grows. Most of it stayed as it was:
   only the titles and the notes grew, and the names were smaller than the notes under them.
+  On a phone everything still fits, up to twice the usual size: the temperatures, the button to
+  leave and others would end up beyond the edge.
 - **The page says when the server no longer answers.** When the NAS was switched off or the
   network went away, it could go on showing the last temperatures for minutes as if they
   were those of now. Now it says so within about 20 seconds. The same when a proxy in front

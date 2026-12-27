@@ -95,7 +95,10 @@ The footer shows the running version and, when `status.update` names a newer rel
   screen, a page `100dvh`.
 - **The text is as large as the browser is set to.** Its sizes are in `rem`, that of the body
   too, so all of them grow together. In the charts alone they are in pixels, like the room
-  that the labels have there.
+  that the labels have there. On a phone with text from 125 % up (`max-width: 19.9rem`, where
+  the rem of a media query follows the setting too) what stands side by side goes under each
+  other, long words are cut, and the header scrolls away with the page. Measured in every
+  language up to 200 %.
 - **Rates in the page.** The hardware snapshot carries raw counters (I/O sectors, CPU
   ticks) and a monotonic `clock`; `updateRates` turns two snapshots into rates, so the
   server keeps no state per client.
