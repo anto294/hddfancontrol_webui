@@ -226,3 +226,23 @@ def test_upstream_watches_every_pinned_program() -> None:
     for arg in pinned:
         assert arg in workflow, arg
     assert "SDPARM_SHA256" in workflow and "sources.debian.org/api/src/sdparm" in workflow
+
+
+def test_the_installer_names_the_other_services_that_drive_fans(tmp_path: Path) -> None:
+    """One that runs gets a warning with how to turn it off; the others are not named. It never stops the installation."""
+    script = INSTALL.read_text(encoding="utf-8")
+    part = script[script.index("# Two programs that write the same fans") : script.index('say "Settings: ')]
+    systemctl = tmp_path / "systemctl"
+    systemctl.write_text('#!/bin/sh\n[ "$*" = "is-active --quiet $RUNS.service" ]\n')
+    systemctl.chmod(0o755)
+
+    def said(runs: str) -> str:
+        program = "set -eu\nsay() { printf '%s\\n' \"$*\"; }\n" + part + 'say "end"\n'
+        environment = {"PATH": f"{tmp_path}:/usr/bin:/bin", "RUNS": runs}
+        return subprocess.run(["sh", "-c", program], env=environment, capture_output=True, text=True, check=True).stdout
+
+    assert said("nothing") == "end\n"
+    for name in ("fancontrol", "hddfancontrol", "coolercontrold", "fan2go", "thinkfan"):
+        lines = said(name).splitlines()
+        assert len(lines) == 3 and f"the service {name} is running" in lines[0]
+        assert lines[1].endswith(f"systemctl disable --now {name}")

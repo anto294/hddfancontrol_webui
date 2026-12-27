@@ -109,7 +109,7 @@ Tried it on other hardware? Please send a [hardware report](https://github.com/a
 | OpenMediaVault | [Docker](#docker-compose) (the compose plugin) or [bare metal](#bare-metal) |
 | Debian, Ubuntu, Fedora, Arch, … | [Bare metal](#bare-metal) or [Docker](#docker-compose) |
 
-Only one program can drive a fan. If something else sets the speed of the same fans, turn it off first: `fancontrol` of lm-sensors (`sudo systemctl disable --now fancontrol`), another hddfancontrol, or the plugin Dynamix System Autofan on Unraid.
+Only one program can drive a fan. If something else sets the speed of the same fans, turn it off first (on bare metal the installer names the services of this kind that run): `fancontrol` of lm-sensors (`sudo systemctl disable --now fancontrol`), another hddfancontrol, or the plugin Dynamix System Autofan on Unraid.
 
 ### TrueNAS SCALE
 
