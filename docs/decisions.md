@@ -1154,6 +1154,13 @@ Why: many people now run this as root on their own NAS, where a small mistake re
 their fans and drives; and a green CI does not see a wrong sentence, a stale version or a
 workflow that no longer starts. (2026-12-17)
 
+**Dependabot proposes a new version once it has been out for a week** (`cooldown` in
+`dependabot.yml`; GitHub's own wait is 3 days). Why: a release that somebody tampered with is
+found out and withdrawn within days as a rule, and here it would end in an image that runs as
+root. A review of the new hash or commit does not see what is wrong with it if nobody knows
+yet. What closes a known hole need not wait: GitHub's alerts name it at once, and the update
+can be made by hand. (2026-12-27)
+
 **Conflicting pull requests are labelled on a schedule, not by `pull_request_target`.**
 `conflicts.yml` runs at every push to `main` and every six hours. Why: since December
 2026 GitHub refuses `pull_request_target` on public repositories unless a policy of the

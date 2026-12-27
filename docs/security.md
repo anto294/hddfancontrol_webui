@@ -216,3 +216,7 @@ release downloads them with `--require-hashes` into `wheels/`, and `install.sh`
 installs them with `--no-index --find-links wheels --require-hashes`, then the program's
 wheel with `--no-index --no-deps`: nothing comes from PyPI, and nothing is built from
 source, as root on the host. `tests/test_packaging.py` checks all of this.
+
+Dependabot proposes the new versions of the base images, of the Python packages, of the
+build tools and of the GitHub Actions, each once it has been out for a week (`cooldown` in
+`dependabot.yml`; [why](decisions.md#branches-and-images)).

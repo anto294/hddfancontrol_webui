@@ -1,10 +1,15 @@
 version: 2
+# cooldown: a new version is proposed once it has been out for a week. One that somebody tampered with
+# is found out and withdrawn within days as a rule, and one that is broken gets its fix. Without it
+# GitHub waits 3 days.
 updates:
   # Keep GitHub Actions versions current (Node runtime deprecations, fixes).
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     labels:
       - dependencies
       - github_actions
@@ -21,6 +26,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     labels:
       - dependencies
       - docker
@@ -36,6 +43,8 @@ updates:
       - "packaging/**"
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     labels:
       - dependencies
       - python
@@ -48,6 +57,8 @@ updates:
     directory: /packaging
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     labels:
       - dependencies
       - python
