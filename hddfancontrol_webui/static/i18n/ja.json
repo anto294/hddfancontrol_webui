@@ -236,7 +236,7 @@
   "settings.spin_down_help": "0でhd-idleを無効にします。ドライブ一覧にあるドライブ個別の値が優先され、そこで0にするとそのドライブは回り続けます。",
   "settings.spin_down_config": "/config があるドライブは、Web UIが常に書き込んでいるためスタンバイになりません。HDDをスタンバイさせたい場合は、/config をSSDに置いてください。",
   "settings.spin_down_command": "コマンドの種類",
-  "settings.spin_down_command_help": "SATAドライブにはata、SASドライブと一部のUSBケースにはscsi。",
+  "settings.spin_down_command_help": "autoは、ドライブごとに対応するコマンドを使います（SASドライブはscsi、それ以外はata）。USBケースのドライブがスタンバイにならない場合は、scsiを選んでください。",
   "settings.hwmons": "その他の温度センサー",
   "settings.hwmons_help": "これらのセンサーにも合わせてファンを回します。最低と最高の間は比例、最高からは全速です。範囲を指定しない場合、そのセンサーは表示と記録だけに使われ、ファンには影響しません。消費電力の小さいCPUでない限り、CPUセンサーは避けてください。",
   "settings.hwmons_chosen": "{count} 個を使用中",

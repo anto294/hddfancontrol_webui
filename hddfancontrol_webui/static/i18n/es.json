@@ -236,7 +236,7 @@
   "settings.spin_down_help": "0 desactiva hd-idle. El valor propio de un disco, en la lista de discos, tiene prioridad; un 0 ahí mantiene ese disco siempre girando.",
   "settings.spin_down_config": "Los discos donde está /config nunca entran en reposo, porque la interfaz web escribe ahí todo el tiempo. Si tus discos duros deben entrar en reposo, coloca /config en un SSD.",
   "settings.spin_down_command": "Tipo de comando",
-  "settings.spin_down_command_help": "ata para discos SATA; scsi para discos SAS y algunas carcasas USB.",
+  "settings.spin_down_command_help": "auto: para cada disco, el comando que entiende: scsi para los discos SAS y ata para los demás. Elige scsi si un disco en una carcasa USB no entra en reposo.",
   "settings.hwmons": "Otros sensores de temperatura",
   "settings.hwmons_help": "Mueve también los ventiladores según estos sensores: en proporción entre el mínimo y el máximo, a máxima velocidad desde el máximo. Sin un rango, el sensor solo se muestra y se registra: no influye en los ventiladores. Evita los sensores de la CPU, salvo que consuma poco.",
   "settings.hwmons_chosen": "{count} en uso",

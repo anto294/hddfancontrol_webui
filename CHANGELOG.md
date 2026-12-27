@@ -19,6 +19,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   some USB enclosures. The fans take such a drive for cold, however hot it gets, and
   stay at their minimum when they follow no other. The alert says what to do in **Settings**;
   the fans are controlled as before.
+- **SAS drives go to sleep after the guided setup too.** With `ata`, the usual command type,
+  they never did: a SAS drive does not know it. The new command type `auto` gives each drive
+  the one it knows, `scsi` to a SAS drive and `ata` to the others, and the guided setup chooses
+  it when there is a SAS drive among yours. Nothing changes in the settings that you have: if
+  your SAS drives never sleep, choose `auto` in **Settings → Spin-down**.
 - **The installer says when another service that drives fans is running**: `fancontrol` of
   lm-sensors, hddfancontrol by itself, CoolerControl, fan2go or thinkfan. Two programs on the
   same fans undo the work of each other.

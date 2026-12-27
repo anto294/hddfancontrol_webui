@@ -213,7 +213,7 @@ These hold in every mode, whatever the settings:
 
 ## Spin-down
 
-hd-idle spins the chosen drives down after an idle time. One time applies to every drive, and the drive list of **Settings** can set another per drive, where 0 keeps that drive spinning. Drives that are not chosen are never spun down. Use `scsi` as the command type for SAS drives and for USB enclosures that do not pass ATA commands. A SAS drive goes in standby and wakes up by itself when something uses it, which takes some seconds.
+hd-idle spins the chosen drives down after an idle time. One time applies to every drive, and the drive list of **Settings** can set another per drive, where 0 keeps that drive spinning. Drives that are not chosen are never spun down. Use `auto` as the command type when there are SAS drives, which do not know the usual `ata` (the guided setup chooses it then), and `scsi` for USB enclosures that do not pass ATA commands. A SAS drive goes in standby and wakes up by itself when something uses it, which takes some seconds.
 
 **Keep `/config` off the drives that have to sleep.** The web UI writes there all the time, the temperatures at every measure and the history, so the drive that holds it, and with it every drive of its pool, never becomes idle. An SSD or the system drive will do.
 
@@ -349,7 +349,7 @@ The variables of **Web UI and access**, the advanced ones and `TZ` are read only
 | Variable | Default | Meaning |
 |---|---|---|
 | `SPIN_DOWN_TIME_S` | `600` | Idle time before spin-down, seconds; `0` turns hd-idle off |
-| `SPIN_DOWN_COMMAND` | `ata` | `ata` or `scsi` |
+| `SPIN_DOWN_COMMAND` | `ata` | `ata`, `scsi`, or `auto`: `scsi` for a SAS drive and `ata` for any other |
 
 ### History, SMART and alerts
 

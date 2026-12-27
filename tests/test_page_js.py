@@ -548,6 +548,33 @@ process.stdout.write(JSON.stringify(wizardDocument()));
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
+@pytest.mark.parametrize(
+    ("chosen", "command", "expected"),
+    [
+        ("sda", "ata", "ata"),
+        ("sdb", "ata", "auto"),
+        ("sda sdb", "ata", "auto"),
+        ("sda sdb", "scsi", "scsi"),
+        ("sdb", "auto", "auto"),
+    ],
+)
+def test_the_wizard_picks_a_command_that_a_sas_drive_knows(chosen: str, command: str, expected: str) -> None:
+    """With ata, the usual one, a SAS drive never goes to sleep. What was chosen in Settings stays."""
+    program = function_source("wizard.js", "wizardDriveId") + function_source("wizard.js", "wizardDocument") + f"""
+globalThis.PRESETS = {{ cool: {{ min: 30, max: 45 }} }};
+globalThis.SPIN_DOWN = {{ short: 1200 }};
+globalThis.wizard = {{ preset: "cool", spinDown: "short", drives: new Set({json.dumps(chosen.split())}.map((name) => `/dev/disk/by-id/${{name}}`)), pwms: new Set(), measured: {{}} }};
+globalThis.state = {{
+  hardware: {{ drives: [{{ name: "sda", ids: ["/dev/disk/by-id/sda"], scsi: false }}, {{ name: "sdb", ids: ["/dev/disk/by-id/sdb"], scsi: true }}] }},
+  settings: {{ target_temp: 40, spin_down_command: "{command}" }},
+}};
+process.stdout.write(JSON.stringify(wizardDocument()));
+"""
+    settings = from_dict(run_node(program))
+    assert (settings.spin_down_command, settings.spin_down_time_s) == (expected, 1200)
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_wizard_ends_manual_control_when_the_fan_cannot_be_written() -> None:
     """identify() turns manual control on, then writes the fan: when that fails, manual control must not stay on."""
     program = function_source("wizard.js", "identify") + """

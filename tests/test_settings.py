@@ -272,6 +272,9 @@ def test_a_sas_drive_goes_in_standby() -> None:
     assert hdidle_args(scsi) == ["-i", "0", *one, *two]
     ata = from_dict({"drives": [DRIVE2]})
     assert hdidle_args(ata, sas={DRIVE2}) == ["-i", "0", "-a", DRIVE2, "-i", "600", "-c", "ata"]
+    # auto: each gets the command it knows. A SATA drive stopped with a SCSI one may not start again behind a SAS controller.
+    auto = from_dict({"drives": [DRIVE, DRIVE2], "spin_down_command": "auto"})
+    assert hdidle_args(auto, sas={DRIVE2}) == ["-i", "0", "-a", DRIVE, "-i", "600", "-c", "ata", *two, "-p", "3"]
 
 
 def test_measure_only_args() -> None:

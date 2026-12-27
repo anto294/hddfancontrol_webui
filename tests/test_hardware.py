@@ -204,8 +204,10 @@ def test_drive_connection(tmp_path: Path) -> None:
         device.mkdir()
         (device / "vendor").write_text(f"{vendor}\n")
     paths = [f"/dev/disk/by-id/id-{name}" for name in places]
-    sas = Hardware(dev_root, sys_root).sas_drives([*paths, "/dev/sdb", "/dev/disk/by-id/gone", "ata"])
+    hardware = Hardware(dev_root, sys_root)
+    sas = hardware.sas_drives([*paths, "/dev/sdb", "/dev/disk/by-id/gone", "ata"])
     assert sas == {"/dev/disk/by-id/id-sdb", "/dev/sdb", "/dev/disk/by-id/id-sde"}
+    assert [drive.name for drive in hardware.drives() if drive.scsi] == ["sdb", "sde"]  # for the guided setup
 
 
 def test_kernel_names(fake_sys: Path, fake_dev: Path) -> None:

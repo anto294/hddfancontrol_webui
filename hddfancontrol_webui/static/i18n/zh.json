@@ -236,7 +236,7 @@
   "settings.spin_down_help": "设为 0 则关闭 hd-idle。硬盘列表中单块硬盘的设置优先；在那里设为 0 则该硬盘始终保持转动。",
   "settings.spin_down_config": "/config 所在的硬盘永远不会休眠，因为网页界面会不断向其中写入数据。如果希望机械硬盘休眠，请把 /config 放在 SSD 上。",
   "settings.spin_down_command": "命令类型",
-  "settings.spin_down_command_help": "SATA 硬盘用 ata，SAS 硬盘和部分 USB 硬盘盒用 scsi。",
+  "settings.spin_down_command_help": "auto：为每块硬盘使用它能识别的命令，SAS 硬盘用 scsi，其他硬盘用 ata。如果 USB 硬盘盒中的硬盘不休眠，请选择 scsi。",
   "settings.hwmons": "其他温度传感器",
   "settings.hwmons_help": "风扇同时参考这些传感器：在最低和最高温度之间按比例调整，达到最高温度时全速运转。未设置范围时，该传感器仅用于显示和记录，不会影响风扇。除非 CPU 功耗很低，否则不建议使用 CPU 传感器。",
   "settings.hwmons_chosen": "{count} 个使用中",

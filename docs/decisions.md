@@ -546,6 +546,18 @@ hd-idle stopped gives an I/O error, and one with `allow_restart` is read. A driv
 refuses the standby, as `scsi_debug` does, goes on spinning, and hd-idle says so in the
 log. The standby itself was not tried, nor any real SAS drive. (2026-12-26)
 
+**`auto` is a command type of its own, and `ata` stays the usual one.** Why `auto`: a SAS
+drive knows no ATA command, so with `ata` it never slept, and the guided setup did not say
+so. One command for all of the drives is no answer where there are SATA drives too: behind a
+SAS controller, which translates for them, one that is stopped with a SCSI command can
+answer "not ready" until somebody starts it (mpt2sas, on the [list of
+Linux](https://lore.kernel.org/all/4FFB5A0F.30400@farcaster.org/T/), 2012). hd-idle takes a
+command for each drive. Why `ata` does not simply do the same: after an update the SAS
+drives of those who have `ata` now would begin to go to sleep, and nobody chose that. So
+only the guided setup writes `auto`, and only when there is a SAS drive among the chosen
+ones: a version up to 0.17.0 does not know the word, and would refuse the whole file after a
+step back. (2026-12-27)
+
 **hddfancontrol ships with a change that lets it go on while a SAS drive sleeps.**
 `packaging/hddfancontrol.patch`, applied at each build of the image, so in the tarball
 too. Why: `sdparm --command=ready` exits with 2 for a drive that is not ready (in 1.10

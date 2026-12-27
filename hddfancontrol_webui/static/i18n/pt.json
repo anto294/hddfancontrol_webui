@@ -236,7 +236,7 @@
   "settings.spin_down_help": "0 desativa o hd-idle. O valor próprio de um disco, na lista de discos, tem prioridade; 0 ali mantém esse disco sempre girando.",
   "settings.spin_down_config": "Os discos onde fica o /config nunca entram em repouso, porque a interface web grava ali o tempo todo. Se os seus HDs precisam entrar em repouso, deixe o /config em um SSD.",
   "settings.spin_down_command": "Tipo de comando",
-  "settings.spin_down_command_help": "ata para discos SATA, scsi para discos SAS e alguns cases USB.",
+  "settings.spin_down_command_help": "auto: para cada disco, o comando que ele entende: scsi para discos SAS e ata para os outros. Escolha scsi se um disco em um case USB não entrar em repouso.",
   "settings.hwmons": "Outros sensores de temperatura",
   "settings.hwmons_help": "As ventoinhas também respondem a estes sensores: proporcionalmente entre a mínima e a máxima, no máximo a partir da máxima. Sem uma faixa, o sensor é apenas exibido e registrado: não influencia as ventoinhas. Evite sensores de CPU, a menos que a CPU consuma pouca energia.",
   "settings.hwmons_chosen": "{count} em uso",

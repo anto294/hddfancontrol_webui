@@ -192,6 +192,9 @@ async def test_hd_idle_puts_a_sas_drive_in_standby(
     assert supervisor.hdidle.args == ["-i", "0", *first, *second]
     await supervisor.keep_awake([other])
     assert supervisor.hdidle.args == ["-i", "0", *first]
+    await supervisor.keep_awake([])
+    await supervisor.apply(from_dict({**CONFIG, "drives": [sda, other], "spin_down_command": "auto"}))
+    assert supervisor.hdidle.args == ["-i", "0", *first, "-a", other, "-i", "600", "-c", "ata"]
     await supervisor.stop()
 
 

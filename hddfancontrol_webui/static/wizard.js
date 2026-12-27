@@ -352,7 +352,8 @@ function stepSpinDown(body) {
 
 // What the answers do not touch stays as it is, unless the server would refuse it with
 // them: a limit of a drive not chosen here, and a target (of the auto mode) over the
-// maximum. The limits move to the name the guided setup gives the drive.
+// maximum. The limits move to the name the guided setup gives the drive. A SAS drive does
+// not know the command that is usual, ata: with auto each drive gets the one it knows.
 function wizardDocument() {
   const preset = PRESETS[wizard.preset];
   const limits = {};
@@ -360,6 +361,7 @@ function wizardDocument() {
     const drive = state.hardware.drives.find((d) => d.ids.includes(id));
     if (drive && wizard.drives.has(wizardDriveId(drive))) limits[wizardDriveId(drive)] = own;
   }
+  const scsi = state.hardware.drives.some((d) => d.scsi && wizard.drives.has(wizardDriveId(d)));
   return {
     ...state.settings,
     control_mode: "curve",
@@ -371,6 +373,7 @@ function wizardDocument() {
     monitor_drives: [...wizard.drives],
     pwms: [...wizard.pwms].map((path) => ({ path, start: wizard.measured[path] ? wizard.measured[path].start : SAFE_START, stop: wizard.measured[path] ? wizard.measured[path].stop : SAFE_STOP })),
     spin_down_time_s: SPIN_DOWN[wizard.spinDown],
+    spin_down_command: scsi && state.settings.spin_down_command === "ata" ? "auto" : state.settings.spin_down_command,
     spin_down_drives: {},
   };
 }
