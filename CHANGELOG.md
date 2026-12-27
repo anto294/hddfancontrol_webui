@@ -7,6 +7,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-27
+
 ### Added
 
 - **The app opens from TrueNAS and Unraid.** On TrueNAS the card of a new app has a **Web UI**
@@ -1651,7 +1653,8 @@ First release.
   `RESTORE_FAN_SETTINGS` is on by default: when hddfancontrol stops, the fans
   get their previous settings back instead of running at full speed.
 
-[Unreleased]: https://github.com/anto294/hddfancontrol_webui/compare/v0.18.0...main
+[Unreleased]: https://github.com/anto294/hddfancontrol_webui/compare/v0.19.0...main
+[0.19.0]: https://github.com/anto294/hddfancontrol_webui/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/anto294/hddfancontrol_webui/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/anto294/hddfancontrol_webui/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/anto294/hddfancontrol_webui/compare/v0.15.0...v0.16.0
