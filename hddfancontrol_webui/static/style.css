@@ -2124,6 +2124,7 @@ input.cron,
 }
 
 .bay {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 0.1rem;
@@ -2230,14 +2231,20 @@ input.cron,
   border-style: dashed;
 }
 
-.bay.smart-failing,
-.bay.smart-warning {
-  outline: 2px solid var(--warn);
-  outline-offset: -2px;
+/* What SMART says has a sign in the corner: the edge tells of the temperature. */
+.bay-mark {
+  position: absolute;
+  inset-block-start: 0.4rem;
+  inset-inline-end: 0.5rem;
+  color: var(--warn-fill);
+}
+
+.bay.smart-failing .bay-mark {
+  color: var(--danger-fill);
 }
 
 .bay.smart-failing {
-  outline-color: var(--danger);
+  background: var(--danger-bg);
 }
 
 .bay-text {
@@ -2710,6 +2717,12 @@ input.cron,
 
   .drive-art {
     width: 1.8rem;
+  }
+
+  /* Beside the drawing, which is in the middle of a narrow tile. */
+  .bay-mark {
+    inset-block-start: 0.2rem;
+    inset-inline-end: 0.25rem;
   }
 }
 

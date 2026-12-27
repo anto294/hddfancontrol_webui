@@ -38,6 +38,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   and nothing else. The bars of a phone's browser have the colour of the theme.
 - **The cards of the drives are shorter**, without boxes in the box. The highest temperature that
   a drive is made for is in its **Details**.
+- **In the bays a sign in the corner says that SMART has something to say**, and the edge only
+  tells of the temperature: with an orange one it was not clear which of the two it was.
 
 ### Fixed
 

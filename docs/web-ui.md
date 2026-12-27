@@ -224,7 +224,8 @@ A tile of the bay map (up to 12 in a row) holds the drawing of its drive and the
 it, or under it where it is too narrow for both: the text wraps by itself (`.bay-text`,
 `flex: 1 1 4.4em`), whatever the number of columns and the width of the screen. No tile gets
 narrower than `--bay-min`, the room for a temperature or a word of its state: a row that
-does not fit scrolls sideways, in the editor too.
+does not fit scrolls sideways, in the editor too. The edge of a tile tells of the temperature;
+a drive that SMART warns about has a sign in the corner (`.bay-mark`).
 
 In the bay map editor (Drives tab) the bays move like blocks: drag one by its grip onto
 another and the two swap their drives, or press one grip and then the other (the way for a

@@ -620,8 +620,20 @@ function renderBays() {
     const level = !drive ? "gone" : temp === null ? "asleep" : temp === undefined || fromSmart ? "" : tempLevel(temp, drive.name);
     const io = drive ? state.io.get(drive.name) : undefined;
     const activity = ioLevel(io);
-    const className = `bay${kind === "none" ? "" : " has-art"} ${level}${smart === "failing" || smart === "warning" ? ` smart-${smart}` : ""}`;
+    const troubled = smart === "failing" || smart === "warning";
+    const className = `bay${kind === "none" ? "" : " has-art"} ${level}${troubled ? ` smart-${smart}` : ""}`;
     if (tile.className !== className) tile.className = className;
+    // What SMART says is a sign of its own: the edge of the tile tells of the temperature.
+    const mark = tile.querySelector(".bay-mark");
+    if (Boolean(mark) !== troubled) {
+      if (mark) mark.remove();
+      else tile.append(el("span", { class: "bay-mark", role: "img" }, icon("warning")));
+    }
+    if (troubled) {
+      const says = `SMART: ${t(`smart.status.${smart}`)}`;
+      tile.querySelector(".bay-mark").setAttribute("aria-label", says);
+      tile.querySelector(".bay-mark").title = says;
+    }
     tile.title = io ? `${id}\n${t("bays.io", { busy: Math.round(io.busy * 100), read: fmtRate(io.read), write: fmtRate(io.write) })}` : id;
     setText(tile.querySelector(".bay-name"), drive ? driveTitle(logName).name : shortPath(id));
     setText(tile.querySelector(".bay-kernel"), drive ? drive.name : "");
