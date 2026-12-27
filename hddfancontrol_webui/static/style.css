@@ -2779,8 +2779,12 @@ input.cron,
     height: 30px;
   }
 
-  .brand h1 {
-    font-size: 1.05rem;
+  /* The logo says whose page it is: the state needs the room. A screen reader still reads the name. */
+  .top .brand h1 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
   }
 
   .brand .lang-button,
@@ -2905,6 +2909,11 @@ input.cron,
 
   .stat-label {
     font-size: 0.72rem;
+  }
+
+  /* A temperature stays on one line in a third of the narrowest phone. */
+  .stat-value {
+    font-size: clamp(1.15rem, 6.2vw, 1.6rem);
   }
 
   .meter.drive {
