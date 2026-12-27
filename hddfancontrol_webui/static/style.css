@@ -1,6 +1,7 @@
 /* The colours follow the logo: night blue, the blue of the fan, green, amber and the red of the thermometer. Each state
    has two: one for its text, dark enough to be read (4.5 to 1 on every background), and a livelier one for what is filled
-   with it, a bar or a line, next to a number that says the same (-fill, --seg). */
+   with it, a bar or a line, next to a number that says the same (-fill, --seg). The eight of the charts can be told from
+   their neighbours also by who does not see red or green (docs/decisions.md). */
 :root {
   color-scheme: light dark;
   --bg: #f3f6fb;
@@ -40,14 +41,14 @@
   --seg6: #e4493c;
   --grid: #e8edf5;
   --track: #e6ebf3;
-  --c1: #1e7cf2;
-  --c2: #e4572e;
-  --c3: #14b88a;
-  --c4: #8b5cf6;
-  --c5: #e0a000;
-  --c6: #0aa5c9;
-  --c7: #d6408b;
-  --c8: #6b7a90;
+  --c1: #257de0;
+  --c2: #f47230;
+  --c3: #00b894;
+  --c4: #f2a600;
+  --c5: #ee7fac;
+  --c6: #008a17;
+  --c7: #6a4ce2;
+  --c8: #ec4647;
   --shadow: 0 1px 2px rgb(16 26 44 / 6%);
   --radius: 12px;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -93,14 +94,14 @@
     --seg6: #e9574a;
     --grid: #202c40;
     --track: #243248;
-    --c1: #3d95ff;
-    --c2: #ff7a4f;
-    --c3: #2ddba6;
-    --c4: #a78bfa;
-    --c5: #f5c242;
-    --c6: #34c8e8;
-    --c7: #f06fae;
-    --c8: #9aa7bc;
+    --c1: #338ced;
+    --c2: #e76624;
+    --c3: #00a888;
+    --c4: #d28e05;
+    --c5: #e24d8b;
+    --c6: #0aac23;
+    --c7: #9887ef;
+    --c8: #eb6263;
     --shadow: none;
   }
 }
@@ -144,14 +145,14 @@
   --seg6: #e9574a;
   --grid: #202c40;
   --track: #243248;
-  --c1: #3d95ff;
-  --c2: #ff7a4f;
-  --c3: #2ddba6;
-  --c4: #a78bfa;
-  --c5: #f5c242;
-  --c6: #34c8e8;
-  --c7: #f06fae;
-  --c8: #9aa7bc;
+  --c1: #338ced;
+  --c2: #e76624;
+  --c3: #00a888;
+  --c4: #d28e05;
+  --c5: #e24d8b;
+  --c6: #0aac23;
+  --c7: #9887ef;
+  --c8: #eb6263;
   --shadow: none;
 }
 
@@ -1026,8 +1027,31 @@ details.help p {
 
 .chart .series {
   fill: none;
-  stroke-width: 1.8;
+  stroke-width: 2;
   stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+/* The same eight colours again, for the drives past the eighth and past the sixteenth. */
+.chart .series.dashed {
+  stroke-dasharray: 9 5;
+}
+
+.chart .series.dotted {
+  stroke-dasharray: 0.1 4.5;
+}
+
+/* A series in the box of the values under the pointer: its line, in short. */
+.chart .swatch {
+  stroke-width: 3;
+}
+
+.chart .swatch.dashed {
+  stroke-dasharray: 5 2;
+}
+
+.chart .swatch.dotted {
+  stroke-dasharray: 2 3;
 }
 
 .legend {
@@ -1061,8 +1085,8 @@ details.help p {
 
 /* Reference lines (maximum, target or minimum) and the hover cursor. */
 .chart .ref {
-  stroke-width: 1;
-  stroke-dasharray: 5 4;
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
 }
 
 .chart .ref.max {
@@ -1126,13 +1150,23 @@ details.help p {
 
 .legend i {
   display: inline-block;
-  width: 12px;
+  width: 16px;
   height: 3px;
   border-radius: 2px;
 }
 
+/* As the line is in the chart: with gaps. */
+.legend i.dashed {
+  mask: linear-gradient(90deg, #000 6px, transparent 6px 10px, #000 10px);
+}
+
+.legend i.dotted {
+  mask: repeating-linear-gradient(90deg, #000 0 3px, transparent 3px 6px);
+}
+
 /* Series colors: classes, because the CSP blocks style attributes. */
-.chart .series.c1 {
+.chart .series.c1,
+.chart .swatch.c1 {
   stroke: var(--c1);
 }
 
@@ -1140,12 +1174,12 @@ details.help p {
   background: var(--c1);
 }
 
-.chart .swatch.c1,
 .chart .dot.c1 {
   fill: var(--c1);
 }
 
-.chart .series.c2 {
+.chart .series.c2,
+.chart .swatch.c2 {
   stroke: var(--c2);
 }
 
@@ -1153,12 +1187,12 @@ details.help p {
   background: var(--c2);
 }
 
-.chart .swatch.c2,
 .chart .dot.c2 {
   fill: var(--c2);
 }
 
-.chart .series.c3 {
+.chart .series.c3,
+.chart .swatch.c3 {
   stroke: var(--c3);
 }
 
@@ -1166,12 +1200,12 @@ details.help p {
   background: var(--c3);
 }
 
-.chart .swatch.c3,
 .chart .dot.c3 {
   fill: var(--c3);
 }
 
-.chart .series.c4 {
+.chart .series.c4,
+.chart .swatch.c4 {
   stroke: var(--c4);
 }
 
@@ -1179,12 +1213,12 @@ details.help p {
   background: var(--c4);
 }
 
-.chart .swatch.c4,
 .chart .dot.c4 {
   fill: var(--c4);
 }
 
-.chart .series.c5 {
+.chart .series.c5,
+.chart .swatch.c5 {
   stroke: var(--c5);
 }
 
@@ -1192,12 +1226,12 @@ details.help p {
   background: var(--c5);
 }
 
-.chart .swatch.c5,
 .chart .dot.c5 {
   fill: var(--c5);
 }
 
-.chart .series.c6 {
+.chart .series.c6,
+.chart .swatch.c6 {
   stroke: var(--c6);
 }
 
@@ -1205,12 +1239,12 @@ details.help p {
   background: var(--c6);
 }
 
-.chart .swatch.c6,
 .chart .dot.c6 {
   fill: var(--c6);
 }
 
-.chart .series.c7 {
+.chart .series.c7,
+.chart .swatch.c7 {
   stroke: var(--c7);
 }
 
@@ -1218,12 +1252,12 @@ details.help p {
   background: var(--c7);
 }
 
-.chart .swatch.c7,
 .chart .dot.c7 {
   fill: var(--c7);
 }
 
-.chart .series.c8 {
+.chart .series.c8,
+.chart .swatch.c8 {
   stroke: var(--c8);
 }
 
@@ -1231,7 +1265,6 @@ details.help p {
   background: var(--c8);
 }
 
-.chart .swatch.c8,
 .chart .dot.c8 {
   fill: var(--c8);
 }

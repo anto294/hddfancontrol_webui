@@ -1089,6 +1089,14 @@ three palettes drawn on the same page, night blue, a neutral grey and teal, the 
 chose the first, the one of the logo and of the page as it was. Rejected: one lively colour
 for both, which is hard to read. (2026-12-27)
 
+**The lines of the charts are told apart by everyone, and the ninth is dashed.** The seventh
+and the eighth colour were nearly the same to who does not see green: a distance of 0.06 in
+the light theme and 0.02 in the dark one, where 1 is that of black from white (OKLab, with the
+sight simulated as by Machado, Oliveira and Fernandes). Now no colour is nearer than 0.1 to the
+next one. And a ninth drive had the colour of the first: rather than more colours, nearer to
+each other, from there on the line changes. In the light theme four of the eight are paler
+than 3 to 1 on a card: the legend has the name and the value beside each. (2026-12-27)
+
 **What hddfancontrol repeats at every measure stays out of the log.** With an interval of 20
 seconds it was a line every time, "Fan /bin/true speed set to 33.3%", and one more for each
 extra sensor: 42 of the 59 lines of the first minute, tried with 2.1.2 and an interval of 2

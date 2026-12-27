@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -50,6 +51,14 @@ def run_node(program: str) -> Any:
 # The blocks of the style sheet with the colours of each theme.
 THEMES = {"light": ":root", "dark": ':root[data-theme="dark"]'}
 
+# How red, green and blue are seen by who has every cone, by who lacks those for red and by who lacks those for green
+# (Machado, Oliveira and Fernandes, "A Physiologically-based Model for Simulation of Color Vision Deficiency", 2009).
+SIGHTS = {
+    "every cone": ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
+    "none for red": ((0.152286, 1.052583, -0.204868), (0.114503, 0.786281, 0.099216), (-0.003882, -0.048116, 1.051998)),
+    "none for green": ((0.367322, 0.860646, -0.227968), (0.280085, 0.672501, 0.047413), (-0.011820, 0.042940, 0.968881)),
+}
+
 
 def colours(selector: str) -> dict[str, str]:
     """The colours that a block of the style sheet sets."""
@@ -70,6 +79,27 @@ def contrast(one: str, other: str) -> float:
         sum(k * c for k, c in zip((0.2126, 0.7152, 0.0722), light_of(colour), strict=True)) for colour in (one, other)
     )
     return (bright + 0.05) / (dark + 0.05)
+
+
+def seen(colour: str, sight: str) -> list[float]:
+    """Where a colour is for the eye, with a kind of sight: a distance of 1 is that of black from white (OKLab, Ottosson 2020)."""
+
+    def mix(matrix: tuple[tuple[float, ...], ...], values: list[float]) -> list[float]:
+        """The values, each mixed from all of them."""
+        return [sum(k * value for k, value in zip(row, values, strict=True)) for row in matrix]
+
+    light = [min(1.0, max(0.0, part)) for part in mix(SIGHTS[sight], light_of(colour))]
+    cones = (
+        (0.4122214708, 0.5363325363, 0.0514459929),
+        (0.2119034982, 0.6806995451, 0.1073969566),
+        (0.0883024619, 0.2817188376, 0.6299787005),
+    )
+    axes = (
+        (0.2104542553, 0.7936177850, -0.0040720468),
+        (1.9779984951, -2.4285922050, 0.4505937099),
+        (0.0259040371, 0.7827717662, -0.8086757660),
+    )
+    return mix(axes, [math.cbrt(part) for part in mix(cones, light)])
 
 
 def test_the_logs_tab_lists_every_source() -> None:
@@ -147,6 +177,33 @@ def test_what_is_filled_with_a_colour_stands_out() -> None:
         if contrast(theme[fill], theme["surface"]) < 3
     ]
     assert faint == []
+
+
+def test_the_lines_of_a_chart_can_be_told_apart() -> None:
+    """Each of the eight colours is far from the next one, also for who does not see red or green."""
+    close = []
+    for name, selector in THEMES.items():
+        theme = colours(selector)
+        for sight in SIGHTS:
+            places = [seen(theme[f"c{number}"], sight) for number in range(1, 9)]
+            enough = 0.15 if sight == "every cone" else 0.08
+            close += [
+                f"c{number} and c{number + 1}, {name}, {sight}: {math.dist(one, other):.3f}"
+                for number, (one, other) in enumerate(zip(places, places[1:], strict=False), 1)
+                if math.dist(one, other) < enough
+            ]
+    assert close == []
+
+
+def test_a_series_past_the_eighth_has_another_line() -> None:
+    """More drives than colours that can be told apart: the ninth has the first one again, dashed in the chart and in its key."""
+    script, css = ((STATIC / name).read_text(encoding="utf-8") for name in ("history.js", "style.css"))
+    lines = re.search(r"^const LINES = (\[.*\]);$", script, re.MULTILINE)
+    assert lines is not None and json.loads(lines[1]) == ["", " dashed", " dotted"]
+    for place in (".chart .series", ".chart .swatch", ".legend i"):
+        assert [
+            name for name in ("dashed", "dotted", *(f"c{number}" for number in range(1, 9))) if f"{place}.{name}" not in css
+        ] == []
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")

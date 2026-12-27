@@ -39,6 +39,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- **The lines of the charts can be told apart by everyone, however many drives you have.** Two
+  of the eight colours were nearly the same to who does not see red or green. The ninth drive
+  had the same line as the first: now it is dashed, and dotted from the seventeenth on.
 - **A SAS drive that was spun down wakes up again.** With the command type `scsi`, hd-idle
   stopped it, and behind most controllers (LSI and Broadcom among them) Linux does not start
   a stopped SAS drive again: whatever read it after the idle time got an I/O error, and the

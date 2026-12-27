@@ -168,7 +168,11 @@ is said here for both themes:
 - **What is filled** next to a text that says the same, such as a bar, an edge or the risk
   scale: `--accent-fill`, `--ok-fill`, `--warn-fill`, `--danger-fill` and `--seg0` to `--seg6`
   are livelier, with 3 to 1 on a card. Never for a text.
-- **Lines of the charts**: `--c1` to `--c8`, for lines and marks only.
+- **Lines of the charts**: `--c1` to `--c8`, in this order. Each is far from the next one, also
+  for who does not see red or green (0.08 at least in OKLab, 0.15 with full sight, where black
+  is 1 from white). A series past the eighth has the first ones again with a dashed line, then
+  a dotted one (`LINES` in `history.js`), in the chart, in the legend and in the box under the
+  pointer.
 
 The green, the orange and the red of the first two say how something is, and nothing else: a
 name or a number that is only a fact stays in the colour of the text.
