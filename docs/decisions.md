@@ -1244,8 +1244,10 @@ workflow that no longer starts. (2026-12-17)
 `dependabot.yml`; GitHub's own wait is 3 days). Why: a release that somebody tampered with is
 found out and withdrawn within days as a rule, and here it would end in an image that runs as
 root. A review of the new hash or commit does not see what is wrong with it if nobody knows
-yet. What closes a known hole need not wait: GitHub's alerts name it at once, and the update
-can be made by hand. (2026-12-27)
+yet. What closes a known hole does not wait: `cooldown` does not hold for Dependabot's
+security updates, on in the settings of the repository, which open a pull request at once,
+reviewed like any other. They cover the Python packages: GitHub gives no alert for the base
+images, nor for the actions, which are pinned by their commit. (2026-12-27)
 
 **Conflicting pull requests are labelled on a schedule, not by `pull_request_target`.**
 `conflicts.yml` runs at every push to `main` and every six hours. Why: since December

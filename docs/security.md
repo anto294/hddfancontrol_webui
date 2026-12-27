@@ -220,4 +220,5 @@ source, as root on the host. `tests/test_packaging.py` checks all of this.
 
 Dependabot proposes the new versions of the base images, of the Python packages, of the
 build tools and of the GitHub Actions, each once it has been out for a week (`cooldown` in
-`dependabot.yml`; [why](decisions.md#branches-and-images)).
+`dependabot.yml`; [why](decisions.md#branches-and-images)). One that closes a known hole in a
+Python package comes at once.
