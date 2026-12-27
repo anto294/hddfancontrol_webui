@@ -14,6 +14,20 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   have (**Apps → hddfancontrol → Edit**). On Unraid the **WebUI** entry of the container and its
   icon come with the image.
 
+### Changed
+
+- **The temperatures that hddfancontrol logs at every measure stay in memory**, no longer in
+  `/config`. With 8 drives its disk gets 56 MB of writes a day less, and a USB stick lasts
+  longer. The log takes 256 KB of memory at most, and the old ones in `/config/templog` are
+  deleted by themselves.
+
+### Fixed
+
+- **A full or read-only `/config`, or one whose disk does not answer, no longer puts every fan
+  at full speed.** The fans go on following the drives; when it is full or read only a banner
+  says that settings, names and history are not saved. Before, hddfancontrol ended, or hung,
+  because its log was there.
+
 ## [0.18.0] - 2026-12-27
 
 ### Added

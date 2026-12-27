@@ -215,7 +215,7 @@ These hold in every mode, whatever the settings:
 
 hd-idle spins the chosen drives down after an idle time. One time applies to every drive, and the drive list of **Settings** can set another per drive, where 0 keeps that drive spinning. Drives that are not chosen are never spun down. Use `auto` as the command type when there are SAS drives, which do not know the usual `ata` (the guided setup chooses it then), and `scsi` for USB enclosures that do not pass ATA commands. A SAS drive goes in standby and wakes up by itself when something uses it, which takes some seconds.
 
-**Keep `/config` off the drives that have to sleep.** The web UI writes there all the time, the temperatures at every measure and the history, so the drive that holds it, and with it every drive of its pool, never becomes idle. An SSD or the system drive will do.
+**Keep `/config` off the drives that have to sleep.** The web UI writes the history there every 30 seconds, so the drive that holds it, and with it every drive of its pool, never becomes idle. An SSD or the system drive will do.
 
 ## History, SMART data and names
 
@@ -384,7 +384,7 @@ The variables of **Web UI and access**, the advanced ones and `TZ` are read only
 
 ## Resource use
 
-The web UI is two Python processes with aiohttp, the core and the gateway, which use about 45 MB of memory each; a login briefly takes 16 MB more (scrypt), and hddfancontrol and hd-idle add a few MB. The compose example sets a 256 MB limit. The browser asks for data only while its tab is visible, the temperature log is read from its end only, and the history is written every 30 seconds in one transaction, or less often if you like (`HISTORY_WRITE_S`). The image is based on Alpine 3.25, with Python and aiohttp (3.14.5) from Alpine's own packages.
+The web UI is two Python processes with aiohttp, the core and the gateway, which use about 45 MB of memory each; a login briefly takes 16 MB more (scrypt), and hddfancontrol and hd-idle add a few MB. The compose example sets a 256 MB limit. The browser asks for data only while its tab is visible, the temperatures that hddfancontrol logs at every measure stay in memory (256 KB at most), and the history is written every 30 seconds in one transaction, or less often if you like (`HISTORY_WRITE_S`). The image is based on Alpine 3.25, with Python and aiohttp (3.14.5) from Alpine's own packages.
 
 ## Troubleshooting
 
@@ -396,7 +396,9 @@ The web UI is two Python processes with aiohttp, the core and the gateway, which
 
 **A yellow banner names a problem with permissions, devices or programs.** At start the web UI checks what it needs (root, a writable `/config`, the drives in `/dev`, the fan files, the capabilities for SMART and the sensor modules, the programs, the time zone) and says what to do for each one it lacks; the log has the same lines (`startup check:`). Most are fixed by `privileged: true` and the volumes of the example; restart after the fix. **Hide** hides one in that browser while it says the same.
 
-**All the fans run at full speed.** The page says why. A drive may be at its maximum temperature, or gone from the host: plug it in again, or take it out in **Settings** if it is gone for good. Or the web UI does not know the temperatures: hddfancontrol does not run (the **Logs** tab has its last words; when they name a drive that does not answer any more, take it out in **Settings**), or `/config` is full or read only, and the temperatures cannot be written there. Then a banner names the error; make room on its disk, and the fans follow the drives again within a minute or two, without a restart.
+**All the fans run at full speed.** The page says why. A drive may be at its maximum temperature, or gone from the host: plug it in again, or take it out in **Settings** if it is gone for good. Or the web UI does not know the temperatures: hddfancontrol does not run (the **Logs** tab has its last words; when they name a drive that does not answer any more, take it out in **Settings**).
+
+**A banner says that `/config` cannot be written.** Its disk is full, or read only. Settings, names and history are not saved meanwhile, and the fans follow the drives as usual. Make room, and all goes on by itself, without a restart. Only in a container without any place in memory (no `tmpfs` on `/tmp` and no `/dev/shm`) the fans run at full speed until then, because the temperatures are logged in `/config` too.
 
 **The web UI says it is read only.** `/sys` is mounted read only, which is what Docker does for a container that is not privileged, so no fan can be written: hddfancontrol and hd-idle do not start, and manual control and the PWM test are off. Set `privileged: true` (on TrueNAS SCALE, tick **Privileged** in the app settings) and restart the container.
 

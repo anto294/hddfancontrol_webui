@@ -131,12 +131,13 @@ async def test_without_scan_and_stopped_checks() -> None:
     release.set()
 
 
-async def test_config_is_tried_again_after_the_start(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("code", ["config_not_writable", "config_unsaved"])
+async def test_config_is_tried_again_after_the_start(monkeypatch: pytest.MonkeyPatch, code: str) -> None:
     """Its disk fills up and has room again: the page and the log say it once each time, and the other problems stay."""
     monkeypatch.setattr(main_module, "CONFIG_CHECK_S", 0.0)
     monkeypatch.setattr(main_module, "CONFIG_RETRY_S", 0.0)
-    full = {"code": "config_not_writable", "params": {"path": "/config", "error": "No space left on device"}}
-    read_only = {"code": "config_not_writable", "params": {"path": "/config", "error": "Read-only file system"}}
+    full = {"code": code, "params": {"path": "/config", "error": "No space left on device"}}
+    read_only = {"code": code, "params": {"path": "/config", "error": "Read-only file system"}}
     other = {"code": "no_drives", "params": {}}
     answers: list[Any] = [None, full, full, RuntimeError("can't start new thread"), read_only, None, None]
     seen: list[list[Any]] = []
@@ -172,14 +173,23 @@ async def test_the_start_goes_on_with_the_check_of_config(monkeypatch: pytest.Mo
     monkeypatch.setattr(main_module, "CONFIG_CHECK_S", 0.01)
     full = {"code": "config_not_writable", "params": {"path": "/config", "error": "No space left on device"}}
     state: dict[str, Any] = {"checks": []}
+    order: list[str] = []
 
     async def start_fans() -> None:
         pass
 
-    await startup(state, lambda: [], None, start_fans, lambda: None, lambda s, t: None, check_config=lambda: full)
+    def tidy() -> None:
+        order.append("tidy")
+
+    def check() -> Any:
+        order.append("config")
+        return full
+
+    await startup(state, lambda: [], None, start_fans, lambda: None, lambda s, t: None, check_config=check, tidy=tidy)
     for _ in range(500):
         if state["checks"]:
             break
         await asyncio.sleep(0.01)
     assert state["checks"] == [full] and not state["checks_task"].done()
+    assert order[:2] == ["tidy", "config"] and order.count("tidy") == 1
     await cancel_and_wait(state["checks_task"])

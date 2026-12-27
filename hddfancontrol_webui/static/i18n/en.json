@@ -473,6 +473,7 @@
   "drive.archived_back": "It is on the host again",
   "check.not_root": "The web UI runs as user {uid}, not root: it cannot control the fans or read SMART data. Run it as root.",
   "check.config_not_writable": "{path} cannot be written ({error}): settings, names and history are not saved, and the fans run at full speed, because the drive temperatures are logged there too. Free some space on its disk, or mount a writable volume there.",
+  "check.config_unsaved": "{path} cannot be written ({error}): settings, names and history are not saved. The fans are controlled as usual. Free some space on its disk, or mount a writable volume there.",
   "check.config_open": "{path} is on a file system without permissions (a Windows share, a FAT drive), so the files there are not protected from the web server, the part of the program that is open to the network. The fans are controlled as usual. For full protection, keep {path} on ext4, XFS, Btrfs or ZFS.",
   "check.no_drives": "/dev/disk/by-id lists no drive, so the drives cannot be found. Give the container /dev (privileged: true, or a /dev:/dev volume).",
   "check.drive_not_readable": "{drive} cannot be opened ({error}): its temperature and SMART data cannot be read. Give the container the device (privileged: true).",

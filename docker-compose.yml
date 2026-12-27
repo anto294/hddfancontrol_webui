@@ -25,7 +25,7 @@ services:
       - ./config:/config # settings, labels, history, credentials
       - /lib/modules:/lib/modules:ro # to load the sensor chip module
       - /dev:/dev:ro # to see the drives by their stable names
-    tmpfs:
+    tmpfs: # in memory: the temperature log, written at every measure
       - /tmp:rw,noexec,nosuid,nodev,size=16m
     environment:
       # Without credentials, the first visit asks for the setup code written

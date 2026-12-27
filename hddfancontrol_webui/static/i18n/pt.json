@@ -473,6 +473,7 @@
   "drive.archived_back": "Ele está no host de novo",
   "check.not_root": "A interface web roda como usuário {uid}, não como root: não consegue controlar as ventoinhas nem ler o SMART. Execute-a como root.",
   "check.config_not_writable": "Não é possível gravar em {path} ({error}): configurações, nomes e histórico não são salvos, e as ventoinhas giram no máximo, porque as temperaturas dos discos também são registradas ali. Libere espaço no disco ou monte ali um volume gravável.",
+  "check.config_unsaved": "Não é possível gravar em {path} ({error}): configurações, nomes e histórico não são salvos. As ventoinhas são controladas normalmente. Libere espaço no disco ou monte ali um volume gravável.",
   "check.config_open": "{path} está em um sistema de arquivos sem permissões (um compartilhamento do Windows, um disco FAT), então os arquivos ali não ficam protegidos do servidor web, a parte do programa exposta à rede. As ventoinhas são controladas normalmente. Para ter proteção completa, deixe {path} em ext4, XFS, Btrfs ou ZFS.",
   "check.no_drives": "/dev/disk/by-id não lista nenhum disco, então os discos não podem ser encontrados. Passe o /dev ao contêiner (privileged: true, ou um volume /dev:/dev).",
   "check.drive_not_readable": "Não é possível abrir {drive} ({error}): a temperatura e os dados SMART dele não podem ser lidos. Passe o dispositivo ao contêiner (privileged: true).",

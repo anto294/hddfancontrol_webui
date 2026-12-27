@@ -473,6 +473,7 @@
   "drive.archived_back": "ホスト上に戻っています",
   "check.not_root": "Web UIがrootではなくユーザー {uid} で動作しているため、ファンの制御もSMARTの読み取りもできません。rootで実行してください。",
   "check.config_not_writable": "{path} に書き込めません（{error}）。設定・名前・履歴が保存されず、ドライブの温度もここに記録しているため、ファンが全速で回ります。そのドライブの空き容量を増やすか、書き込み可能なボリュームをマウントしてください。",
+  "check.config_unsaved": "{path} に書き込めません（{error}）。設定・名前・履歴が保存されません。ファンの制御は通常どおりです。そのドライブの空き容量を増やすか、書き込み可能なボリュームをマウントしてください。",
   "check.config_open": "{path} は、アクセス権を設定できないファイルシステム（Windowsの共有フォルダーやFATのドライブなど）にあります。そのため、ネットワークに公開されているWebサーバー部分から、ここにあるファイルを保護できません。ファンの制御は通常どおりです。完全に保護するには、{path} を ext4・XFS・Btrfs・ZFS のいずれかに置いてください。",
   "check.no_drives": "/dev/disk/by-id にドライブが1台もないため、ドライブを見つけられません。コンテナに /dev を渡してください（privileged: true、または /dev:/dev のボリューム）。",
   "check.drive_not_readable": "{drive} を開けません（{error}）。温度とSMARTデータを読み取れません。コンテナにデバイスを渡してください（privileged: true）。",

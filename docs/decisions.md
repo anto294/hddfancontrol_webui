@@ -219,8 +219,9 @@ database and ended it, in a container again and again, and the gateway's folder 
 `/tmp` had no room either. Tried with the image of 0.17.0 and a `/config` of 4 MB filled to
 the end. Whatever the start needs of `/config` or of a temporary folder now has a way to go
 on without, and `tests/test_core.py` starts the whole core on a `/config` that cannot be
-written. The fans are at full speed meanwhile: hddfancontrol ends when it cannot write its
-log, and without a sample nobody knows how hot the drives are. (2026-12-26)
+written. The fans were at full speed meanwhile: hddfancontrol ends when it cannot write its
+log, and without a sample nobody knows how hot the drives are. (2026-12-26) That log is in
+memory now, and they follow the drives ([Data](#data)). (2026-12-27)
 
 **A start of fan control that fails is tried again until it works.** `startup` waits 5 s,
 then twice as long up to a minute. Why: an error there was logged once and the fans
@@ -781,6 +782,20 @@ restart with the disk still full sends that summary once more. (2026-12-25)
 **Drives are recorded under a stable `/dev/disk/by-id` name (`wwn-` first), never
 `sdX`.** Why: `sdX` names can change at a reboot and would mix two drives' histories.
 (2026-11-16)
+
+**The temperature log is in memory.** (`storage.memory_dir`; in `/config` only on a host without
+a tmpfs.) Why: hddfancontrol writes a line at every measure, for ever, and nobody needs one of
+them after the next. In `/config` it was 56 MB of writes a day, which kept the disk awake and
+wore out a USB stick whatever `HISTORY_WRITE_S` said; and it was the only thing that the control
+of the fans needed of that disk. When it was full, hddfancontrol ended, and when it did not
+answer, it hung: every fan went to full speed, with all the drives cool. Now they follow the
+drives, and the page says that nothing is saved. It costs 256 KB of memory at most
+(`TEMP_LOG_ROOM`), since the core empties the log once it has read the last line. The kernel is
+asked what is in memory (`/proc/self/mountinfo`), because a name says nothing: without
+`--tmpfs /tmp`, the `/tmp` of a container is on the disk of the images. Docker gives every
+container `/dev/shm`, so there is a place nearly everywhere. Rejected: a pipe in the place of the
+file, because at each change of day hddfancontrol reads its log to compress it, and would wait
+for ever; the lines on its stdout, which are for people and have no fixed form. (2026-12-27)
 
 **hddfancontrol keeps one old temperature log.** (`--temp-log-max-files 1`; the older ones
 are deleted.) Why: without a limit it kept one file for each day, for ever, and nobody reads

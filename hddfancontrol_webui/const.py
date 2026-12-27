@@ -52,6 +52,8 @@ TEMP_LOG_FILE = "temps.jsonl"
 # The logs of days gone that hddfancontrol keeps next to it: nobody reads them, the history is in HISTORY_DB. With
 # more than one it renames them all at each change of day, and exits, at every try, when one of the numbers is missing.
 TEMP_LOG_KEPT = 1
+# In memory the log is emptied once it has these many bytes: only its last line is ever read.
+TEMP_LOG_ROOM = 256 * 1024
 
 DEFAULT_PORT = 28462
 

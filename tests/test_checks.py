@@ -126,7 +126,10 @@ def test_a_full_config_is_noticed(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         "params": {"path": str(tmp_path), "error": os.strerror(errno.ENOSPC)},
     }
     assert "full speed" in message(problem)
-    assert written == [checks.CONFIG_ROOM] and list(tmp_path.iterdir()) == []
+    # With the temperature log in memory the fans need nothing of /config.
+    unsaved = checks.config_problem(tmp_path, holds_temps=False)
+    assert unsaved is not None and unsaved["code"] == "config_unsaved" and "controlled as usual" in message(unsaved)
+    assert written == 2 * [checks.CONFIG_ROOM] and list(tmp_path.iterdir()) == []
 
 
 def test_without_root_or_drives(tmp_path: Path, fake_sys: Path) -> None:

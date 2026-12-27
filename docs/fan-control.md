@@ -11,7 +11,7 @@ hddfancontrol does the measuring and only that. The web UI starts it as
 
 ```
 hddfancontrol -v INFO daemon --drives … --fan-cmd /bin/true --interval 20s
-              --temp-log /config/templog/temps.jsonl --temp-log-max-files 1 …
+              --temp-log /tmp/hddfancontrol-temps-…/temps.jsonl --temp-log-max-files 1 …
 ```
 
 `--fan-cmd /bin/true` keeps it away from the fans; it still probes the drives the way
@@ -20,23 +20,33 @@ to the temperature log. It runs whenever drives are chosen, even with no fan cho
 or with the chip of every fan missing: the alerts and the history need the
 temperatures, and a fan that comes back finds them.
 
-At the first sample of a day hddfancontrol compresses the log of the day before
-(`temps_00000001.jsonl.gz`) and begins another. It keeps that one alone (`TEMP_LOG_KEPT`,
-[why](decisions.md#data)); the ones that releases up to 0.16.0 left are deleted at the next
-start (`drop_old_logs`). When it cannot write its log (`/config` is full or read only) it
-ends, and is started again until it can; the folder of the log, when it could not be made,
-is made by the look of every `PLACE_PERIOD` (`_temp_log`, `recheck_fans`).
+The log is in memory, so that the control of the fans needs no disk
+([why](decisions.md#data)). `storage.memory_dir` makes a new folder for each run of the core,
+open to root only, in the first of these places that is a tmpfs with 1 MB free
+(`MEMORY_ROOM`), as the kernel says and not the name: the runtime directory of the systemd
+service, the usual folder for temporary files, `/dev/shm`, `/run`. It goes at the stop. Once
+the log has 256 KB (`TEMP_LOG_ROOM`, about three hours with 8 drives) the core empties it,
+after it has read the last line (`TempLog._empty`): hddfancontrol, which only appends, goes on
+at its beginning. The logs that releases up to 0.18.0 left in `/config/templog` are deleted
+after the checks of the start (`forget_logs`). Where there is no such place in memory, the log
+is still in that folder.
+
+At the first sample of a day hddfancontrol compresses its log (`temps_00000001.jsonl.gz`) and
+begins another. It keeps that one alone (`TEMP_LOG_KEPT`, [why](decisions.md#data)); in
+`/config`, the ones that releases up to 0.16.0 left are deleted at the next start
+(`drop_old_logs`). When it cannot write its log (it is in `/config`, which is full or read
+only) it ends, and is started again until it can; the folder of the log, when it could not be
+made, is made by the look of every `PLACE_PERIOD` (`_temp_log`, `recheck_fans`).
 
 `templog.py` reads only the last line of that log, and only when its size or mtime
-changed; it keeps the last sample across the daily rotation. It reads in a thread of its
-own, which nobody waits for longer than `READ_PATIENCE_S` (1 s): when the disk does not
-answer, the sample is the one read before, and gets old. A line with a temperature
-that is no finite number (`NaN`, an infinity) is no sample at all (`parse_line`): `NaN`
-would pass every comparison with a maximum, so the line ends in the stale failsafe
-rather than in a drive left out. In a line hddfancontrol
-writes every drive first, then every extra hwmon input; an interface name such as
-`ata` gives one entry per drive, so the drives are every measure but the
-last ones, as many as the sensors hddfancontrol was started with
+changed; it keeps the last sample when the log is emptied or begins again. It reads in a
+thread of its own, which nobody waits for longer than `READ_PATIENCE_S` (1 s): when the log is
+on a disk that does not answer, the sample is the one read before, and gets old. A line with a
+temperature that is no finite number (`NaN`, an infinity) is no sample at all (`parse_line`):
+`NaN` would pass every comparison with a maximum, so the line ends in the stale failsafe
+rather than in a drive left out. In a line hddfancontrol writes every drive first, then every
+extra hwmon input; an interface name such as `ata` gives one entry per drive, so the drives are
+every measure but the last ones, as many as the sensors hddfancontrol was started with
 (`Supervisor.sensors`: those of the settings, without the ones that are not on the
 host, see [Extra sensors](#extra-sensors)). `split_sample` is the only place that
 tells the two apart, and it counts the measures of the line, not their names: a sensor
@@ -51,8 +61,9 @@ line, `/metrics` and the page see no sample either. Without the fence, dropping 
 extra sensor made the processor a drive (full speed, a false "drive hot" alert), and
 adding one made the last drive a sensor for up to an interval. The fence is a place in
 the file, never a time: hddfancontrol only appends to it (at the first sample of a day it
-compresses the file and starts another), while by a clock that was set back, or is behind
-after a boot, every new sample is older than the last one of the run before.
+compresses the file and starts another; when the core empties it, the fence goes back to its
+beginning), while by a clock that was set back, or is behind after a boot, every new sample is
+older than the last one of the run before.
 
 The count changes at the fence, not when the settings do. New settings are in force
 while hddfancontrol is still being stopped, and its last sample is readable until the
@@ -289,8 +300,8 @@ These hold in every mode, whatever the settings. They must never be weakened.
 | An unexpected error in the control or manual loop | Every fan at 255, `error` in the status, the loop goes on |
 | The core itself stands still: its event loop, for `PATIENCE_S` (30 s) | Every output that it has taken at 255, written by a thread that does nothing else (`watchdog.py`) and again every `BEAT_S` (5 s) until the loop goes on. The log says so |
 | Control ends (stop, apply, exit) | Every output gets its previous mode back, later if its chip is gone at that moment |
-| The disk of `/config` does not answer | The control goes on without it. hddfancontrol, whose log is there, hangs, so no sample comes: every fan at 255, as above, and the alert goes out ([monitoring.md](monitoring.md#history)). A stop gives the fans back all the same |
-| `/config` is full or read only, also at the start | The same: hddfancontrol ends when it cannot write its log, so every fan is at 255 until it can. A banner says why |
+| The disk of `/config` does not answer | The control goes on without it, and so do the alerts ([monitoring.md](monitoring.md#history)) and a stop, which gives the fans back. Only where the temperature log is there too, for want of a place in memory ([Measuring](#measuring)), hddfancontrol hangs and no sample comes: every fan at 255, as above |
+| `/config` is full or read only, also at the start | The same: the fans follow the drives, and a banner says that nothing is saved. Only where the temperature log is there, hddfancontrol ends when it cannot write it, and every fan is at 255 until it can |
 | Control cannot start again: after a save, manual control or a PWM test, or when a chip is back | It is tried again every `PLACE_PERIOD` (60 s) until it works; meanwhile the fans have the mode of their chips |
 | The chip of a chosen fan is missing, also while the web UI runs | Only that fan is left alone (its old path may belong to another chip); the others are controlled and the drives watched |
 | The path of an output is another chip's now | It is not written there, not even for full speed, which goes where its chip is now; the chip is looked for within a minute, and at every start |
@@ -322,7 +333,8 @@ automatic mode and keeps 7 bits of the others (`DriverFile`). Random events foll
 another: drives that warm up, fall asleep, are not read, go and come back, chips that go,
 come back and change hwmon number, outputs that refuse a value or a mode or that another
 program takes back, hddfancontrol that ends or hangs, a clock set to another time, a host
-that sleeps for hours, a `/config` that is full or whose disk does not answer, a
+that sleeps for hours, a `/config` that is full or whose disk does not answer (with the
+temperature log there in half of the lives, and in memory in the others), a
 `settings.json` that cannot be read, threads that cannot be started, an error in the
 control loop, an event loop that stands still, settings saved, also from a page opened
 before a chip moved, sliders, PWM tests, some without an end and some cancelled as they

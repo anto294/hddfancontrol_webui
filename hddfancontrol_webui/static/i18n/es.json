@@ -473,6 +473,7 @@
   "drive.archived_back": "Vuelve a estar en el host",
   "check.not_root": "La interfaz web se ejecuta como usuario {uid}, no root: no puede controlar los ventiladores ni leer los datos SMART. Ejecútala como root.",
   "check.config_not_writable": "No se puede escribir en {path} ({error}): los ajustes, los nombres y el historial no se guardan, y los ventiladores giran a máxima velocidad porque las temperaturas de los discos también se registran ahí. Libera espacio en su disco o monta ahí un volumen con permiso de escritura.",
+  "check.config_unsaved": "No se puede escribir en {path} ({error}): los ajustes, los nombres y el historial no se guardan. Los ventiladores se controlan con normalidad. Libera espacio en su disco o monta ahí un volumen con permiso de escritura.",
   "check.config_open": "{path} está en un sistema de archivos sin permisos (un recurso compartido de Windows, un disco FAT), así que sus archivos no están protegidos del servidor web, la parte del programa expuesta a la red. Los ventiladores se controlan con normalidad. Para una protección completa, coloca {path} en ext4, XFS, Btrfs o ZFS.",
   "check.no_drives": "/dev/disk/by-id no muestra ningún disco, así que no se encuentran. Pasa /dev al contenedor (privileged: true, o un volumen /dev:/dev).",
   "check.drive_not_readable": "No se puede abrir {drive} ({error}): no se pueden leer su temperatura ni sus datos SMART. Pasa el dispositivo al contenedor (privileged: true).",

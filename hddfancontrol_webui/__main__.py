@@ -26,7 +26,7 @@ from aiohttp import web
 from .aio import cancel_and_wait, in_daemon_thread
 from .alerts import Alerts
 from .bays import Bays
-from .checks import CONFIG_NOT_WRITABLE, Problem, config_problem, message, run_checks
+from .checks import CONFIG_NOT_WRITABLE, CONFIG_UNSAVED, Problem, config_problem, message, run_checks
 from .const import (
     DEFAULT_CONFIG_DIR,
     HDDFANCONTROL_BIN,
@@ -44,6 +44,7 @@ from .const import (
     SOURCE_WEBUI,
     TEMP_LOG_DIR,
     TEMP_LOG_FILE,
+    TEMP_LOG_ROOM,
     VERSION,
     env_flag,
 )
@@ -68,8 +69,9 @@ from .privsep import (
 from .sensors import SensorReport, scan_sensor_modules
 from .settings import SettingsStore
 from .smart import read_smart, start_selftest
+from .storage import memory_dir
 from .supervisor import Daemon, LogBuffer, Supervisor
-from .templog import TempLog
+from .templog import TempLog, forget_logs
 from .updates import UpdateCheck
 from .watchdog import Watchdog
 from .web import STATE, create_app
@@ -107,6 +109,9 @@ class Core:
     user: WebUser | None
     gateway: Daemon | None
     supervisor: Supervisor
+    # Folders of this run alone, deleted at its end: of the socket, of the temperature log when it is in memory, and of the
+    # gateway when it cannot have one in /config.
+    temporary: tuple[Path, ...] = ()
 
 
 # ---------------------------
@@ -120,8 +125,10 @@ def build() -> Core:
     load_modules = env_flag(os.environ, "LOAD_SENSOR_MODULES", True)
 
     logs = LogBuffer()
-    temp_log_path = config_dir / TEMP_LOG_DIR / TEMP_LOG_FILE
-    temp_log = TempLog(temp_log_path)
+    # hddfancontrol writes its log all the time, and only the last line is read: in memory, where there is a place for it.
+    log_on_disk = config_dir / TEMP_LOG_DIR / TEMP_LOG_FILE
+    memory = memory_dir("hddfancontrol-temps-")
+    temp_log = TempLog(log_on_disk) if memory is None else TempLog(memory / TEMP_LOG_FILE, TEMP_LOG_ROOM)
     hardware = Hardware()
     fans = FanController(
         PwmWriter(state_file=config_dir / PWM_STATE_FILE),
@@ -136,7 +143,7 @@ def build() -> Core:
     supervisor = Supervisor(
         SettingsStore(config_dir),
         logs,
-        temp_log_path,
+        temp_log.path,
         fans,
         hddfancontrol=env.get("HDDFANCONTROL_BIN", HDDFANCONTROL_BIN),
         hdidle=env.get("HDIDLE_BIN", HDIDLE_BIN),
@@ -189,12 +196,16 @@ def build() -> Core:
     user = web_user(env.get("WEBUI_USER"), log)
     socket_path: Path | None = None
     gateway: Daemon | None = None
+    temporary = [] if memory is None else [memory]
     web_dir = prepare_web_dir(config_dir, user, log) if user is not None else None
+    if web_dir is not None and config_dir not in web_dir.parents:
+        temporary.append(web_dir)
     if web_dir is None:
         user = None  # no gateway: /config could not be closed to it, or no usable WEBUI_USER
     if user is not None and web_dir is not None:
         try:
             socket_path = socket_dir(user) / SOCKET_FILE
+            temporary.append(socket_path.parent)
         except OSError as err:
             log.error("Cannot make the folder of the core's socket: %s: no web UI, the core alone controls the fans", err)
             user = None
@@ -243,7 +254,18 @@ def build() -> Core:
                 load_modules,
                 env.get("TZ", ""),
                 user,
+                holds_temps=memory is None,
             )
+
+        def tidy() -> None:
+            # The logs that releases up to 0.18.0 kept in /config, and nobody reads any more.
+            try:
+                if dropped := forget_logs(log_on_disk):
+                    logs.add(
+                        SOURCE_WEBUI, f"Deleted {dropped} temperature logs in {log_on_disk.parent}: they are in memory now"
+                    )
+            except OSError as err:  # they only take room
+                logs.add(SOURCE_WEBUI, f"Cannot delete the old temperature logs in {log_on_disk.parent}: {err}")
 
         task = asyncio.create_task(
             startup(
@@ -253,7 +275,8 @@ def build() -> Core:
                 supervisor.start,
                 monitor.start,
                 logs.add,
-                check_config=lambda: config_problem(config_dir),
+                check_config=lambda: config_problem(config_dir, holds_temps=memory is None),
+                tidy=None if memory is None else tidy,
             ),
             name="startup",
         )
@@ -278,7 +301,7 @@ def build() -> Core:
     app.cleanup_ctx.append(lifecycle)
     if env_flag(env, "CHECK_UPDATES", True):
         app[STATE]["updates"] = UpdateCheck(VERSION, lambda text: logs.add(SOURCE_WEBUI, text))
-    return Core(app, socket_path, user, gateway, supervisor)
+    return Core(app, socket_path, user, gateway, supervisor, tuple(temporary))
 
 
 # ---------------------------
@@ -287,13 +310,15 @@ def build() -> Core:
 async def watch_config(state: dict[str, Any], check: Callable[[], Problem | None], log: Callable[[str, str], None]) -> None:
     """Try /config again from time to time, and keep what the page says of it in state["checks"]. Runs until cancelled.
 
-    Its disk may fill up at any time, and have room again without a restart.
-    Without room hddfancontrol cannot log the temperatures, so the fans go
-    to full speed: the page says why. In a daemon thread for each try, like
-    the checks of the start: a disk may not answer.
+    Its disk may fill up at any time, and have room again without a restart:
+    the page says what is not saved. Where the temperature log is there too,
+    hddfancontrol cannot write it, and the fans go to full speed. In a
+    daemon thread for each try, like the checks of the start: a disk may
+    not answer.
     """
+    codes = (CONFIG_NOT_WRITABLE, CONFIG_UNSAVED)
     while True:
-        known = next((problem for problem in state["checks"] if problem["code"] == CONFIG_NOT_WRITABLE), None)
+        known = next((problem for problem in state["checks"] if problem["code"] in codes), None)
         await asyncio.sleep(CONFIG_CHECK_S if known is None else CONFIG_RETRY_S)
         try:
             problem = await in_daemon_thread(check, name="config-check")
@@ -301,7 +326,7 @@ async def watch_config(state: dict[str, Any], check: Callable[[], Problem | None
             continue
         if problem == known:
             continue
-        others = [other for other in state["checks"] if other["code"] != CONFIG_NOT_WRITABLE]
+        others = [other for other in state["checks"] if other["code"] not in codes]
         state["checks"] = others if problem is None else [problem, *others]
         if problem is not None:
             log(SOURCE_WEBUI, f"WARNING: {message(problem)}")
@@ -321,6 +346,7 @@ async def startup(
     log: Callable[[str, str], None],
     retry_s: float = START_RETRY_S,
     check_config: Callable[[], Problem | None] | None = None,
+    tidy: Callable[[], None] | None = None,
 ) -> None:
     """The start, in the background: the startup checks beside it, the sensor scan (when given), then the fans and the monitor.
 
@@ -329,8 +355,9 @@ async def startup(
     being controlled. They run in a daemon thread of their own
     (in_daemon_thread) as state["checks_task"], which the lifecycle cancels
     at the stop; state["checks"] stays [] until they end. The same task then
-    goes on with check_config (watch_config). A failed sensor
-    scan does not stop the start either. A failed start of the fans is tried
+    clears away what an older release left (tidy) and goes on with
+    check_config (watch_config). A failed sensor scan does not stop the
+    start either. A failed start of the fans is tried
     again after retry_s seconds, then twice as long up to START_RETRY_MAX_S,
     until it works: nobody may be there to press Restart. The monitor
     starts after the first try, whatever came of it.
@@ -339,6 +366,8 @@ async def startup(
     async def run_checks_now() -> None:
         try:
             state["checks"] = await in_daemon_thread(checks, name="checks")
+            if tidy is not None:
+                await in_daemon_thread(tidy, name="tidy")
             if check_config is not None:
                 await watch_config(state, check_config, log)
         except Exception as err:  # the checks only report: they never stop the start
@@ -408,8 +437,8 @@ async def serve(core: Core) -> None:
             if core.gateway is not None:
                 await core.gateway.stop()
             await runner.cleanup()
-        if core.socket_path is not None:
-            shutil.rmtree(core.socket_path.parent, ignore_errors=True)
+        for folder in core.temporary:
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 # ---------------------------

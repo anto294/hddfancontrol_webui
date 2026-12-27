@@ -49,7 +49,7 @@ and every value that reaches a command line has been checked by `settings.from_d
 | --- | --- |
 | `supervisor.py` | Runs hddfancontrol and hd-idle (`Daemon`: restart with a growing delay, 5 s doubling to 60 s), owns the fan controller, manual control and the PWM test behind one lock |
 | `fancontrol.py` | Writes the PWM files: curve and auto modes, manual control, the safety rules |
-| `templog.py` | Reads the last line of hddfancontrol's temperature log |
+| `templog.py` | Reads the last line of hddfancontrol's temperature log, and empties it before it gets large in memory |
 | `hardware.py` | Reads `/dev/disk/by-id`, `/sys/class/hwmon`, `/sys/class/block`, `/proc`; never sends a command to a drive (nor reads a `drivetemp` temperature, which does); the host report of the hardware support request |
 | `settings.py` | The settings and their only validation |
 | `monitor.py`, `history.py` | Records temperatures and fan speeds, reads SMART, raises alerts |
@@ -97,7 +97,7 @@ cut never leaves an empty file. The core runs with umask 077.
 | `labels.json`, `bays.json` | core | Names of drives and fans, the bay map |
 | `pwm-state.json` | core | The original mode of each PWM output and its chip, with the boot id |
 | `history.db` | core | SQLite (WAL): samples, SMART summaries, alert notes, `meta` |
-| `templog/temps.jsonl` | hddfancontrol | Its temperature log of today; the one of the day before is next to it, compressed |
+| `templog/` | hddfancontrol | Its temperature log, only on a host that has no place in memory for it ([Measuring](fan-control.md#measuring)) |
 | `web/` | gateway | `auth.json` (scrypt), the self-signed certificate |
 | `web-tls/` | core | Copies of `TLS_CERT`/`TLS_KEY`, readable by the gateway's group |
 
@@ -188,7 +188,7 @@ Settings that cannot be read give way to the environment, names and bays to none
 history to a later try. The gateway goes on with its folder of the runs before when
 `/config` is read only, or gets a temporary one when it has no credentials there. When not
 even that can be made, nor the folder of the socket (`_temp_dir`: the usual temporary
-folder, then `SPARE_TEMP`, in memory), there is no gateway, and the core controls the fans
+folder, then `MEMORY_PLACES`, in memory), there is no gateway, and the core controls the fans
 alone.
 
 Start, in the background so the web UI answers at once (`startup` in `__main__.py`).
@@ -202,8 +202,9 @@ cancelled at the stop; `checks` in the status is empty until they end.
    the web UI from doing, each logged as a WARNING with what to do and shown as a banner
    (`checks` in the status; the page can hide one while it says the same, `localStorage`
    `checksHidden`): the core not root (`not_root`), `/config` not writable
-   (`config_not_writable`: a temporary file of `CONFIG_ROOM`, 64 KB, is written and
-   removed, since an empty one can often still be made on a full disk), `/config` that the
+   (`config_unsaved`: a temporary file of `CONFIG_ROOM`, 64 KB, is written and removed,
+   since an empty one can often still be made on a full disk; `config_not_writable` when the
+   temperature log is there too, because then the fans are at full speed), `/config` that the
    gateway can write too, on a file system without permissions (`config_open`,
    [security.md](security.md#the-trust-boundary)), no drive in `/dev/disk/by-id`
    (`no_drives`), a drive of the settings that is here but does not open
@@ -216,8 +217,8 @@ cancelled at the stop; `checks` in the status is empty until they end.
    banner, a drive that is gone to the `drive_missing` alert. They run once: a fix needs a
    restart anyway. Only `/config` is tried again (`watch_config`), every `CONFIG_CHECK_S`
    (10 min) and every `CONFIG_RETRY_S` (60 s) while it cannot be written: its disk can
-   fill up at any time, and have room again without a restart. hddfancontrol then cannot
-   log the temperatures and ends, so the fans run at full speed, and the banner says why.
+   fill up at any time, and have room again without a restart. Before that, what older
+   releases logged in `/config/templog` is deleted (`tidy`).
 2. The sensor modules (`scan_sensor_modules`), unless `LOAD_SENSOR_MODULES=false`:
    `sensors-detect --auto` names the drivers of the chips, and the missing ones are loaded.
    On a Gigabyte motherboard it can block the second fan chip, so the driver `it87` is
@@ -259,7 +260,8 @@ terminal that it runs in is closed, unless nohup has it ignored):
    which does it, has not come yet; from then on nothing starts and changes answer `Busy`.
    An error of the test or of a watch is raised only after that, and a change under way,
    which may be waiting for a disk that does not answer, is given `RELEASE_WAIT_S` (5 s).
-2. The gateway stops, then the daemons.
+2. The gateway stops, then the daemons. The temporary folders of this run go (`Core.temporary`):
+   those of the socket and of the temperature log.
 
 ## Read only
 

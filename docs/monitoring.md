@@ -24,8 +24,9 @@ write that fails is tried again at the next look, with the samples taken meanwhi
 can be read all the same. Each write changes a page
 of every series, however few samples it brings. On ext4, 8 drives and 6 fans come to 400 MB of
 writes a day every 30 s, 69 MB every 5 minutes, 34 MB every 15 and 22 MB every hour. The
-temperature log of hddfancontrol is written at every measure all the same: 56 MB a day with 8
-drives and the usual 20 s.
+temperature log of hddfancontrol, which is written at every measure, is in memory
+([Measuring](fan-control.md#measuring)); where it is in `/config`, 56 MB a day come on top with
+8 drives and the usual 20 s.
 
 The tables are `series(kind, name)` and `samples(series, ts, value)`. A query averages
 into at most `HISTORY_MAX_POINTS` (600) buckets per series, so a chart of a year is as
