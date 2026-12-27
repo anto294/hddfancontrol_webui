@@ -54,3 +54,11 @@ services:
     # 16 MB scrypt, the daemons and smartctl: room to spare, so the kernel
     # never has to kill the core that drives the fans.
     mem_limit: 256m
+
+# The "Web UI" button of the app on TrueNAS. Docker Compose ignores this part.
+x-portals:
+  - name: Web UI
+    scheme: https # http with ENABLE_TLS=false
+    host: 0.0.0.0 # the address of the NAS
+    port: 28462
+    path: /

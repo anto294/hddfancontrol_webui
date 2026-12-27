@@ -7,6 +7,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- **The app opens from TrueNAS and Unraid.** On TrueNAS its card has a **Web UI** button, with the
+  last lines of the new `docker-compose.yml`: add them to the YAML of an app that you already
+  have (**Apps → hddfancontrol → Edit**). On Unraid the **WebUI** entry of the container and its
+  icon come with the image.
+
 ## [0.18.0] - 2026-12-27
 
 ### Added

@@ -105,7 +105,7 @@ Tried it on other hardware? Please send a [hardware report](https://github.com/a
 |---|---|
 | TrueNAS SCALE | [Custom App](#truenas-scale) (Docker): TrueNAS does not let you install packages on the host |
 | Proxmox VE | [Bare metal](#bare-metal) on the Proxmox host, or [Docker](#docker-compose) installed on the host. Not in a VM, nor in an unprivileged LXC container |
-| Unraid | [Docker](#docker-compose): a container with **Privileged** on, `/config` on `appdata` |
+| Unraid | [Docker](#docker-compose): a container with **Privileged** on, `/config` on `appdata`. Its **WebUI** entry and its icon come with the image |
 | OpenMediaVault | [Docker](#docker-compose) (the compose plugin) or [bare metal](#bare-metal) |
 | Debian, Ubuntu, Fedora, Arch, … | [Bare metal](#bare-metal) or [Docker](#docker-compose) |
 
@@ -115,9 +115,9 @@ Only one program can drive a fan. If something else sets the speed of the same f
 
 1. Create a dataset for the settings, for example `apps/hddfancontrol`. If your hard drives have to spin down, create it on a pool of SSDs (see [Spin-down](#spin-down)).
 2. Go to **Apps → Discover Apps → ⋮ → Install via YAML**, name the app `hddfancontrol`, and paste [docker-compose.yml](docker-compose.yml) with the `./config` volume changed to your dataset (`/mnt/tank/apps/hddfancontrol:/config`).
-3. Open `https://<truenas>:28462` and accept the self-signed certificate. The first visit asks for the **setup code**, which is in the logs of the app (**Apps → hddfancontrol → Logs**, the last line with `FIRST SETUP`), then for a username and a password.
+3. Press **Web UI** on the card of the app, or open `https://<truenas>:28462`, and accept the self-signed certificate. The first visit asks for the **setup code**, which is in the logs of the app (**Apps → hddfancontrol → Logs**, the last line with `FIRST SETUP`), then for a username and a password.
 
-Keep the `stop_grace_period: 60s` of the example. When the app stops, the web UI first gives the fans back to the chip, then stops the daemons and its web server, and that can take longer than Docker's default of 10 seconds. If your app was installed from an older YAML without it, go to **Apps → hddfancontrol → Edit**, add the line under `init: false`, and save.
+Keep the `stop_grace_period: 60s` of the example. When the app stops, the web UI first gives the fans back to the chip, then stops the daemons and its web server, and that can take longer than Docker's default of 10 seconds. If your app was installed from an older YAML without it, go to **Apps → hddfancontrol → Edit**, add the line under `init: false`, and save. The `x-portals` part at the end of the example makes the **Web UI** button: add it in the same way.
 
 If the web UI says it cannot load a kernel module (for example `nct6775`), TrueNAS has the module but the container cannot load it. Load it on the host once:
 

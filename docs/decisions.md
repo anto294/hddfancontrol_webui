@@ -1249,6 +1249,14 @@ security updates, on in the settings of the repository, which open a pull reques
 reviewed like any other. They cover the Python packages: GitHub gives no alert for the base
 images, nor for the actions, which are pinned by their commit. (2026-12-27)
 
+**The button that opens the web UI comes with the example and the image, not from a
+catalogue.** TrueNAS makes it from the `x-portals` part of the YAML of a Custom App (its
+middleware does so from 24.10 to 27, read in the source), which Docker Compose ignores, and
+Unraid from the labels `net.unraid.docker.webui` and `net.unraid.docker.icon`, which a
+container has from its image. Rejected: an app of the TrueNAS catalogue and a template for
+Unraid's Community Applications, kept elsewhere and to be brought up to date at every release,
+for a button. (2026-12-27)
+
 **Conflicting pull requests are labelled on a schedule, not by `pull_request_target`.**
 `conflicts.yml` runs at every push to `main` and every six hours. Why: since December
 2026 GitHub refuses `pull_request_target` on public repositories unless a policy of the

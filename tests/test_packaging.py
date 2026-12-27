@@ -7,6 +7,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from hddfancontrol_webui.const import DEFAULT_PORT
+
 ROOT = Path(__file__).resolve().parent.parent
 RELEASE = ROOT / ".github" / "workflows" / "release.yml"
 BUILD_REQUIREMENTS = ROOT / "packaging" / "build-requirements.txt"
@@ -246,3 +248,12 @@ def test_the_installer_names_the_other_services_that_drive_fans(tmp_path: Path) 
         lines = said(name).splitlines()
         assert len(lines) == 3 and f"the service {name} is running" in lines[0]
         assert lines[1].endswith(f"systemctl disable --now {name}")
+
+
+def test_the_button_of_the_app_opens_the_web_ui() -> None:
+    """TrueNAS makes it from the last part of docker-compose.yml, Unraid from a label of the image: both with the usual port."""
+    compose, dockerfile = ((ROOT / name).read_text(encoding="utf-8") for name in ("docker-compose.yml", "Dockerfile"))
+    portal = re.findall(r"^  [- ] (\w+): (.*?)(?: +#.*)?$", compose.split("\nx-portals:\n")[1], re.MULTILINE)
+    assert portal == [("name", "Web UI"), ("scheme", "https"), ("host", "0.0.0.0"), ("port", f"{DEFAULT_PORT}"), ("path", "/")]
+    assert f'"{DEFAULT_PORT}:{DEFAULT_PORT}"' in compose
+    assert f'net.unraid.docker.webui="https://[IP]:[PORT:{DEFAULT_PORT}]/"' in dockerfile
