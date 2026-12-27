@@ -1099,17 +1099,17 @@ process.stdout.write(JSON.stringify([tests.map(selftestText), factors.map(formFa
     [
         (
             "en",
-            ["48.3 °C", "–", "1249.5", "4.0 TB", "16 TB", "47.5°", "47°", "812 RPM", "61.5 %", "1.4 %", "×28.3"],
+            ["48.3 °C", "–", "1249.5", "4.0 TB", "16 TB", "47.5°", "47°", "1068", "812 RPM", "61.5 %", "1.4 %", "×28.3"],
             "sda 4.0 is at 48.5 °C, at or above the maximum of 48 °C.",
         ),
         (
             "it",
-            ["48,3 °C", "–", "1249,5", "4,0 TB", "16 TB", "47,5°", "47°", "812 RPM", "61,5 %", "1,4 %", "×28,3"],
+            ["48,3 °C", "–", "1249,5", "4,0 TB", "16 TB", "47,5°", "47°", "1068", "812 RPM", "61,5 %", "1,4 %", "×28,3"],
             "sda 4.0 è a 48,5 °C: ha raggiunto o superato la temperatura massima di 48 °C.",
         ),
         (
             "de",
-            ["48,3 °C", "–", "1249,5", "4,0 TB", "16 TB", "47,5°", "47°", "812 U/min", "61,5 %", "1,4 %", "×28,3"],
+            ["48,3 °C", "–", "1249,5", "4,0 TB", "16 TB", "47,5°", "47°", "1068", "812 U/min", "61,5 %", "1,4 %", "×28,3"],
             None,
         ),
     ],
@@ -1124,7 +1124,7 @@ def test_numbers_are_written_as_the_language_does(lang: str, shown: list[str], a
     program = language_source(lang) + "".join(function_source(script, name) for script, name in names)
     program += """
 globalThis.document = { documentElement: { dir: "ltr" } };
-const shown = [fmtTemp(48.25), fmtTemp(null), fmtNumber(1249.5), fmtBytes(4e12), fmtBytes(16e12), fmtValue(47.46, "°"), fmtValue(47, "°")];
+const shown = [fmtTemp(48.25), fmtTemp(null), fmtNumber(1249.5), fmtBytes(4e12), fmtBytes(16e12), fmtValue(47.46, "°"), fmtValue(47, "°"), fmtValue(1067.5, "")];
 shown.push(fmtRpm(812), fmtChance(0.615), fmtAfr(0.014), fmtRatio(28.3));
 const alert = alertText({ kind: "drive_hot", params: { drive: "sda 4.0", temp: "48.5", max: "48" } });
 process.stdout.write(JSON.stringify([shown, alert]));

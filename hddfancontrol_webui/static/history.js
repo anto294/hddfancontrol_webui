@@ -59,8 +59,9 @@ function usualStep(points) {
   return steps[steps.length >> 1];
 }
 
+// Without a unit, the revolutions of a fan or a counter of a drive: whole, though the chart may have an average of them.
 function fmtValue(value, unit) {
-  return ltr(`${fmtNumber(value, Number.isInteger(value) ? 0 : 1)}${unit}`);
+  return ltr(`${fmtNumber(value, unit === "" || Number.isInteger(value) ? 0 : 1)}${unit}`);
 }
 
 // A drive of the history: a /dev/disk/by-id path, or (before 0.2.0 and for
