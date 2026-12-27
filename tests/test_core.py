@@ -14,6 +14,7 @@ import json
 import os
 import signal
 import socket
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -43,13 +44,13 @@ SETTINGS = {
 }
 
 # The core with these trees, faster loops, and a list of what its event loop opens from the end of the start to when the
-# fans have been given back. SIGUSR1 makes it stand still; while the file "fails" is there, no sample can be recorded.
+# fans have been given back. SIGUSR1 makes it stand still; while the file "fails" is there, the history cannot be written.
 CORE = """
 import asyncio, functools, json, signal, sqlite3, stat, sys, threading, time
 from pathlib import Path
 from hddfancontrol_webui import __main__ as core, hardware, history, monitor, supervisor, watchdog
 
-base, opened, watching = Path(sys.argv.pop(1)), [], False
+base, opened, watching, taken = Path(sys.argv.pop(1)), [], False, []
 loop_thread, fine = threading.get_ident(), (f"{base}/sys", f"{base}/dev", "/proc/")
 
 def hook(event, args):
@@ -69,13 +70,24 @@ async def release(self):
     await give_back(self)
     watching = False
 
-def record(self, ts, values):
+def look(self):
+    if (base / "fails").exists():
+        self._written_at = -1e9  # it is to be written at this look
+    return record_once(self)
+
+def flush(self):
     if (base / "fails").exists():
         raise sqlite3.OperationalError("made up")
+    return write(self)
+
+def record(self, ts, values):
+    taken.append(ts)
     return keep(self, ts, values)
 
-start, give_back, keep = core.startup, supervisor.Supervisor.release_fans, history.History.record
-core.startup, supervisor.Supervisor.release_fans, history.History.record = startup, release, record
+start, give_back = core.startup, supervisor.Supervisor.release_fans
+core.startup, supervisor.Supervisor.release_fans = startup, release
+record_once, write, keep = monitor.Monitor.record_once, history.History.flush, history.History.record
+monitor.Monitor.record_once, history.History.flush, history.History.record = look, flush, record
 core.Hardware = functools.partial(hardware.Hardware, base / "dev", base / "sys")
 core.PwmWriter = functools.partial(core.PwmWriter, base / "sys")
 hardware._IS_DRIVE_NODE = stat.S_ISREG
@@ -86,6 +98,7 @@ watchdog.BEAT_S, watchdog.PATIENCE_S = 0.1, 0.5
 sys.addaudithook(hook)
 core.main()
 (base / "opened.json").write_text(json.dumps(opened))
+(base / "taken.json").write_text(json.dumps(max(taken)))
 """
 
 HDDFANCONTROL = """
@@ -157,7 +170,8 @@ async def running_core(
 
     At the end it is stopped with a signal. The event loop must have opened
     no file, every fan is as its chip had it, nothing that it started still
-    runs, and no other user can read what is in /config.
+    runs, no other user can read what is in /config, and the history has the
+    last samples too, which waited to be written.
     """
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -217,6 +231,11 @@ async def running_core(
     assert (tmp_path / "sys/class/hwmon/hwmon2/pwm1_enable").read_text() == "5\n"  # the mode of its chip
     assert json.loads((tmp_path / "opened.json").read_text()) == [], log.read_text()
     assert [path for path in (tmp_path / "config").rglob("*") if path.stat().st_mode & 0o077] == []
+    with contextlib.closing(sqlite3.connect(tmp_path / "config/history.db")) as history:  # one look may end after the stop
+        assert (
+            history.execute("SELECT MAX(ts) FROM samples").fetchone()[0]
+            >= json.loads((tmp_path / "taken.json").read_text()) - 1
+        )
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="as root the gateway needs the user of the image")

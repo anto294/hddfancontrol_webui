@@ -92,7 +92,7 @@ function renderSettings() {
   if (!settings) return;
   const form = $("settings-form");
   $("settings-source").textContent = t(`settings.source_${state.settingsSource}`);
-  for (const name of ["control_mode", "drive_temp_min", "drive_temp_max", "target_temp", "min_fan_speed_prct", "interval_s", "average", "history_days", "verbosity", "spin_down_time_s", "spin_down_command", "notify_url", "notify_format", "notify_language", "notify_repeat_h", ...CRON_FIELDS]) {
+  for (const name of ["control_mode", "drive_temp_min", "drive_temp_max", "target_temp", "min_fan_speed_prct", "interval_s", "average", "history_days", "history_write_s", "verbosity", "spin_down_time_s", "spin_down_command", "notify_url", "notify_format", "notify_language", "notify_repeat_h", ...CRON_FIELDS]) {
     form[name].value = settings[name];
   }
   form.restore_fan_settings.checked = settings.restore_fan_settings;
@@ -334,7 +334,7 @@ function optionalNumber(value) {
 function collectSettings() {
   const form = $("settings-form");
   const doc = {};
-  for (const name of ["drive_temp_min", "drive_temp_max", "target_temp", "min_fan_speed_prct", "interval_s", "average", "history_days", "spin_down_time_s", "notify_repeat_h"]) {
+  for (const name of ["drive_temp_min", "drive_temp_max", "target_temp", "min_fan_speed_prct", "interval_s", "average", "history_days", "history_write_s", "spin_down_time_s", "notify_repeat_h"]) {
     doc[name] = form[name].value === "" ? null : Number(form[name].value);
   }
   for (const name of ["control_mode", "verbosity", "spin_down_command", "notify_url", "notify_format", "notify_language"]) doc[name] = form[name].value;

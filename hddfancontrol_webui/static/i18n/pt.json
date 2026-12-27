@@ -250,6 +250,8 @@
   "settings.average": "Amostras na média",
   "settings.history_days": "Manter histórico (dias)",
   "settings.history_days_wear": "Com menos de {days} dias, o desgaste das ventoinhas nunca é verificado: cada ventoinha é comparada com a primeira semana dela quando o histórico tiver {days} dias.",
+  "settings.history_write_s": "Gravar histórico a cada (s)",
+  "settings.history_write_help": "Com um valor maior, como 300 (5 minutos), grava-se bem menos no disco do /config, e um pendrive ou cartão SD dura mais. Se faltar energia, os valores ainda não gravados se perdem.",
   "settings.verbosity": "Nível de log",
   "settings.restore_fan_settings": "Quando a interface web for encerrada (o contêiner ou o serviço parar), devolver às ventoinhas as configurações anteriores; caso contrário, elas ficam no máximo",
   "settings.saved": "Salvo e aplicado.",

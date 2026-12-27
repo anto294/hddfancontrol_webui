@@ -250,6 +250,8 @@
   "settings.average": "Samples averaged",
   "settings.history_days": "Keep history (days)",
   "settings.history_days_wear": "Under {days} days, fans are never checked for wear: the check compares each fan with its first week, once its history is {days} days old.",
+  "settings.history_write_s": "Write history every (s)",
+  "settings.history_write_help": "A higher value, such as 300 (5 minutes), writes much less on the disk of /config, so that a USB stick or an SD card lasts longer. A power cut loses the values not written yet.",
   "settings.verbosity": "Log level",
   "settings.restore_fan_settings": "When the web UI exits (the container or the service stops), give the fans back their previous settings; otherwise they stay at full speed",
   "settings.saved": "Saved and applied.",

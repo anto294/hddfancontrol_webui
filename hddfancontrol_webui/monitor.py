@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import sqlite3
 import time
@@ -188,6 +189,8 @@ class Monitor:
         # When the last fresh sample was taken (monotonic): hddfancontrol starts again at every save.
         self._hot_sample_at: float | None = None
         self._last_sample: str | None = None
+        # When the history was last written (monotonic): at the first look, and then every history_write_s of the settings.
+        self._written_at = -math.inf
         # PWM (%) and speed (RPM) of every output, as read by the last record_once.
         self._fans: dict[str, tuple[float | None, int | None]] = {}
         self._logged_key: tuple[Any, ...] | None = None
@@ -240,10 +243,11 @@ class Monitor:
         return min(drive.ids, key=lambda i: (not os.path.basename(i).startswith("wwn-"), i))
 
     def record_once(self) -> int:
-        """Store the newest temperatures, if new, and the fan speeds. Return how many values.
+        """Take the newest temperatures, if new, and the fan speeds for the history. Return how many values.
 
         The fans are read first: the alerts need them, whatever becomes of
-        the database.
+        the database. That is written every history_write_s of the settings,
+        and at the next look when it fails.
         """
         fans: list[tuple[str, str, float]] = []
         self._fans = {}
@@ -268,6 +272,10 @@ class Monitor:
                 self.history.record(ts, values)
         if fans:
             self.history.record(int(time.time()), fans)
+        now = time.monotonic()
+        if now - self._written_at >= self._settings().history_write_s - RECORD_PERIOD / 2:  # the look nearest to it
+            self.history.flush()
+            self._written_at = now
         return len(values) + len(fans)
 
     def summary(self) -> tuple[tuple[Any, ...], str] | None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import sqlite3
 import time
@@ -10,6 +11,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -54,6 +56,55 @@ def test_record_once(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     assert ("temp", "/dev/disk/by-id/wwn-0x5000c500e0000001") in kinds
     assert ("rpm", "/sys/class/hwmon/hwmon2/pwm1") in kinds
     assert not any(kind == "temp" and "sdb" in name for kind, name in kinds)
+    monitor.history.close()
+
+
+def test_the_history_is_written_as_often_as_the_settings_say(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At the first look, then every history_write_s; one that fails is tried again at the next look, and loses no sample."""
+    clock = {"look": 0}
+    monkeypatch.setattr(
+        monitor_module,
+        "time",
+        SimpleNamespace(monotonic=lambda: 1000 + 30.05 * clock["look"], time=lambda: 30 * clock["look"]),
+    )
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, Settings())
+    flush, tried, full = monitor.history.flush, [], {"disk": False}
+
+    def noted() -> None:
+        tried.append(clock["look"])
+        if full["disk"]:
+            raise sqlite3.OperationalError("database or disk is full")
+        flush()
+
+    monkeypatch.setattr(monitor.history, "flush", noted)
+
+    def looks(number: int, seconds: int) -> list[int]:
+        """The looks of the next ones that wrote, or tried to, counted from the last one."""
+        monitor._settings = lambda: Settings(history_write_s=seconds)
+        first = clock["look"]
+        tried.clear()
+        for _ in range(number):
+            clock["look"] += 1
+            with contextlib.suppress(sqlite3.OperationalError):
+                monitor.record_once()
+        return [look - first for look in tried]
+
+    assert looks(21, 300) == [1, 11, 21]
+    assert looks(3, 30) == [1, 2, 3]  # new settings hold from the next look
+    assert looks(121, 3600) == [120]
+    assert looks(9, 300) == [9]
+    full["disk"] = True
+    assert looks(12, 300) == [10, 11, 12]
+    full["disk"] = False
+    assert looks(12, 300) == [1, 11]
+    rpm = next(
+        series
+        for series in monitor.history.query(24, now=30 * clock["look"], max_points=10**6)["series"]
+        if series["kind"] == "rpm"
+    )
+    assert [ts for ts, _ in rpm["points"]] == [30 * look for look in range(1, clock["look"] + 1)]
     monitor.history.close()
 
 
@@ -251,14 +302,14 @@ async def test_loops_survive_errors(tmp_path: Path, fake_sys: Path, fake_dev: Pa
 
     monitor.alerts = FakeAlerts()  # type: ignore[assignment]  # only update and active are used
     broken = {"on": True}
-    record = monitor.history.record
+    flush = monitor.history.flush
 
-    def failing_record(*args: Any) -> None:
+    def failing_flush() -> None:
         if broken["on"]:
             raise OSError("disk full")
-        record(*args)
+        flush()
 
-    monkeypatch.setattr(monitor.history, "record", failing_record)
+    monkeypatch.setattr(monitor.history, "flush", failing_flush)
 
     async def until(check: Callable[[], bool]) -> None:
         # Not a fixed pause: a slow CI runner gets up to 5 s.
@@ -899,6 +950,7 @@ def test_fan_wear(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     def record(first: int, last: int, rpm: float) -> None:
         for ts in range(first, last, 600):
             monitor.history.record(ts, [("pwm", pwm, 50.0), ("rpm", pwm, rpm)])
+            monitor.history.flush()
 
     record(start, start + 7 * day, 1200.0)
     assert monitor.fan_wear(start + 10 * day) == {}  # history too young for a baseline
@@ -935,6 +987,7 @@ def test_fan_wear_needs_two_weeks_of_history(tmp_path: Path, fake_sys: Path, fak
         for first in range(start, start + 30 * day, day):
             for ts in range(first, first + day, 600):
                 monitor.history.record(ts, [("pwm", pwm, 50.0), ("rpm", pwm, 1200.0)])
+                monitor.history.flush()
             monitor.history.purge(days, now=first + day)
             monitor.fan_wear(first + day)
         assert (monitor.history.get_meta(f"fan_baseline_{pwm}") is not None) is starts
@@ -951,10 +1004,12 @@ def test_fan_wear_baseline_of_a_fan_added_later(tmp_path: Path, fake_sys: Path, 
     monitor.history.record(start, [("rpm", old, 900.0)])  # the history began long before the new fan
     for ts in range(start + 60 * day, start + 67 * day, 600):
         monitor.history.record(ts, [("pwm", new, 50.0), ("rpm", new, 1200.0)])
+        monitor.history.flush()
     assert monitor.fan_wear(start + 70 * day) == {}  # its own history is too young
     assert monitor.history.get_meta(f"fan_baseline_{new}") is None
     for ts in range(start + 74 * day, start + 81 * day, 600):
         monitor.history.record(ts, [("pwm", new, 50.0), ("rpm", new, 900.0)])
+        monitor.history.flush()
     assert monitor.fan_wear(start + 81 * day)[new] == pytest.approx(0.25, abs=0.01)
     assert monitor.history.oldest("rpm", new) == start + 60 * day and monitor.history.oldest() == start
     monitor.history.close()
@@ -972,6 +1027,7 @@ def test_fan_wear_never_compares_two_fans(tmp_path: Path, fake_sys: Path, fake_d
     def record(first: int, last: int, rpm: float) -> None:
         for ts in range(start + first * day, start + last * day, 600):
             monitor.history.record(ts, [("pwm", pwm, 50.0), ("rpm", pwm, rpm)])
+            monitor.history.flush()
 
     record(0, 21, 1500.0)
     assert monitor.fan_wear(start + 21 * day) == {}

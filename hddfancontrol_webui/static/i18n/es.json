@@ -250,6 +250,8 @@
   "settings.average": "Muestras promediadas",
   "settings.history_days": "Conservar historial (días)",
   "settings.history_days_wear": "Con menos de {days} días nunca se comprueba el desgaste de los ventiladores: se compara cada ventilador con su primera semana cuando su historial tiene {days} días.",
+  "settings.history_write_s": "Escribir historial cada (s)",
+  "settings.history_write_help": "Con un valor más alto, como 300 (5 minutos), se escribe mucho menos en el disco de /config, y una memoria USB o una tarjeta SD dura más. Si se corta la luz, se pierden los valores aún no escritos.",
   "settings.verbosity": "Nivel de registro",
   "settings.restore_fan_settings": "Al cerrarse la interfaz web (cuando se detiene el contenedor o el servicio), devolver a los ventiladores su configuración anterior; si no, se quedan a máxima velocidad",
   "settings.saved": "Guardado y aplicado.",

@@ -647,6 +647,16 @@ without it the driver always does. (2026-12-24)
 average into a fixed number of points, so a chart of a year is as light for the page as
 one of an hour. (2026-11-16)
 
+**The history is written as often as the user likes** (`history_write_s`, from 30 s, the
+default, to an hour). The samples are taken every 30 s as before and wait in memory; then they
+are written together. Why: a write changes a page of every series, so it costs the disk nearly
+the same with one sample as with ten. With 8 drives and 6 fans that is 400 MB a day, and six
+times less when written every 5 minutes. An SSD does not feel it, but a USB stick or an SD
+card, from which many small servers run, wears out. Taking fewer samples would spare the disk
+too, but the charts, the highest temperature of the summary and the wear of the fans would
+lose by it. The samples that wait are not merged into the answers: whoever reads writes them
+first, so that there is one place to read from, and nothing can tell them apart. (2026-12-27)
+
 **The CSV of the history is sent while it is read, one series at a time.** The gateway
 passes it on in pieces too. Why: both processes built it whole. With 8 drives and 6 fans,
 a month (27 MB of text) took the core from 51 to 255 MB and the gateway from 59 to 109,

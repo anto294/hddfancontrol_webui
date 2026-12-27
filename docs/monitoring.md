@@ -12,6 +12,21 @@ a user's point of view, is in the [README](../README.md#alerts).
   `/dev/disk/by-id` name (`wwn-` first, never `sdX`, which can change at a reboot);
 - the PWM value and RPM of every output every `RECORD_PERIOD` (30 s).
 
+**Written together.** `History.record` keeps the samples in memory, and `flush` writes those
+that wait in one transaction, every `history_write_s` seconds of the settings: 30 as a rule,
+up to an hour (**Write history every** in the page, `HISTORY_WRITE_S`;
+[why](decisions.md#data)). Whoever reads the samples has those that wait written first
+(`_up_to_date`): the charts, the CSV, the summary, the wear of the fans and the purge never
+see a history that is behind, and the page has it written every minute while it shows a chart
+or the arrows of the overview. So does the stop; a power cut or a kill loses what waited. A
+write that fails is tried again at the next look, with the samples taken meanwhile, up to
+`WAITING_MAX` calls of `record`: two hours, then the oldest are lost. What is in the database
+can be read all the same. Each write changes a page
+of every series, however few samples it brings. On ext4, 8 drives and 6 fans come to 400 MB of
+writes a day every 30 s, 69 MB every 5 minutes, 34 MB every 15 and 22 MB every hour. The
+temperature log of hddfancontrol is written at every measure all the same: 56 MB a day with 8
+drives and the usual 20 s.
+
 The tables are `series(kind, name)` and `samples(series, ts, value)`. A query averages
 into at most `HISTORY_MAX_POINTS` (600) buckets per series, so a chart of a year is as
 light for the page as one of an hour. It reads one series at a time and goes from bucket

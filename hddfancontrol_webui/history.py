@@ -7,6 +7,13 @@ keeps the notes taken on alerts (alerts.py), and the trend of the SMART
 counters: one reading per drive per day (record_smart), which the purge of
 history_days does not touch: a counter that grows over months is the point.
 
+The samples are not written as they come: record() keeps them in memory, and
+flush() writes all those that wait in one transaction, every history_write_s
+seconds (monitor.py). Every sample writes a page of each series, so a disk
+that wears out (a USB stick, an SD card) is spared by writing less often.
+Whoever reads the samples has those that wait written first: nobody sees a
+history that lags behind, unless the disk takes nothing.
+
 It cleans itself: purge() deletes old samples and the series left without
 any, and forget_smart() the SMART data of drives no longer monitored (an
 archived drive keeps its own: the caller keeps it). forget_drive() drops
@@ -15,10 +22,10 @@ everything of one drive, when the user deletes a drive that is gone.
 Long windows are answered by averaging the samples of equal time buckets in
 SQL, so a month never sends more than HISTORY_MAX_POINTS points per series.
 
-Every method blocks, and the web server calls them from worker threads. The
-database itself is used by one thread of its own (storage.DiskThread), which
-nobody waits for longer than PATIENCE_S: when the disk of /config does not
-answer they raise sqlite3.OperationalError, and the alerts, the page and the
+Every method but record() blocks, and the web server calls them from worker
+threads. The database itself is used by one thread of its own
+(storage.DiskThread), which nobody waits for longer than PATIENCE_S: when the
+disk of /config does not answer they raise sqlite3.OperationalError, and the alerts, the page and the
 rest go on without the history. So they do from the start when the database
 cannot be opened (a /config that is full or read only): each use tries again.
 """
@@ -30,6 +37,7 @@ import functools
 import json
 import logging
 import sqlite3
+import threading
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -48,6 +56,10 @@ PATIENCE_S = 30.0
 LONG_PATIENCE_S = 120.0
 
 KINDS = ("temp", "pwm", "rpm")
+
+# At most this many calls of record() wait to be written: the monitor makes two every RECORD_PERIOD, so two hours of them,
+# twice the longest history_write_s. While the disk takes nothing the oldest are lost, and not the memory of the core.
+WAITING_MAX = 480
 
 # What SQLite answers for a file that is no history of ours, now or ever: damaged, no database, or with other tables.
 # Anything else is about the disk or about somebody who has the file open: it may be over at the next try.
@@ -162,6 +174,10 @@ class History:
         """
         self._path = path
         self._disk = DiskThread("history", PATIENCE_S)
+        # The samples of record() that are not in the database yet, with their times. The lock is for these alone:
+        # the database is used by the disk thread only.
+        self._waiting: list[tuple[int, list[tuple[str, str, float]]]] = []
+        self._lock = threading.Lock()
         self._series: dict[tuple[str, str], int] = {}
         self._connection: sqlite3.Connection | None = None
         try:
@@ -237,9 +253,12 @@ class History:
 
     @_on_disk()
     def close(self) -> None:
-        """Close the database, if it is open."""
+        """Write the samples that wait and close the database, if it is open."""
         if self._connection is not None:
-            self._connection.close()
+            try:
+                self._write_waiting()
+            finally:
+                self._connection.close()
 
     def _series_id(self, kind: str, name: str) -> int:
         """Return the id of a series, creating it the first time. Only for the methods that run on the disk thread."""
@@ -251,22 +270,51 @@ class History:
             self._series[key] = cursor.lastrowid
         return self._series[key]
 
-    @_on_disk()
     def record(self, ts: int, values: list[tuple[str, str, float]]) -> None:
-        """Store (kind, name, value) samples taken at ts. A repeated sample is ignored."""
-        rows = [(self._series_id(kind, name), ts, value) for kind, name, value in values]
-        self._db.execute("BEGIN")
+        """Take (kind, name, value) samples measured at ts, for the next flush(). A repeated sample is ignored. Never blocks."""
+        with self._lock:
+            self._waiting.append((ts, values))
+            del self._waiting[:-WAITING_MAX]
+
+    @_on_disk()
+    def flush(self) -> None:
+        """Write the samples that wait. When it fails (sqlite3.Error) they go on waiting, for the next time."""
+        self._write_waiting()
+
+    def _write_waiting(self) -> None:
+        """Write the samples that wait, in one transaction. Only for the methods that run on the disk thread."""
+        with self._lock:
+            taken, self._waiting = self._waiting, []
+        if not taken:
+            return
         try:
-            self._db.executemany("INSERT OR IGNORE INTO samples (series, ts, value) VALUES (?, ?, ?)", rows)
-            # A COMMIT that fails with SQLITE_BUSY leaves the transaction open, as SQLite documents.
-            self._db.execute("COMMIT")
+            rows = [(self._series_id(kind, name), ts, value) for ts, values in taken for kind, name, value in values]
+            self._db.execute("BEGIN")
+            try:
+                self._db.executemany("INSERT OR IGNORE INTO samples (series, ts, value) VALUES (?, ?, ?)", rows)
+                # A COMMIT that fails with SQLITE_BUSY leaves the transaction open, as SQLite documents.
+                self._db.execute("COMMIT")
+            except sqlite3.Error:
+                # Left open, the transaction would make every later BEGIN fail. SQLite may
+                # have rolled it back itself already (a full disk): then there is nothing to undo.
+                if self._db.in_transaction:
+                    with contextlib.suppress(sqlite3.Error):
+                        self._db.execute("ROLLBACK")
+                raise
         except sqlite3.Error:
-            # Left open, the transaction would make every later BEGIN fail. SQLite may
-            # have rolled it back itself already (a full disk): then there is nothing to undo.
-            if self._db.in_transaction:
-                with contextlib.suppress(sqlite3.Error):
-                    self._db.execute("ROLLBACK")
+            with self._lock:
+                self._waiting = (taken + self._waiting)[-WAITING_MAX:]
             raise
+
+    def _up_to_date(self) -> sqlite3.Connection:
+        """The database for whoever reads the samples, with those that waited in it. Only for the disk thread.
+
+        A disk that is full or read only takes none, but what it has can be
+        read, and the purge can make room in the database. flush() reports it.
+        """
+        with contextlib.suppress(sqlite3.Error):
+            self._write_waiting()
+        return self._db
 
     def purge(self, days: int, now: float | None = None) -> int:
         """Delete the samples older than days, then the series left empty; return how many samples.
@@ -317,12 +365,12 @@ class History:
     @_on_disk()
     def _names(self) -> list[tuple[int, str, str]]:
         """(id, kind, name) of every series."""
-        return self._db.execute("SELECT id, kind, name FROM series ORDER BY kind, name").fetchall()
+        return self._up_to_date().execute("SELECT id, kind, name FROM series ORDER BY kind, name").fetchall()
 
     @_on_disk()
     def _points(self, window: dict[str, int]) -> list[tuple[int, float]]:
         """(time, average) of the buckets of one series."""
-        return self._db.execute(_BUCKETS, window).fetchall()
+        return self._up_to_date().execute(_BUCKETS, window).fetchall()
 
     @_on_disk()
     def save_smart(self, device: str, data: dict[str, Any], ts: int | None = None) -> None:
@@ -400,11 +448,15 @@ class History:
     @_on_disk()
     def stats(self, since: int) -> list[tuple[str, str, float, float, float]]:
         """(kind, name, minimum, average, maximum) of every series since a time."""
-        rows = self._db.execute(
-            "SELECT s.kind, s.name, MIN(m.value), AVG(m.value), MAX(m.value) "
-            "FROM samples m JOIN series s ON s.id = m.series WHERE m.ts >= ? GROUP BY m.series ORDER BY s.kind, s.name",
-            (since,),
-        ).fetchall()
+        rows = (
+            self._up_to_date()
+            .execute(
+                "SELECT s.kind, s.name, MIN(m.value), AVG(m.value), MAX(m.value) "
+                "FROM samples m JOIN series s ON s.id = m.series WHERE m.ts >= ? GROUP BY m.series ORDER BY s.kind, s.name",
+                (since,),
+            )
+            .fetchall()
+        )
         return [(kind, name, low, avg, high) for kind, name, low, avg, high in rows]
 
     @_on_disk()
@@ -421,10 +473,11 @@ class History:
     @_on_disk()
     def oldest(self, kind: str | None = None, name: str | None = None) -> int | None:
         """The time of the oldest sample, of every series or of one (kind, name), or None."""
+        db = self._up_to_date()
         if kind is None or name is None:
-            row = self._db.execute("SELECT MIN(ts) FROM samples").fetchone()
+            row = db.execute("SELECT MIN(ts) FROM samples").fetchone()
         else:
-            row = self._db.execute(
+            row = db.execute(
                 "SELECT MIN(s.ts) FROM samples s JOIN series r ON r.id = s.series WHERE r.kind = ? AND r.name = ?",
                 (kind, name),
             ).fetchone()
@@ -437,15 +490,19 @@ class History:
         PWM and RPM are recorded together, so a sample of each with the same
         time make a pair; a fan standing still (0 RPM) does not count.
         """
-        rows = self._db.execute(
-            "SELECT ROUND(p.value / ?) * ? AS band, AVG(r.value), COUNT(*) "
-            "FROM samples p "
-            "JOIN series sp ON sp.id = p.series AND sp.kind = 'pwm' AND sp.name = ? "
-            "JOIN series sr ON sr.kind = 'rpm' AND sr.name = ? "
-            "JOIN samples r ON r.series = sr.id AND r.ts = p.ts "
-            "WHERE p.ts >= ? AND p.ts <= ? AND r.value > 0 GROUP BY band",
-            (step, step, path, path, start, end),
-        ).fetchall()
+        rows = (
+            self._up_to_date()
+            .execute(
+                "SELECT ROUND(p.value / ?) * ? AS band, AVG(r.value), COUNT(*) "
+                "FROM samples p "
+                "JOIN series sp ON sp.id = p.series AND sp.kind = 'pwm' AND sp.name = ? "
+                "JOIN series sr ON sr.kind = 'rpm' AND sr.name = ? "
+                "JOIN samples r ON r.series = sr.id AND r.ts = p.ts "
+                "WHERE p.ts >= ? AND p.ts <= ? AND r.value > 0 GROUP BY band",
+                (step, step, path, path, start, end),
+            )
+            .fetchall()
+        )
         return {float(band): (float(rpm), int(count)) for band, rpm, count in rows}
 
     def remember_ids(self, device: str, ids: list[str]) -> None:
@@ -475,6 +532,7 @@ class History:
     @_on_disk(LONG_PATIENCE_S)
     def forget_drive(self, device: str, names: set[str]) -> None:
         """Delete everything kept of a drive: SMART data, archive mark, the series named in names, notes and meta keys."""
+        self._write_waiting()  # or those of this drive would bring its series back
         self._db.execute("BEGIN")
         try:
             self._db.execute("DELETE FROM smart WHERE device = ?", (device,))

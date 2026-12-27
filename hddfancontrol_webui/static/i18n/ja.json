@@ -250,6 +250,8 @@
   "settings.average": "平均するサンプル数",
   "settings.history_days": "履歴の保存期間（日）",
   "settings.history_days_wear": "{days} 日未満では、ファンの摩耗チェックは行われません。履歴が {days} 日分たまった時点で、各ファンを最初の1週間と比較します。",
+  "settings.history_write_s": "履歴の書き込み間隔（秒）",
+  "settings.history_write_help": "300（5分）のように値を大きくすると、/config があるドライブへの書き込みが大幅に減り、USBメモリやSDカードが長持ちします。停電すると、まだ書き込んでいない値は失われます。",
   "settings.verbosity": "ログレベル",
   "settings.restore_fan_settings": "Web UIの終了時（コンテナやサービスの停止時）に、ファンを以前の設定に戻す。オフの場合は全速のままになります",
   "settings.saved": "保存して適用しました。",

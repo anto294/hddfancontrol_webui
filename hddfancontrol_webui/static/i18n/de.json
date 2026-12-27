@@ -250,6 +250,8 @@
   "settings.average": "Gemittelte Messwerte",
   "settings.history_days": "Verlauf aufbewahren (Tage)",
   "settings.history_days_wear": "Unter {days} Tagen werden die Lüfter nie auf Verschleiß geprüft: Jeder Lüfter wird mit seiner ersten Woche verglichen, sobald sein Verlauf {days} Tage alt ist.",
+  "settings.history_write_s": "Verlauf schreiben alle (s)",
+  "settings.history_write_help": "Mit einem höheren Wert, etwa 300 (5 Minuten), wird viel weniger auf das Laufwerk mit /config geschrieben, und ein USB-Stick oder eine SD-Karte hält länger. Bei einem Stromausfall gehen die noch nicht geschriebenen Werte verloren.",
   "settings.verbosity": "Protokollstufe",
   "settings.restore_fan_settings": "Beim Beenden der Weboberfläche (Container oder Dienst stoppt) die vorherigen Lüftereinstellungen wiederherstellen; sonst bleiben die Lüfter auf voller Drehzahl",
   "settings.saved": "Gespeichert und angewendet.",

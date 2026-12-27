@@ -7,6 +7,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- **You choose how often the history is written** on the disk of `/config`: **Write history
+  every** in **Settings → Advanced**, or `HISTORY_WRITE_S`, from 30 seconds, as it was, to an
+  hour. The values are taken as often as before and wait in memory, and the page shows them
+  all. With 8 drives and 6 fans the disk gets about 400 MB of writes a day, and 70 MB when
+  they are written every 5 minutes: a USB stick or an SD card lasts longer. A power cut loses
+  the values not written yet.
+
 ### Fixed
 
 - **A SAS drive that was spun down wakes up again.** With the command type `scsi`, hd-idle

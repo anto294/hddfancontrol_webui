@@ -250,6 +250,8 @@
   "settings.average": "Campioni nella media",
   "settings.history_days": "Conserva lo storico (giorni)",
   "settings.history_days_wear": "Sotto i {days} giorni l'usura delle ventole non viene mai controllata: il controllo confronta ogni ventola con la sua prima settimana, quando il suo storico arriva a {days} giorni.",
+  "settings.history_write_s": "Scrivi lo storico ogni (s)",
+  "settings.history_write_help": "Con un valore più alto, come 300 (5 minuti), si scrive molto meno sul disco di /config, e una chiavetta USB o una scheda SD dura di più. Se manca la corrente si perdono i valori non ancora scritti.",
   "settings.verbosity": "Livello di log",
   "settings.restore_fan_settings": "Quando l'interfaccia web si chiude (arresto del container o del servizio), riporta le ventole alle impostazioni di prima; altrimenti restano al massimo",
   "settings.saved": "Salvate e applicate.",

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
+import math
 import socket
 import sqlite3
 import threading
@@ -832,8 +833,9 @@ async def test_the_alerts_go_out_while_the_database_does_not_answer(
     (fake_sys / "class/hwmon/hwmon2/fan1_input").write_text("0\n")
     for minute, temp, active in ((2, 55.0, {f"smart:{DRIVE}", HOT}), (3, 30.0, {f"smart:{DRIVE}"})):
         sample(minute, temp)
+        monitor._written_at = -math.inf  # another half a minute later
         with pytest.raises(sqlite3.OperationalError, match="does not answer"):
-            await monitor._record_step()  # the history misses the sample, which the loop logs
+            await monitor._record_step()  # the history cannot be written, which the loop logs
         assert set(monitor.alerts.active) == active
     await monitor.alerts.flush()
     assert len(sent) == 3 and "sda" in sent[1] and "55" in sent[1] and "sda" in sent[2]

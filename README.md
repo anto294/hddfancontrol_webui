@@ -215,11 +215,11 @@ These hold in every mode, whatever the settings:
 
 hd-idle spins the chosen drives down after an idle time. One time applies to every drive, and the drive list of **Settings** can set another per drive, where 0 keeps that drive spinning. Drives that are not chosen are never spun down. Use `scsi` as the command type for SAS drives and for USB enclosures that do not pass ATA commands. A SAS drive goes in standby and wakes up by itself when something uses it, which takes some seconds.
 
-**Keep `/config` off the drives that have to sleep.** The web UI writes the temperatures and the history there two or three times a minute, so the drive that holds it, and with it every drive of its pool, never becomes idle. An SSD or the system drive will do.
+**Keep `/config` off the drives that have to sleep.** The web UI writes there all the time, the temperatures at every measure and the history, so the drive that holds it, and with it every drive of its pool, never becomes idle. An SSD or the system drive will do.
 
 ## History, SMART data and names
 
-- **History:** every 30 seconds the web UI stores the drive temperatures that hddfancontrol measured (each drive under its `/dev/disk/by-id` name, since `sda` can be another drive after a reboot), and the PWM and speed of every fan, in `/config/history.db` (SQLite). It keeps 30 days by default; longer windows are averaged, so a chart never has more than 600 points per line.
+- **History:** every 30 seconds the web UI stores the drive temperatures that hddfancontrol measured (each drive under its `/dev/disk/by-id` name, since `sda` can be another drive after a reboot), and the PWM and speed of every fan, in `/config/history.db` (SQLite). It keeps 30 days by default; longer windows are averaged, so a chart never has more than 600 points per line. When `/config` is on a USB stick or an SD card, let it write less often (**Write history every** in **Settings → Advanced**): the values are taken as often as before and wait in memory, and the page shows them all.
 - **Logs:** besides the lines of hddfancontrol (but for what it repeats at every measure), hd-idle and the web UI, `docker logs` and the **Logs** tab show a `[temps]` line: the drives the fans follow (and the hottest one), the chosen fans with their PWM and speed, and the drives that are only monitored, with their last SMART temperature (`gone` for one that is no longer there). The line is written when a value changes by a degree or a percent, and at least every 10 minutes.
 - **SMART:** `smartctl -a -n standby` reads the drives marked as monitored in **Settings** (by default, the drives the fans follow) every 6 hours by default, and when you press **Read SMART now**. A drive that is asleep is not woken and keeps its last data.
 - **SMART self-tests:** set **Short/Long SMART self-test** in **Settings → Schedules** (cron expressions, such as `0 3 * * sun`) and the web UI starts the tests on every monitored drive. It never starts one on a sleeping drive (it tries again for 3 hours), runs the long test first, and starts no other test on that drive for a day. The drive runs the test by itself. Meanwhile it is not spun down, which would interrupt the test, and its SMART data is read every 5 minutes, so the result shows as soon as the test is over; a failed test is a SMART warning. TrueNAS can schedule self-tests too: use one or the other, not both. The web UI sees a test started by TrueNAS only at its next SMART read, and until then hd-idle may stop the drive.
@@ -355,6 +355,7 @@ The variables of **Web UI and access**, the advanced ones and `TZ` are read only
 | Variable | Default | Meaning |
 |---|---|---|
 | `HISTORY_DAYS` | `30` | Days of history to keep, up to 365 (about 1.6 MB a day with 8 drives and 6 fans) |
+| `HISTORY_WRITE_S` | `30` | Every how many seconds the history is written, up to `3600`. With 8 drives and 6 fans the disk of `/config` gets about 400 MB of writes a day, and 70 MB with `300`: a USB stick or an SD card lasts longer. A power cut loses the values not written yet |
 | `SMART_SCHEDULE` | `0 */6 * * *` | When SMART is read (cron, see [Schedules](#schedules)); empty reads only on demand. The older `SMART_INTERVAL_H` (hours) still works |
 | `SELFTEST_SHORT` | — | When a short SMART self-test starts (cron), such as `0 3 * * sun` |
 | `SELFTEST_LONG` | — | When a long SMART self-test starts (cron), such as `0 3 1 * *` |
@@ -382,7 +383,7 @@ The variables of **Web UI and access**, the advanced ones and `TZ` are read only
 
 ## Resource use
 
-The web UI is two Python processes with aiohttp, the core and the gateway, which use about 45 MB of memory each; a login briefly takes 16 MB more (scrypt), and hddfancontrol and hd-idle add a few MB. The compose example sets a 256 MB limit. The browser asks for data only while its tab is visible, the temperature log is read from its end only, and the history is written every 30 seconds in one transaction. The image is based on Alpine 3.25, with Python and aiohttp (3.14.5) from Alpine's own packages.
+The web UI is two Python processes with aiohttp, the core and the gateway, which use about 45 MB of memory each; a login briefly takes 16 MB more (scrypt), and hddfancontrol and hd-idle add a few MB. The compose example sets a 256 MB limit. The browser asks for data only while its tab is visible, the temperature log is read from its end only, and the history is written every 30 seconds in one transaction, or less often if you like (`HISTORY_WRITE_S`). The image is based on Alpine 3.25, with Python and aiohttp (3.14.5) from Alpine's own packages.
 
 ## Troubleshooting
 
