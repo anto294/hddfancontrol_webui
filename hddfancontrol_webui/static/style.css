@@ -514,8 +514,17 @@ footer .update-link {
 }
 
 .card-head h2,
-.card-head h3 {
+.card-head h3,
+.card-head p {
   margin: 0;
+}
+
+.card > .card-head {
+  margin-block-end: 0.5rem;
+}
+
+.card.smart > .card-head {
+  margin-block-end: 0;
 }
 
 /* Icons (icons.js): stroked with the color of the text around them. */
@@ -2999,7 +3008,7 @@ input.cron,
   margin-top: 0;
 }
 
-/* The three tables line up: the names take the same width in each. */
+/* The tables line up: the names take the same width in each. */
 #control-fans td:first-child,
 #control-services td:first-child,
 #control-host td:first-child {

@@ -591,6 +591,9 @@ function renderOverview() {
     line.querySelector(".bar").replaceWith(bar(pwm.value === null ? 0 : pwm.value / 255, "fan"));
     setText(line.querySelector(".pct"), fmtPct(pwm.value));
     setText(line.querySelector(".rpm"), fmtRpm(pwm.rpm));
+    // The line has the speed that the fan has; what fan control asks of it, each fan group its own, is a moment ahead.
+    const asked = (status.fans.auto.speeds || {})[pwm.path];
+    line.title = asked === undefined ? "" : `${t("overview.fan_speed", { fan: pwmLabel(pwm.path) })}: ${ltr(`${Math.round(asked * 100)} %`)}`;
     order.push(line);
   }
   putNodes(fans, order);  // moving a line out of the page and back would restart its icon too
@@ -601,10 +604,6 @@ function renderOverview() {
   const control = [row(t("overview.mode"), t(`mode.${status.mode}`)), row(t("settings.control_mode"), t(`mode.${status.control_mode}`))];
   if ((status.fans.mode === "auto" || status.fans.mode === "curve") && status.fans.auto.speed !== null) {
     control.push(row(t("overview.hottest"), fmtTemp(status.fans.auto.hottest)));
-    // With fan groups each fan has its own speed.
-    for (const [path, speed] of Object.entries(status.fans.auto.speeds || {})) {
-      control.push(row(t("overview.fan_speed", { fan: pwmLabel(path) }), ltr(`${Math.round(speed * 100)} %`)));
-    }
   }
   putNodes($("control-fans"), control);
   // The programs, next to the button that restarts them.
@@ -629,7 +628,7 @@ function renderOverview() {
     if (cpu.temp !== null) host.push(row(t("overview.cpu_temp"), el("span", { title: cpu.temp_path, text: fmtTemp(cpu.temp) })));
   }
   putNodes($("control-host"), host);
-  $("control-host-group").hidden = !host.length;
+  $("host-card").hidden = !host.length;
 }
 
 // An arrow when a drive got warmer or cooler by TREND_MIN_DELTA in TREND_SECONDS.

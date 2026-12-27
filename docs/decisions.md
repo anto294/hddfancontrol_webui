@@ -1097,6 +1097,14 @@ next one. And a ninth drive had the colour of the first: rather than more colour
 each other, from there on the line changes. In the light theme four of the eight are paler
 than 3 to 1 on a card: the legend has the name and the value beside each. (2026-12-27)
 
+**The page says a thing once, and in a card there are no other boxes.** The speeds of the fans
+were in two cards of the overview, and the note that the risk is a statistic stood on the card
+of every drive, whose facts were a box each: at a width of 1300 pixels seven drives took 2137
+of height, and take 1641 now; on a phone 4965 and 3770. The most that a drive is made for is
+in its details, since a card says it anyway when the maximum of the settings is over it. The
+note is above the cards and not only in the details, because an estimate must never be taken
+for a promise. (2026-12-27)
+
 **What hddfancontrol repeats at every measure stays out of the log.** With an interval of 20
 seconds it was a line every time, "Fan /bin/true speed set to 33.3%", and one more for each
 extra sensor: 42 of the 59 lines of the first minute, tried with 2.1.2 and an interval of 2

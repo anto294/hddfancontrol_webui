@@ -40,6 +40,7 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   a drive is made for is in its **Details**.
 - **In the bays a sign in the corner says that SMART has something to say**, and the edge only
   tells of the temperature: with an orange one it was not clear which of the two it was.
+- **The overview says each thing once**, and the host has a card of its own.
 
 ### Fixed
 

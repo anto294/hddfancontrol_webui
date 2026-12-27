@@ -186,7 +186,7 @@ the steps of the guided setup. SVG keeps its colours by itself.
 
 | Tab | What |
 | --- | --- |
-| Overview | The Control card in three groups (fan control: state, mode, the speeds given; services: the programs and **Restart**; host: CPU), drives with bars and trends, the extra sensors after them (`latest.sensors` of the status names them: only the settings tell them from drives, and they count in no figure about the drives), fans, the bay map with animated drives (spinning platters, a head and a LED driven by real I/O; moving electrons for SSDs) |
+| Overview | The Control card in two groups (fan control: state, mode, the hottest drive that it follows; services: the programs and **Restart**), the card of the host (CPU), drives with bars and trends, the extra sensors after them (`latest.sensors` of the status names them: only the settings tell them from drives, and they count in no figure about the drives), fans with the speed that they have (the one asked for is in the title of the line), the bay map with animated drives (spinning platters, a head and a LED driven by real I/O; moving electrons for SSDs) |
 | Fans | Every PWM output, its speed, RPM and name; a note for each fan chip that no driver of this kernel reads (`no_driver` of `GET /api/hardware`); manual control; the hardware support request |
 | Drives | A card per drive with what matters every day: what it is, its temperature, its age, its self-test, the counters above 0, the failure risk on its scale; all the rest in its details; self-tests; a drive that is gone can be archived or deleted, and the archived ones restored |
 | History | Charts of temperatures, PWM and RPM, CSV export; a series has the name of its drive, fan or sensor on the overview (`seriesDriveName`, `pwmLabel`) |
