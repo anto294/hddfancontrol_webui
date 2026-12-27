@@ -587,10 +587,25 @@ h2[data-icon] .icon {
   overflow-wrap: anywhere;
 }
 
+/* The links have some room around them for the finger, which is not to move them nor make their line higher. */
 .banner-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.2rem 1rem;
+  margin: -0.2rem;
+}
+
+/* What can be done stands at the end of the line, where there is room for both. */
+.banner-body:has(> .banner-actions) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 1.5rem;
+}
+
+.banner-body:has(> .banner-actions) > p {
+  flex: 1 1 24rem;
+  margin: 0;
 }
 
 button.ack {

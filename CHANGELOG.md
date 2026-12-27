@@ -46,6 +46,7 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **In Settings the bar at the bottom has only Save and apply**, and covers less of a phone.
   **Back to environment variables** is at the top, beside where the settings come from, and
   only when there are saved ones; **Guided setup** is in the header, as in every tab.
+- **An alert takes one line where there is room**, with what can be done at its end.
 
 ### Fixed
 
