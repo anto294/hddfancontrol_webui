@@ -1179,6 +1179,47 @@ process.stdout.write(JSON.stringify(out));
 
 
 @pytest.mark.skipif(NODE is None, reason="needs node")
+def test_a_slider_is_there_only_while_it_can_be_moved() -> None:
+    """In manual control, and not while the web UI has the fans at full speed for safety; otherwise a bar shows the speed."""
+    program = function_source("fans.js", "renderFansState") + function_source("fans.js", "showSlider") + """
+const range = { disabled: false, hidden: false };
+const bar = { toggleAttribute: (name, on) => { bar[name] = on; } };
+const line = { querySelector: (selector) => (selector === ".bar" ? bar : range) };
+const nodes = {};
+globalThis.$ = (id) => (nodes[id] ||= {});
+globalThis.t = (key) => key;
+globalThis.document = { querySelectorAll: () => [line] };
+globalThis.state = { hardware: { drives: [] } };
+const out = [[false, false], [true, false], [true, true]].map(([manual, safety]) => {
+  state.status = { manual, mode: manual ? "manual" : "running", read_only: false, fans: { safety, safety_reason: "" }, pwm_test: { running: false } };
+  renderFansState();
+  return [range.disabled, range.hidden, bar.hidden];
+});
+process.stdout.write(JSON.stringify(out));
+"""
+    assert run_node(program) == [[True, True, False], [False, False, True], [True, True, False]]
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node")
+def test_the_results_of_a_pwm_test_show_once_there_are_some() -> None:
+    """Before the first test there is no empty table, with a button that does nothing."""
+    program = function_source("fans.js", "renderPwmTest") + """
+const nodes = {};
+globalThis.$ = (id) => (nodes[id] ||= { replaceChildren: () => {}, append: () => {} });
+globalThis.t = globalThis.pwmLabel = (text) => text;
+globalThis.headRow = globalThis.row = () => ({});
+const none = { running: false, paths: [], results: {}, current: null, stopped_by: "" };
+const out = [none, { ...none, running: true, paths: ["pwm1"] }, { ...none, paths: ["pwm1"], results: { pwm1: { status: "done", start: 90, stop: 70 } } }].map((test) => {
+  globalThis.state = { status: { read_only: false, pwm_test: test } };
+  renderPwmTest();
+  return [$("pwmtest-results-card").hidden, $("pwmtest-use").disabled];
+});
+process.stdout.write(JSON.stringify(out));
+"""
+    assert run_node(program) == [[True, True], [False, True], [False, False]]
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node")
 def test_the_risk_of_a_drive_in_words() -> None:
     """The rate, how it compares, and the chance that a hard drive still works, each under its time; an SSD has its years of wear."""
     program = language_source("en") + "".join(

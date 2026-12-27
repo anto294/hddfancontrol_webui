@@ -17,9 +17,17 @@ function renderFansState() {
   $("manual-safety").hidden = !status.fans.safety;
   const reason = status.fans.safety_reason;
   $("manual-safety").textContent = reason === "stale" ? t("fans.safety_stale") : reason === "error" ? t("fans.safety_error") : t("fans.safety");
-  for (const input of document.querySelectorAll("#fan-list input[type=range]")) {
-    input.disabled = !status.manual || status.fans.safety;
+  for (const line of document.querySelectorAll("#fan-list .fan-line")) {
+    line.querySelector("input[type=range]").disabled = !status.manual || status.fans.safety;
+    showSlider(line);
   }
+}
+
+// A slider that cannot be moved is no slider: out of manual control a bar shows the speed.
+function showSlider(line) {
+  const range = line.querySelector("input[type=range]");
+  range.hidden = range.disabled;
+  line.querySelector(".bar").toggleAttribute("hidden", !range.disabled);
 }
 
 function sendPwm(path, value) {
@@ -58,6 +66,7 @@ function fanLine(pwm) {
       el("small", { class: "muted", text: ltr(pwm.path) }),
     ),
     range,
+    bar(0, "fan"),
     el("span", { class: "pct" }),
     el("span", { class: "rpm" }),
   );
@@ -115,6 +124,8 @@ function renderFans() {
         line.querySelector(".pct").textContent = fmtPct(pwm.value);
       }
       range.disabled = !manual || (state.status && state.status.fans.safety);
+      line.querySelector(".bar").replaceWith(bar(pwm.value === null ? 0 : pwm.value / 255, "fan"));
+      showSlider(line);
       line.querySelector(".rpm").textContent = fmtRpm(pwm.rpm);
       const badge = line.querySelector(".badge");
       badge.textContent = configured.has(pwm.path) ? t("fans.configured") : "";
@@ -165,6 +176,7 @@ function renderPwmTest() {
   const test = state.status.pwm_test;
   $("pwmtest-start").disabled = test.running || state.status.read_only;
   $("pwmtest-cancel").disabled = !test.running;
+  $("pwmtest-results-card").hidden = !test.paths.length; // no test since the start
   const table = $("pwmtest-results");
   table.replaceChildren(headRow(t("fans.output"), t("pwmtest.status"), t("settings.start"), t("settings.stop")));
   for (const path of test.paths) {
