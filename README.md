@@ -253,6 +253,7 @@ The web UI watches for:
 - a chosen fan that stops: 0 RPM for 2 minutes while its PWM value is well over its stop value (only fans that were seen turning, even before a restart, so a connector without a speed sensor never counts);
 - SMART saying that a monitored drive is failing, or reporting a problem (an attribute under its threshold only in the past is shown on the drive card, not raised);
 - a drive that is monitored, or that the fans follow, and is no longer on the host; or a monitored drive whose SMART data cannot be read;
+- a drive the fans follow that says 0 °C and nothing else for 2 minutes after the start: a RAID card or a USB enclosure hides its temperature, or it has no sensor, and the fans take it for cold however hot it gets;
 - a chosen fan that turns 15 % slower than it used to at the same PWM, which is how worn bearings show before the fan stops (the baseline is the first week of the fan's history, taken once that history is two weeks old, so `HISTORY_DAYS` must be 14 or more);
 - drive temperatures that stop coming in, or an error in fan control itself, which put every fan at full speed;
 - a chosen fan whose PWM value cannot be written for 2 minutes, so it is not controlled (the error is in the alert);

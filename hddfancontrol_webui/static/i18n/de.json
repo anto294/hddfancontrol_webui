@@ -431,6 +431,7 @@
   "alert.fans_missing": "Der Lüfterchip ist nicht mehr zu finden, daher werden diese Lüfter nicht gesteuert: {fans}. Wähle sie in den Einstellungen neu aus.",
   "alert.drive_missing": "{drive} ist nicht mehr auf dem Host: ausgesteckt, defekt oder vom Controller abgemeldet. Prüfe es oder archiviere bzw. lösche es im Tab Laufwerke.",
   "alert.fan_drive_missing": "{drive} steuert die Lüfter und ist nicht mehr auf dem Host: ausgesteckt, defekt oder vom Controller abgemeldet. Die Lüfter laufen mit voller Drehzahl, die anderen Laufwerke werden weiter gemessen. Prüfe es oder entferne es in den Einstellungen aus den Laufwerken, die die Lüfter steuern.",
+  "alert.drive_no_temp": "{drive} meldet immer 0 °C: Es hat keinen Temperatursensor, oder sein Controller (etwa eine RAID-Karte) verbirgt ihn. Für die Lüfter gilt es als kalt, egal wie heiß es wird. Entferne es in den Einstellungen aus den Laufwerken, die die Lüfter steuern, oder wähle zusätzlich einen anderen Temperatursensor mit Bereich und klicke auf „Zur Kenntnis genommen, ausblenden“.",
   "alert.smart_error": "{drive}: Die SMART-Daten können nicht gelesen werden ({error}).",
   "settings.curve_now": "Wärmstes Laufwerk jetzt: {temp}",
   "settings.backup": "Sicherung",

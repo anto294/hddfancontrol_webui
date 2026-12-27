@@ -657,6 +657,19 @@ too, but the charts, the highest temperature of the summary and the wear of the 
 lose by it. The samples that wait are not merged into the answers: whoever reads writes them
 first, so that there is one place to read from, and nothing can tell them apart. (2026-12-27)
 
+**A drive that always says 0 °C is told, and the fans are left alone** (alert `drive_no_temp`).
+Why: that is what smartctl says of the volume of a RAID card (Dell PERC, LSI MegaRAID and HP
+among them, in the outputs that their owners posted) and of some USB enclosures and sticks, and
+hddfancontrol takes it as it is. For the fans that is a cold drive: when they follow no other,
+they stay at their minimum for good, and nothing said so. Full speed, as for a drive that is
+gone, would be safe but wrong: that drive never had a temperature, so the fans would run at full
+speed for ever, in a machine that has worked like that for months, after an update. Only its
+owner knows what else tells how hot that drive is: the alert says to take it out of the drives
+that control the fans, or to add a sensor with a range. A reading of 0 alone proves nothing in a
+cold garage, so one of any other value, ever since the start, rules it out. The alert waits 2
+minutes and not longer, so that a note taken on it holds over a restart (`NOTE_GRACE_S`).
+(2026-12-27)
+
 **The CSV of the history is sent while it is read, one series at a time.** The gateway
 passes it on in pieces too. Why: both processes built it whole. With 8 drives and 6 fans,
 a month (27 MB of text) took the core from 51 to 255 MB and the gateway from 59 to 109,

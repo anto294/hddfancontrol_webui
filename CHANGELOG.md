@@ -15,6 +15,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   all. With 8 drives and 6 fans the disk gets about 400 MB of writes a day, and 70 MB when
   they are written every 5 minutes: a USB stick or an SD card lasts longer. A power cut loses
   the values not written yet.
+- **An alert names a drive that always says 0 °C.** The volume of a RAID card does, and so do
+  some USB enclosures. The fans take such a drive for cold, however hot it gets, and
+  stay at their minimum when they follow no other. The alert says what to do in **Settings**;
+  the fans are controlled as before.
 
 ### Fixed
 

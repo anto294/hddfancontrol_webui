@@ -59,6 +59,7 @@ KIND_SAFETY = "safety"
 KIND_FANS_MISSING = "fans_missing"
 KIND_DRIVE_MISSING = "drive_missing"
 KIND_FAN_DRIVE_MISSING = "fan_drive_missing"
+KIND_DRIVE_NO_TEMP = "drive_no_temp"
 KIND_SMART_ERROR = "smart_error"
 KIND_FAN_WEAR = "fan_wear"
 KIND_FAN_UNWRITABLE = "fan_unwritable"
@@ -72,6 +73,7 @@ KINDS = (
     KIND_FANS_MISSING,
     KIND_DRIVE_MISSING,
     KIND_FAN_DRIVE_MISSING,
+    KIND_DRIVE_NO_TEMP,
     KIND_SMART_ERROR,
     KIND_FAN_WEAR,
     KIND_FAN_UNWRITABLE,

@@ -431,6 +431,7 @@
   "alert.fans_missing": "O chip das ventoinhas não é mais encontrado, por isso estas ventoinhas não são controladas: {fans}. Escolha-as de novo em Configurações.",
   "alert.drive_missing": "{drive} não está mais no host: removido, com defeito ou derrubado pela controladora. Verifique-o, ou arquive-o ou exclua-o na aba Discos.",
   "alert.fan_drive_missing": "{drive}, que comanda as ventoinhas, não está mais no host: removido, com defeito ou derrubado pela controladora. As ventoinhas giram no máximo, e os outros discos continuam sendo medidos. Verifique-o ou, em Configurações, tire-o dos discos que comandam as ventoinhas.",
+  "alert.drive_no_temp": "{drive} sempre marca 0 °C: não tem sensor de temperatura, ou a controladora dele (uma placa RAID, por exemplo) o esconde. Para as ventoinhas ele está frio, por mais que esquente. Em Configurações, tire-o dos discos que comandam as ventoinhas, ou escolha também outro sensor de temperatura com uma faixa e marque este alerta como visto.",
   "alert.smart_error": "{drive}: não foi possível ler os dados SMART ({error}).",
   "settings.curve_now": "Disco mais quente agora: {temp}",
   "settings.backup": "Backup",
