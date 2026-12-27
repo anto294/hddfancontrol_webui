@@ -1316,9 +1316,11 @@ images, nor for the actions, which are pinned by their commit. (2026-12-27)
 catalogue.** TrueNAS makes it from the `x-portals` part of the YAML of a Custom App (its
 middleware does so from 24.10 to 27, read in the source), which Docker Compose ignores, and
 Unraid from the labels `net.unraid.docker.webui` and `net.unraid.docker.icon`, which a
-container has from its image. Rejected: an app of the TrueNAS catalogue and a template for
-Unraid's Community Applications, kept elsewhere and to be brought up to date at every release,
-for a button. (2026-12-27)
+container has from its image. TrueNAS does it only when a Custom App is created: an edit of the
+YAML saves the part and makes no button (`update_internal` in its `crud.py` leaves custom apps
+out, seen on 27.0.1 too), so the README says to install the app again. Rejected: an app of the
+TrueNAS catalogue and a template for Unraid's Community Applications, kept elsewhere and to be
+brought up to date at every release, for a button. (2026-12-27)
 
 **Conflicting pull requests are labelled on a schedule, not by `pull_request_target`.**
 `conflicts.yml` runs at every push to `main` and every six hours. Why: since December

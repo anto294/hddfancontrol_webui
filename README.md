@@ -118,7 +118,9 @@ Only one program can drive a fan. If something else sets the speed of the same f
 2. Go to **Apps → Discover Apps → ⋮ → Install via YAML**, name the app `hddfancontrol`, and paste [docker-compose.yml](docker-compose.yml) with the `./config` volume changed to your dataset (`/mnt/tank/apps/hddfancontrol:/config`).
 3. Press **Web UI** on the card of the app, or open `https://<truenas>:28462`, and accept the self-signed certificate. The first visit asks for the **setup code**, which is in the logs of the app (**Apps → hddfancontrol → Logs**, the last line with `FIRST SETUP`), then for a username and a password.
 
-Keep the `stop_grace_period: 60s` of the example. When the app stops, the web UI first gives the fans back to the chip, then stops the daemons and its web server, and that can take longer than Docker's default of 10 seconds. If your app was installed from an older YAML without it, go to **Apps → hddfancontrol → Edit**, add the line under `init: false`, and save. The `x-portals` part at the end of the example makes the **Web UI** button: add it in the same way.
+Keep the `stop_grace_period: 60s` of the example. When the app stops, the web UI first gives the fans back to the chip, then stops the daemons and its web server, and that can take longer than Docker's default of 10 seconds. If your app was installed from an older YAML without it, go to **Apps → hddfancontrol → Edit**, add the line under `init: false`, and save.
+
+The `x-portals` part at the end of the example makes the **Web UI** button. TrueNAS reads it only when an app is created, not when you edit its YAML. For the button in an app that you already have, copy its YAML, delete the app, and install it again with the YAML and that part: the settings stay in your dataset.
 
 If the web UI says it cannot load a kernel module (for example `nct6775`), TrueNAS has the module but the container cannot load it. Load it on the host once:
 

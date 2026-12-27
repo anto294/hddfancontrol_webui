@@ -24,10 +24,16 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   to set a fan speed. The image now has `ipmitool`; `BMC=false` turns it
   off. The hardware support request carries what the web UI knows of the
   BMC: model, firmware, configuration, who drives the fans, every sensor.
-- **The app opens from TrueNAS and Unraid.** On TrueNAS its card has a **Web UI** button, with the
-  last lines of the new `docker-compose.yml`: add them to the YAML of an app that you already
-  have (**Apps → hddfancontrol → Edit**). On Unraid the **WebUI** entry of the container and its
-  icon come with the image.
+
+## [0.19.0] - 2026-12-27
+
+### Added
+
+- **The app opens from TrueNAS and Unraid.** On TrueNAS the card of a new app has a **Web UI**
+  button, from the last lines of the new `docker-compose.yml`. TrueNAS reads them only when an app
+  is created: for the button in one that you already have, copy its YAML, delete the app, and
+  install it again with the YAML and those lines. The settings stay in your dataset. On Unraid the
+  **WebUI** entry of the container and its icon come with the image.
 - **Two-factor login.** In **Security**, scan a QR code with an authenticator app: from then on the
   login asks for its code too, so a stolen password alone lets nobody in. Ten recovery codes let
   you in without the phone. It works with `WEBUI_USERNAME` and `WEBUI_PASSWORD` as well.
@@ -1665,7 +1671,8 @@ First release.
   `RESTORE_FAN_SETTINGS` is on by default: when hddfancontrol stops, the fans
   get their previous settings back instead of running at full speed.
 
-[Unreleased]: https://github.com/anto294/hddfancontrol_webui/compare/v0.18.0...main
+[Unreleased]: https://github.com/anto294/hddfancontrol_webui/compare/v0.19.0...main
+[0.19.0]: https://github.com/anto294/hddfancontrol_webui/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/anto294/hddfancontrol_webui/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/anto294/hddfancontrol_webui/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/anto294/hddfancontrol_webui/compare/v0.15.0...v0.16.0
