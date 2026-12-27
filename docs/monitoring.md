@@ -24,8 +24,9 @@ write that fails is tried again at the next look, with the samples taken meanwhi
 can be read all the same. Each write changes a page
 of every series, however few samples it brings. On ext4, 8 drives and 6 fans come to 400 MB of
 writes a day every 30 s, 69 MB every 5 minutes, 34 MB every 15 and 22 MB every hour. The
-temperature log of hddfancontrol is written at every measure all the same: 56 MB a day with 8
-drives and the usual 20 s.
+temperature log of hddfancontrol, which is written at every measure, is in memory
+([Measuring](fan-control.md#measuring)); where it is in `/config`, 56 MB a day come on top with
+8 drives and the usual 20 s.
 
 The tables are `series(kind, name)` and `samples(series, ts, value)`. A query averages
 into at most `HISTORY_MAX_POINTS` (600) buckets per series, so a chart of a year is as
@@ -239,6 +240,7 @@ now fails is sent as failing, and shows even if the warning was taken note of.
 | `smart_failing`, `smart_warning`, `smart_error` | The SMART verdict, worrying attributes, or SMART that cannot be read |
 | `drive_missing` | A monitored drive gone from `/dev` |
 | `fan_drive_missing` | The same for a drive that the fans follow, monitored or not: they are at full speed ([fan control](fan-control.md#a-drive-that-is-gone)), and it has to be taken out of their drives before it can be archived. Not with `/sys` read only, where nobody drives them |
+| `fan_drive_left_out` | The same with `LEAVE_OUT_DEAD_DRIVES`: the fans go on with the other drives. Also of a drive that is there and does not answer any more, which nobody can tell without that option ([fan control](fan-control.md#a-drive-that-is-gone)) |
 | `drive_no_temp` | A drive that the fans follow has said 0 °C at every reading since the start, for `ZERO_SECONDS` (120 s) or more: its controller hides its temperature, as for the volume of a RAID card or in some USB enclosures, or it has no sensor. The fans take it for cold, however hot it gets ([why it is only told](decisions.md#data)). A drive that has said anything else once has a sensor, and is never named; a null says nothing. Not urgent: it has been so since the drive was chosen |
 | `fans_missing` | The chip of a chosen fan is gone (often a kernel update) |
 | `sensors_missing` | An extra temperature sensor of the settings is not on the host, or gives no temperature that can be read (`missing_hwmons`): it is not measured, and while it has a range the fans run at full speed. Not urgent: nothing is left without cooling |
@@ -304,7 +306,7 @@ networks (`10/8`, `192.168/16`, `fc00::/7`…) stay allowed.
   only when its kind is urgent (the kinds below).
 - **Quiet hours** (`notify_quiet`, local time): only the urgent kinds (`drive_hot`,
   `safety`, `smart_failing`, `fans_missing`, `fan_unwritable`, `drive_missing`,
-  `fan_drive_missing`) go out;
+  `fan_drive_missing`, `fan_drive_left_out`) go out;
   the rest is held and sent as one message when the quiet hours end.
 - **Summary** (`notify_summary`): the drives and fans in one message. The time of the
   last one is kept in `meta`, and in memory while it cannot be saved, like those of the

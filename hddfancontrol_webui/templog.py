@@ -12,11 +12,13 @@ from waking drives or sending them a second stream of SMART commands.
 
 Only the end of the file is read, and only when it changed, so this costs
 the same however long the file gets. The history lives in the database
-(history.py), not here.
+(history.py), not here: the log is in memory where there is a place for it
+(storage.memory_dir), and is emptied before it gets large there.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import math
@@ -113,14 +115,35 @@ def drop_old_logs(path: Path) -> int:
 
 
 # ---------------------------
+#   forget_logs
+# ---------------------------
+def forget_logs(path: Path) -> int:
+    """Delete the log at path and those of the days before, and their folder once it is empty; return how many. Blocking.
+
+    Up to 0.18.0 they were always in /config: nobody reads them there any
+    more once the log is in memory.
+    """
+    names = re.compile(rf"{re.escape(path.stem)}(?:_[0-9]{{8}}\.jsonl\.gz|{re.escape(path.suffix)})")
+    if not path.parent.is_dir():
+        return 0
+    logs = [file for file in path.parent.iterdir() if names.fullmatch(file.name)]
+    for file in logs:
+        file.unlink(missing_ok=True)
+    with contextlib.suppress(OSError):  # something else is there
+        path.parent.rmdir()
+    return len(logs)
+
+
+# ---------------------------
 #   TempLog
 # ---------------------------
 class TempLog:
     """Follow the newest sample of the log."""
 
-    def __init__(self, path: Path) -> None:
-        """Follow this file."""
+    def __init__(self, path: Path, room: int | None = None) -> None:
+        """Follow this file, and empty it once it has room bytes: a file in memory (None: one on a disk, never emptied)."""
         self.path = path
+        self._room = room
         self._key: tuple[int, int] | None = None
         self._latest: dict[str, Any] | None = None
         # The inode and the size the file had at the last fence(): what comes before belongs to an earlier run.
@@ -191,7 +214,23 @@ class TempLog:
         sample = self._read_last(info.st_size, begin)
         if sample is not None:
             self._latest = sample
+            if self._room is not None and info.st_size >= self._room:
+                self._empty()
         return self._latest
+
+    def _empty(self) -> None:
+        """Give back the memory of the lines that were read. The lock is held.
+
+        hddfancontrol only appends (O_APPEND), so it goes on at the
+        beginning of the file. A line that it writes right now is lost: the
+        next one comes an interval later, long before the last is too old.
+        """
+        try:
+            os.truncate(self.path, 0)
+        except OSError as err:
+            _LOGGER.warning("Cannot empty %s: %s", self.path, err)
+            return
+        self._fence = (self._fence[0], 0)
 
     def _read_last(self, size: int, begin: int) -> dict[str, Any] | None:
         """Read the last complete line of the file, from begin on."""

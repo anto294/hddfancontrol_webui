@@ -25,7 +25,7 @@ from hddfancontrol_webui import web as web_module
 from hddfancontrol_webui.alerts import Alerts
 from hddfancontrol_webui.bays import Bays
 from hddfancontrol_webui.bmc import Bmc
-from hddfancontrol_webui.const import BMC_PWM, HISTORY_MAX_HOURS, VERSION
+from hddfancontrol_webui.const import BMC_PWM, HEADER_PROGRAM, HISTORY_MAX_HOURS, VERSION
 from hddfancontrol_webui.fancontrol import FanController, PwmWriter
 from hddfancontrol_webui.hardware import Hardware
 from hddfancontrol_webui.history import History
@@ -152,6 +152,15 @@ async def test_status_and_health(make_client: ClientMaker) -> None:
     assert status["mode"] == "waiting"
     assert status["checks"] == []  # filled at start by __main__ (checks.py)
     assert status["update"] is None  # no UpdateCheck (CHECK_UPDATES=false)
+
+
+async def test_a_program_is_no_open_page(make_client: ClientMaker, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One that asks for the status with the access token does not keep manual control alive once the last page is closed."""
+    client = await make_client()
+    seen: list[bool] = []
+    monkeypatch.setattr(Supervisor, "touch_manual", lambda self: seen.append(True))
+    assert (await client.get("/api/status", headers={HEADER_PROGRAM: "yes"})).status == 200 and seen == []
+    assert (await client.get("/api/status")).status == 200 and seen == [True]
 
 
 async def test_status_while_every_thread_hangs(make_client: ClientMaker, hang_threads: HangThreads) -> None:

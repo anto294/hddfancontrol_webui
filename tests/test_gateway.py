@@ -12,6 +12,7 @@ import signal
 import socket
 import threading
 import time
+import types
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -22,21 +23,25 @@ import yarl
 from aiohttp import web
 from aiohttp.test_utils import TestClient
 
+from hddfancontrol_webui import auth as auth_module
 from hddfancontrol_webui import gateway as gateway_module
+from hddfancontrol_webui import twofactor
 from hddfancontrol_webui.auth import AuthStore
-from hddfancontrol_webui.const import HEADER_CLIENT, HEADER_USER
+from hddfancontrol_webui.const import HEADER_CLIENT, HEADER_PROGRAM, HEADER_USER, LOGIN_CODE
 from hddfancontrol_webui.gateway import (
     AUTH,
     LOGINS,
     PASSWORD_CHECKS,
     SETUP,
     LoginLimiter,
+    ResetCode,
     allowed,
     create_gateway,
     host_allowed,
     parse_allow,
     parse_hosts,
 )
+from hddfancontrol_webui.twofactor import app_code
 
 FETCH = {"X-Requested-With": "fetch"}
 CREDENTIALS = {"WEBUI_USERNAME": "anto", "WEBUI_PASSWORD": "a-long-password"}
@@ -291,7 +296,10 @@ async def test_a_body_that_is_no_form_is_refused(make_gateway: GatewayMaker) -> 
     forms: tuple[tuple[Client, str, str, dict[str, Any]], ...] = (
         (setup.client, "POST", "/api/setup", {"code": "x", "username": "a", "password": "b"}),
         (gw.client, "POST", "/api/login", dict(GOOD)),
-        (gw.client, "PUT", "/api/auth", {"username": "a", "password": "b", "current": "c"}),
+        (gw.client, "PUT", "/api/auth", {"username": "a", "password": "b", "current": "c", "code": "d"}),
+        (gw.client, "PUT", "/api/reset", {"username": "a", "password": "b", "code": "c"}),
+        (gw.client, "POST", "/api/auth/token", {"current": "a", "code": "b"}),
+        (gw.client, "PUT", "/api/auth/two-factor", {"code": "a"}),
     )
     for client, method, path, form in forms:
         for body in ([], "text", 5, *({**form, key: value} for key in form for value in (5, None, [], {}))):
@@ -540,6 +548,346 @@ async def test_change_credentials(make_gateway: GatewayMaker, tmp_path: Path, mo
     client.session.cookie_jar.clear()
     assert (await client.put("/api/auth", json=body, headers=FETCH)).status == 401
     assert any("Credentials changed" in line for line in gw.lines)
+
+
+class Phone:
+    """The app on the phone, and the clock of the NAS, which goes on by a step at every code."""
+
+    def __init__(self) -> None:
+        """Nothing scanned yet."""
+        self.now, self.secret = 1_800_000_000.0, ""
+
+    def time(self) -> float:
+        """What the NAS takes for the time."""
+        return self.now
+
+    monotonic = time
+
+    def code(self) -> str:
+        """The next code that the app shows."""
+        self.now += 30
+        return app_code(base64.b32decode(self.secret), int(self.now) // 30)
+
+
+@pytest.fixture
+def phone(monkeypatch: pytest.MonkeyPatch) -> Phone:
+    """A phone whose app has what the page shows as a QR code."""
+    phone = Phone()
+    monkeypatch.setattr(twofactor, "time", phone)
+    return phone
+
+
+async def said(answer: Awaitable[Any], status: int = 200) -> Any:
+    """The document of an answer with this status; of an error, its code."""
+    response = await answer
+    assert response.status == status, await response.text()
+    data = await response.json()
+    return data if status == 200 else data["error"]
+
+
+async def turn_on(client: Client, phone: Phone) -> list[str]:
+    """Turn the two-factor login on, as the page does; return the recovery codes."""
+    begun = await said(client.post("/api/auth/two-factor", json={"current": GOOD["password"]}, headers=FETCH))
+    phone.secret = begun["secret"]
+    assert begun["secret"] in begun["address"] and len(begun["qr"]) == len(begun["qr"][0]) >= 41 and begun["time"] > 0
+    recovery: list[str] = (await said(client.put("/api/auth/two-factor", json={"code": phone.code()}, headers=FETCH)))[
+        "recovery"
+    ]
+    return recovery
+
+
+@pytest.mark.parametrize("from_env", [True, False])
+async def test_the_two_factor_login(make_gateway: GatewayMaker, tmp_path: Path, phone: Phone, from_env: bool) -> None:
+    """With credentials of either kind: turned on with a code of the app, asked for at every login, turned off with one."""
+    gateway = await make_gateway(CREDENTIALS if from_env else {})
+    client, auth = gateway.client, gateway.client.app[AUTH] if gateway.client.app else None
+    assert auth is not None
+    if not from_env:
+        auth.set_credentials(GOOD["username"], GOOD["password"], "")
+    assert (await said(client.get("/api/auth")))["two_factor"] == {"enabled": False}
+    await said(client.post("/api/login", json=GOOD, headers=FETCH))
+    other = auth.new_session()
+    wrong = client.post("/api/auth/two-factor", json={"current": "wrong"}, headers=FETCH)
+    assert await said(wrong, 400) == "wrong_password"
+    recovery = await turn_on(client, phone)
+    state = await said(client.get("/api/auth"))
+    assert state["two_factor"] == {"enabled": True, "since": int(phone.now), "recovery": 10} and state["token"] is None
+    assert not auth.session_valid(other) and (await client.get("/api/status")).status == 200  # this one goes on
+    for again in (
+        client.post("/api/auth/two-factor", json={}, headers=FETCH),
+        client.put("/api/auth/two-factor", json={"code": "1"}, headers=FETCH),
+    ):
+        assert await said(again, 409) == "two_factor_on"
+    # The login: nothing tells which part was wrong, but the log.
+    client.session.cookie_jar.clear()
+    assert await said(client.get("/api/auth")) == {
+        "enabled": True,
+        "source": "environment" if from_env else "file",
+        "username": "",
+        "two_factor": {"enabled": True},
+    }
+    assert await said(client.post("/api/login", json=GOOD, headers=FETCH), 401) == "code_required"
+    for body in (
+        {**GOOD, "code": "000000"},
+        {**GOOD, "password": "wrong", "code": phone.code()},
+        {**GOOD, "username": "x", "code": recovery[0]},
+    ):
+        assert await said(client.post("/api/login", json=body, headers=FETCH), 401) == "wrong_code_or_credentials"
+    warnings = [line for line in gateway.lines if "right password with a wrong code" in line]
+    assert len(warnings) == 1 and (await client.get("/api/status")).status == 401
+    code = phone.code()
+    await said(client.post("/api/login", json={**GOOD, "code": code}, headers=FETCH))
+    assert (await client.get("/api/status")).status == 200
+    client.session.cookie_jar.clear()
+    assert (
+        await said(client.post("/api/login", json={**GOOD, "code": code}, headers=FETCH), 401) == "wrong_code_or_credentials"
+    )
+    await said(client.post("/api/login", json={**GOOD, "code": recovery[0]}, headers=FETCH))
+    logins = [line for line in gateway.lines if line.startswith("Login of anto")]
+    assert "recovery" not in logins[-2] and "with a recovery code, 9 left" in logins[-1]
+    # Every change of the login: with the password and a code.
+    changes = [("POST", "/api/auth/recovery"), ("POST", "/api/auth/two-factor/off"), ("POST", "/api/auth/token")]
+    for method, url in changes if from_env else (*changes, ("PUT", "/api/auth")):
+        new = {"username": "new", "password": "another-password"} if method == "PUT" else {}
+        for proof, error in (
+            ({"current": GOOD["password"]}, "code_required"),
+            ({"current": GOOD["password"], "code": "000000"}, "wrong_code"),
+            ({"current": "wrong", "code": phone.code()}, "wrong_password"),
+            ({"current": 1}, "invalid_document"),
+        ):
+            assert await said(client.request(method, url, json={**new, **proof}, headers=FETCH), 400) == error, (url, proof)
+        client.app[LOGINS]._failures.clear()  # ten by now
+    if not from_env:
+        # New credentials that cannot be used do not use the code up.
+        short = {"username": "anto", "password": "short", "current": GOOD["password"], "code": phone.code()}
+        assert await said(client.put("/api/auth", json=short, headers=FETCH), 400) == "password_too_short"
+        await said(client.put("/api/auth", json={**short, "password": GOOD["password"]}, headers=FETCH))
+    proof = {"current": GOOD["password"], "code": phone.code()}
+    codes = (await said(client.post("/api/auth/recovery", json=proof, headers=FETCH)))["recovery"]
+    assert len(codes) == 10 and not set(codes) & set(recovery)
+    assert (await said(client.get("/api/auth")))["two_factor"]["recovery"] == 10
+    off = client.post("/api/auth/two-factor/off", json={**proof, "code": codes[3]}, headers=FETCH)
+    assert (await said(off))["two_factor"] == {"enabled": False, "since": None, "recovery": 0}
+    assert await said(client.post("/api/auth/recovery", json={}, headers=FETCH), 409) == "two_factor_off"
+    client.session.cookie_jar.clear()
+    await said(client.post("/api/login", json=GOOD, headers=FETCH))
+    log = "\n".join(gateway.lines)
+    assert phone.secret not in log and not any(code in log for code in (*recovery, *codes))
+    for line in ("turned on", "turned off", "New recovery codes"):
+        assert line in log
+
+
+async def test_a_two_factor_login_that_was_not_confirmed(make_gateway: GatewayMaker, phone: Phone) -> None:
+    """A wrong code of the app, or one that comes too late: it stays off, and the login as it was."""
+    client = (await make_gateway(CREDENTIALS)).client
+    await said(client.post("/api/login", json=GOOD, headers=FETCH))
+    assert await said(client.put("/api/auth/two-factor", json={"code": "123456"}, headers=FETCH), 400) == "two_factor_expired"
+    begun = await said(client.post("/api/auth/two-factor", json={"current": GOOD["password"]}, headers=FETCH))
+    phone.secret = begun["secret"]
+    assert await said(client.put("/api/auth/two-factor", json={"code": "nonsense"}, headers=FETCH), 400) == "wrong_code"
+    assert await said(client.put("/api/auth/two-factor", json={"code": 1}, headers=FETCH), 400) == "invalid_document"
+    code = phone.code()
+    phone.now += 3600
+    assert await said(client.put("/api/auth/two-factor", json={"code": code}, headers=FETCH), 400) == "two_factor_expired"
+    assert (await said(client.get("/api/auth")))["two_factor"]["enabled"] is False
+    client.session.cookie_jar.clear()
+    await said(client.post("/api/login", json=GOOD, headers=FETCH))
+
+
+async def test_too_many_wrong_codes(make_gateway: GatewayMaker, phone: Phone, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Somebody knows the password and guesses the code: from then on only a recovery code lets the owner in."""
+    monkeypatch.setattr(twofactor, "MAX_FAILURES", 2)
+    client = (await make_gateway(CREDENTIALS)).client
+    await said(client.post("/api/login", json=GOOD, headers=FETCH))
+    recovery = await turn_on(client, phone)
+    for _ in range(2):
+        await said(client.post("/api/login", json={**GOOD, "code": "000000"}, headers=FETCH), 401)
+    assert await said(client.post("/api/login", json={**GOOD, "code": phone.code()}, headers=FETCH), 403) == "code_locked"
+    body = {"current": GOOD["password"], "code": phone.code()}
+    assert await said(client.post("/api/auth/two-factor/off", json=body, headers=FETCH), 400) == "code_locked"
+    await said(client.post("/api/login", json={**GOOD, "code": recovery[0]}, headers=FETCH))
+    await said(client.post("/api/login", json={**GOOD, "code": phone.code()}, headers=FETCH))
+
+
+async def test_programs_and_the_two_factor_login(make_gateway: GatewayMaker, phone: Phone) -> None:
+    """The access token reads, and nothing else; a password alone is a way around the second step no more."""
+    gateway = await make_gateway(CREDENTIALS)
+    client = gateway.client
+    basic = {"Authorization": "Basic " + base64.b64encode(b"anto:a-long-password").decode()}
+    assert (
+        await said(client.post("/api/auth/token", json={"current": GOOD["password"]}, headers={**FETCH, **basic}), 401)
+        == "unauthorized"
+    )
+    await said(client.post("/api/login", json=GOOD, headers=FETCH))
+    made = await said(client.post("/api/auth/token", json={"current": GOOD["password"]}, headers=FETCH))
+    recovery = await turn_on(client, phone)
+    assert (await said(client.get("/api/auth")))["token"] == made["created"]
+    client.session.cookie_jar.clear()
+    pages = len(gateway.seen)
+    bearer = {"Authorization": f"Bearer {made['token']}"}
+    as_password = {"Authorization": "Basic " + base64.b64encode(f"x:{made['token']}".encode()).decode()}
+    for headers in (bearer, as_password):
+        for url in ("/metrics", "/api/status"):
+            assert (await client.get(url, headers=headers)).status == 200
+        assert await said(client.put("/api/settings", json={}, headers={**headers, **FETCH}), 403) == "token_read_only"
+        # Nothing about the login with it: it takes a session.
+        for method, url in (("POST", "/api/auth/token"), ("DELETE", "/api/auth/token"), ("POST", "/api/auth/two-factor/off")):
+            assert await said(client.request(method, url, json={}, headers={**headers, **FETCH}), 403) == "token_read_only"
+        assert (await said(client.get("/api/auth", headers=headers)))["username"] == ""
+    gateway.lines.clear()
+    for url in ("/metrics", "/api/status"):
+        assert await said(client.get(url, headers=basic), 401) == "token_required"
+    assert (
+        await client.get("/", headers=basic, allow_redirects=False)
+    ).status == 302  # a proxy may add credentials of its own
+    assert len(gateway.lines) == 1 and "need the access token" in gateway.lines[0]
+    assert (await client.get("/metrics", headers={"Authorization": "Bearer nonsense"})).status == 401
+    # The core learns that it is no open page (manual control ends with the last one), and nothing else.
+    seen = [record["headers"] for record in gateway.seen]
+    assert all((HEADER_PROGRAM in headers) is (n >= pages) for n, headers in enumerate(seen))
+    assert len(seen) == pages + 4 and "Authorization" not in seen[-1]
+    await said(client.post("/api/login", json={**GOOD, "code": recovery[0]}, headers=FETCH))
+    assert (await said(client.delete("/api/auth/token", headers=FETCH)))["token"] is None
+    client.session.cookie_jar.clear()
+    assert (await client.get("/metrics", headers=bearer)).status == 401
+
+
+@pytest.mark.parametrize("from_env", [True, False])
+async def test_a_login_that_nobody_can_pass_is_reset(
+    make_gateway: GatewayMaker, phone: Phone, from_env: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With a code that only the log of the container has: new credentials, and no second step nor token any more."""
+    gateway = await make_gateway(CREDENTIALS if from_env else {})
+    client = gateway.client
+    assert client.app is not None
+    auth = client.app[AUTH]
+    if from_env:
+        assert await said(client.post("/api/reset", headers=FETCH), 409) == "auth_from_env"  # nothing to reset
+    else:
+        assert await said(client.post("/api/reset", headers=FETCH), 409) == "setup_required"
+        auth.set_credentials(GOOD["username"], GOOD["password"], "")
+    await said(client.post("/api/login", json=GOOD, headers=FETCH))
+    await said(client.post("/api/auth/token", json={"current": GOOD["password"]}, headers=FETCH))
+    await turn_on(client, phone)
+    client.session.cookie_jar.clear()
+    gateway.lines.clear()
+    body = {"username": "new", "password": "another-password", "code": "0000-0000-0000-0000"}
+    assert await said(client.put("/api/reset", json=body, headers=FETCH), 401) == "wrong_reset_code"  # nobody asked yet
+    for _ in range(3):  # whoever asks again gets no other code, and no other line in the log
+        assert await said(client.post("/api/reset", headers=FETCH)) == {"ok": True}
+    asked = [line for line in gateway.lines if line.startswith("LOGIN RESET")]
+    found = LOGIN_CODE.search(asked[0])
+    assert len(asked) == 1 and found is not None and "127.0.0.1" in asked[0]
+    assert ("two-factor login off" in asked[0]) is from_env
+    code = found.group()
+    if not from_env:
+        assert (
+            await said(client.put("/api/reset", json={**body, "password": "short", "code": code}, headers=FETCH), 400)
+            == "password_too_short"
+        )
+    assert await said(client.put("/api/reset", json={**body, "code": 1}, headers=FETCH), 400) == "invalid_document"
+    state = await said(client.put("/api/reset", json={**body, "code": f" {code.upper()} "}, headers=FETCH))
+    assert state["two_factor"]["enabled"] is False
+    if from_env:
+        assert (await client.get("/api/status")).status == 401  # the login is asked for, with the old password
+        await said(client.post("/api/login", json=GOOD, headers=FETCH))
+    else:
+        assert (await client.get("/api/status")).status == 200 and state["username"] == "new"
+        client.session.cookie_jar.clear()
+        assert await said(client.post("/api/login", json=GOOD, headers=FETCH), 401) == "wrong_credentials"
+        await said(client.post("/api/login", json={"username": "new", "password": "another-password"}, headers=FETCH))
+    assert (await said(client.get("/api/auth")))["token"] is None
+    assert await said(client.put("/api/reset", json={**body, "code": code}, headers=FETCH), 401) == "wrong_reset_code"  # once
+    assert any("Login reset:" in line for line in gateway.lines)
+
+
+@pytest.mark.parametrize("from_env", [True, False])
+async def test_who_tried_many_passwords_can_still_reset_the_login(
+    make_gateway: GatewayMaker, phone: Phone, from_env: bool
+) -> None:
+    """That is how somebody who forgot the password gets there. Wrong codes fill no log, and do not end the right one."""
+    gateway = await make_gateway(CREDENTIALS if from_env else {})
+    client = gateway.client
+    assert client.app is not None
+    if not from_env:
+        client.app[AUTH].set_credentials(GOOD["username"], GOOD["password"], "")
+    await said(client.post("/api/login", json=GOOD, headers=FETCH))
+    await turn_on(client, phone)
+    client.session.cookie_jar.clear()
+    for _ in range(gateway_module.LOGIN_MAX_FAILURES):
+        await said(client.post("/api/login", json={**GOOD, "code": "forgotten"}, headers=FETCH), 401)
+    blocked = client.post("/api/login", json={**GOOD, "code": phone.code()}, headers=FETCH)
+    assert await said(blocked, 429) == "too_many_attempts"
+    await said(client.post("/api/reset", headers=FETCH))
+    found = LOGIN_CODE.search(gateway.lines[-1])
+    assert found is not None
+    lines = len(gateway.lines)
+    new = {"username": "new", "password": "another-password"}
+    for _ in range(30):
+        wrong = client.put("/api/reset", json={**new, "code": "0000-0000-0000-0000"}, headers=FETCH)
+        assert await said(wrong, 401) == "wrong_reset_code"
+    assert len(gateway.lines) == lines
+    await said(client.put("/api/reset", json={**new, "code": found.group()}, headers=FETCH))
+    client.session.cookie_jar.clear()
+    await said(client.post("/api/login", json=GOOD if from_env else new, headers=FETCH))  # blocked no more
+
+
+def test_the_code_of_a_reset_ends(monkeypatch: pytest.MonkeyPatch) -> None:
+    """After a quarter of an hour, or once used, never for the wrong ones; then another one can be asked for."""
+    now = 1000.0
+    monkeypatch.setattr(gateway_module, "time", types.SimpleNamespace(monotonic=lambda: now))
+    reset = ResetCode()
+    assert not reset.check("") and not reset.check("0000-0000-0000-0000")
+    code = reset.ask()
+    assert code is not None and LOGIN_CODE.fullmatch(code) and reset.ask() is None and reset.check(code)
+    now += gateway_module.RESET_S
+    assert not reset.check(code)
+    second = reset.ask()
+    assert second is not None and second != code
+    assert not any(reset.check("0000-0000-0000-0000") for _ in range(1000)) and reset.check(second)
+    reset.used()
+    assert not reset.check(second) and reset.ask() is not None
+
+
+async def test_what_changes_the_login_can_fail(
+    make_gateway: GatewayMaker, phone: Phone, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A disk that is full: the answer says so, and nothing changed."""
+    client = (await make_gateway(CREDENTIALS)).client
+    await said(client.post("/api/login", json=GOOD, headers=FETCH))
+    begun = await said(client.post("/api/auth/two-factor", json={"current": GOOD["password"]}, headers=FETCH))
+    phone.secret = begun["secret"]
+
+    def full(*_args: Any) -> None:
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(twofactor, "write_atomic", full)
+        patch.setattr(auth_module, "write_atomic", full)
+        patch.setattr(auth_module.AccessToken, "remove", full)
+        assert await said(client.put("/api/auth/two-factor", json={"code": phone.code()}, headers=FETCH), 500) == "save_failed"
+        assert (
+            await said(client.post("/api/auth/token", json={"current": GOOD["password"]}, headers=FETCH), 500) == "save_failed"
+        )
+        assert await said(client.delete("/api/auth/token", headers=FETCH), 500) == "save_failed"
+    assert (await said(client.get("/api/auth")))["two_factor"]["enabled"] is False
+    await said(client.put("/api/auth/two-factor", json={"code": phone.code()}, headers=FETCH))
+
+
+async def test_a_new_first_setup_forgets_the_second_step(make_gateway: GatewayMaker, phone: Phone) -> None:
+    """Whoever deleted the credentials by hand may have lost the phone too."""
+    client = (await make_gateway({})).client
+    assert client.app is not None
+    auth, setup = client.app[AUTH], client.app[SETUP]
+    code = setup.code
+    auth.set_credentials(GOOD["username"], GOOD["password"], "")
+    await said(client.post("/api/login", json=GOOD, headers=FETCH))
+    await turn_on(client, phone)
+    auth._file = None  # as after a restart without the file
+    state = await said(client.post("/api/setup", json={**GOOD, "code": code}, headers=FETCH))
+    assert state["two_factor"]["enabled"] is False
+    client.session.cookie_jar.clear()
+    await said(client.post("/api/login", json=GOOD, headers=FETCH))
 
 
 async def test_wrong_current_password_counts_as_a_wrong_login(

@@ -31,8 +31,10 @@ force (`restore_notify_url`), another value replaces it, an empty one clears it,
 value that still holds the mask but is not it is refused (`notify_url_masked`). It may write only `/config/web` (credentials, its self-signed certificate).
 Root never writes in or follows anything inside that folder.
 
-The rest of `/config` must be root's alone: the core trusts the settings, the fans'
-state (`pwm-state.json`) and the temperature log it finds there. A `/config` the
+The rest of `/config` must be root's alone: the core trusts the settings and the fans'
+state (`pwm-state.json`) it finds there. The temperature log is as sensitive, since cold
+samples would turn the safety rules off: in memory it has a folder that only root can enter,
+never in a place where another user could swap it (`storage.memory_dir`). A `/config` the
 gateway could write (its own, its group's, or everyone's, even with the sticky bit,
 which protects only names that already exist) is given to root and closed at start
 (`_close_config`). When the host refuses (NFS with `root_squash`, an ACL), there is no
@@ -92,7 +94,9 @@ The gateway's middlewares run in this order:
    send `X-Forwarded-Proto`, it says so and stays where it is.
 5. **`authentication`**: without credentials only the setup works (with the one-time
    code from the log); then a session cookie (`SECURE_COOKIE` over HTTPS, `PLAIN_COOKIE`
-   over plain HTTP: [why two](decisions.md#security)) or HTTP Basic. `LoginLimiter` refuses
+   over plain HTTP: [why two](decisions.md#security)), the [access token](#the-access-token),
+   which only reads, or HTTP Basic, which the [two-factor login](#the-two-factor-login)
+   turns off. `LoginLimiter` refuses
    an address after 10 failures in 15 minutes (`LOGIN_MAX_FAILURES`, `LOGIN_WINDOW`) and
    allows one check at a time per address. An IPv6 /64 that sent as many is only slowed
    down (every address of it waits 2 s, doubled for every 10 more failures, at most
@@ -112,10 +116,11 @@ The gateway's middlewares run in this order:
    NAS could otherwise keep manual control alive with an `<img>` of `/api/status`.
 
 Then the gateway answers its own endpoints (`/api/login`, `/api/logout`, `/api/setup`,
-`/api/auth`) and pages, or forwards `/api/…` and `/metrics` to the core with
-`forward`. It **builds the core's headers from scratch**: only `Content-Type`,
-`Accept`, and its own `X-Webui-User` and `X-Webui-Client`. A client therefore cannot
-forge who it is. An answer without a length (the CSV of the history) is passed on in
+`/api/reset`, `/api/auth` and what is under it) and pages, or forwards `/api/…` and
+`/metrics` to the core with `forward`. It **builds the core's headers from scratch**: only
+`Content-Type`, `Accept`, and its own `X-Webui-User`, `X-Webui-Client` and, on a request
+with the access token, `X-Webui-Program`. A client therefore cannot forge who it is. An
+answer without a length (the CSV of the history) is passed on in
 pieces of `PIECE_BYTES` (64 KB), never held whole; when the core stops in the middle, the
 connection is closed without the end of the answer, so the browser does not take a part
 of the file for the whole.
@@ -142,6 +147,69 @@ once the new hash is written (`end_all_sessions`), never in the thread that comp
 it, where a request of a stolen session running at the same moment could put its
 session back. Credentials can
 never be removed: an installation must not go back to "open for setup".
+
+Every change of the login (`_proven`) needs a session, the current password and, with the
+two-factor login on, a code: a session may be stolen, or left open on somebody's desk. No
+program can make one, with a password or with the token (`_session_only`).
+
+### The two-factor login
+
+`twofactor.py`, off until somebody turns it on in the **Security** tab. The login then needs a
+code of an app too: TOTP (RFC 6238), 6 digits, 30 s, SHA-1, which every app understands. It
+works with credentials of either kind, so it has a file of its own,
+`/config/web/two-factor.json` (mode 0600). The secret has to be there as it is, since every
+code is computed from it.
+
+- **Turning it on** takes two steps: the page shows the secret, as a QR code, a link for an app
+  on the same device and a text, and it counts only once a code of the app has confirmed it, or
+  a secret that never got there would lock the owner out. The page also says when the clock of the
+  NAS and the one of the browser are more than 20 s apart. Every other session ends.
+- **The QR code** is drawn by `qr.py`, in the gateway: no service of others sees the secret. For
+  each version it can make, codes were compared module by module with those of `qrencode`
+  and read back with `zbar`.
+- **A code is worth one login.** The time step of the last one is kept in the file, and no code up
+  to it is taken again, also after a restart. Codes of the step before and after are taken too
+  (`STEPS_OFF`), for a clock that is a little off. A disk that is full, or does not answer within
+  `USED_PATIENCE_S` (2 s), keeps nobody out: the use of the code is noted in memory first, and
+  only a restart would forget it.
+- **Ten recovery codes** (49 bits each) are shown once, when it is turned on. Each lets in once in
+  the place of a code of the app; they are kept as scrypt hashes. New ones take the place of all.
+- **What was wrong is not told.** With a wrong password or a wrong code the answer is the same
+  (`wrong_code_or_credentials`), and takes the same time, since both are always checked
+  (`TwoFactor.check`): whoever tries passwords does not learn that one is right. The log does say
+  it, as a warning: a right password with a wrong code is somebody who knows the password.
+- **Guessing.** Besides the limits of `LoginLimiter`, `MAX_FAILURES` (100) wrong codes in a row
+  with the right password end the codes of the app: 100 tries are worth 0.03 %. A recovery code
+  still lets in, and the count begins again.
+- **No way around it.** HTTP Basic is refused, without a look at the password (`token_required`).
+  A file that is there and cannot be read lets nobody in: damaging it must not turn the second
+  step off.
+
+### The access token
+
+What reads `/metrics` or the API without a browser can have a token (`AccessToken`,
+`/config/web/token.json`) in the place of the password: `Authorization: Bearer hfc_…`, or as the
+password of HTTP Basic with any username. It only reads: any request but a GET gets 403
+`token_read_only`. There is one, of 256 random bits, kept as a SHA-256 hash, since nobody
+guesses it, and shown only when it is made. A new password does not end it: a new token does, or
+**Delete it**. The core is told that the request is a program's (`X-Webui-Program`): it is no open
+page, and does not keep manual control alive.
+
+### A login that nobody can pass
+
+A forgotten password, a phone that is lost with the recovery codes. **Forgot the password** in the
+login page (`POST /api/reset`) writes a one-time code in the log, like that of the setup: 64
+bits, for 15 minutes (`RESET_S`). With it (`PUT /api/reset`) one sets new credentials; the
+two-factor login is turned off, the token deleted and every session ended, since somebody else may
+have had them. Credentials that come from the environment stay: only the second step goes. The code
+is worth nothing to whoever cannot read the log of the container, so anybody on the network may ask
+for one, and gets no more than a line in it, one for each code. It is taken from an address that is
+blocked for its wrong passwords too, and however many wrong codes came before
+([why](decisions.md#security)).
+
+The page shows the log too, to every session and to the token. So `LogBuffer` keeps the codes of
+the gateway (`LOGIN_CODE`) out of it: they go to stdout alone, which is `docker logs` or the
+journal.
 
 ## TLS
 
@@ -220,4 +288,5 @@ source, as root on the host. `tests/test_packaging.py` checks all of this.
 
 Dependabot proposes the new versions of the base images, of the Python packages, of the
 build tools and of the GitHub Actions, each once it has been out for a week (`cooldown` in
-`dependabot.yml`; [why](decisions.md#branches-and-images)).
+`dependabot.yml`; [why](decisions.md#branches-and-images)). One that closes a known hole in a
+Python package comes at once.

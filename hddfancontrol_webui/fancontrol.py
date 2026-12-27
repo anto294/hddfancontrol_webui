@@ -46,7 +46,7 @@ import os
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
@@ -745,6 +745,14 @@ def _sysfs_number(text: str | None) -> bool:
 
 
 # ---------------------------
+#   _stale_after
+# ---------------------------
+def _stale_after(settings: Settings) -> float:
+    """How old the newest sample may get before nobody trusts it any more, in seconds."""
+    return max(3 * float(settings.interval_s), 120.0)
+
+
+# ---------------------------
 #   FanController
 # ---------------------------
 @dataclass
@@ -806,6 +814,8 @@ class FanController:
         self._newest: tuple[str, float] = ("", 0.0)
         # An extra sensor with a range, or a drive of the settings, is not measured (start_control): full speed.
         self._sensor_lost = self._drive_lost = False
+        # The fans that follow only drives that were left out (start_control): these alone at full speed.
+        self._unguided: frozenset[str] = frozenset()
 
     @property
     def active(self) -> bool:
@@ -817,7 +827,17 @@ class FanController:
         """The outputs whose last write failed: their chip may be gone, or elsewhere (Supervisor.recheck_fans)."""
         return list(self._unwritable)
 
-    def start_control(self, settings: Settings, sensor_lost: bool = False, drive_lost: bool = False) -> None:
+    def blind(self, settings: Settings) -> bool:
+        """Whether there is no sample, or the newest is too old to trust, whatever the control does, or if there is none."""
+        return self._stale(self._latest(), _stale_after(settings))
+
+    def start_control(
+        self,
+        settings: Settings,
+        sensor_lost: bool = False,
+        drive_lost: bool = False,
+        unguided: Collection[str] = (),
+    ) -> None:
         """Drive the configured fans in the mode of the settings (curve or auto).
 
         With sensor_lost, an extra sensor with a range is not in the samples
@@ -825,9 +845,13 @@ class FanController:
         it would ask for is unknown, and it counts as asking for full speed.
         So does a drive of the settings that is not on the host (drive_lost):
         one that its controller dropped may go on turning, and get hot.
+        unguided are the fans whose own drives were all left out, when the
+        others may go on without such a drive (LEAVE_OUT_DEAD_DRIVES): what
+        these need is as unknown.
         """
         self._settings = settings
         self._sensor_lost, self._drive_lost = sensor_lost, drive_lost
+        self._unguided = frozenset(unguided)
         self.mode = settings.control_mode
         self.error = None
         self._lost = None
@@ -1069,7 +1093,7 @@ class FanController:
     async def _run_control(self, settings: Settings) -> None:
         """Every interval, read the temperatures and set the speed of each fan."""
         interval = float(settings.interval_s)
-        stale_after = max(3 * interval, 120.0)
+        stale_after = _stale_after(settings)
         min_speed = settings.min_fan_speed_prct / 100
         controllers = {p.path: PiController(settings.target_temp, settings.drive_temp_max, min_speed) for p in settings.pwms}
         started = time.monotonic()
@@ -1095,6 +1119,11 @@ class FanController:
             self._log("WARNING: an extra sensor with a temperature range is missing: fans at full speed until it is back")
         if self._drive_lost:
             self._log("WARNING: a drive that the fans follow is missing: fans at full speed until it is back")
+        if self._unguided:
+            self._log(
+                "WARNING: every drive that these fans follow was left out: at full speed until one is back: "
+                + ", ".join(sorted(self._unguided))
+            )
         while True:
             try:
                 self._refresh_names()
@@ -1164,7 +1193,7 @@ class FanController:
                     before = self.auto.speeds.get(pwm.path, 1.0)
                     speed = max(wanted, before - MAX_DECREASE_PER_STEP)
                 # The drives and the extra sensors each ask for a speed: the higher one wins.
-                speed = max(speed, sensor)
+                speed = 1.0 if pwm.path in self._unguided else max(speed, sensor)
                 speeds[pwm.path] = speed
                 self._write(pwm, speed)
             self.auto.hottest = max(temps.values()) if temps else None
@@ -1183,7 +1212,7 @@ class FanController:
         stays usable to find out which fan is which before the drives are
         chosen.
         """
-        stale_after = max(3 * float(settings.interval_s), 120.0)
+        stale_after = _stale_after(settings)
         started = time.monotonic()
         self._temps = DriveTemps(NULL_HOLD_INTERVALS * float(settings.interval_s))
         while True:

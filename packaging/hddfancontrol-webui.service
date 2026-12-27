@@ -42,6 +42,9 @@ ProtectHostname=true
 SystemCallArchitectures=native
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 PrivateTmp=true
+# In memory: the temperature log, which is written all the time.
+RuntimeDirectory=hddfancontrol-webui
+RuntimeDirectoryMode=0700
 ProtectHome=true
 ProtectSystem=full
 ProtectControlGroups=true

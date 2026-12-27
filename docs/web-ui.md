@@ -194,8 +194,12 @@ the steps of the guided setup. SVG keeps its colours by itself.
 | Settings | Everything of `settings.json`, folded sections, a cron composer for each schedule, backup; at the top where the settings come from and, when there is a file to delete (`settingsSaved`), **Back to environment variables** |
 | IPMI | Only with a BMC (experimental, [bmc.md](bmc.md)) |
 | PWM test | Start and stop values of the fans, once a test has run |
-| Security | Credentials |
+| Security | Credentials; the two-factor login, turned on with a QR code (`qrCode`, always dark on white) and a code of the app, and its recovery codes, shown once; the access token for programs. The fields of a code (`.with-code`) are there only when the login asks for one |
 | Logs | The last lines of every source |
+
+The login page (`login.js`) is four forms in one: the first setup, the login, with the code of the app or a
+recovery code when it asks for one, and the reset with a code of the log, for new credentials or, when those come from
+the environment, to turn the two-factor login off.
 
 The notification address comes masked (`•••` for its token, password, ntfy topic or the path of a JSON webhook):
 the field shows it so, with a note, and sends it back unchanged to keep it; a click

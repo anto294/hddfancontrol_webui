@@ -11,8 +11,10 @@ from tests.simulation import BREAKS, HOURS, RULES, Report, live_all
 # Always the same lives, so that a change is never blamed for what a new random one would have found before it too:
 # python -m tests.simulation looks further.
 SEEDS = range(1, 9)
-# With a mistake in the code, a life in which each of them shows within two days, and where to give up.
-BROKEN_SEED, BROKEN_HOURS = 12, 200.0
+# With a mistake in the code, a life in which each of them shows within two days, and where to give up. One with
+# LEAVE_OUT_DEAD_DRIVES for the rule that is only about it.
+BROKEN_SEED, BROKEN_HOURS = 69, 200.0
+OTHER_SEEDS = {"unguided": 46}
 
 
 @dataclass
@@ -28,7 +30,7 @@ class Lives:
 def lives() -> Lives:
     """Live them all at once, a process each."""
     sound = [(seed, HOURS, None) for seed in (*SEEDS, SEEDS[0])]
-    broken = [(BROKEN_SEED, BROKEN_HOURS, rule) for rule in RULES]
+    broken = [(OTHER_SEEDS.get(rule, BROKEN_SEED), BROKEN_HOURS, rule) for rule in RULES]
     reports = list(live_all([*sound, *broken]))
     return Lives(
         dict(zip(SEEDS, reports, strict=False)), reports[len(SEEDS)], dict(zip(RULES, reports[len(sound) :], strict=True))

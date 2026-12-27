@@ -25,7 +25,7 @@ services:
       - ./config:/config # settings, labels, history, credentials
       - /lib/modules:/lib/modules:ro # to load the sensor chip module
       - /dev:/dev:ro # to see the drives by their stable names
-    tmpfs:
+    tmpfs: # in memory: the temperature log, written at every measure
       - /tmp:rw,noexec,nosuid,nodev,size=16m
     environment:
       # Without credentials, the first visit asks for the setup code written
@@ -54,3 +54,11 @@ services:
     # 16 MB scrypt, the daemons and smartctl: room to spare, so the kernel
     # never has to kill the core that drives the fans.
     mem_limit: 256m
+
+# The "Web UI" button of the app on TrueNAS. Docker Compose ignores this part.
+x-portals:
+  - name: Web UI
+    scheme: https # http with ENABLE_TLS=false
+    host: 0.0.0.0 # the address of the NAS
+    port: 28462
+    path: /

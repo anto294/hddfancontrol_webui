@@ -219,8 +219,9 @@ database and ended it, in a container again and again, and the gateway's folder 
 `/tmp` had no room either. Tried with the image of 0.17.0 and a `/config` of 4 MB filled to
 the end. Whatever the start needs of `/config` or of a temporary folder now has a way to go
 on without, and `tests/test_core.py` starts the whole core on a `/config` that cannot be
-written. The fans are at full speed meanwhile: hddfancontrol ends when it cannot write its
-log, and without a sample nobody knows how hot the drives are. (2026-12-26)
+written. The fans were at full speed meanwhile: hddfancontrol ends when it cannot write its
+log, and without a sample nobody knows how hot the drives are. (2026-12-26) That log is in
+memory now, and they follow the drives ([Data](#data)). (2026-12-27)
 
 **A start of fan control that fails is tried again until it works.** `startup` waits 5 s,
 then twice as long up to a minute. Why: an error there was logged once and the fans
@@ -462,6 +463,25 @@ supervisor looks for the drives itself, every `PLACE_PERIOD`. It waited for hddf
 end, at the fifth probe that failed: with an interval of ten minutes the fans went on for
 most of an hour by the last temperature of a drive that was gone, while the alert said from
 the first minute that they were at full speed. (2026-12-26)
+
+**`LEAVE_OUT_DEAD_DRIVES` lets the fans go on without a dead drive.** Off by default, and read
+from the environment alone. Why: until a new drive arrives, which takes days, a NAS at home is as
+loud as it can be, and whoever is away cannot take the dead one out of the settings. Why not the
+default: the reasons above still hold, since less is known than before; and why not in the page:
+it weakens a safety rule, so it is a choice of whoever sets the container up, made once and
+knowingly. It covers a drive that is there and does not answer as well as one that is gone,
+because a dying drive goes through both, and full speed would come back with the second. A fan
+that follows no other drive stays at full speed: nothing says what it needs. The alert goes out
+all the same. (2026-12-27)
+
+**Which drive does not answer is found by asking each one alone.** (`answers.py`.) hddfancontrol
+is started with one drive at a time, and what it does tells. Why: it is the program that has to
+measure them, with six ways to do so and its own idea of what is an error. Rejected: its error
+messages, which are for people, change with a version, and do not always name the drive (`Unable
+to probe for drive state`); `smartctl`, which may read a drive that hddfancontrol cannot, or the
+other way round; a change to hddfancontrol that makes it go on, since its log has the same null
+for a drive that sleeps and for one that is dead, and the fans would slow down for either. None
+is left out unless another drive answers: otherwise the cause is not a drive. (2026-12-27)
 
 **The look of every minute checks where the chips are, not only what failed.** Why: a chip that
 changed number was found when a write to one of its fans failed. In manual control the next
@@ -782,6 +802,20 @@ restart with the disk still full sends that summary once more. (2026-12-25)
 `sdX`.** Why: `sdX` names can change at a reboot and would mix two drives' histories.
 (2026-11-16)
 
+**The temperature log is in memory.** (`storage.memory_dir`; in `/config` only on a host without
+a tmpfs.) Why: hddfancontrol writes a line at every measure, for ever, and nobody needs one of
+them after the next. In `/config` it was 56 MB of writes a day, which kept the disk awake and
+wore out a USB stick whatever `HISTORY_WRITE_S` said; and it was the only thing that the control
+of the fans needed of that disk. When it was full, hddfancontrol ended, and when it did not
+answer, it hung: every fan went to full speed, with all the drives cool. Now they follow the
+drives, and the page says that nothing is saved. It costs 256 KB of memory at most
+(`TEMP_LOG_ROOM`), since the core empties the log once it has read the last line. The kernel is
+asked what is in memory (`/proc/self/mountinfo`), because a name says nothing: without
+`--tmpfs /tmp`, the `/tmp` of a container is on the disk of the images. Docker gives every
+container `/dev/shm`, so there is a place nearly everywhere. Rejected: a pipe in the place of the
+file, because at each change of day hddfancontrol reads its log to compress it, and would wait
+for ever; the lines on its stdout, which are for people and have no fixed form. (2026-12-27)
+
 **hddfancontrol keeps one old temperature log.** (`--temp-log-max-files 1`; the older ones
 are deleted.) Why: without a limit it kept one file for each day, for ever, and nobody reads
 them: the history is in SQLite. And it numbers them from the newest: at each change of day it
@@ -956,6 +990,35 @@ fixed. The sticky bit does not make a folder closed: it does not stop new names.
 **No open first start.** Without credentials only the setup works, with a one-time code
 printed in the log; credentials can be changed, never removed. Why: someone who merely
 reaches the port must not be able to claim the installation. (0.8.0, 2026-11-17)
+
+**The two-factor login is TOTP, with a QR code drawn here.** Why TOTP: every authenticator app
+and password manager knows it, and it needs no Internet and no server of others, unlike a push
+message or an SMS. Not passkeys, for now: browsers allow them only over HTTPS with a certificate
+that they trust, and for a name, never an address, which a NAS on a LAN seldom has. Why our own
+QR code (`qr.py`): the secret must not pass through a service of others, and a library is one more
+dependency, in the image and in the tarball, for 200 lines that never change. (2026-12-27)
+
+**The login does not say which part was wrong.** One form for username, password and code, one
+error for all three, the same work whatever is wrong. Why: a page that asks for the code only
+after a right password tells whoever tries passwords that one is right. The price is a user who
+does not know which one to correct; the log says it. (2026-12-27)
+
+**With the two-factor login a password alone opens nothing, not even `/metrics`.** Programs get an
+access token that only reads. Why: HTTP Basic with the password would be a way around the second
+step, and a scraper cannot type a code. Why it only reads: it lies in the configuration of other
+programs, in clear text. Whoever drives the fans from a script (`PUT /api/manual/pwm`) has to do
+without the second step. (2026-12-27)
+
+**A lost login is reset with a code of the log.** Why: the log is what tells the owner from
+whoever only reaches the port, as for the first setup; before, the way was to delete
+`/config/web/auth.json` by hand, which few would find. Why anybody may ask for the code: nobody can
+be asked to log in for it, and it is worth nothing to who cannot read the log. Why no limit
+holds for it, neither that on wrong passwords nor one of its own: whoever forgot the password has
+tried many before asking, nobody guesses 64 bits in a quarter of an hour, and with a limit anybody
+could end the code of the owner. Why the page does not show it in its log: a session that was
+stolen would become the login. Rejected: an e-mail, which needs a server and an address; a
+variable that turns the second step off, which stays set. The file can still be deleted by hand:
+whoever can do that is root on the NAS anyway. (2026-12-27)
 
 **Private networks and LAN host names only, by default** (`WEBUI_ALLOW`,
 `WEBUI_HOSTS`). Why: a NAS web UI is a LAN service; the host check stops DNS rebinding
@@ -1244,8 +1307,18 @@ workflow that no longer starts. (2026-12-17)
 `dependabot.yml`; GitHub's own wait is 3 days). Why: a release that somebody tampered with is
 found out and withdrawn within days as a rule, and here it would end in an image that runs as
 root. A review of the new hash or commit does not see what is wrong with it if nobody knows
-yet. What closes a known hole need not wait: GitHub's alerts name it at once, and the update
-can be made by hand. (2026-12-27)
+yet. What closes a known hole does not wait: `cooldown` does not hold for Dependabot's
+security updates, on in the settings of the repository, which open a pull request at once,
+reviewed like any other. They cover the Python packages: GitHub gives no alert for the base
+images, nor for the actions, which are pinned by their commit. (2026-12-27)
+
+**The button that opens the web UI comes with the example and the image, not from a
+catalogue.** TrueNAS makes it from the `x-portals` part of the YAML of a Custom App (its
+middleware does so from 24.10 to 27, read in the source), which Docker Compose ignores, and
+Unraid from the labels `net.unraid.docker.webui` and `net.unraid.docker.icon`, which a
+container has from its image. Rejected: an app of the TrueNAS catalogue and a template for
+Unraid's Community Applications, kept elsewhere and to be brought up to date at every release,
+for a button. (2026-12-27)
 
 **Conflicting pull requests are labelled on a schedule, not by `pull_request_target`.**
 `conflicts.yml` runs at every push to `main` and every six hours. Why: since December

@@ -16,6 +16,7 @@ import pytest
 from hddfancontrol_webui import const, settings
 from hddfancontrol_webui.alerts import DECIMAL_COMMA
 from hddfancontrol_webui.gateway import CORE_TIMEOUT_S
+from hddfancontrol_webui.qr import matrix
 from hddfancontrol_webui.settings import NOTIFY_LANGUAGES, Settings, SettingsError, from_dict
 
 STATIC = Path(__file__).parent.parent / "hddfancontrol_webui" / "static"
@@ -231,7 +232,7 @@ def test_what_a_colour_says_is_seen_with_forced_colours() -> None:
     lines = dict(re.findall(r"(\.tabs button[^{]*) \{\s*border-bottom-color: (\w+);", block))
     assert lines == {".tabs button": "Canvas", '.tabs button[aria-selected="true"]': "Highlight"}
     kept = re.search(r"([^{}]+)\{\s*forced-color-adjust: none;", block)
-    assert kept is not None and [name.strip() for name in kept[1].split(",")] == [".legend i", ".wizard-steps li"]
+    assert kept is not None and [name.strip() for name in kept[1].split(",")] == [".legend i", ".wizard-steps li", ".qr svg"]
 
 
 def test_the_text_is_as_large_as_the_browser_is_set_to() -> None:
@@ -1272,3 +1273,69 @@ process.stdout.write(JSON.stringify([
         ["Chance it is still working", "1 year", "98.6 %", "3 years", "96.0 %", "5 years", "9 %"],
         ["about 11.3 years", "2.0–4.5 years", "Rated wear used up"],
     ]
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node")
+def test_the_qr_code_of_the_page_is_that_of_the_server() -> None:
+    """Every module where it belongs, dark on white, with the white edge of 4 modules that a reader needs."""
+    rows = matrix(
+        "otpauth://totp/hddfancontrol%3Aadmin%40nas.lan?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=hddfancontrol"
+    )
+    program = f"""
+const t = (key) => key;
+const svg = (tag, attrs = {{}}) => ({{ tag, attrs, children: [], append(...nodes) {{ this.children.push(...nodes); }} }});
+{function_source("security.js", "qrCode")}
+process.stdout.write(JSON.stringify(qrCode({json.dumps(rows)})));
+"""
+    node = run_node(program)
+    size = len(rows) + 8
+    back, front = node["children"]
+    assert node["attrs"]["viewBox"] == f"0 0 {size} {size}" and node["attrs"]["aria-label"] == "two_factor.qr"
+    assert back["attrs"] == {"width": size, "height": size, "fill": "#ffffff"} and front["attrs"]["fill"] == "#000000"
+    drawn = [["0"] * size for _ in range(size)]
+    runs = re.findall(r"M(\d+) (\d+)h(\d+)v1h-(\d+)z", front["attrs"]["d"])
+    for x, y, length, back_again in runs:
+        assert length == back_again
+        for i in range(int(length)):
+            drawn[int(y)][int(x) + i] = "1"
+    assert "".join(f"M{x} {y}h{n}v1h-{m}z" for x, y, n, m in runs) == front["attrs"]["d"]
+    assert ["".join(row[4:-4]) for row in drawn[4:-4]] == rows and not any("1" in row for row in (*drawn[:4], *drawn[-4:]))
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node")
+@pytest.mark.parametrize("encrypted", [True, False])
+def test_the_secret_is_copied_without_its_spaces(encrypted: bool) -> None:
+    """They are there to be read, and an app may not take them. Over plain HTTP, without a clipboard, it gets selected."""
+    program = f"""
+const t = (key) => key, copied = [], selected = [];
+const nodes = {{ "two-factor-secret": {{ textContent: "ABCD EFGH IJ" }}, "two-factor-result": {{ textContent: "wrong", className: "small error" }} }};
+const $ = (id) => nodes[id];
+const navigator = {"{ clipboard: { writeText: async (text) => { copied.push(text); } } }" if encrypted else "{}"};
+const document = {{ createRange: () => ({{ selectNodeContents: (node) => selected.push(node.textContent) }}) }};
+const getSelection = () => ({{ removeAllRanges() {{}}, addRange() {{}} }});
+{function_source("app.js", "copyText")}
+{function_source("security.js", "copySecret")}
+copySecret().then(() => process.stdout.write(JSON.stringify([copied, selected, nodes["two-factor-result"]])));
+"""
+    copied, selected, result = run_node(program)
+    assert (copied, selected) == ((["ABCDEFGHIJ"], []) if encrypted else ([], ["ABCD EFGH IJ"]))
+    # Under a wrong code of before, whose red does not stay.
+    assert result == {"textContent": "support.copied" if encrypted else "support.select", "className": "small ok"}
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node")
+def test_what_makes_the_two_factor_login_useless_is_told() -> None:
+    """A clock that is wrong, for which no code would be right, and a page that is not encrypted."""
+    program = f"""
+const t = (key, params = {{}}) => key + JSON.stringify(params);
+let location = {{ hostname: "nas.lan", protocol: "https:" }};
+{function_source("security.js", "twoFactorWarning")}
+const now = Date.now() / 1000;
+const seen = [twoFactorWarning(now + 5), twoFactorWarning(now - 90)];
+location = {{ hostname: "nas.lan", protocol: "http:" }};
+seen.push(twoFactorWarning(now));
+location = {{ hostname: "127.0.0.1", protocol: "http:" }};
+seen.push(twoFactorWarning(now));
+process.stdout.write(JSON.stringify(seen));
+"""
+    assert run_node(program) == ["", 'two_factor.clock{"seconds":90}', "two_factor.plain_http{}", ""]

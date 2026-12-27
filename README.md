@@ -53,6 +53,7 @@ Open `https://<host>:28462` (the certificate is self-signed: accept it once), ty
 - [Alerts](#alerts)
   - [Schedules](#schedules)
 - [Security](#security)
+  - [Two-factor login](#two-factor-login)
   - [HTTPS](#https)
   - [Behind a reverse proxy](#behind-a-reverse-proxy)
 - [Environment variables](#environment-variables)
@@ -71,7 +72,7 @@ Open `https://<host>:28462` (the certificate is self-signed: accept it once), ty
 - **Watch the drives.** SMART health, scheduled self-tests, what each drive is (NAS or desktop, CMR or SMR, how it is connected), and a map of the bays of the case with the drives in them.
 - **Know when something is wrong.** A hot drive, a stopped or worn fan, a SMART problem: a banner, a log line and, if you want, a message on your phone through ntfy, Gotify or a webhook.
 
-Also: spin-down of idle drives with hd-idle (reading their temperature and their SMART data wakes none of them), history charts from one hour to a year, names for fans and drives, settings backup, Prometheus metrics, a light and a dark theme, a phone layout, and eleven languages (English, Italian, Spanish, French, German, Brazilian Portuguese, Russian, Japanese, Chinese, Hindi, Arabic).
+Also: spin-down of idle drives with hd-idle (reading their temperature and their SMART data wakes none of them), history charts from one hour to a year, names for fans and drives, settings backup, a two-factor login, Prometheus metrics, a light and a dark theme, a phone layout, and eleven languages (English, Italian, Spanish, French, German, Brazilian Portuguese, Russian, Japanese, Chinese, Hindi, Arabic).
 
 <table>
   <tr>
@@ -105,7 +106,7 @@ Tried it on other hardware? Please send a [hardware report](https://github.com/a
 |---|---|
 | TrueNAS SCALE | [Custom App](#truenas-scale) (Docker): TrueNAS does not let you install packages on the host |
 | Proxmox VE | [Bare metal](#bare-metal) on the Proxmox host, or [Docker](#docker-compose) installed on the host. Not in a VM, nor in an unprivileged LXC container |
-| Unraid | [Docker](#docker-compose): a container with **Privileged** on, `/config` on `appdata` |
+| Unraid | [Docker](#docker-compose): a container with **Privileged** on, `/config` on `appdata`. Its **WebUI** entry and its icon come with the image |
 | OpenMediaVault | [Docker](#docker-compose) (the compose plugin) or [bare metal](#bare-metal) |
 | Debian, Ubuntu, Fedora, Arch, … | [Bare metal](#bare-metal) or [Docker](#docker-compose) |
 
@@ -115,9 +116,9 @@ Only one program can drive a fan. If something else sets the speed of the same f
 
 1. Create a dataset for the settings, for example `apps/hddfancontrol`. If your hard drives have to spin down, create it on a pool of SSDs (see [Spin-down](#spin-down)).
 2. Go to **Apps → Discover Apps → ⋮ → Install via YAML**, name the app `hddfancontrol`, and paste [docker-compose.yml](docker-compose.yml) with the `./config` volume changed to your dataset (`/mnt/tank/apps/hddfancontrol:/config`).
-3. Open `https://<truenas>:28462` and accept the self-signed certificate. The first visit asks for the **setup code**, which is in the logs of the app (**Apps → hddfancontrol → Logs**, the last line with `FIRST SETUP`), then for a username and a password.
+3. Press **Web UI** on the card of the app, or open `https://<truenas>:28462`, and accept the self-signed certificate. The first visit asks for the **setup code**, which is in the logs of the app (**Apps → hddfancontrol → Logs**, the last line with `FIRST SETUP`), then for a username and a password.
 
-Keep the `stop_grace_period: 60s` of the example. When the app stops, the web UI first gives the fans back to the chip, then stops the daemons and its web server, and that can take longer than Docker's default of 10 seconds. If your app was installed from an older YAML without it, go to **Apps → hddfancontrol → Edit**, add the line under `init: false`, and save.
+Keep the `stop_grace_period: 60s` of the example. When the app stops, the web UI first gives the fans back to the chip, then stops the daemons and its web server, and that can take longer than Docker's default of 10 seconds. If your app was installed from an older YAML without it, go to **Apps → hddfancontrol → Edit**, add the line under `init: false`, and save. The `x-portals` part at the end of the example makes the **Web UI** button: add it in the same way.
 
 If the web UI says it cannot load a kernel module (for example `nct6775`), TrueNAS has the module but the container cannot load it. Load it on the host once:
 
@@ -178,7 +179,7 @@ On bare metal, `sensors-detect --auto` does not run at start, because on a real 
 
 On the first start, with no drive and no fan chosen, the web UI opens the **guided setup**: follow it and you are done. You can open it again from the header at any time. To set things up by hand instead:
 
-1. **Security:** the first visit asks for the setup code of the container's log and creates the username and password (or set `WEBUI_USERNAME` and `WEBUI_PASSWORD`). Change them later in the **Security** tab.
+1. **Security:** the first visit asks for the setup code of the container's log and creates the username and password (or set `WEBUI_USERNAME` and `WEBUI_PASSWORD`). Change them later in the **Security** tab, where you can also turn on the [two-factor login](#two-factor-login).
 2. **Fans:** check that the **Fans** tab lists your fan chip and its PWM outputs. If it does not, see [Troubleshooting](#troubleshooting).
 3. **PWM test:** in **PWM test**, tick the outputs with a fan and start the test. Each fan stops and starts several times, for a few minutes per fan; then **Use these values in the settings** copies what the test found. The drives stay safe meanwhile: if one reaches its maximum, or the temperatures stop coming in, the test stops and the fans go back under control. The test of one fan never lasts more than 10 minutes.
 4. **Settings:** tick the drives and the fans, choose a mode and its temperatures, and **Save and apply**.
@@ -206,7 +207,7 @@ These hold in every mode, whatever the settings:
 - **A hot drive** puts its fans at full speed: at its maximum temperature, or at 65 °C (80 °C for an NVMe drive) even when its maximum is set higher. In manual control it puts every fan at full speed, until you leave manual control.
 - **Limits are capped.** Drive temperatures in the settings go up to 80 °C, and the limits of one drive up to 70 °C unless it is NVMe.
 - **No temperatures, full speed.** Temperatures that stop coming in, or hddfancontrol stopping, put every fan at full speed. In manual control this applies only when drives are chosen, so that you can find out which fan is which before choosing them.
-- **A drive that is gone, full speed.** When a drive that the fans follow is no longer on the host, every fan goes to full speed within a minute, until it is back or you take it out in **Settings**: a drive that was only dropped may still be getting hot. The other drives are measured all the same.
+- **A drive that is gone, full speed.** When a drive that the fans follow is no longer on the host, every fan goes to full speed within a minute, until it is back or you take it out in **Settings**: a drive that was only dropped may still be getting hot. The other drives are measured all the same. If you would rather have the fans go on with those, set `LEAVE_OUT_DEAD_DRIVES=true`: an alert tells you about the drive all the same, and a fan that follows no other one runs at full speed. It holds for a drive that is still there and no longer answers, too.
 - **A web UI that hangs, full speed.** If the program itself hangs, because of a disk that does not answer or an error of its own, a part of it that does nothing else puts the fans it controls at full speed within 40 seconds.
 - **A missing reading is held.** A drive whose temperature turns empty (asleep, or a failed probe during heavy I/O) keeps its last temperature for five checks.
 - **The fans go back.** When control ends, every PWM output gets its previous mode back, or stays at full speed with `RESTORE_FAN_SETTINGS=false`.
@@ -215,7 +216,7 @@ These hold in every mode, whatever the settings:
 
 hd-idle spins the chosen drives down after an idle time. One time applies to every drive, and the drive list of **Settings** can set another per drive, where 0 keeps that drive spinning. Drives that are not chosen are never spun down. Use `auto` as the command type when there are SAS drives, which do not know the usual `ata` (the guided setup chooses it then), and `scsi` for USB enclosures that do not pass ATA commands. A SAS drive goes in standby and wakes up by itself when something uses it, which takes some seconds.
 
-**Keep `/config` off the drives that have to sleep.** The web UI writes there all the time, the temperatures at every measure and the history, so the drive that holds it, and with it every drive of its pool, never becomes idle. An SSD or the system drive will do.
+**Keep `/config` off the drives that have to sleep.** The web UI writes the history there every 30 seconds, so the drive that holds it, and with it every drive of its pool, never becomes idle. An SSD or the system drive will do.
 
 ## History, SMART data and names
 
@@ -233,17 +234,18 @@ The web UI fits a phone screen, and can go on its home screen as an app: in Safa
 
 ## Prometheus and Grafana
 
-`/metrics` gives the state in the Prometheus text format: drive temperatures (and whether each drive sleeps), PWM and RPM of every fan, the speed fan control asks of each chosen fan, SMART state and warnings, alerts in force by kind, and whether the fans run at full speed for safety. It needs the username and password, as HTTP Basic credentials:
+`/metrics` gives the state in the Prometheus text format: drive temperatures (and whether each drive sleeps), PWM and RPM of every fan, the speed fan control asks of each chosen fan, SMART state and warnings, alerts in force by kind, and whether the fans run at full speed for safety. Make an access token for it in the **Security** tab: it only reads, and works with the two-factor login too.
 
 ```yaml
 scrape_configs:
   - job_name: hddfancontrol
     static_configs:
       - targets: ["truenas.lan:28462"]
-    basic_auth:
-      username: admin
-      password: your-password
+    authorization:
+      credentials: hfc_your-token
 ```
+
+Without the two-factor login, the username and password work too (`basic_auth`). A program that knows no other way can send the token as the password of HTTP Basic, with any username.
 
 ## Alerts
 
@@ -252,7 +254,7 @@ The web UI watches for:
 - a drive the fans follow at or above its maximum temperature (the alert ends 2 °C under it);
 - a chosen fan that stops: 0 RPM for 2 minutes while its PWM value is well over its stop value (only fans that were seen turning, even before a restart, so a connector without a speed sensor never counts);
 - SMART saying that a monitored drive is failing, or reporting a problem (an attribute under its threshold only in the past is shown on the drive card, not raised);
-- a drive that is monitored, or that the fans follow, and is no longer on the host; or a monitored drive whose SMART data cannot be read;
+- a drive that is monitored, or that the fans follow, and is no longer on the host, or, with `LEAVE_OUT_DEAD_DRIVES`, no longer answers; or a monitored drive whose SMART data cannot be read;
 - a drive the fans follow that says 0 °C and nothing else for 2 minutes after the start: a RAID card or a USB enclosure hides its temperature, or it has no sensor, and the fans take it for cold however hot it gets;
 - a chosen fan that turns 15 % slower than it used to at the same PWM, which is how worn bearings show before the fan stops (the baseline is the first week of the fan's history, taken once that history is two weeks old, so `HISTORY_DAYS` must be 14 or more);
 - drive temperatures that stop coming in, or an error in fan control itself, which put every fan at full speed;
@@ -283,9 +285,20 @@ The container runs privileged, because the fans and the drives need it, so the w
 - **Two processes.** The core, which drives the fans and the drives, runs as root and listens only on a Unix socket. The web server (the gateway) runs as an unprivileged user and passes on only the requests of a logged-in user.
 - **No open first start.** Creating the credentials needs a one-time code written in the container's log.
 - **Private networks and names of the LAN only**, by default: other addresses and other host names get a bare 403. [Behind a reverse proxy](#behind-a-reverse-proxy) with a public domain, set `WEBUI_HOSTS`; for other networks, `WEBUI_ALLOW`.
+- **A second step at the login**, if you turn it on: see [Two-factor login](#two-factor-login).
 - **Every change** needs a valid session, a header other sites cannot send and a matching origin, and goes to the audit log.
 
 To reach the web UI from outside your network, use a VPN, or a reverse proxy with HTTPS in your LAN. The details, and how to report a vulnerability, are in [SECURITY.md](SECURITY.md).
+
+### Two-factor login
+
+In **Security → Two-factor login**, enter your password and press **Turn it on**. Scan the QR code with an authenticator app (Aegis, 2FAS, Google Authenticator, a password manager…) and enter the code that it shows. From then on the login asks for a code too, also when the credentials come from `WEBUI_USERNAME` and `WEBUI_PASSWORD`. The codes depend on the time, so the clock of the NAS has to be right.
+
+**Keep the ten recovery codes** that the page shows at the end: each lets you in once without the phone. With the password and a code you can make new ones, or turn it all off.
+
+Programs that read `/metrics` or the API then need an **access token**, which you make in the same tab: a password alone is refused. The token only reads.
+
+**You forgot the password, or lost the phone and the recovery codes?** Press **Forgot the password, or lost the phone?** in the login page. A code appears in the log of the container, and only there (`docker logs hddfancontrol`; on TrueNAS **Apps → hddfancontrol → Logs**; on bare metal `sudo journalctl -u hddfancontrol-webui`): the last line with `LOGIN RESET`. With it, within 15 minutes, you choose a new username and password, and the two-factor login is off. Credentials set with `WEBUI_USERNAME` and `WEBUI_PASSWORD` stay as they are.
 
 ### HTTPS
 
@@ -369,10 +382,11 @@ The variables of **Web UI and access**, the advanced ones and `TZ` are read only
 | `TZ` | — | Time zone of the container (such as `Europe/Rome`, capital letters included), for the schedules |
 
 <details>
-<summary><b>Advanced</b>: the user of the web server, folders, programs, access log</summary>
+<summary><b>Advanced</b>: dead drives, the user of the web server, folders, programs, access log</summary>
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `LEAVE_OUT_DEAD_DRIVES` | `false` | When a drive that the fans follow is gone, or is there and no longer answers, let the fans go on with the others instead of running them all at full speed (see [Safety rules](#safety-rules)). Only for drives chosen one by one, not for an interface name such as `ata` |
 | `WEBUI_USER` | `hddfancontrol-webui` | User the gateway (the web server) runs as; when it does not exist, or is root or in root's group, the web UI does not start (an error in the log) and the fans are still controlled |
 | `CONFIG_DIR` | `/config` | Where settings, names, history and credentials are kept |
 | `WEBUI_ACCESS_LOG` | `false` | Log every HTTP request with the client's address, in the gateway's lines (the page polls every few seconds) |
@@ -384,7 +398,7 @@ The variables of **Web UI and access**, the advanced ones and `TZ` are read only
 
 ## Resource use
 
-The web UI is two Python processes with aiohttp, the core and the gateway, which use about 45 MB of memory each; a login briefly takes 16 MB more (scrypt), and hddfancontrol and hd-idle add a few MB. The compose example sets a 256 MB limit. The browser asks for data only while its tab is visible, the temperature log is read from its end only, and the history is written every 30 seconds in one transaction, or less often if you like (`HISTORY_WRITE_S`). The image is based on Alpine 3.25, with Python and aiohttp (3.14.5) from Alpine's own packages.
+The web UI is two Python processes with aiohttp, the core and the gateway, which use about 45 MB of memory each; a login briefly takes 16 MB more (scrypt), and hddfancontrol and hd-idle add a few MB. The compose example sets a 256 MB limit. The browser asks for data only while its tab is visible, the temperatures that hddfancontrol logs at every measure stay in memory (256 KB at most), and the history is written every 30 seconds in one transaction, or less often if you like (`HISTORY_WRITE_S`). The image is based on Alpine 3.25, with Python and aiohttp (3.14.5) from Alpine's own packages.
 
 ## Troubleshooting
 
@@ -392,11 +406,15 @@ The web UI is two Python processes with aiohttp, the core and the gateway, which
 
 **The log says the gateway could write `/config`.** The settings folder must be writable by root only, since the core trusts what it finds there. The web UI gives it to root and removes the write permission of group and others by itself (also from a folder with the sticky bit, such as mode 1777); when the host refuses (an ACL, NFS with root squash), the web UI does not start at all: the fans are still controlled, but the page is not served until the folder is fixed. Fix the permissions of the dataset (owner root, no write for others) and restart. Where the file system has no permissions at all (a Windows share open to everyone, a FAT or exFAT drive), the page is served, and a yellow banner says that the files are not protected: move `/config` to ext4, XFS, Btrfs or ZFS.
 
+**You cannot log in any more.** Reset the login with a code from the log of the container: see [Two-factor login](#two-factor-login). If the code of your app is refused and the password is right, the clock of the NAS may be wrong: use a recovery code.
+
 **It asks for the setup code again after every restart.** `/config` is on a file system without owners (FAT, exFAT, a Windows share), where the web UI cannot keep its credentials: they last until the next start, as the log says. Keep `/config` on ext4, XFS, Btrfs or ZFS, or set `WEBUI_USERNAME` and `WEBUI_PASSWORD`. On a Windows share there is no history either, since SQLite cannot lock its file there.
 
 **A yellow banner names a problem with permissions, devices or programs.** At start the web UI checks what it needs (root, a writable `/config`, the drives in `/dev`, the fan files, the capabilities for SMART and the sensor modules, the programs, the time zone) and says what to do for each one it lacks; the log has the same lines (`startup check:`). Most are fixed by `privileged: true` and the volumes of the example; restart after the fix. **Hide** hides one in that browser while it says the same.
 
-**All the fans run at full speed.** The page says why. A drive may be at its maximum temperature, or gone from the host: plug it in again, or take it out in **Settings** if it is gone for good. Or the web UI does not know the temperatures: hddfancontrol does not run (the **Logs** tab has its last words; when they name a drive that does not answer any more, take it out in **Settings**), or `/config` is full or read only, and the temperatures cannot be written there. Then a banner names the error; make room on its disk, and the fans follow the drives again within a minute or two, without a restart.
+**All the fans run at full speed.** The page says why. A drive may be at its maximum temperature, or gone from the host: plug it in again, or take it out in **Settings** if it is gone for good. Or the web UI does not know the temperatures: hddfancontrol does not run (the **Logs** tab has its last words; when they name a drive that does not answer any more, take it out in **Settings**). With `LEAVE_OUT_DEAD_DRIVES=true` the fans go on without such a drive by themselves.
+
+**A banner says that `/config` cannot be written.** Its disk is full, or read only. Settings, names and history are not saved meanwhile, and the fans follow the drives as usual. Make room, and all goes on by itself, without a restart. Only in a container without any place in memory (no `tmpfs` on `/tmp` and no `/dev/shm`) the fans run at full speed until then, because the temperatures are logged in `/config` too.
 
 **The web UI says it is read only.** `/sys` is mounted read only, which is what Docker does for a container that is not privileged, so no fan can be written: hddfancontrol and hd-idle do not start, and manual control and the PWM test are off. Set `privileged: true` (on TrueNAS SCALE, tick **Privileged** in the app settings) and restart the container.
 

@@ -75,10 +75,12 @@ def test_codes_of_the_server_are_translated() -> None:
     assert codes, "no code found"
     assert {c for c in codes if f"error.{c}" not in en} == set()
     # A text that names values never goes out without them: the page would show "{min}".
-    alone = set(re.findall(r'(?:json_error\(\d+, |AuthError\(|CronError\(|BayError\()"([a-z_]+)"\)', source))
+    alone = set(re.findall(r'(?:json_error\(\d+, |_refusal\(\d+, |AuthError\(|CronError\(|BayError\()"([a-z_]+)"\)', source))
     assert {c for c in alone if "{" in en[f"error.{c}"]} == set()
-    checks = re.findall(r'(?:_problem\(|CONFIG_NOT_WRITABLE = )"([a-z_]+)"', (STATIC.parent / "checks.py").read_text())
-    assert len(checks) >= 7
+    checks = re.findall(
+        r'(?:_problem\(|^CONFIG_[A-Z_]+ = )"([a-z_]+)"', (STATIC.parent / "checks.py").read_text(), re.MULTILINE
+    )
+    assert len(checks) >= 8
     for prefix, values in {
         "check": checks,
         "drive.use": [use for _pattern, _brand, _line, use, _recording in drivedb._LINES] + [drivedb.USE_SSD],

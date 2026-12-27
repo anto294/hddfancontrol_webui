@@ -11,7 +11,11 @@ The gateway keeps this store, as an unprivileged user, in /config/web. A
 login gives a random session token in an HttpOnly, SameSite=Strict cookie.
 Sessions live in memory: a restart of the container asks everyone to log in
 again. A session ends after SESSION_IDLE without a request, or SESSION_LIFETIME
-after the login. Scripts can send HTTP Basic credentials instead.
+after the login.
+
+Programs send HTTP Basic credentials instead, or the access token of
+AccessToken, which only reads. With the two-factor login (twofactor.py) they
+need the token: a password alone lets nobody in then.
 """
 
 from __future__ import annotations
@@ -31,6 +35,9 @@ from typing import Any
 from .storage import write_atomic
 
 AUTH_FILE = "auth.json"
+ACCESS_FILE = "token.json"
+# What an access token begins with, for whoever finds one to know what it is.
+ACCESS_PREFIX = "hfc_"
 # The cookie of a session over HTTPS, and over plain HTTP. One name would not do for both: a browser that has the first,
 # which is Secure, refuses another of its name from plain HTTP, and a login there would never last.
 SECURE_COOKIE = "__Host-hfc_session"
@@ -63,11 +70,75 @@ class AuthError(ValueError):
 
 
 # ---------------------------
-#   _hash
+#   hash_password
 # ---------------------------
-def _hash(password: str, salt: bytes) -> bytes:
-    """Hash a password with scrypt."""
+def hash_password(password: str, salt: bytes) -> bytes:
+    """Hash a password, or a recovery code, with scrypt."""
     return hashlib.scrypt(password.encode(), salt=salt, dklen=32, **_SCRYPT)
+
+
+# ---------------------------
+#   basic_credentials
+# ---------------------------
+def basic_credentials(header: str) -> tuple[str, str] | None:
+    """The username and password of an 'Authorization: Basic ...' header, None when it is no such header."""
+    if not header.startswith("Basic "):
+        return None
+    try:
+        decoded = base64.b64decode(header[6:], validate=True).decode()
+    except (binascii.Error, ValueError):
+        return None
+    username, _, password = decoded.partition(":")
+    return username, password
+
+
+# ---------------------------
+#   AccessToken
+# ---------------------------
+class AccessToken:
+    """The one token with which programs read /metrics and the API; kept as a hash, and shown only when it is made.
+
+    Without a password hash: it is random, 256 bits, and nobody guesses it.
+    """
+
+    def __init__(self, folder: Path) -> None:
+        """Read what is set."""
+        self.path = folder / ACCESS_FILE
+        self._data: dict[str, Any] | None = self._load()
+
+    def _load(self) -> dict[str, Any] | None:
+        """The file; None when there is none, or it cannot be used."""
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            return {"hash": str(data["hash"]), "created": int(data["created"])}
+        except (OSError, ValueError, KeyError, TypeError, OverflowError):
+            return None
+
+    @property
+    def created(self) -> int | None:
+        """When it was made, None without one."""
+        return self._data["created"] if self._data else None
+
+    def make(self) -> str:
+        """A new token, which takes the place of the one before. Blocking. Raises OSError."""
+        token = ACCESS_PREFIX + secrets.token_urlsafe(32)
+        data = {"hash": hashlib.sha256(token.encode()).hexdigest(), "created": int(time.time())}
+        write_atomic(self.path, json.dumps(data))
+        self._data = data
+        return token
+
+    def remove(self) -> None:
+        """No token any more. Blocking. Raises OSError."""
+        self.path.unlink(missing_ok=True)
+        self._data = None
+
+    def check(self, header: str) -> bool:
+        """Whether an Authorization header has the token: as Bearer, or as the password of Basic for what knows no other."""
+        if self._data is None:
+            return False
+        basic = basic_credentials(header)
+        given = header[7:].strip() if header.startswith("Bearer ") else basic[1] if basic else ""
+        return hmac.compare_digest(hashlib.sha256(given.encode(errors="replace")).hexdigest(), self._data["hash"])
 
 
 # ---------------------------
@@ -85,7 +156,7 @@ class AuthStore:
         self._env_password = bool(password)
         # Checked through scrypt like a stored password, so a guess costs the same.
         self._env_salt = secrets.token_bytes(16)
-        self._env_hash = _hash(password, self._env_salt) if password else b""
+        self._env_hash = hash_password(password, self._env_salt) if password else b""
         # token -> (end of its lifetime, last request).
         self._sessions: dict[str, tuple[float, float]] = {}
         self._file: dict[str, str] | None = self._load()
@@ -132,7 +203,7 @@ class AuthStore:
         username = username.strip()
         if self.source == SOURCE_ENV:
             user_ok = hmac.compare_digest(username.encode(), self._env_user.encode())
-            password_ok = hmac.compare_digest(_hash(password, self._env_salt), self._env_hash)
+            password_ok = hmac.compare_digest(hash_password(password, self._env_salt), self._env_hash)
             return user_ok and password_ok
         if self._file is not None:
             try:
@@ -141,20 +212,14 @@ class AuthStore:
             except ValueError:
                 return False
             user_ok = hmac.compare_digest(username.encode(), self._file["username"].encode())
-            password_ok = hmac.compare_digest(_hash(password, salt), expected)
+            password_ok = hmac.compare_digest(hash_password(password, salt), expected)
             return user_ok and password_ok
         return False
 
     def check_basic(self, header: str) -> bool:
         """Check an 'Authorization: Basic ...' header."""
-        if not header.startswith("Basic "):
-            return False
-        try:
-            decoded = base64.b64decode(header[6:], validate=True).decode()
-        except (binascii.Error, ValueError):
-            return False
-        username, _, password = decoded.partition(":")
-        return self.check(username, password)
+        credentials = basic_credentials(header)
+        return credentials is not None and self.check(*credentials)
 
     def new_session(self) -> str:
         """Open a session and return its token; past MAX_SESSIONS the oldest ones end."""
@@ -200,13 +265,23 @@ class AuthStore:
             raise AuthError("auth_from_env")
         if self.enabled and not self.check(self.username, current):
             raise AuthError("wrong_password")
+        self.replace_credentials(username, password)
+
+    @staticmethod
+    def check_new(username: str, password: str) -> str:
+        """A new username as it is kept. Raises AuthError when it, or the password, cannot be used."""
         username = username.strip()
         if not username or len(username) > MAX_FIELD_LENGTH or ":" in username or not username.isprintable():
             raise AuthError("invalid_username")
         if len(password) < MIN_PASSWORD_LENGTH or len(password) > MAX_FIELD_LENGTH:
             raise AuthError("password_too_short")
+        return username
+
+    def replace_credentials(self, username: str, password: str) -> None:
+        """Set the stored credentials, whatever they were: whoever asks was checked before. Blocking. Raises AuthError, OSError."""
+        username = self.check_new(username, password)
         salt = secrets.token_bytes(16)
-        data = {"username": username, "salt": salt.hex(), "hash": _hash(password, salt).hex()}
+        data = {"username": username, "salt": salt.hex(), "hash": hash_password(password, salt).hex()}
         # Readable only by the gateway's user: the hash is not the password, but still.
         write_atomic(self.path, json.dumps(data))
         self._file = data

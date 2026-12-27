@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from hddfancontrol_webui import templog
-from hddfancontrol_webui.templog import TAIL_BYTES, TempLog, drop_old_logs, parse_line, split_sample
+from hddfancontrol_webui.templog import TAIL_BYTES, TempLog, drop_old_logs, forget_logs, parse_line, split_sample
 
 
 def line(when: str, *temps: tuple[str, float | None]) -> str:
@@ -184,3 +184,47 @@ def test_a_disk_that_does_not_answer_is_not_waited_for(tmp_path: Path, monkeypat
         time.sleep(0.01)
     after = log.latest()
     assert after is not None and after["temps"] == {"sda": 60.0}
+
+
+def test_a_log_in_memory_is_emptied(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Once it has room bytes what was read goes; the sample stays, and hddfancontrol goes on writing in the same file."""
+    path = tmp_path / "temps.jsonl"
+    log = TempLog(path, room=1000)
+    seen, sizes = [], []
+    with path.open("a") as handle:  # it keeps the file open, and only appends
+        for number in range(200):
+            if number == 100:
+                log.fence()  # another run
+                assert log.latest() is None
+            handle.write(line(f"2026-02-13T12:{number // 60:02}:{number % 60:02}Z", ("sda", float(number))))
+            handle.flush()
+            latest = log.latest()
+            assert latest is not None
+            seen.append(latest["temps"]["sda"])
+            again = log.latest()
+            assert again == latest  # emptied meanwhile or not
+            sizes.append(path.stat().st_size)
+    assert seen == [float(number) for number in range(200)] and max(sizes) < 1000 and sizes.count(0) > 10
+
+    def truncate(*_args: Any) -> None:
+        raise OSError("read only")
+
+    monkeypatch.setattr(templog.os, "truncate", truncate)
+    path.write_text(line("2026-02-13T13:00:00Z", ("sda", 41.0)) * 20)
+    latest = log.latest()
+    assert latest is not None and latest["temps"] == {"sda": 41.0} and path.stat().st_size > 1000
+
+
+def test_what_an_older_release_logged_is_deleted(tmp_path: Path) -> None:
+    """Every log of hddfancontrol and its folder; nothing else, and no folder that holds something else."""
+    path = tmp_path / "templog/temps.jsonl"
+    assert forget_logs(path) == 0  # there is none
+    path.parent.mkdir()
+    for name in ("temps.jsonl", "temps_00000001.jsonl.gz", "temps_00000002.jsonl.gz"):
+        (path.parent / name).touch()
+    assert forget_logs(path) == 3 and not path.parent.exists()
+    path.parent.mkdir()
+    others = {"temps.jsonl.bak", "temps_1.jsonl.gz", "notes.txt"}
+    for name in ("temps.jsonl", *others):
+        (path.parent / name).touch()
+    assert forget_logs(path) == 1 and {file.name for file in path.parent.iterdir()} == others

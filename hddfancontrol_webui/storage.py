@@ -5,7 +5,8 @@ to the target, flushes it to the disk, then renames it over the target; the
 folder is flushed too, so the rename itself survives. A reader sees the old
 file or the new one, never an empty one. Blocking: call it with
 asyncio.to_thread from the event loop, or through a DiskThread where the
-control of the fans needs it.
+control of the fans needs it. What need not outlive a restart has a place in
+memory (memory_dir).
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import os
 import queue
+import stat
 import tempfile
 import threading
 from collections.abc import Callable
@@ -21,6 +23,11 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 T = TypeVar("T")
+
+# Where Linux has a place in memory, as a rule, besides the usual one for temporary files (tempfile).
+MEMORY_PLACES = ("/dev/shm", "/run")  # noqa: S108  # nosec B108  # only through mkdtemp: a random name, the owner's alone
+# What must be free there. The tmpfs of docker-compose.yml has 16 MB.
+MEMORY_ROOM = 1024 * 1024
 
 
 # ---------------------------
@@ -53,6 +60,48 @@ def write_atomic(path: Path, text: str) -> None:
             os.fsync(folder)
         finally:
             os.close(folder)
+
+
+# ---------------------------
+#   _in_memory
+# ---------------------------
+def _in_memory(folder: str) -> bool:
+    """Whether a folder is on a tmpfs with room in it, where nobody else can swap what we make. Raises OSError.
+
+    The kernel says so, never the name: in a container without a tmpfs on
+    it, /tmp is on the disk of the images.
+    """
+    info = os.stat(folder)
+    shared = info.st_mode & (stat.S_IWGRP | stat.S_IWOTH) and not info.st_mode & stat.S_ISVTX
+    if shared or info.st_uid not in (0, os.geteuid()):
+        return False
+    number = f"{os.major(info.st_dev)}:{os.minor(info.st_dev)}"
+    for line in Path("/proc/self/mountinfo").read_text(encoding="utf-8", errors="replace").splitlines():
+        mount, _, source = line.partition(" - ")  # 36 35 0:42 / /tmp rw,nosuid - tmpfs tmpfs rw,size=16384k
+        if number in mount.split(" ")[2:3]:
+            space = os.statvfs(folder)
+            # One without a limit has no blocks at all.
+            return source.startswith("tmpfs ") and (not space.f_blocks or space.f_bavail * space.f_frsize >= MEMORY_ROOM)
+    return False
+
+
+# ---------------------------
+#   memory_dir
+# ---------------------------
+def memory_dir(prefix: str) -> Path | None:
+    """A new folder in memory, open to its owner only, or None where there is no place for one. Blocking.
+
+    For what is written all the time and is worth nothing after a restart:
+    a disk would wear and stay awake for it, and may be full or not answer.
+    """
+    places = [os.environ.get("RUNTIME_DIRECTORY", "").split(":")[0]]  # systemd makes it for the service, and removes it
+    with contextlib.suppress(OSError):  # no place for temporary files at all
+        places.append(tempfile.gettempdir())
+    for place in filter(None, (*places, *MEMORY_PLACES)):
+        with contextlib.suppress(OSError):
+            if _in_memory(place):
+                return Path(tempfile.mkdtemp(prefix=prefix, dir=place))
+    return None
 
 
 # ---------------------------

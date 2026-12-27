@@ -24,6 +24,40 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   to set a fan speed. The image now has `ipmitool`; `BMC=false` turns it
   off. The hardware support request carries what the web UI knows of the
   BMC: model, firmware, configuration, who drives the fans, every sensor.
+- **The app opens from TrueNAS and Unraid.** On TrueNAS its card has a **Web UI** button, with the
+  last lines of the new `docker-compose.yml`: add them to the YAML of an app that you already
+  have (**Apps → hddfancontrol → Edit**). On Unraid the **WebUI** entry of the container and its
+  icon come with the image.
+- **Two-factor login.** In **Security**, scan a QR code with an authenticator app: from then on the
+  login asks for its code too, so a stolen password alone lets nobody in. Ten recovery codes let
+  you in without the phone. It works with `WEBUI_USERNAME` and `WEBUI_PASSWORD` as well.
+- **A forgotten password or a lost phone** no longer means deleting files by hand: the login page
+  writes a one-time code in the log of the container, and with it you choose new credentials.
+- **An access token for programs** such as Prometheus and Home Assistant, in the place of your
+  password. It only reads `/metrics` and the API, and with the two-factor login it is their only
+  way in.
+- **The fans can go on without a dead drive.** By default they all run at full speed when a drive
+  that they follow is gone, until it is back or you take it out in **Settings**. With the new
+  variable `LEAVE_OUT_DEAD_DRIVES=true` they go on with the other drives within a few minutes,
+  also when the drive is still there and no longer answers, which until now kept every drive
+  from being measured. The drive is measured again when it is back, a fan that follows no other
+  drive runs at full speed, and an alert tells you all the same.
+
+### Changed
+
+- **The temperatures that hddfancontrol logs at every measure stay in memory**, no longer in
+  `/config`. With 8 drives its disk gets 56 MB of writes a day less, and a USB stick lasts
+  longer. The log takes 256 KB of memory at most, and the old ones in `/config/templog` are
+  deleted by themselves.
+- **The Logs tab does not show the one-time codes of the login**, that of the first setup among
+  them. They are in the log of the container, as before.
+
+### Fixed
+
+- **A full or read-only `/config`, or one whose disk does not answer, no longer puts every fan
+  at full speed.** The fans go on following the drives; when it is full or read only a banner
+  says that settings, names and history are not saved. Before, hddfancontrol ended, or hung,
+  because its log was there.
 
 ## [0.18.0] - 2026-12-27
 

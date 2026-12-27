@@ -235,7 +235,7 @@ def test_temporary_folders_go_where_there_is_room(
         return str(make(prefix=prefix, dir=dir))
 
     monkeypatch.setattr(privsep.tempfile, "mkdtemp", mkdtemp)
-    monkeypatch.setattr(privsep, "SPARE_TEMP", (str(tmp_path / "gone"), str(memory)))
+    monkeypatch.setattr(privsep, "MEMORY_PLACES", (str(tmp_path / "gone"), str(memory)))
     user = WebUser("web", 10001, 10001)
     folder = socket_dir(user)
     assert folder.parent == memory and stat.S_IMODE(folder.stat().st_mode) == 0o710
@@ -244,7 +244,7 @@ def test_temporary_folders_go_where_there_is_room(
     web_dir = prepare_web_dir(config, user)
     assert web_dir is not None and web_dir.parent == memory
 
-    monkeypatch.setattr(privsep, "SPARE_TEMP", (str(tmp_path / "gone"),))
+    monkeypatch.setattr(privsep, "MEMORY_PLACES", (str(tmp_path / "gone"),))
     with pytest.raises(OSError, match="no temporary folder can be made"):
         socket_dir(user)
     caplog.clear()

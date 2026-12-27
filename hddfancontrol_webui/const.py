@@ -52,6 +52,8 @@ TEMP_LOG_FILE = "temps.jsonl"
 # The logs of days gone that hddfancontrol keeps next to it: nobody reads them, the history is in HISTORY_DB. With
 # more than one it renames them all at each change of day, and exits, at every try, when one of the numbers is missing.
 TEMP_LOG_KEPT = 1
+# In memory the log is emptied once it has these many bytes: only its last line is ever read.
+TEMP_LOG_ROOM = 256 * 1024
 
 DEFAULT_PORT = 28462
 
@@ -120,12 +122,16 @@ HISTORY_MAX_HOURS = 24 * 365
 # any that a client sent.
 SOURCE_GATEWAY = "gateway"
 SOURCE_AUDIT = "audit"
+# A one-time code that the gateway writes in the log (gateway.SetupCode), which the page must not show (LogBuffer).
+LOGIN_CODE = re.compile(r"\b[0-9a-f]{4}(?:-[0-9a-f]{4}){3}\b")
 DEFAULT_WEB_USER = "hddfancontrol-webui"
 WEB_DIR = "web"
 CORE_SOCKET_ENV = "HFC_CORE_SOCKET"
 WEB_DIR_ENV = "HFC_WEB_DIR"
 HEADER_USER = "X-Webui-User"
 HEADER_CLIENT = "X-Webui-Client"
+# On a request with the access token: from a program, which is no open page (Supervisor.touch_manual).
+HEADER_PROGRAM = "X-Webui-Program"
 
 # EXPERIMENTAL (bmc.py): the fans of a Dell server, driven through its iDRAC,
 # show as this one PWM output; the temperatures of any BMC as inputs whose

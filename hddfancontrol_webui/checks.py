@@ -36,6 +36,7 @@ CAPABILITY_NAMES = {CAP_SYS_MODULE: "CAP_SYS_MODULE", CAP_SYS_RAWIO: "CAP_SYS_RA
 # What the check of /config writes there: room for a few settings files, and for what SQLite needs to open the history.
 CONFIG_ROOM = 65536
 CONFIG_NOT_WRITABLE = "config_not_writable"
+CONFIG_UNSAVED = "config_unsaved"  # the same, with the temperature log in memory: the fans need nothing of /config
 # A time zone as POSIX writes it, with its hours from UTC (CET-1CEST): the system takes it as it is.
 _POSIX_ZONE = re.compile(r"(?:<[^<>]{3,}>|[A-Za-z]{3,})[+-]?[0-9]{1,2}")
 
@@ -45,6 +46,8 @@ MESSAGES = {
     CONFIG_NOT_WRITABLE: "{path} cannot be written ({error}): settings, names and history are not saved, and the fans run at "
     "full speed, because the drive temperatures are logged there too. Free some space on its disk, or mount a writable "
     "volume there.",
+    CONFIG_UNSAVED: "{path} cannot be written ({error}): settings, names and history are not saved. The fans are controlled "
+    "as usual. Free some space on its disk, or mount a writable volume there.",
     "config_open": "{path} is on a file system without permissions (a Windows share, a FAT drive): the gateway, which is open "
     "to the network, can write the files there too. For full protection keep it on ext4, XFS, Btrfs or ZFS.",
     "no_drives": "/dev/disk/by-id lists no drive: the drives cannot be found. Give the container /dev "
@@ -89,8 +92,12 @@ def _problem(code: str, **params: Any) -> Problem:
 # ---------------------------
 #   config_problem
 # ---------------------------
-def config_problem(config_dir: Path) -> Problem | None:
-    """Write a temporary file in /config and remove it: whether it is read only, or has no room left. Blocking."""
+def config_problem(config_dir: Path, holds_temps: bool = True) -> Problem | None:
+    """Write a temporary file in /config and remove it: whether it is read only, or has no room left. Blocking.
+
+    holds_temps says whether the temperature log is there too: without it
+    the fans would run at full speed.
+    """
     try:
         config_dir.mkdir(parents=True, exist_ok=True)
         handle, name = tempfile.mkstemp(dir=config_dir, prefix=".check-")
@@ -102,7 +109,7 @@ def config_problem(config_dir: Path) -> Problem | None:
         finally:
             os.unlink(name)
     except OSError as err:
-        return _problem(CONFIG_NOT_WRITABLE, path=config_dir, error=err.strerror or err)
+        return _problem(CONFIG_NOT_WRITABLE if holds_temps else CONFIG_UNSAVED, path=config_dir, error=err.strerror or err)
     return None
 
 
@@ -164,20 +171,22 @@ def startup_checks(
     time_zone: str = "",
     euid: int | None = None,
     gateway: WebUser | None = None,
+    holds_temps: bool = True,
 ) -> list[Problem]:
     """Every problem found, as {code, params}. Blocking: files of /dev, /sys, /proc and /config.
 
     programs maps each program (hddfancontrol, hd-idle, smartctl, and
     sensors-detect and modprobe with load_modules) to its path or name in
     PATH; time_zone is the variable TZ; gateway is the user of the gateway,
-    if one runs. Without root, the capabilities and the fans are not looked
-    at: not_root says it all.
+    if one runs; holds_temps whether the temperature log is in /config.
+    Without root, the capabilities and the fans are not looked at: not_root
+    says it all.
     """
     euid = os.geteuid() if euid is None else euid
     problems: list[Problem] = []
     if euid != 0:
         problems.append(_problem("not_root", uid=euid))
-    if (found := config_problem(config_dir)) is not None:
+    if (found := config_problem(config_dir, holds_temps)) is not None:
         problems.append(found)
     if gateway is not None and config_open(config_dir, gateway):
         problems.append(_problem("config_open", path=config_dir))
@@ -211,10 +220,13 @@ def run_checks(
     load_modules: bool,
     time_zone: str = "",
     gateway: WebUser | None = None,
+    holds_temps: bool = True,
 ) -> list[Problem]:
     """startup_checks, each problem logged as a WARNING with log(text); a check that fails is logged, never raised. Blocking."""
     try:
-        problems = startup_checks(config_dir, hardware, settings, programs, load_modules, time_zone, gateway=gateway)
+        problems = startup_checks(
+            config_dir, hardware, settings, programs, load_modules, time_zone, gateway=gateway, holds_temps=holds_temps
+        )
     except Exception as err:  # the checks only report: they must never stop the start
         log(f"WARNING: the startup checks failed: {err!r}")
         return []

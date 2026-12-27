@@ -38,7 +38,7 @@ from pathlib import Path
 
 from .auth import AUTH_FILE
 from .const import CORE_SOCKET_ENV, DEFAULT_WEB_USER, WEB_DIR, WEB_DIR_ENV
-from .storage import write_atomic
+from .storage import MEMORY_PLACES, write_atomic
 from .tls import TLS_DIR
 
 _LOGGER = logging.getLogger(__name__)
@@ -47,8 +47,6 @@ SOCKET_FILE = "core.sock"
 GATEWAY_MODULE = "hddfancontrol_webui.gateway"
 GATEWAY_HOME = "/nonexistent"
 TEMP_WEB_PREFIX = "hddfancontrol-webui-web-"
-# Where a temporary folder goes when the usual place (tempfile) has no room or cannot be written: in memory, as a rule.
-SPARE_TEMP = ("/dev/shm", "/run")  # noqa: S108  # nosec B108  # only through mkdtemp: a random name, the owner's alone
 GIVEN_TLS_DIR = "web-tls"
 GIVEN_CERT = "cert.pem"
 GIVEN_KEY = "key.pem"
@@ -143,11 +141,12 @@ def _temp_dir(prefix: str) -> Path:
 
     The usual place may be on a disk that is full: in a container without a
     tmpfs on /tmp it is that of the images, often the pool of /config too.
+    Then it goes where there is a place in memory, as a rule.
     """
     try:
         return Path(tempfile.mkdtemp(prefix=prefix))
     except OSError as err:
-        for spare in SPARE_TEMP:
+        for spare in MEMORY_PLACES:
             with contextlib.suppress(OSError):
                 return Path(tempfile.mkdtemp(prefix=prefix, dir=spare))
         raise OSError(f"no temporary folder can be made: {err}") from err

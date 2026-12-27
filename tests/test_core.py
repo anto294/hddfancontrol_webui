@@ -48,7 +48,7 @@ SETTINGS = {
 CORE = """
 import asyncio, functools, json, signal, sqlite3, stat, sys, threading, time
 from pathlib import Path
-from hddfancontrol_webui import __main__ as core, hardware, history, monitor, supervisor, watchdog
+from hddfancontrol_webui import __main__ as core, answers, hardware, history, monitor, supervisor, watchdog
 
 base, opened, watching, taken = Path(sys.argv.pop(1)), [], False, []
 loop_thread, fine = threading.get_ident(), (f"{base}/sys", f"{base}/dev", "/proc/")
@@ -94,7 +94,11 @@ hardware._IS_DRIVE_NODE = stat.S_ISREG
 core.Supervisor = functools.partial(supervisor.Supervisor, place_period=0.2)
 monitor.RECORD_PERIOD = monitor.SMART_CHECK_PERIOD = 0.2
 core.CONFIG_RETRY_S = supervisor.RESTART_DELAY_MIN = 0.2
+if (base / "no_memory").exists():
+    core.memory_dir = lambda prefix: None
+core.TEMP_LOG_ROOM = 1000  # some lines: the log is emptied all the time
 watchdog.BEAT_S, watchdog.PATIENCE_S = 0.1, 0.5
+answers.LOOK_S = answers.AGAIN_S = 0.1
 sys.addaudithook(hook)
 core.main()
 (base / "opened.json").write_text(json.dumps(opened))
@@ -106,6 +110,9 @@ import json
 if "pwm-test" in sys.argv:
     print("INFO start/stop thresholds: 120/60", flush=True)
     time.sleep(60)
+dead = os.path.join(os.path.dirname(__file__), "..", "dead")
+if os.path.exists(dead) and open(dead).read() in sys.argv:
+    sys.exit("Error: Failed to setup drives")
 while True:
     now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     with open(os.path.join(os.path.dirname(__file__), "..", "temp")) as temp, open(sys.argv[sys.argv.index("--temp-log") + 1], "a") as log:
@@ -164,7 +171,12 @@ Ask = Callable[..., Awaitable[Any]]
 
 @contextlib.asynccontextmanager
 async def running_core(
-    tmp_path: Path, make_script: ScriptMaker, short_path: Path, stop: signal.Signals = signal.SIGTERM, nohup: bool = False
+    tmp_path: Path,
+    make_script: ScriptMaker,
+    short_path: Path,
+    stop: signal.Signals = signal.SIGTERM,
+    nohup: bool = False,
+    **variables: str,
 ) -> AsyncIterator[tuple[Ask, Path, Any]]:
     """Run the core with its /config in tmp_path: how to ask it for something, its log, and its process.
 
@@ -193,6 +205,7 @@ async def running_core(
         "SMARTCTL_BIN": make_script("smartctl", SMARTCTL),
         "SENSORS_DETECT_BIN": make_script("sensors-detect", "print('nothing')"),
         "MODPROBE_BIN": make_script("modprobe", "sys.exit(1)"),
+        **variables,
     }
     log = tmp_path / "log"
     with log.open("w") as out:
@@ -223,7 +236,7 @@ async def running_core(
         core.send_signal(stop)
         assert await asyncio.to_thread(core.wait, 20) == 0, log.read_text()
         assert not await page_answers(port) and still_running(tmp_path) == []
-        await until(lambda: not path.parent.exists(), 1)  # the folder of the socket
+        await until(lambda: not list(short_path.iterdir()), 1)  # nothing is left of its temporary folders
     finally:
         with contextlib.suppress(ProcessLookupError):  # it has ended, and all that it started
             os.killpg(core.pid, signal.SIGKILL)
@@ -293,15 +306,21 @@ async def test_the_fans_are_given_back_when_the_terminal_is_closed(
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes in a folder whatever its mode")
+@pytest.mark.parametrize("in_memory", [True, False])
 async def test_it_starts_whatever_config_is_like(
-    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, short_path: Path
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, short_path: Path, in_memory: bool
 ) -> None:
-    """With a /config that cannot be written the fans are at full speed and the page says why; then all goes on by itself.
+    """With a /config that cannot be written the page says what is missing, and all goes on by itself when it can be.
 
-    A full disk, or a file system that is read only, does the same at the
-    start of a NAS. The core ended there, again and again, and what it could
-    not write was taken for corrupt.
+    The fans follow the drives all the same. They only run at full speed
+    where there is no place in memory for the temperature log. A full disk,
+    or a file system that is read only, does the same at the start of a NAS.
+    The core ended there, again and again, and what it could not write was
+    taken for corrupt.
     """
+    code = "config_unsaved" if in_memory else "config_not_writable"
+    if not in_memory:
+        (tmp_path / "no_memory").touch()
     config = tmp_path / "config"
     config.mkdir()
     (config / "settings.json").write_text(json.dumps(SETTINGS))
@@ -317,16 +336,63 @@ async def test_it_starts_whatever_config_is_like(
             await until(lambda: speed(fan) == 255 and fan.with_name("pwm1_enable").read_text() == "1\n")
             await until(lambda: "ERROR: recording failed" in log.read_text())
             status = await ask("GET", "status")
-            assert status["mode"] == "running" and "config_not_writable" in [check["code"] for check in status["checks"]]
+            assert status["mode"] == "running" and code in [check["code"] for check in status["checks"]]
             assert (await ask("GET", "history?hours=1", status=503))["error"] == "history_unavailable"
-            await until(lambda: speed(fan) == 255, 1)  # still
+            if in_memory:
+                await until(lambda: 0 < speed(fan) < 255)
+            else:
+                await until(lambda: speed(fan) == 255, 1)  # still
             config.chmod(0o700)
             await until(lambda: 0 < speed(fan) < 255)  # hddfancontrol measures: the fans follow the drives
             await until(lambda: "recording works again" in log.read_text())
             points = {s["name"]: s["points"] for s in (await ask("GET", "history?hours=1"))["series"] if s["kind"] == "rpm"}
             assert points[PWM1][0][1] == 777.0 and len(points[PWM1]) > 1  # the history of the runs before goes on
             await until(lambda: "/config can be written again" in log.read_text())
-            assert "config_not_writable" not in [check["code"] for check in (await ask("GET", "status"))["checks"]]
+            assert code not in [check["code"] for check in (await ask("GET", "status"))["checks"]]
     finally:
         config.chmod(0o700)
     assert not [path.name for path in config.iterdir() if "corrupt" in path.name]
+    assert (config / "templog").exists() is not in_memory
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="as root the gateway needs the user of the image")
+async def test_the_fans_go_on_without_a_dead_drive(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, short_path: Path
+) -> None:
+    """With LEAVE_OUT_DEAD_DRIVES. By default one that does not answer means full speed, for as long as it is so."""
+    (tmp_path / "temp").write_text("36")
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/settings.json").write_text(json.dumps(SETTINGS | {"drives": [DRIVE, "/dev/nvme0n1"]}))
+    (tmp_path / "dead").write_text("/dev/nvme0n1")
+    fan = fake_sys / "class/hwmon/hwmon2/pwm1"
+    async with running_core(tmp_path, make_script, short_path, LEAVE_OUT_DEAD_DRIVES="true") as (ask, log, _core):
+        await until(lambda: "It is left out: the fans go on with the other drives" in log.read_text())  # the alert
+        assert (await ask("GET", "status"))["missing_drives"] == ["/dev/nvme0n1"]
+        await until(lambda: 0 < speed(fan) < 255)
+    async with running_core(tmp_path, make_script, short_path) as (ask, log, _core):
+        await until(lambda: log.read_text().count("Exited with code 1") >= 5)
+        assert speed(fan) == 255 and (await ask("GET", "status"))["missing_drives"] == []
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="as root the gateway needs the user of the image")
+async def test_the_temperature_log_leaves_config(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, short_path: Path
+) -> None:
+    """It is in memory, where root alone can read it, and never gets large; what an older release left in /config goes."""
+    (tmp_path / "temp").write_text("36")
+    (tmp_path / "config/templog").mkdir(parents=True)
+    for name in ("temps.jsonl", "temps_00000001.jsonl.gz"):
+        (tmp_path / "config/templog" / name).write_text("old")
+    (tmp_path / "config/settings.json").write_text(json.dumps(SETTINGS))
+    fan = fake_sys / "class/hwmon/hwmon2/pwm1"
+    async with running_core(tmp_path, make_script, short_path) as (_ask, log, _core):
+        temps = await until(lambda: next(short_path.glob("*/temps.jsonl"), None))
+        assert stat.S_IMODE(temps.parent.stat().st_mode) == 0o700
+        await until(lambda: "Deleted 2 temperature logs in " in log.read_text())
+        sizes = []
+        for _ in range(60):
+            sizes.append(temps.stat().st_size)
+            await asyncio.sleep(0.1)
+        assert max(sizes) < 1500 and any(after < before for before, after in zip(sizes, sizes[1:], strict=False))
+        assert 0 < speed(fan) < 255 and fan.with_name("pwm1_enable").read_text() == "1\n"
+    assert not (tmp_path / "config/templog").exists()

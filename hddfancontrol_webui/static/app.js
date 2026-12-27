@@ -263,6 +263,30 @@ function allPwms() {
   return state.hardware.hwmons.flatMap((device) => device.pwms.map((pwm) => ({ ...pwm, chip: device.name || device.hwmon })));
 }
 
+// Copy a text, that of a node if no other is given, and say so in result. Over plain HTTP the clipboard is not
+// available: what the node shows is selected instead.
+async function copyText(node, result, text = node.innerText) {
+  try {
+    await navigator.clipboard.writeText(text);
+    result.textContent = t("support.copied");
+  } catch {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+    result.textContent = t("support.select");
+  }
+}
+
+// Let the browser save a file that the page made.
+function saveFile(blob, name) {
+  const link = el("a", { href: URL.createObjectURL(blob), download: name });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
 function errorText(error) {
   const data = (error && error.data) || {};
   if (!data.error) return t("error.network");
@@ -868,6 +892,17 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("support-open").addEventListener("click", openSupport);
   $("support-copy").addEventListener("click", copySupport);
   $("auth-form").addEventListener("submit", saveCredentials);
+  $("two-factor-form").addEventListener("submit", changeTwoFactor);
+  $("two-factor-off").addEventListener("click", turnTwoFactorOff);
+  $("two-factor-confirm").addEventListener("submit", confirmTwoFactor);
+  $("two-factor-copy").addEventListener("click", copySecret);
+  $("two-factor-cancel").addEventListener("click", loadAuth);
+  $("recovery-copy").addEventListener("click", () => copyText($("recovery-codes"), $("two-factor-result")));
+  $("recovery-file").addEventListener("click", saveRecoveryCodes);
+  $("recovery-done").addEventListener("click", forgetRecoveryCodes);
+  $("token-form").addEventListener("submit", makeToken);
+  $("token-delete").addEventListener("click", deleteToken);
+  $("token-copy").addEventListener("click", () => copyText($("token-value"), $("token-result")));
   $("logout").addEventListener("click", logout);
   for (const button of document.querySelectorAll(".open-wizard")) button.addEventListener("click", startWizard);
   $("log-source").addEventListener("change", renderLogs);

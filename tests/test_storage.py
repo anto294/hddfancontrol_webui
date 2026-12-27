@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import errno
 import os
+import stat
+import tempfile
 import threading
 import time
 from pathlib import Path
 
 import pytest
 
-from hddfancontrol_webui.storage import DiskThread, write_atomic
+from hddfancontrol_webui import storage
+from hddfancontrol_webui.storage import DiskThread, memory_dir, write_atomic
 
 
 def test_a_planted_temporary_name_is_never_followed(tmp_path: Path) -> None:
@@ -100,3 +103,64 @@ def test_a_disk_that_does_not_answer_is_waited_for_once() -> None:
     assert disk._late is not None
     disk._late.result(5)
     assert disk.call(lambda: 7) == 7 and done == ["slow"]
+
+
+def test_the_kernel_says_what_is_in_memory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A tmpfs with room in it, whatever its name; never /proc, which is no place for files, nor what is not there."""
+    table = Path("/proc/self/mountinfo").read_text(encoding="utf-8")
+    device = os.stat(tmp_path).st_dev
+    number = f"{os.major(device)}:{os.minor(device)}"
+    others = [line for line in table.splitlines() if f" {number} " not in line]
+
+    def mounted(kind: str) -> None:
+        lines = [*others, f"40 1 {number} / {tmp_path} rw,nosuid shared:7 - {kind} source rw"]
+        monkeypatch.setattr(storage.Path, "read_text", lambda _self, **_options: "\n".join(lines))
+
+    for kind, expected in (("tmpfs", True), ("ext4", False), ("overlay", False)):
+        mounted(kind)
+        assert storage._in_memory(str(tmp_path)) is expected, kind
+    mounted("tmpfs")
+    space = os.statvfs(tmp_path)
+    for blocks, free, expected in ((4096, 4096, True), (4096, 100, False), (0, 0, True)):  # without a limit it has no blocks
+        fields = [4096, 4096, blocks, free, free, *space[5:]]
+        monkeypatch.setattr(storage.os, "statvfs", lambda _folder, fields=fields: os.statvfs_result(fields))
+        assert storage._in_memory(str(tmp_path)) is expected, (blocks, free)
+    # In a folder that everybody can write, only the sticky bit keeps the others from putting theirs in the place of ours.
+    for mode, expected in ((0o777, False), (0o770, False), (0o1777, True), (0o755, True)):
+        tmp_path.chmod(mode)
+        assert storage._in_memory(str(tmp_path)) is expected, oct(mode)
+    owner = tmp_path.stat().st_uid
+    monkeypatch.setattr(storage.os, "geteuid", lambda: owner + 1)
+    assert storage._in_memory(str(tmp_path)) is (owner == 0)  # another user's
+    monkeypatch.undo()
+    assert not storage._in_memory("/proc")
+    with pytest.raises(OSError):
+        storage._in_memory(str(tmp_path / "none"))
+
+
+def test_a_folder_in_memory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first place that is in memory and can be written: the service's own, the usual one, the system's; or none."""
+    places = {name: tmp_path / name for name in ("service", "usual", "run", "shm")}
+    for place in places.values():
+        place.mkdir()
+    monkeypatch.setenv("RUNTIME_DIRECTORY", f"{places['service']}:/another")
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(places["usual"]))
+    monkeypatch.setattr(storage, "MEMORY_PLACES", (str(places["run"]), str(places["shm"])))
+    in_memory = {str(place) for place in places.values()}
+    monkeypatch.setattr(storage, "_in_memory", lambda folder: folder in in_memory)
+    for name in places:
+        folder = memory_dir("temps-")
+        assert folder is not None and folder.parent == places[name] and folder.name.startswith("temps-")
+        assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+        in_memory.discard(str(places[name]))
+    assert memory_dir("temps-") is None
+
+    def nowhere() -> str:
+        raise FileNotFoundError(errno.ENOENT, "No usable temporary directory found")
+
+    monkeypatch.delenv("RUNTIME_DIRECTORY")
+    monkeypatch.setattr(tempfile, "gettempdir", nowhere)
+    in_memory |= {str(places["run"]), str(places["shm"])}
+    places["run"].rename(tmp_path / "gone")  # it is listed, and cannot be written
+    folder = memory_dir("temps-")
+    assert folder is not None and folder.parent == places["shm"]

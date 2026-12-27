@@ -107,11 +107,14 @@ RUN addgroup -S -g 10001 hddfancontrol-webui \
 COPY hddfancontrol_webui /app/hddfancontrol_webui
 # The root file system can be read only: compile the bytecode now.
 RUN python3 -m compileall -q /app/hddfancontrol_webui
+# Unraid makes the WebUI entry of the container and its icon from the last two.
 LABEL org.opencontainers.image.title="hddfancontrol_webui" \
       org.opencontainers.image.description="Fan control from drive temperatures and drive spin-down, with a web UI, for any Linux host (TrueNAS SCALE, Proxmox VE, Unraid, OpenMediaVault…)" \
       org.opencontainers.image.source="https://github.com/anto294/hddfancontrol_webui" \
       org.opencontainers.image.licenses="GPL-3.0-or-later" \
-      org.opencontainers.image.version="${APP_VERSION}"
+      org.opencontainers.image.version="${APP_VERSION}" \
+      net.unraid.docker.webui="https://[IP]:[PORT:28462]/" \
+      net.unraid.docker.icon="https://raw.githubusercontent.com/anto294/hddfancontrol_webui/main/img/logo.png"
 ENV APP_VERSION=${APP_VERSION} \
     CONFIG_DIR=/config \
     PYTHONDONTWRITEBYTECODE=1 \

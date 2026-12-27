@@ -38,6 +38,7 @@ from .bmc import Bmc, BmcConfigError
 from .const import (
     BMC_PWM,
     HEADER_CLIENT,
+    HEADER_PROGRAM,
     HEADER_USER,
     HISTORY_MAX_HOURS,
     SOURCE_AUDIT,
@@ -229,8 +230,10 @@ async def healthz(request: web.Request) -> web.Response:
 async def get_status(request: web.Request) -> web.Response:
     """State of the daemons, the fans, the PWM test and the sensor modules; never the login state (GET /api/auth has it)."""
     app = request.app
-    # The pages ask for the status every few seconds while they are open.
-    app[SUPERVISOR].touch_manual()
+    # The pages ask for the status every few seconds while they are open. A program that does so all the time is not one:
+    # manual control would never end by itself.
+    if HEADER_PROGRAM not in request.headers:
+        app[SUPERVISOR].touch_manual()
     data = app[SUPERVISOR].status()
     alerts = app[MONITOR].alerts
     report: SensorReport = app[STATE]["sensors"]

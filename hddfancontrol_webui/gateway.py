@@ -7,13 +7,15 @@ the core as WEBUI_USER, holds everything a client reaches before logging in:
 
 - the port, plain HTTP and HTTPS (tls.py), and WEBUI_ALLOW, the networks
   allowed to connect (private ones by default);
-- the login: sessions, HTTP Basic credentials for scripts, the limit on
-  wrong passwords, and the credentials themselves (auth.py, in /config/web,
-  which only this user can read);
+- the login: sessions, HTTP Basic credentials and the access token for
+  programs, the second step (twofactor.py), the limit on wrong passwords,
+  and the credentials themselves (auth.py, in /config/web, which only this
+  user can read);
 - the first setup: without credentials nothing but the setup page answers,
   and creating them needs a one-time code that the gateway writes in the log
   of the container, so that only someone who can read that log can claim a
-  new installation;
+  new installation. A login that nobody can pass any more is reset in the
+  same way (ResetCode);
 - FORCE_HTTPS, the security headers, the CSRF check and the static files.
 
 What it lets through goes to the core with the user and the client address
@@ -28,6 +30,7 @@ import asyncio
 import errno
 import hmac
 import ipaddress
+import json
 import logging
 import mimetypes
 import os
@@ -39,18 +42,19 @@ import sys
 import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 from urllib.parse import urlsplit
 
 import aiohttp
 from aiohttp import web, web_response
 from aiohttp.http_exceptions import HttpProcessingError
 
-from .auth import PLAIN_COOKIE, SECURE_COOKIE, SESSION_LIFETIME, AuthError, AuthStore
+from .auth import PLAIN_COOKIE, SECURE_COOKIE, SESSION_LIFETIME, SOURCE_ENV, AccessToken, AuthError, AuthStore
 from .const import (
     CORE_SOCKET_ENV,
     DEFAULT_PORT,
     HEADER_CLIENT,
+    HEADER_PROGRAM,
     HEADER_USER,
     VERSION,
     WEB_DIR_ENV,
@@ -58,7 +62,9 @@ from .const import (
 )
 from .echo import write_utf8
 from .httputil import json_error, read_json
+from .qr import matrix
 from .tls import DualListener, TlsError, ssl_context
+from .twofactor import TwoFactor, app_address
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -68,6 +74,7 @@ SERVER_NAME = "hddfancontrol-webui"
 web_response.SERVER_SOFTWARE = SERVER_NAME  # type: ignore[attr-defined]  # imported there, not exported
 
 Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
+T = TypeVar("T")
 
 STATIC_DIR = Path(__file__).parent / "static"
 # The web app manifest (install on a phone's home screen); Python does not know its type.
@@ -80,6 +87,7 @@ PUBLIC_PATHS = (
     "/login",
     "/api/login",
     "/api/setup",
+    "/api/reset",
     "/api/auth",
     "/static/style.css",
     "/static/login.js",
@@ -144,8 +152,10 @@ REFUSED_LOG_PERIOD = 3600.0
 # Lines about refused addresses and host names in all, per REFUSED_LOG_PERIOD: past it they
 # are counted, and the count is logged once the period is over (RefusalLog).
 REFUSED_LOG_MAX = 20
-# The endpoints the gateway answers itself.
-GATEWAY_API = ("/api/login", "/api/logout", "/api/setup", "/api/auth")
+# The endpoints the gateway answers itself, and everything under /api/auth/.
+GATEWAY_API = ("/api/login", "/api/logout", "/api/setup", "/api/reset", "/api/auth")
+# How long the code that resets the login is worth something.
+RESET_S = 900.0
 # How long the core may be silent. The slowest requests are a save or a restart, which wait for the
 # daemons to stop (STOP_TIMEOUT), and a notification test.
 CORE_TIMEOUT_S = 120.0
@@ -416,9 +426,48 @@ class SetupCode:
         self.code = None
 
 
+# ---------------------------
+#   ResetCode
+# ---------------------------
+class ResetCode(SetupCode):
+    """The one-time code that resets a login which nobody can pass any more, for RESET_S.
+
+    Anybody who reaches the login page can ask for one, and nothing happens
+    but a line in the log. The core keeps the code out of what the page
+    shows of the log (LogBuffer): there it would be worth a password to
+    whoever got hold of a session.
+    """
+
+    def __init__(self) -> None:
+        """No code until somebody asks for one."""
+        self.code = None
+        self._until = 0.0
+
+    def ask(self) -> str | None:
+        """A new code, or None while there is one: whoever asks all the time neither ends it nor fills the log."""
+        if self.code is not None and time.monotonic() < self._until:
+            return None
+        super().__init__()
+        self._until = time.monotonic() + RESET_S
+        return self.code
+
+    def check(self, given: str) -> bool:
+        """Whether the code given is this one, while it lasts, however many wrong ones came before.
+
+        Nobody guesses 64 bits, and with a limit anybody could end the code
+        that the owner has just asked for.
+        """
+        if time.monotonic() >= self._until:
+            self.code = None
+        return super().check(given)
+
+
 AUTH: web.AppKey[AuthStore] = web.AppKey("auth", AuthStore)
 LOGINS: web.AppKey[LoginLimiter] = web.AppKey("logins", LoginLimiter)
 SETUP: web.AppKey[SetupCode] = web.AppKey("setup", SetupCode)
+RESET: web.AppKey[ResetCode] = web.AppKey("reset", ResetCode)
+TWO_FACTOR: web.AppKey[TwoFactor] = web.AppKey("two_factor", TwoFactor)
+TOKEN: web.AppKey[AccessToken] = web.AppKey("token", AccessToken)
 PASSWORD_CHECKS: web.AppKey[asyncio.Semaphore] = web.AppKey("password_checks", asyncio.Semaphore)
 SLOW_CHECKS: web.AppKey[asyncio.Lock] = web.AppKey("slow_checks", asyncio.Lock)
 FORCE_HTTPS: web.AppKey[bool] = web.AppKey("force_https", bool)
@@ -753,7 +802,7 @@ def _logged_in(request: web.Request) -> bool:
 # ---------------------------
 @web.middleware
 async def authentication(request: web.Request, handler: Handler) -> web.StreamResponse:
-    """Let a request through with a session or Basic credentials; without credentials, only the setup.
+    """Let a request through with a session, the access token (to read) or Basic credentials; without any set, only the setup.
 
     A path with a "." or ".." part (also written %2e or after %2f) gets a
     404: the public paths are matched as written, so /static/i18n/../app.js
@@ -773,8 +822,19 @@ async def authentication(request: web.Request, handler: Handler) -> web.StreamRe
         raise web.HTTPFound("/login")
     if _logged_in(request):
         return await handler(request)
+    program = path.startswith("/api/") or path == "/metrics"  # and no browser, which goes to the login page
     header = request.headers.get("Authorization", "")
-    if header:
+    if header and request.app[TOKEN].check(header):
+        if request.method not in ("GET", "HEAD"):
+            return json_error(403, "token_read_only")
+        return await handler(request)
+    if header and request.app[TWO_FACTOR].enabled:
+        # A password alone would be a way around the second step. Whether it is right is not told, nor looked at.
+        if program and first_this_hour(request.app[REFUSED], f"password of {request.remote}"):
+            _log(request, "HTTP Basic credentials refused: with the two-factor login programs need the access token")
+        if program:
+            return json_error(401, "token_required")
+    elif header:
         logins = request.app[LOGINS]
         address = request.remote or ""
         if logins.blocked(address):
@@ -789,8 +849,7 @@ async def authentication(request: web.Request, handler: Handler) -> web.StreamRe
         _failed_login(request, address)
         _log(request, "Wrong HTTP Basic credentials")
         await asyncio.sleep(AUTH_FAILURE_DELAY)
-    # Programs (the API, a Prometheus scraper) get 401; a browser goes to the login page.
-    if path.startswith("/api/") or path == "/metrics":
+    if program:
         return json_error(401, "unauthorized")
     raise web.HTTPFound("/login")
 
@@ -922,31 +981,58 @@ async def healthz(request: web.Request) -> web.Response:
 
 
 # ---------------------------
+#   _right
+# ---------------------------
+def _right(auth: AuthStore, second: TwoFactor, username: str, password: str, code: str) -> tuple[bool, bool]:
+    """Whether the credentials are right, and whether the code is, when one is needed. Blocking (scrypt).
+
+    Raises AuthError("code_locked") as TwoFactor.check does.
+    """
+    known = auth.check(username, password)
+    return known, second.check(code, known) if second.enabled else known
+
+
+# ---------------------------
 #   post_login
 # ---------------------------
 async def post_login(request: web.Request) -> web.Response:
-    """Check the credentials and open a session."""
-    auth = request.app[AUTH]
+    """Check the credentials, and the code of the second step, and open a session.
+
+    Which of them was wrong is only in the log: whoever tries passwords
+    would learn from the answer that one is right.
+    """
+    auth, second = request.app[AUTH], request.app[TWO_FACTOR]
     data = await read_json(request)
-    username = data.get("username") if isinstance(data, dict) else None
-    password = data.get("password") if isinstance(data, dict) else None
-    if not isinstance(username, str) or not isinstance(password, str):
+    if not isinstance(data, dict) or not all(isinstance(data.get(k, ""), str) for k in ("username", "password", "code")):
         return json_error(400, "invalid_document")
+    if "username" not in data or "password" not in data:
+        return json_error(400, "invalid_document")
+    username, code = data["username"], data.get("code", "")
+    if second.enabled and not code.strip():
+        return json_error(401, "code_required")
     logins = request.app[LOGINS]
     address = request.remote or ""
     if logins.blocked(address):
         return json_error(429, "too_many_attempts")
+    left = second.status()["recovery"]
     try:
-        right = await _password_work(request, address, auth.check, username, password)
+        known, right = await _password_work(request, address, _right, auth, second, username, data["password"], code)
     except TooManyAttempts:
         return json_error(429, "too_many_attempts")
+    except AuthError as err:
+        _log(request, "Right password and code, refused after too many wrong codes: only a recovery code is taken")
+        return json_error(403, err.code)
     if not right:
         _failed_login(request, address)
-        _log(request, f"Wrong login for {username[:64]!r}")
+        if known:
+            _log(request, "WARNING: right password with a wrong code: if it was not you, somebody knows the password")
+        else:
+            _log(request, f"Wrong login for {username[:64]!r}")
         await asyncio.sleep(AUTH_FAILURE_DELAY)
-        return json_error(401, "wrong_credentials")
+        return json_error(401, "wrong_code_or_credentials" if second.enabled else "wrong_credentials")
     logins.succeeded(address)
-    _log(request, f"Login of {auth.username}")
+    now_left = second.status()["recovery"]
+    _log(request, f"Login of {auth.username}" + (f" with a recovery code, {now_left} left" if now_left < left else ""))
     response = web.json_response({"ok": True})
     _open_session(request, response)
     return response
@@ -969,13 +1055,37 @@ async def post_logout(request: web.Request) -> web.Response:
 #   get_auth
 # ---------------------------
 async def get_auth(request: web.Request) -> web.Response:
-    """Whether credentials exist (else the setup is needed), where they come from, and the username for a session."""
-    auth = request.app[AUTH]
-    status = auth.status()
-    if not _logged_in(request):
-        # Before the login, nothing about the account.
-        status["username"] = ""
-    return web.json_response(status)
+    """Whether credentials exist (else the setup is needed), where they come from, and whether the login asks for a code.
+
+    For a session also the username, the state of the second step and that
+    of the access token.
+    """
+    return web.json_response(_auth_status(request, _logged_in(request)))
+
+
+# ---------------------------
+#   _auth_status
+# ---------------------------
+def _auth_status(request: web.Request, session: bool) -> dict[str, Any]:
+    """The state of the login as the page asks for it; before the login, nothing about the account."""
+    status = request.app[AUTH].status()
+    second = request.app[TWO_FACTOR].status()
+    if session:
+        return {**status, "two_factor": second, "token": request.app[TOKEN].created}
+    return {**status, "username": "", "two_factor": {"enabled": second["enabled"]}}
+
+
+# ---------------------------
+#   _forget_second_step
+# ---------------------------
+def _forget_second_step(app: web.Application) -> None:
+    """Turn the two-factor login off and drop the access token: after a reset, or a new first setup. Blocking. Raises OSError.
+
+    Whoever does either may have lost the phone, or somebody else may have
+    had the login: nothing of it stays good.
+    """
+    app[TWO_FACTOR].off()
+    app[TOKEN].remove()
 
 
 # ---------------------------
@@ -998,8 +1108,13 @@ async def post_setup(request: web.Request) -> web.Response:
         _log(request, "Wrong setup code")
         await asyncio.sleep(AUTH_FAILURE_DELAY)
         return json_error(401, "wrong_setup_code")
+
+    def create() -> None:
+        auth.set_credentials(data["username"], data["password"], "")
+        _forget_second_step(request.app)
+
     try:
-        await _password_work(request, address, auth.set_credentials, data["username"], data["password"], "")
+        await _password_work(request, address, create)
     except TooManyAttempts:
         return json_error(429, "too_many_attempts")
     except AuthError as err:
@@ -1011,9 +1126,241 @@ async def post_setup(request: web.Request) -> web.Response:
     logins.succeeded(address)
     setup.used()
     _log(request, f"First setup done: credentials of {auth.username} created")
-    response = web.json_response(auth.status())
+    response = web.json_response(_auth_status(request, True))
     _open_session(request, response)
     return response
+
+
+# ---------------------------
+#   post_reset
+# ---------------------------
+async def post_reset(request: web.Request) -> web.Response:
+    """Write a code in the log with which the login can be reset (put_reset), for whoever cannot pass it any more."""
+    auth, reset = request.app[AUTH], request.app[RESET]
+    if not auth.enabled:
+        return json_error(409, "setup_required")
+    if auth.source == SOURCE_ENV and not request.app[TWO_FACTOR].enabled:
+        return json_error(409, "auth_from_env")
+    if (code := reset.ask()) is not None:
+        what = "turns the two-factor login off" if auth.source == SOURCE_ENV else "sets a new username and password"
+        _log(
+            request,
+            f"LOGIN RESET: this code {what}, for {RESET_S / 60:.0f} minutes: {code}. "
+            "If it was not you who asked for it, do nothing: without the code nothing changes",
+        )
+    return web.json_response({"ok": True})
+
+
+# ---------------------------
+#   put_reset
+# ---------------------------
+async def put_reset(request: web.Request) -> web.Response:
+    """Set new credentials with the code of post_reset, and turn the second step off. Every session ends, but a new one.
+
+    Credentials that come from the environment stay as they are, and the
+    login is asked for again: only the second step goes. The limit on wrong
+    passwords does not hold here: whoever forgot theirs has tried many.
+    """
+    auth, reset = request.app[AUTH], request.app[RESET]
+    data = await read_json(request)
+    if not isinstance(data, dict) or not all(isinstance(data.get(k, ""), str) for k in ("code", "username", "password")):
+        return json_error(400, "invalid_document")
+    logins = request.app[LOGINS]
+    address = request.remote or ""
+    if not reset.check(data.get("code", "")):
+        if not logins.blocked(address):  # or anybody could fill the log
+            _failed_login(request, address)
+            _log(request, "Wrong code to reset the login")
+        await asyncio.sleep(AUTH_FAILURE_DELAY)
+        return json_error(401, "wrong_reset_code")
+    logins.succeeded(address)
+    from_env = auth.source == SOURCE_ENV
+
+    def change() -> None:
+        if not from_env:
+            auth.replace_credentials(data.get("username", ""), data.get("password", ""))
+        _forget_second_step(request.app)
+
+    try:
+        await _password_work(request, address, change)
+    except TooManyAttempts:
+        return json_error(429, "too_many_attempts")
+    except AuthError as err:  # the code is still good
+        return json_error(400, err.code)
+    except OSError as err:
+        _LOGGER.error("Cannot save the reset of the login: %s", err)
+        return json_error(500, "save_failed")
+    reset.used()
+    auth.end_all_sessions()  # here, on the event loop: never in the thread
+    if from_env:
+        _log(request, "Login reset: the two-factor login is off, the username and password are those of the variables")
+        return web.json_response(_auth_status(request, False))
+    _log(request, f"Login reset: new credentials of {auth.username}, two-factor login off, every session ended")
+    response = web.json_response(_auth_status(request, True))
+    _open_session(request, response)
+    return response
+
+
+# ---------------------------
+#   _proven
+# ---------------------------
+async def _proven(request: web.Request, data: Any, func: Callable[[], T]) -> T:
+    """Do something about the login that a session alone may not: with the current password, and a code when one is needed.
+
+    A session may be stolen, or left open. Raises web.HTTPException with
+    the answer when it is refused.
+    """
+    auth, second = request.app[AUTH], request.app[TWO_FACTOR]
+    if not isinstance(data, dict) or not all(isinstance(data.get(k, ""), str) for k in ("current", "code")):
+        raise _refusal(400, "invalid_document")
+    code = data.get("code", "")
+    if second.enabled and not code.strip():
+        raise _refusal(400, "code_required")
+    address = request.remote or ""
+    if request.app[LOGINS].blocked(address):
+        raise _refusal(429, "too_many_attempts")
+
+    def work() -> tuple[bool, T | None]:
+        known, right = _right(auth, second, auth.username, data.get("current", ""), code)
+        return (known, func()) if right else (known, None)
+
+    try:
+        known, result = await _password_work(request, address, work)
+    except TooManyAttempts:
+        raise _refusal(429, "too_many_attempts") from None
+    except AuthError as err:
+        raise _refusal(400, err.code) from err
+    except OSError as err:
+        _LOGGER.error("Cannot save a change of the login: %s", err)
+        raise _refusal(500, "save_failed") from err
+    if result is None:
+        _failed_login(request, address)
+        _log(request, f"Wrong {'code' if known else 'current password'} when changing the login")
+        await asyncio.sleep(AUTH_FAILURE_DELAY)
+        raise _refusal(400, "wrong_code" if known else "wrong_password")
+    return result  # type: ignore[no-any-return]  # _password_work gives back whatever func does
+
+
+# ---------------------------
+#   _refusal
+# ---------------------------
+def _refusal(status: int, code: str) -> web.HTTPException:
+    """json_error as an exception."""
+    kinds: dict[int, type[web.HTTPException]] = {
+        400: web.HTTPBadRequest,
+        401: web.HTTPUnauthorized,
+        429: web.HTTPTooManyRequests,
+        500: web.HTTPInternalServerError,
+    }
+    return kinds[status](text=json.dumps({"error": code, "problems": []}), content_type="application/json")
+
+
+# ---------------------------
+#   _session_only
+# ---------------------------
+def _session_only(handler: Handler) -> Handler:
+    """A handler for a session alone: no program with a password or a token changes how people log in."""
+
+    async def checked(request: web.Request) -> web.StreamResponse:
+        if not _logged_in(request):
+            return json_error(401, "unauthorized")
+        return await handler(request)
+
+    return checked
+
+
+# ---------------------------
+#   post_two_factor
+# ---------------------------
+async def post_two_factor(request: web.Request) -> web.Response:
+    """Begin to turn the two-factor login on, with the current password: a new secret for the app, also as a QR code."""
+    second = request.app[TWO_FACTOR]
+    if second.enabled:
+        return json_error(409, "two_factor_on")
+    secret = await _proven(request, await read_json(request), second.begin)
+    text = app_address(secret, request.app[AUTH].username, host_of(request.headers.get("Host", "")) or "")
+    return web.json_response({"secret": secret, "address": text, "qr": matrix(text), "time": time.time()})
+
+
+# ---------------------------
+#   put_two_factor
+# ---------------------------
+async def put_two_factor(request: web.Request) -> web.Response:
+    """Turn the two-factor login on with a code of the app; return the recovery codes. Every other session ends."""
+    auth, second = request.app[AUTH], request.app[TWO_FACTOR]
+    data = await read_json(request)
+    code = data.get("code") if isinstance(data, dict) else None
+    if not isinstance(code, str):
+        return json_error(400, "invalid_document")
+    if second.enabled:
+        return json_error(409, "two_factor_on")
+    try:
+        codes = await _password_work(request, request.remote or "", second.confirm, code)
+    except TooManyAttempts:
+        return json_error(429, "too_many_attempts")
+    except AuthError as err:
+        return json_error(400, err.code)
+    except OSError as err:
+        _LOGGER.error("Cannot save the two-factor login: %s", err)
+        return json_error(500, "save_failed")
+    auth.end_all_sessions()  # here, on the event loop: never in the thread
+    _log(request, "Two-factor login turned on; every other session ended")
+    response = web.json_response({"recovery": codes})
+    _open_session(request, response)
+    return response
+
+
+# ---------------------------
+#   post_two_factor_off
+# ---------------------------
+async def post_two_factor_off(request: web.Request) -> web.Response:
+    """Turn the two-factor login off, with the current password and a code."""
+    second = request.app[TWO_FACTOR]
+
+    def off() -> bool:
+        second.off()
+        return True
+
+    await _proven(request, await read_json(request), off)
+    _log(request, "Two-factor login turned off")
+    return web.json_response(_auth_status(request, True))
+
+
+# ---------------------------
+#   post_recovery
+# ---------------------------
+async def post_recovery(request: web.Request) -> web.Response:
+    """New recovery codes in the place of those left, with the current password and a code."""
+    second = request.app[TWO_FACTOR]
+    if not second.enabled:
+        return json_error(409, "two_factor_off")
+    codes = await _proven(request, await read_json(request), second.renew)
+    _log(request, "New recovery codes made, the ones before are over")
+    return web.json_response({"recovery": codes})
+
+
+# ---------------------------
+#   post_token
+# ---------------------------
+async def post_token(request: web.Request) -> web.Response:
+    """A new access token for programs, in the place of the one before: with the current password, and a code when needed."""
+    token = await _proven(request, await read_json(request), request.app[TOKEN].make)
+    _log(request, "New access token made for programs, which read with it")
+    return web.json_response({"token": token, "created": request.app[TOKEN].created})
+
+
+# ---------------------------
+#   delete_token
+# ---------------------------
+async def delete_token(request: web.Request) -> web.Response:
+    """Drop the access token."""
+    try:
+        await asyncio.to_thread(request.app[TOKEN].remove)
+    except OSError as err:
+        _LOGGER.error("Cannot delete the access token: %s", err)
+        return json_error(500, "save_failed")
+    _log(request, "Access token deleted")
+    return web.json_response(_auth_status(request, True))
 
 
 # ---------------------------
@@ -1022,33 +1369,25 @@ async def post_setup(request: web.Request) -> web.Response:
 async def put_auth(request: web.Request) -> web.Response:
     """Change the username and password (with a session). Every session ends; the caller gets a new one."""
     auth = request.app[AUTH]
-    if not _logged_in(request):
-        return json_error(401, "unauthorized")
     data = await read_json(request)
-    if not isinstance(data, dict) or not all(isinstance(data.get(k, ""), str) for k in ("username", "password", "current")):
+    texts = ("username", "password", "current", "code")
+    if not isinstance(data, dict) or not all(isinstance(data.get(k, ""), str) for k in texts):
         return json_error(400, "invalid_document")
-    # The current password is a password check like a login: a stolen session must not guess it freely.
-    address = request.remote or ""
-    if request.app[LOGINS].blocked(address):
-        return json_error(429, "too_many_attempts")
-    try:
-        await _password_work(
-            request, address, auth.set_credentials, data.get("username", ""), data.get("password", ""), data.get("current", "")
-        )
-    except TooManyAttempts:
-        return json_error(429, "too_many_attempts")
+    if auth.source == SOURCE_ENV:
+        return json_error(400, "auth_from_env")
+    try:  # first: a code would be used up for nothing
+        username = auth.check_new(data.get("username", ""), password := data.get("password", ""))
     except AuthError as err:
-        if err.code == "wrong_password":
-            _failed_login(request, address)
-            _log(request, "Wrong current password when changing the credentials")
-            await asyncio.sleep(AUTH_FAILURE_DELAY)
         return json_error(400, err.code)
-    except OSError as err:
-        _LOGGER.error("Cannot save the credentials: %s", err)
-        return json_error(500, "save_failed")
-    auth.end_all_sessions()  # here, on the event loop: never in the thread of set_credentials
+
+    def change() -> bool:
+        auth.replace_credentials(username, password)
+        return True
+
+    await _proven(request, data, change)
+    auth.end_all_sessions()  # here, on the event loop: never in the thread of _proven
     _log(request, f"Credentials changed, now for {auth.username}; every other session ended")
-    response = web.json_response(auth.status())
+    response = web.json_response(_auth_status(request, True))
     _open_session(request, response)
     return response
 
@@ -1065,13 +1404,15 @@ async def forward(request: web.Request) -> web.StreamResponse:
     path = request.path
     if not (path.startswith("/api/") or path == "/metrics"):
         raise web.HTTPNotFound()
-    if path in GATEWAY_API:
+    if path in GATEWAY_API or path.startswith("/api/auth/"):
         # The gateway's own endpoints, with a method they do not take: never the core's.
         raise web.HTTPMethodNotAllowed(request.method, [])
     auth = request.app[AUTH]
     headers = {name: request.headers[name] for name in FORWARD_HEADERS if name in request.headers}
     headers[HEADER_USER] = auth.username
     headers[HEADER_CLIENT] = request.remote or ""
+    if not _logged_in(request) and request.app[TOKEN].check(request.headers.get("Authorization", "")):
+        headers[HEADER_PROGRAM] = "yes"
     body = await request.read()
     url = "http://core" + request.rel_url.raw_path_qs
     # The core must not be silent for longer than this. The whole answer may take longer: a big file on a slow network.
@@ -1122,7 +1463,9 @@ def create_gateway(
 ) -> web.Application:
     """Build the gateway around a session to the core (or a function that makes one at startup).
 
-    hosts are the names of WEBUI_HOSTS besides those of the LAN; None lets every name in.
+    hosts are the names of WEBUI_HOSTS besides those of the LAN; None lets
+    every name in. The second step of the login and the access token are
+    kept next to the credentials of auth.
     """
     app = web.Application(
         middlewares=[network_filter, host_check, security_headers, https_only, authentication, csrf],
@@ -1131,6 +1474,9 @@ def create_gateway(
     app[AUTH] = auth
     app[LOGINS] = LoginLimiter()
     app[SETUP] = SetupCode()
+    app[RESET] = ResetCode()
+    app[TWO_FACTOR] = TwoFactor(auth.path.parent)
+    app[TOKEN] = AccessToken(auth.path.parent)
     app[PASSWORD_CHECKS] = asyncio.Semaphore(1)
     app[SLOW_CHECKS] = asyncio.Lock()
     app[FORCE_HTTPS] = force_https
@@ -1160,7 +1506,15 @@ def create_gateway(
     router.add_post("/api/logout", post_logout)
     router.add_post("/api/setup", post_setup)
     router.add_get("/api/auth", get_auth)
-    router.add_put("/api/auth", put_auth)
+    router.add_put("/api/auth", _session_only(put_auth))
+    router.add_post("/api/reset", post_reset)
+    router.add_put("/api/reset", put_reset)
+    router.add_post("/api/auth/two-factor", _session_only(post_two_factor))
+    router.add_put("/api/auth/two-factor", _session_only(put_two_factor))
+    router.add_post("/api/auth/two-factor/off", _session_only(post_two_factor_off))
+    router.add_post("/api/auth/recovery", _session_only(post_recovery))
+    router.add_post("/api/auth/token", _session_only(post_token))
+    router.add_delete("/api/auth/token", _session_only(delete_token))
     router.add_static("/static/", STATIC_DIR, show_index=False, follow_symlinks=False)
     router.add_route("*", "/{tail:.*}", forward)
     return app
