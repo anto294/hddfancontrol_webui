@@ -151,6 +151,7 @@ def build() -> Core:
         hardware=hardware,
         on_pwm_moved=labels.move,
         fence_samples=temp_log.fence,
+        leave_out=env_flag(env, "LEAVE_OUT_DEAD_DRIVES"),
     )
     history = History(config_dir / HISTORY_DB)
     smartctl = env.get("SMARTCTL_BIN", SMARTCTL_BIN)

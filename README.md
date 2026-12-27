@@ -206,7 +206,7 @@ These hold in every mode, whatever the settings:
 - **A hot drive** puts its fans at full speed: at its maximum temperature, or at 65 °C (80 °C for an NVMe drive) even when its maximum is set higher. In manual control it puts every fan at full speed, until you leave manual control.
 - **Limits are capped.** Drive temperatures in the settings go up to 80 °C, and the limits of one drive up to 70 °C unless it is NVMe.
 - **No temperatures, full speed.** Temperatures that stop coming in, or hddfancontrol stopping, put every fan at full speed. In manual control this applies only when drives are chosen, so that you can find out which fan is which before choosing them.
-- **A drive that is gone, full speed.** When a drive that the fans follow is no longer on the host, every fan goes to full speed within a minute, until it is back or you take it out in **Settings**: a drive that was only dropped may still be getting hot. The other drives are measured all the same.
+- **A drive that is gone, full speed.** When a drive that the fans follow is no longer on the host, every fan goes to full speed within a minute, until it is back or you take it out in **Settings**: a drive that was only dropped may still be getting hot. The other drives are measured all the same. If you would rather have the fans go on with those, set `LEAVE_OUT_DEAD_DRIVES=true`: an alert tells you about the drive all the same, and a fan that follows no other one runs at full speed. It holds for a drive that is still there and no longer answers, too.
 - **A web UI that hangs, full speed.** If the program itself hangs, because of a disk that does not answer or an error of its own, a part of it that does nothing else puts the fans it controls at full speed within 40 seconds.
 - **A missing reading is held.** A drive whose temperature turns empty (asleep, or a failed probe during heavy I/O) keeps its last temperature for five checks.
 - **The fans go back.** When control ends, every PWM output gets its previous mode back, or stays at full speed with `RESTORE_FAN_SETTINGS=false`.
@@ -252,7 +252,7 @@ The web UI watches for:
 - a drive the fans follow at or above its maximum temperature (the alert ends 2 °C under it);
 - a chosen fan that stops: 0 RPM for 2 minutes while its PWM value is well over its stop value (only fans that were seen turning, even before a restart, so a connector without a speed sensor never counts);
 - SMART saying that a monitored drive is failing, or reporting a problem (an attribute under its threshold only in the past is shown on the drive card, not raised);
-- a drive that is monitored, or that the fans follow, and is no longer on the host; or a monitored drive whose SMART data cannot be read;
+- a drive that is monitored, or that the fans follow, and is no longer on the host, or, with `LEAVE_OUT_DEAD_DRIVES`, no longer answers; or a monitored drive whose SMART data cannot be read;
 - a drive the fans follow that says 0 °C and nothing else for 2 minutes after the start: a RAID card or a USB enclosure hides its temperature, or it has no sensor, and the fans take it for cold however hot it gets;
 - a chosen fan that turns 15 % slower than it used to at the same PWM, which is how worn bearings show before the fan stops (the baseline is the first week of the fan's history, taken once that history is two weeks old, so `HISTORY_DAYS` must be 14 or more);
 - drive temperatures that stop coming in, or an error in fan control itself, which put every fan at full speed;
@@ -369,10 +369,11 @@ The variables of **Web UI and access**, the advanced ones and `TZ` are read only
 | `TZ` | — | Time zone of the container (such as `Europe/Rome`, capital letters included), for the schedules |
 
 <details>
-<summary><b>Advanced</b>: the user of the web server, folders, programs, access log</summary>
+<summary><b>Advanced</b>: dead drives, the user of the web server, folders, programs, access log</summary>
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `LEAVE_OUT_DEAD_DRIVES` | `false` | When a drive that the fans follow is gone, or is there and no longer answers, let the fans go on with the others instead of running them all at full speed (see [Safety rules](#safety-rules)). Only for drives chosen one by one, not for an interface name such as `ata` |
 | `WEBUI_USER` | `hddfancontrol-webui` | User the gateway (the web server) runs as; when it does not exist, or is root or in root's group, the web UI does not start (an error in the log) and the fans are still controlled |
 | `CONFIG_DIR` | `/config` | Where settings, names, history and credentials are kept |
 | `WEBUI_ACCESS_LOG` | `false` | Log every HTTP request with the client's address, in the gateway's lines (the page polls every few seconds) |
@@ -396,7 +397,7 @@ The web UI is two Python processes with aiohttp, the core and the gateway, which
 
 **A yellow banner names a problem with permissions, devices or programs.** At start the web UI checks what it needs (root, a writable `/config`, the drives in `/dev`, the fan files, the capabilities for SMART and the sensor modules, the programs, the time zone) and says what to do for each one it lacks; the log has the same lines (`startup check:`). Most are fixed by `privileged: true` and the volumes of the example; restart after the fix. **Hide** hides one in that browser while it says the same.
 
-**All the fans run at full speed.** The page says why. A drive may be at its maximum temperature, or gone from the host: plug it in again, or take it out in **Settings** if it is gone for good. Or the web UI does not know the temperatures: hddfancontrol does not run (the **Logs** tab has its last words; when they name a drive that does not answer any more, take it out in **Settings**).
+**All the fans run at full speed.** The page says why. A drive may be at its maximum temperature, or gone from the host: plug it in again, or take it out in **Settings** if it is gone for good. Or the web UI does not know the temperatures: hddfancontrol does not run (the **Logs** tab has its last words; when they name a drive that does not answer any more, take it out in **Settings**). With `LEAVE_OUT_DEAD_DRIVES=true` the fans go on without such a drive by themselves.
 
 **A banner says that `/config` cannot be written.** Its disk is full, or read only. Settings, names and history are not saved meanwhile, and the fans follow the drives as usual. Make room, and all goes on by itself, without a restart. Only in a container without any place in memory (no `tmpfs` on `/tmp` and no `/dev/shm`) the fans run at full speed until then, because the temperatures are logged in `/config` too.
 

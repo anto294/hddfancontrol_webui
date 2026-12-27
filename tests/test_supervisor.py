@@ -9,7 +9,8 @@ import os
 import signal
 import threading
 import time
-from dataclasses import replace
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -18,6 +19,7 @@ from typing import Any
 import pytest
 from conftest import HangThreads, ScriptMaker
 
+from hddfancontrol_webui import answers
 from hddfancontrol_webui import supervisor as supervisor_module
 from hddfancontrol_webui.fancontrol import FanController, PwmWriter
 from hddfancontrol_webui.hardware import Hardware
@@ -1564,6 +1566,224 @@ async def test_a_drive_that_goes_while_it_is_measured(
     await wait_for(lambda: "--drives /dev/nvme0n1 --fan-cmd" in read(calls))
     assert supervisor.missing_drives == [DRIVE] and fans._drive_lost
     await supervisor.stop()
+
+
+# A hddfancontrol that does not start with one of the drives named in FAKE_MUTE, or with more than FAKE_MOST, and measures the
+# others: it writes a line with a temperature for each.
+MUTE_HDDFANCONTROL = """
+import json
+with open(os.environ["FAKE_LOG"], "a") as handle:
+    handle.write(" ".join(sys.argv[1:]) + "\\n")
+drives = sys.argv[sys.argv.index("--drives") + 1 : sys.argv.index("--fan-cmd")]
+mute = open(os.environ["FAKE_MUTE"]).read().split()
+if set(drives) & set(mute) or len(drives) > int(os.environ.get("FAKE_MOST", "9")):
+    sys.exit("Error: Failed to setup drives")
+while "hangs" in mute and len(drives) > 1:
+    time.sleep(1)
+while True:
+    with open(sys.argv[sys.argv.index("--temp-log") + 1], "a") as log:
+        measures = [{"device": f"{number} MODEL", "temp_celcius": 30.0} for number in range(len(drives))]
+        now = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + f".{time.time_ns() % 10**9:09}Z"
+        log.write(json.dumps({"time_utc": now, "measures": measures}) + "\\n")
+    time.sleep(0.05)
+"""
+PWM2 = "/sys/class/hwmon/hwmon2/pwm2"
+SECOND = "/dev/nvme0n1"
+
+
+@dataclass
+class Mute:
+    """A supervisor with LEAVE_OUT_DEAD_DRIVES, and which drives do not answer."""
+
+    supervisor: Supervisor
+    fans: FanController
+    calls: Path
+    mute: Path
+
+    def lines(self) -> list[str]:
+        """What the log says."""
+        return [entry["text"] for entry in self.supervisor.logs.since(0)]
+
+    async def crash(self) -> None:
+        """Kill the hddfancontrol that measures, once it runs."""
+        await wait_for(lambda: self.supervisor.hddfancontrol.pid is not None)
+        pid = self.supervisor.hddfancontrol.pid
+        assert pid  # never 0, which is this whole group of processes
+        os.kill(pid, signal.SIGKILL)
+
+    def asked(self) -> int:
+        """How many times a drive was asked alone: hddfancontrol measures every second then."""
+        return sum("--interval 1s" in call for call in read(self.calls).splitlines())
+
+
+@pytest.fixture
+async def muted(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[Mute]:
+    """Two drives, a fan that follows both and one that follows the first alone; every look takes a moment."""
+    calls, mute = tmp_path / "calls.log", tmp_path / "mute"
+    mute.write_text("")
+    monkeypatch.setenv("FAKE_LOG", str(calls))
+    monkeypatch.setenv("FAKE_MUTE", str(mute))
+    monkeypatch.setattr(supervisor_module, "RESTART_DELAY_MIN", 0.02)
+    monkeypatch.setattr(supervisor_module, "RESTART_DELAY_MAX", 0.05)
+    monkeypatch.setattr(answers, "LOOK_S", 0.02)
+    monkeypatch.setattr(answers, "AGAIN_S", 0.02)
+    monkeypatch.setattr(supervisor_module, "BLIND_LOOKS", 1000)  # the looks are quicker than a start of the program
+    store = SettingsStore(tmp_path / "config", {})
+    fan = {"start": 200, "stop": 75}
+    pwms = [{"path": PWM1, **fan}, {"path": PWM2, **fan, "drives": [DRIVE]}]
+    store.save(from_dict({"drives": [DRIVE, SECOND], "pwms": pwms, "interval_s": 10}))
+    logs = LogBuffer(echo=False)
+    temp_log = TempLog(tmp_path / "logs/temps.jsonl")
+    fans = FanController(PwmWriter(fake_sys), temp_log.latest, lambda text: logs.add("fan-control", text))
+    supervisor = Supervisor(
+        store,
+        logs,
+        temp_log.path,
+        fans,
+        hddfancontrol=make_script("hddfancontrol", MUTE_HDDFANCONTROL),
+        hdidle=make_script("hd-idle", "time.sleep(60)"),
+        hardware=Hardware(fake_dev, fake_sys),
+        fence_samples=temp_log.fence,
+        place_period=0.05,
+        leave_out=True,
+    )
+    yield Mute(supervisor, fans, calls, mute)
+    await supervisor.release_fans()
+    await supervisor.stop()
+
+
+async def test_a_drive_that_does_not_answer_is_left_out(muted: Mute, monkeypatch: pytest.MonkeyPatch) -> None:
+    """It keeps hddfancontrol from measuring the others: found by asking each alone, and back once it answers again.
+
+    The fans go on with the others, but for one that follows it alone.
+    """
+    monkeypatch.setattr(supervisor_module, "ASK_AGAIN_S", 0.2)
+    muted.supervisor._ask_pause = 0.2
+    supervisor, fans = muted.supervisor, muted.fans
+    await supervisor.start()
+    await wait_for(lambda: supervisor.hddfancontrol.state == "running")
+    muted.mute.write_text(DRIVE)
+    await muted.crash()
+    await wait_for(lambda: supervisor.missing_drives == [DRIVE] and fans._unguided == {PWM2})
+    assert fans.active and fans._settings.drives == (SECOND,) and not fans._drive_lost
+    assert supervisor.settings.drives == (DRIVE, SECOND)  # they keep it
+    status = supervisor.status()
+    assert status["missing_drives"] == [DRIVE] and status["leave_out"] and status["mode"] == "running"
+    assert f"WARNING: these drives do not answer any more, they are not measured: {DRIVE}" in muted.lines()
+    await wait_for(
+        lambda: any(call.startswith("-v INFO daemon --drives /dev/nvme0n1 ") for call in read(muted.calls).split("\n"))
+    )
+    # Asked again from time to time, it alone, and each time later.
+    before = muted.asked()
+    await wait_for(lambda: muted.asked() >= before + 4)  # twice, and once more each time
+    assert read(muted.calls).splitlines()[-1].split("--drives ")[1].startswith(f"{DRIVE} --fan-cmd")
+    assert supervisor._ask_pause > 0.4 and supervisor.missing_drives == [DRIVE]
+    muted.mute.write_text("")
+    await wait_for(lambda: supervisor.missing_drives == [] and not fans._unguided)
+    assert fans.active and fans._settings.drives == (DRIVE, SECOND) and not supervisor._silent
+    assert f"These drives came back, they are measured again: {DRIVE}" in muted.lines()
+
+
+async def test_a_drive_that_was_plugged_in_again_is_tried_at_once(muted: Mute, fake_dev: Path) -> None:
+    """Somebody has seen to one that did not answer: it does not wait until it is asked again, nor after Restart."""
+    supervisor, fans, link = muted.supervisor, muted.fans, fake_dev / DRIVE.removeprefix("/dev/")
+    muted.mute.write_text(DRIVE)
+    await supervisor.start()
+    await wait_for(lambda: supervisor._silent == {DRIVE} and fans._unguided == {PWM2})
+    link.unlink()
+    await wait_for(lambda: not supervisor._silent)
+    assert supervisor.missing_drives == [DRIVE]  # gone now
+    muted.mute.write_text("")
+    link.symlink_to("../../sda")
+    await wait_for(lambda: supervisor.missing_drives == [] and not fans._unguided)
+    muted.mute.write_text(DRIVE)
+    await muted.crash()
+    await wait_for(lambda: supervisor._silent == {DRIVE} and fans._unguided == {PWM2})
+    muted.mute.write_text("")
+    await supervisor.restart()
+    assert supervisor.missing_drives == [] and not fans._unguided and supervisor._ask_silent_at > time.monotonic() + 60
+
+
+async def test_a_drive_that_is_gone_is_left_out_too(muted: Mute, fake_dev: Path) -> None:
+    """The fans go on with the others at the next look; with none left, every fan is at full speed."""
+    supervisor, fans, link = muted.supervisor, muted.fans, fake_dev / DRIVE.removeprefix("/dev/")
+    await supervisor.start()
+    link.unlink()
+    await wait_for(lambda: supervisor.missing_drives == [DRIVE] and fans._unguided == {PWM2})
+    assert fans.active and not fans._drive_lost and not supervisor._silent
+    assert any("LEAVE_OUT_DEAD_DRIVES" in line and DRIVE in line for line in muted.lines())
+    (fake_dev / "nvme0n1").unlink()
+    await wait_for(lambda: supervisor.missing_drives == [DRIVE, SECOND] and fans._drive_lost)
+    assert not fans._unguided  # nothing is left out now: every fan waits for a drive, and the log says it once
+    link.symlink_to("../../sda")
+    await wait_for(lambda: supervisor.missing_drives == [SECOND] and not fans._drive_lost)
+    assert fans.active and not fans._unguided
+
+
+@pytest.mark.parametrize("why", ["another reason", "all of them"])
+async def test_none_is_left_out_when_it_is_not_about_one(muted: Mute, monkeypatch: pytest.MonkeyPatch, why: str) -> None:
+    """Every drive answers when it is asked alone, or none does: then something else is wrong. Asked once, not all the time."""
+    if why == "all of them":
+        muted.mute.write_text(f"{DRIVE} {SECOND}")
+    else:
+        monkeypatch.setenv("FAKE_MOST", "1")
+    supervisor = muted.supervisor
+    await supervisor.start()
+    # One that ends is asked once more.
+    said, runs = ("no drive answers", 4) if why == "all of them" else ("every drive answers", 2)
+    await wait_for(lambda: any(f"Asked alone, {said}: none is left out" in line for line in muted.lines()))
+    asked, restarts = muted.asked(), supervisor.hddfancontrol.restarts
+    await wait_for(lambda: supervisor.hddfancontrol.restarts > restarts + 5)
+    assert muted.asked() == asked == runs and supervisor.missing_drives == [] and not supervisor._silent
+    # Restart tries again at once.
+    await supervisor.restart()
+    await wait_for(lambda: muted.asked() == 2 * runs)
+
+
+@pytest.mark.parametrize("manual", [False, True])
+async def test_a_drive_that_makes_hddfancontrol_hang(muted: Mute, monkeypatch: pytest.MonkeyPatch, manual: bool) -> None:
+    """It does not end, and measures nothing at several looks in a row: the drives are asked, in manual control too."""
+    muted.mute.write_text("hangs")
+    supervisor = muted.supervisor
+    await supervisor.start()
+    if manual:
+        await supervisor.set_manual(True)
+        muted.fans.safety, muted.fans.safety_reason = True, "error"  # the fans are at full speed for another reason
+    await wait_for(lambda: supervisor.hddfancontrol.state == "running")
+    await asyncio.sleep(0.2)
+    assert muted.asked() == 0  # not yet
+    monkeypatch.setattr(supervisor_module, "BLIND_LOOKS", 3)
+    await wait_for(lambda: any("Asked alone, every drive answers" in line for line in muted.lines()))
+    assert supervisor._ends == 0
+
+
+async def test_an_ask_that_fails_is_told_once(muted: Mute, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The watch goes on, and so does everything else."""
+    asks = 0
+
+    async def fails(*_args: Any) -> Any:
+        nonlocal asks
+        asks += 1
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(answers, "ask", fails)
+    monkeypatch.setattr(supervisor_module, "ASK_AGAIN_S", 0.1)
+    muted.mute.write_text(DRIVE)
+    await muted.supervisor.start()
+    await wait_for(lambda: asks >= 3)
+    assert sum("cannot ask the drives" in line for line in muted.lines()) == 1
+    monkeypatch.undo()
+
+
+async def test_nobody_asks_without_the_option(muted: Mute) -> None:
+    """By default a drive that does not answer means full speed, as ever."""
+    muted.supervisor._leave_out = False
+    muted.mute.write_text(DRIVE)
+    await muted.supervisor.start()
+    await wait_for(lambda: muted.supervisor.hddfancontrol.restarts >= 5)
+    assert muted.asked() == 0 and muted.supervisor.missing_drives == [] and muted.supervisor._answer_watch is None
 
 
 async def test_a_sensor_without_a_chip_that_cannot_be_read(

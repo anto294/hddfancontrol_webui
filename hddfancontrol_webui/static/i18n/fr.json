@@ -430,6 +430,7 @@
   "alert.fans_missing": "La puce des ventilateurs est introuvable, ces ventilateurs ne sont donc plus pilotés : {fans}. Choisissez-les à nouveau dans Paramètres.",
   "alert.drive_missing": "{drive} n’est plus présent sur l’hôte : débranché, en panne ou abandonné par son contrôleur. Vérifiez-le, ou archivez-le ou supprimez-le dans l’onglet Disques.",
   "alert.fan_drive_missing": "{drive}, qui pilote les ventilateurs, n’est plus présent sur l’hôte : débranché, en panne ou abandonné par son contrôleur. Les ventilateurs tournent à plein régime et les autres disques sont toujours mesurés. Vérifiez-le ou, dans Paramètres, retirez-le des disques qui pilotent les ventilateurs.",
+  "alert.fan_drive_left_out": "{drive}, qui pilote les ventilateurs, a disparu ou ne répond plus. Il est mis de côté : les ventilateurs suivent les autres disques, et un ventilateur qui ne suit que celui-ci tourne à plein régime. Vérifiez-le ou, dans Paramètres, retirez-le des disques qui pilotent les ventilateurs.",
   "alert.drive_no_temp": "{drive} indique toujours 0 °C : il n’a pas de capteur de température, ou son contrôleur (une carte RAID, par exemple) le masque. Pour les ventilateurs, il est froid, même quand il chauffe. Dans Paramètres, retirez-le des disques qui pilotent les ventilateurs, ou choisissez aussi un autre capteur de température avec une plage et marquez cette alerte comme vue.",
   "alert.smart_error": "{drive} : impossible de lire les données SMART ({error}).",
   "settings.curve_now": "Disque le plus chaud actuellement : {temp}",

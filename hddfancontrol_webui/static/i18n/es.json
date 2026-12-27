@@ -430,6 +430,7 @@
   "alert.fans_missing": "Ya no se encuentra el chip de los ventiladores, así que estos ventiladores no se controlan: {fans}. Vuelve a elegirlos en Ajustes.",
   "alert.drive_missing": "{drive} ya no está en el host: desconectado, averiado o descartado por su controladora. Revísalo, o archívalo o elimínalo en la pestaña Discos.",
   "alert.fan_drive_missing": "{drive}, que controla los ventiladores, ya no está en el host: desconectado, averiado o descartado por su controladora. Los ventiladores giran a máxima velocidad y los demás discos se siguen midiendo. Revísalo o, en Ajustes, quítalo de los discos que controlan los ventiladores.",
+  "alert.fan_drive_left_out": "{drive}, que controla los ventiladores, ha desaparecido o ya no responde. Queda excluido: los ventiladores siguen a los demás discos, y uno que solo siga a este gira a máxima velocidad. Revísalo o, en Ajustes, quítalo de los discos que controlan los ventiladores.",
   "alert.drive_no_temp": "{drive} marca siempre 0 °C: no tiene sensor de temperatura, o su controladora (una tarjeta RAID, por ejemplo) lo oculta. Para los ventiladores está frío, por mucho que se caliente. En Ajustes, quítalo de los discos que controlan los ventiladores, o elige también otro sensor de temperatura con un rango y marca esta alerta como vista.",
   "alert.smart_error": "{drive}: no se pueden leer los datos SMART ({error}).",
   "settings.curve_now": "Disco más caliente ahora: {temp}",

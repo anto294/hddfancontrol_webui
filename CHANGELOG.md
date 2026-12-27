@@ -13,6 +13,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   last lines of the new `docker-compose.yml`: add them to the YAML of an app that you already
   have (**Apps → hddfancontrol → Edit**). On Unraid the **WebUI** entry of the container and its
   icon come with the image.
+- **The fans can go on without a dead drive.** By default they all run at full speed when a drive
+  that they follow is gone, until it is back or you take it out in **Settings**. With the new
+  variable `LEAVE_OUT_DEAD_DRIVES=true` they go on with the other drives within a few minutes,
+  also when the drive is still there and no longer answers, which until now kept every drive
+  from being measured. The drive is measured again when it is back, a fan that follows no other
+  drive runs at full speed, and an alert tells you all the same.
 
 ### Changed
 

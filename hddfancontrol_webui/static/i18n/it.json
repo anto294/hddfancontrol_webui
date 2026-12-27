@@ -430,6 +430,7 @@
   "alert.fans_missing": "Il chip delle ventole non si trova più, quindi queste ventole non sono comandate: {fans}. Sceglile di nuovo in Impostazioni.",
   "alert.drive_missing": "{drive} non è più presente sull'host: scollegato, guasto o escluso dal suo controller. Controllalo, oppure archivialo o eliminalo nella scheda Dischi.",
   "alert.fan_drive_missing": "{drive}, che comanda le ventole, non è più presente sull'host: scollegato, guasto o escluso dal suo controller. Le ventole vanno al massimo e gli altri dischi vengono ancora misurati. Controllalo, oppure in Impostazioni toglilo dai dischi che comandano le ventole.",
+  "alert.fan_drive_left_out": "{drive}, che comanda le ventole, è sparito o non risponde più. È stato escluso: le ventole continuano con gli altri dischi, e una ventola che segue solo questo va al massimo. Controllalo, oppure in Impostazioni toglilo dai dischi che comandano le ventole.",
   "alert.drive_no_temp": "{drive} segna sempre 0 °C: non ha un sensore di temperatura, oppure il suo controller (una scheda RAID, ad esempio) lo nasconde. Per le ventole è freddo, per quanto si scaldi. In Impostazioni toglilo dai dischi che comandano le ventole, oppure scegli anche un altro sensore di temperatura con un intervallo e premi «Preso nota, nascondi».",
   "alert.smart_error": "{drive}: i dati SMART non si possono leggere ({error}).",
   "settings.curve_now": "Disco più caldo ora: {temp}",

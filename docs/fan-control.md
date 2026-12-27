@@ -111,6 +111,29 @@ Its last words in the log name the drive as a rule (`Unable to get drive "/dev/s
 name`), and so does the alert `smart_error` after the next SMART reading, if it is monitored.
 Tried with 2.1.2 and a drive of `scsi_debug` set offline.
 
+**With `LEAVE_OUT_DEAD_DRIVES=true`** (off by default, [why](decisions.md#fan-control)) the fans
+go on without a drive that is gone, and one that is there and does not answer is left out in the
+same way. A fan that follows none of the drives that are left stays at full speed
+(`start_control(unguided=…)`), and so does every fan when none is left (`Supervisor._goes_on`).
+The alert is `fan_drive_left_out`, as urgent as the other.
+
+`_watch_answers` looks for a drive that does not answer when hddfancontrol ended by itself
+twice, or when there was no fresh temperature at `BLIND_LOOKS` (3) looks of `PLACE_PERIOD` in a
+row (`FanController.blind`): a drive may make it hang, too. The program does not say in a sure way
+which drive it was, so each one is asked alone (`answers.ask`): hddfancontrol is started with
+that drive only and an interval of 1 s, and what it does tells. It measures the drive, or finds
+it asleep: that one answers. It ends, twice in a row, or has said nothing after `ANSWER_LIMIT_S`
+(60 s): that one does not. A drive is left out only if another one answers. When all of them do,
+or none, something else is wrong, such as the program or an extra sensor: the log says so, none
+is left out, and the drives are asked again after `ASK_AGAIN_S` (10 min) if it goes on.
+
+Once hddfancontrol has ended it takes one or two minutes until the fans follow the others. With a
+drive that makes it hang it takes about five from the last temperature. They are at full speed
+meanwhile, as ever. A drive that was left out is asked again after 10 minutes, then after twice
+as long each time, up to an hour (`ASK_AGAIN_MAX_S`), and measured again once it answers. It is
+tried at once when it was unplugged and is back, or taken out of the settings and put back, and
+after **Restart**. A drive given by the name of an interface (`ata`) cannot be left out.
+
 ## Writing the PWM files
 
 `fancontrol.PwmWriter` is the only code that writes a PWM file.
@@ -307,7 +330,7 @@ These hold in every mode, whatever the settings. They must never be weakened.
 | The path of an output is another chip's now | It is not written there, not even for full speed, which goes where its chip is now; the chip is looked for within a minute, and at every start |
 | A fan under control is not in manual mode any more: its chip, or another program, took it back | It is taken again before the next value, which its driver might ignore otherwise |
 | An extra sensor with a range is not on the host | Curve and auto: every fan at 255 until it is back or taken out of the settings; the drives are measured all the same |
-| A drive that the fans follow is not on the host | The same; the other drives are measured |
+| A drive that the fans follow is not on the host | The same; the other drives are measured. With `LEAVE_OUT_DEAD_DRIVES` only the fans that follow no other drive ([A drive that is gone](#a-drive-that-is-gone)) |
 
 The fans are always written before the line that says so is logged, and a log that
 fails is dropped (`FanController._log`): a full or broken stdout must never come
@@ -330,7 +353,8 @@ with fake programs and a clock that jumps from one timer to the next, so that ha
 lasts a few seconds. The fan chips do what the drivers of Linux do with a value and with a
 mode: one is an nct6775, the other an it87 of the older ones, which ignores a value in
 automatic mode and keeps 7 bits of the others (`DriverFile`). Random events follow one
-another: drives that warm up, fall asleep, are not read, go and come back, chips that go,
+another: drives that warm up, fall asleep, are not read, go and come back, or stay without an
+answer (with `LEAVE_OUT_DEAD_DRIVES` in half of the lives), chips that go,
 come back and change hwmon number, outputs that refuse a value or a mode or that another
 program takes back, hddfancontrol that ends or hangs, a clock set to another time, a host
 that sleeps for hours, a `/config` that is full or whose disk does not answer (with the

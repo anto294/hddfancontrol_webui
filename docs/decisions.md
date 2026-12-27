@@ -464,6 +464,25 @@ end, at the fifth probe that failed: with an interval of ten minutes the fans we
 most of an hour by the last temperature of a drive that was gone, while the alert said from
 the first minute that they were at full speed. (2026-12-26)
 
+**`LEAVE_OUT_DEAD_DRIVES` lets the fans go on without a dead drive.** Off by default, and read
+from the environment alone. Why: until a new drive arrives, which takes days, a NAS at home is as
+loud as it can be, and whoever is away cannot take the dead one out of the settings. Why not the
+default: the reasons above still hold, since less is known than before; and why not in the page:
+it weakens a safety rule, so it is a choice of whoever sets the container up, made once and
+knowingly. It covers a drive that is there and does not answer as well as one that is gone,
+because a dying drive goes through both, and full speed would come back with the second. A fan
+that follows no other drive stays at full speed: nothing says what it needs. The alert goes out
+all the same. (2026-12-27)
+
+**Which drive does not answer is found by asking each one alone.** (`answers.py`.) hddfancontrol
+is started with one drive at a time, and what it does tells. Why: it is the program that has to
+measure them, with six ways to do so and its own idea of what is an error. Rejected: its error
+messages, which are for people, change with a version, and do not always name the drive (`Unable
+to probe for drive state`); `smartctl`, which may read a drive that hddfancontrol cannot, or the
+other way round; a change to hddfancontrol that makes it go on, since its log has the same null
+for a drive that sleeps and for one that is dead, and the fans would slow down for either. None
+is left out unless another drive answers: otherwise the cause is not a drive. (2026-12-27)
+
 **The look of every minute checks where the chips are, not only what failed.** Why: a chip that
 changed number was found when a write to one of its fans failed. In manual control the next
 write may be the one for a drive at its maximum: that fan stayed slow until the look after

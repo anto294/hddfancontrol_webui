@@ -1,0 +1,134 @@
+"""Each drive asked alone (answers.py): the one that hddfancontrol cannot measure is found by what the program does with it."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+from pathlib import Path
+
+import pytest
+from conftest import ScriptMaker
+
+from hddfancontrol_webui import answers
+
+# Does with its only drive what the file of its name says, as the real one: it ends when it cannot set a drive up, or at the
+# fifth probe in a row that fails, after a null for each of those before.
+FAKE = """
+import json
+folder, drive = os.environ["FAKE_DRIVES"], sys.argv[sys.argv.index("--drives") + 1]
+with open(os.path.join(folder, "pids"), "a") as handle:
+    handle.write(f"{os.getpid()} {' '.join(sys.argv[1:])}\\n")
+how = open(os.path.join(folder, os.path.basename(drive))).read()
+if how == "no answer":
+    sys.exit("Error: Failed to setup drives")
+if how == "hangs":
+    time.sleep(100)
+with open(sys.argv[sys.argv.index("--temp-log") + 1], "a") as log:
+    for number in range(1000):
+        if how == "failing" and number == 4:
+            sys.exit("Error: Failed to get drive temperatures")
+        temp = 38.0 if how == "works" else None
+        measures = [{"device": "sda MODEL", "temp_celcius": temp}]
+        log.write(json.dumps({"time_utc": "2026-12-27T12:00:00Z", "measures": measures}) + "\\n")
+        log.flush()
+        time.sleep(0.02)
+"""
+
+
+@pytest.fixture
+def drives(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The folder that says how each drive is, and short times."""
+    folder = tmp_path / "drives"
+    folder.mkdir()
+    monkeypatch.setenv("FAKE_DRIVES", str(folder))
+    monkeypatch.setattr(answers, "LOOK_S", 0.02)
+    monkeypatch.setattr(answers, "ANSWER_LIMIT_S", 1.5)
+    monkeypatch.setattr(answers, "AGAIN_S", 0.05)
+    return folder
+
+
+def running(folder: Path) -> list[int]:
+    """The programs that were started and have not ended."""
+    calls = folder / "pids"
+    pids = [line.split()[0] for line in calls.read_text().splitlines()] if calls.exists() else []
+    return [int(pid) for pid in pids if Path(f"/proc/{pid}").exists()]
+
+
+async def all_over(folder: Path, logs: Path) -> None:
+    """Wait until none of the programs runs any more, and nothing is left of their logs."""
+    for _ in range(200):
+        if not (left := [*running(folder), *os.listdir(logs)]):
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError(f"still there: {left}")
+
+
+async def test_each_drive_is_asked_alone(tmp_path: Path, make_script: ScriptMaker, drives: Path) -> None:
+    """One that sleeps answers; one that fails at the start, at five probes in a row, or never says anything, does not."""
+    hows = {"sda": "works", "sdb": "asleep", "sdc": "no answer", "sdd": "failing", "sde": "hangs"}
+    for name, how in hows.items():
+        (drives / name).write_text(how)
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    binary = make_script("hddfancontrol", FAKE)
+    answer, silent = await answers.ask(binary, [f"/dev/{name}" for name in hows], logs)
+    assert answer == {"/dev/sda", "/dev/sdb"} and silent == {"/dev/sdc", "/dev/sdd", "/dev/sde"}
+    calls = (drives / "pids").read_text().splitlines()
+    assert all(line.count("/dev/") == 1 and "--fan-cmd /bin/true" in line for line in calls)
+    times = {name: sum(f"/dev/{name} " in line for line in calls) for name in hows}
+    assert times == {"sda": 1, "sdb": 1, "sdc": 2, "sdd": 2, "sde": 1}  # one that ends is asked once more
+    await all_over(drives, logs)
+
+
+async def test_one_that_ended_for_another_reason(tmp_path: Path, make_script: ScriptMaker, drives: Path) -> None:
+    """A process that could not be started at that moment is no dead drive: the second time tells."""
+    (drives / "sda").write_text("works")
+    once = "if not os.path.exists(os.environ['FAKE_DRIVES'] + '/pids'): open(os.environ['FAKE_DRIVES'] + '/pids', 'w'); sys.exit(1)"
+    assert await answers.ask(make_script("hddfancontrol", f"{once}\n{FAKE}"), ["/dev/sda"], tmp_path) == ({"/dev/sda"}, set())
+
+
+async def test_not_too_many_at_once(
+    tmp_path: Path, make_script: ScriptMaker, drives: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A container has few processes (pids_limit), and each hddfancontrol starts programs of its own."""
+    monkeypatch.setattr(answers, "AT_ONCE", 2)
+    names = [f"sd{letter}" for letter in "abcdef"]
+    for name in names:
+        (drives / name).write_text("asleep")
+    most = 0
+
+    async def count() -> None:
+        nonlocal most
+        while True:
+            most = max(most, len(running(drives)))
+            await asyncio.sleep(0.005)
+
+    counting = asyncio.create_task(count())
+    answer, silent = await answers.ask(make_script("hddfancontrol", FAKE), [f"/dev/{name}" for name in names], tmp_path)
+    counting.cancel()
+    assert answer == {f"/dev/{name}" for name in names} and not silent
+    assert 1 <= most <= 4  # those that were killed may still be there for a moment
+
+
+async def test_a_program_that_cannot_start_says_nothing_of_the_drives(tmp_path: Path) -> None:
+    """They are neither with those that answer nor with the others: none would be left out for it."""
+    assert await answers.ask("/nowhere/hddfancontrol", ["/dev/sda", "/dev/sdb"], tmp_path) == (set(), set())
+
+
+async def test_nobody_waits_for_an_ask_that_is_cancelled(tmp_path: Path, make_script: ScriptMaker, drives: Path) -> None:
+    """At the stop the fans are given back after it, and a drive that hangs would hold them up."""
+    (drives / "sda").write_text("hangs")
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    asking = asyncio.create_task(answers.ask(make_script("hddfancontrol", FAKE), ["/dev/sda"], logs))
+    for _ in range(250):
+        if running(drives):
+            break
+        await asyncio.sleep(0.02)
+    assert running(drives)
+    before = asyncio.get_running_loop().time()
+    asking.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asking
+    assert asyncio.get_running_loop().time() - before < 0.5
+    await all_over(drives, logs)

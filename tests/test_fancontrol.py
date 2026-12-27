@@ -336,6 +336,33 @@ async def test_a_lost_sensor_or_drive_asks_for_full_speed(fake_sys: Path, fast: 
     await fans.stop()
 
 
+@pytest.mark.parametrize("mode", ["curve", "auto"])
+async def test_a_fan_whose_drives_were_all_left_out(fake_sys: Path, fast: None, mode: str) -> None:
+    """It alone is at full speed: nothing says what it needs. The others go on with the drives that are measured."""
+    fan = {"start": 200, "stop": 75}
+    settings = from_dict(
+        {
+            "drives": ["/dev/sda", "/dev/sdb"],
+            "pwms": [{"path": PWM1, **fan}, {"path": PWM2, **fan, "drives": ["/dev/sdb"]}],
+            "control_mode": mode,
+            "interval_s": 1,
+        }
+    )
+    lines: list[str] = []
+    fans = FanController(PwmWriter(fake_sys), lambda: sample({"sda A": 30.0}), lines.append)
+    fans.start_control(settings, unguided=[PWM2])
+    await asyncio.sleep(0.2)
+    assert fans.auto.speeds[PWM2] == 1.0 and fans.auto.speeds[PWM1] < 1.0 and not fans.blind(settings)
+    assert read(fake_sys, "pwm2") == "255" and read(fake_sys, "pwm1") != "255"
+    assert any("left out" in line and PWM2 in line and PWM1 not in line for line in lines)
+    await fans.stop()
+    # Without it a drive that is not in the samples would ask for nothing.
+    fans.start_control(settings)
+    await asyncio.sleep(0.2)
+    assert fans.auto.speeds[PWM2] < 1.0
+    await fans.stop()
+
+
 async def test_auto_mode_failsafe(fake_sys: Path, fast: None, monkeypatch: pytest.MonkeyPatch) -> None:
     """Without a temperature for an hour, full speed; when they come, control resumes."""
     current: dict[str, Any] = {"value": None}

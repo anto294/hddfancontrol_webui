@@ -1010,6 +1010,31 @@ def test_conditions_safety_smart_missing(tmp_path: Path, fake_sys: Path, fake_de
     monitor.history.close()
 
 
+def test_conditions_drive_left_out(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """With LEAVE_OUT_DEAD_DRIVES the alert says that the fans go on, of a drive that is gone and of one that does not answer."""
+    gone = "/dev/disk/by-id/ata-Gone_123"
+    monitor = conditions_monitor(tmp_path, fake_sys, fake_dev)
+    fans = {"pwms": [{"path": PWM1, "start": 200, "stop": 60}]}
+    settings = {"drives": [DRIVE, gone, "/dev/nvme0n1"], "monitor_drives": [DRIVE, gone], **fans}
+    monitor._settings = lambda: from_dict(settings)
+    monitor.history.save_smart(DRIVE, {"status": "error", "messages": ["Read Device Identity failed"]})
+    # At once, before the look of the supervisor that leaves it out: never first the one that says "full speed".
+    assert monitor.conditions({"leave_out": True})["missing:" + gone] == ("fan_drive_left_out", {"drive": "ata-Gone_123"})
+    found = monitor.conditions({"leave_out": True, "missing_drives": [DRIVE, gone]})
+    assert found["missing:" + DRIVE] == ("fan_drive_left_out", {"drive": "ST4000VN006 (sda)"})
+    assert found["missing:" + gone][0] == "fan_drive_left_out" and "smart_error:" + DRIVE in found
+    assert "fan_drive_left_out" in URGENT_KINDS
+    # With no other drive left the fans are at full speed all the same.
+    none_left = monitor.conditions({"leave_out": True, "missing_drives": [DRIVE, gone, "/dev/nvme0n1"]})
+    assert {none_left["missing:" + drive][0] for drive in (DRIVE, gone, "/dev/nvme0n1")} == {"fan_drive_missing"}
+    # Without fans nobody goes on with anything, and a drive that is there is not told as gone.
+    without = from_dict({**settings, "pwms": []})
+    monitor._settings = lambda: without
+    alone = monitor.conditions({"leave_out": True, "missing_drives": [DRIVE, gone]})
+    assert alone["missing:" + gone][0] == "drive_missing" and "missing:" + DRIVE not in alone
+    monitor.history.close()
+
+
 def test_conditions_missing_drive_and_unreadable_smart(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     """A monitored drive gone from the host, or whose SMART data cannot be read, raises an alert."""
     gone = "/dev/disk/by-id/ata-Gone_123"

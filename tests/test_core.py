@@ -48,7 +48,7 @@ SETTINGS = {
 CORE = """
 import asyncio, functools, json, signal, sqlite3, stat, sys, threading, time
 from pathlib import Path
-from hddfancontrol_webui import __main__ as core, hardware, history, monitor, supervisor, watchdog
+from hddfancontrol_webui import __main__ as core, answers, hardware, history, monitor, supervisor, watchdog
 
 base, opened, watching, taken = Path(sys.argv.pop(1)), [], False, []
 loop_thread, fine = threading.get_ident(), (f"{base}/sys", f"{base}/dev", "/proc/")
@@ -98,6 +98,7 @@ if (base / "no_memory").exists():
     core.memory_dir = lambda prefix: None
 core.TEMP_LOG_ROOM = 1000  # some lines: the log is emptied all the time
 watchdog.BEAT_S, watchdog.PATIENCE_S = 0.1, 0.5
+answers.LOOK_S = answers.AGAIN_S = 0.1
 sys.addaudithook(hook)
 core.main()
 (base / "opened.json").write_text(json.dumps(opened))
@@ -109,6 +110,9 @@ import json
 if "pwm-test" in sys.argv:
     print("INFO start/stop thresholds: 120/60", flush=True)
     time.sleep(60)
+dead = os.path.join(os.path.dirname(__file__), "..", "dead")
+if os.path.exists(dead) and open(dead).read() in sys.argv:
+    sys.exit("Error: Failed to setup drives")
 while True:
     now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     with open(os.path.join(os.path.dirname(__file__), "..", "temp")) as temp, open(sys.argv[sys.argv.index("--temp-log") + 1], "a") as log:
@@ -167,7 +171,12 @@ Ask = Callable[..., Awaitable[Any]]
 
 @contextlib.asynccontextmanager
 async def running_core(
-    tmp_path: Path, make_script: ScriptMaker, short_path: Path, stop: signal.Signals = signal.SIGTERM, nohup: bool = False
+    tmp_path: Path,
+    make_script: ScriptMaker,
+    short_path: Path,
+    stop: signal.Signals = signal.SIGTERM,
+    nohup: bool = False,
+    **variables: str,
 ) -> AsyncIterator[tuple[Ask, Path, Any]]:
     """Run the core with its /config in tmp_path: how to ask it for something, its log, and its process.
 
@@ -196,6 +205,7 @@ async def running_core(
         "SMARTCTL_BIN": make_script("smartctl", SMARTCTL),
         "SENSORS_DETECT_BIN": make_script("sensors-detect", "print('nothing')"),
         "MODPROBE_BIN": make_script("modprobe", "sys.exit(1)"),
+        **variables,
     }
     log = tmp_path / "log"
     with log.open("w") as out:
@@ -343,6 +353,25 @@ async def test_it_starts_whatever_config_is_like(
         config.chmod(0o700)
     assert not [path.name for path in config.iterdir() if "corrupt" in path.name]
     assert (config / "templog").exists() is not in_memory
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="as root the gateway needs the user of the image")
+async def test_the_fans_go_on_without_a_dead_drive(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, short_path: Path
+) -> None:
+    """With LEAVE_OUT_DEAD_DRIVES. By default one that does not answer means full speed, for as long as it is so."""
+    (tmp_path / "temp").write_text("36")
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/settings.json").write_text(json.dumps(SETTINGS | {"drives": [DRIVE, "/dev/nvme0n1"]}))
+    (tmp_path / "dead").write_text("/dev/nvme0n1")
+    fan = fake_sys / "class/hwmon/hwmon2/pwm1"
+    async with running_core(tmp_path, make_script, short_path, LEAVE_OUT_DEAD_DRIVES="true") as (ask, log, _core):
+        await until(lambda: "It is left out: the fans go on with the other drives" in log.read_text())  # the alert
+        assert (await ask("GET", "status"))["missing_drives"] == ["/dev/nvme0n1"]
+        await until(lambda: 0 < speed(fan) < 255)
+    async with running_core(tmp_path, make_script, short_path) as (ask, log, _core):
+        await until(lambda: log.read_text().count("Exited with code 1") >= 5)
+        assert speed(fan) == 255 and (await ask("GET", "status"))["missing_drives"] == []
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="as root the gateway needs the user of the image")

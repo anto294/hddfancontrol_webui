@@ -18,6 +18,7 @@ from .alerts import (
     KIND_DRIVE_HOT,
     KIND_DRIVE_MISSING,
     KIND_DRIVE_NO_TEMP,
+    KIND_FAN_DRIVE_LEFT_OUT,
     KIND_FAN_DRIVE_MISSING,
     KIND_FAN_STALLED,
     KIND_FAN_UNWRITABLE,
@@ -833,19 +834,27 @@ class Monitor:
         by_id = {i: drive for drive in drives.values() for i in drive.ids}
         # A drive that is monitored, or that the fans follow, is not on the host any
         # more (unplugged, dead, dropped by its controller). For the fans it is full
-        # speed (Supervisor.missing_drives), unless nothing drives them (read_only).
-        # Without any drive listed, /dev is not readable here: that says nothing
-        # about the drives.
+        # speed (Supervisor.missing_drives), unless nothing drives them (read_only), or
+        # they go on with the others (LEAVE_OUT_DEAD_DRIVES): then one that is there and
+        # does not answer is among the missing too. Without any drive listed, /dev is not
+        # readable here: that says nothing about the drives.
         missing = set()
         follow = settings.complete and mode != "read_only"
         followed = [drive for drive in settings.drives if follow and drive.startswith("/")]
         if drives:
-            for device in dict.fromkeys((*settings.monitor_drives, *followed)):
-                if not self.hardware.dev_exists(device):
-                    missing.add(device)
-                    name = self._drive_name([device], os.path.basename(device))
-                    about = KIND_FAN_DRIVE_MISSING if device in followed else KIND_DRIVE_MISSING
-                    found[f"missing:{device}"] = (about, {"drive": name})
+            devices = dict.fromkeys((*settings.monitor_drives, *followed))
+            missing = {device for device in devices if not self.hardware.dev_exists(device)}
+            away = missing.union(drive for drive in status.get("missing_drives", ()) if drive in followed)
+            goes_on = status.get("leave_out") and not away.issuperset(settings.drives)
+            for device in devices:
+                if device in away:
+                    drive = by_id.get(device)
+                    name = _model_name(drive) if drive else os.path.basename(device)
+                    about = KIND_FAN_DRIVE_LEFT_OUT if goes_on else KIND_FAN_DRIVE_MISSING
+                    found[f"missing:{device}"] = (
+                        about if device in followed else KIND_DRIVE_MISSING,
+                        {"drive": self._drive_name(drive.ids if drive else [device], name)},
+                    )
         for device, data in self.smart().items():
             if device in missing:
                 continue
