@@ -6,15 +6,16 @@ import json
 import re
 import shutil
 import subprocess
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from hddfancontrol_webui import const
+from hddfancontrol_webui import const, settings
 from hddfancontrol_webui.alerts import DECIMAL_COMMA
 from hddfancontrol_webui.gateway import CORE_TIMEOUT_S
-from hddfancontrol_webui.settings import NOTIFY_LANGUAGES, from_dict
+from hddfancontrol_webui.settings import NOTIFY_LANGUAGES, Settings, SettingsError, from_dict
 
 STATIC = Path(__file__).parent.parent / "hddfancontrol_webui" / "static"
 NODE = shutil.which("node")
@@ -53,6 +54,35 @@ def test_the_logs_tab_lists_every_source() -> None:
     assert listed is not None
     sources = {value for name, value in vars(const).items() if name.startswith("SOURCE_")}
     assert set(re.findall(r"<option>([^<]+)</option>", listed.group(0))) == sources
+
+
+def test_the_form_has_every_setting_with_its_limits() -> None:
+    """A setting that the form leaves out would go back to its default at every save; its numbers stop where the server's do."""
+    page = (STATIC / "index.html").read_text(encoding="utf-8")
+    form = page[page.index('<form id="settings-form"') :]
+    form = form[: form.index("</form>")]
+    script = (STATIC / "settings.js").read_text(encoding="utf-8")
+    schedules = re.search(r"^const CRON_FIELDS = .*$", script, re.MULTILINE)
+    assert schedules is not None
+    sent = function_source("settings.js", "collectSettings") + schedules.group(0)
+    assert [name for name in asdict(Settings()) if not re.search(rf"\b{name}\b", sent)] == []
+
+    def refused(name: str, value: float) -> bool:
+        """Whether the server finds this number out of range."""
+        try:
+            from_dict({name: value})
+        except SettingsError as err:
+            return any(problem["field"] == name and problem["code"] == "out_of_range" for problem in err.problems)
+        return False
+
+    fields = re.findall(r'<input type="number" name="(\w+)"[^>]* min="(\d+)" max="(\d+)">', form)
+    assert len(fields) == form.count('type="number"') > 8
+    limits = {name: (int(low), int(high)) for name, low, high in fields}
+    wrong = {n: (low, high) for n, (low, high) in limits.items() if refused(n, low) or refused(n, high)}
+    wide = {n: (low, high) for n, (low, high) in limits.items() if not (refused(n, low - 1) and refused(n, high + 1))}
+    assert (wrong, wide) == ({}, {})
+    for name in ("MAX_DRIVE_TEMP", "MAX_SATA_TEMP"):  # the own limits of a drive, in the table of the page
+        assert re.findall(rf"^const {name} = (\d+);$", script, re.MULTILINE) == [f"{getattr(settings, name):.0f}"]
 
 
 def test_every_field_has_a_name() -> None:
@@ -132,6 +162,27 @@ def test_no_form_can_reach_an_address() -> None:
     assert len(forms) >= 3 and all(' method="post"' in form for _, form in forms), forms
     button = re.search(r'<button[^>]*id="login-button"[^>]*>', pages["login.html"])
     assert button is not None and " disabled" in button.group(0)
+
+
+def test_a_tapped_field_does_not_enlarge_the_page() -> None:
+    """Safari on an iPhone enlarges the page for a field with text under 16 px, and leaves it so: on a touch screen there is none."""
+    css = re.sub(r"/\*.*?\*/", "", (STATIC / "style.css").read_text(encoding="utf-8"), flags=re.DOTALL)
+    rule = re.search(r"@media \(pointer: coarse\) \{\s*([^{}]+)\{\s*font-size: 1rem;\s*\}\s*\}", css)
+    assert rule is not None
+    large = {selector.strip() for selector in rule.group(1).split(",")}
+    pages = "".join(file.read_text(encoding="utf-8") for file in (*STATIC.glob("*.html"), *STATIC.glob("*.js")))
+    kinds = set(re.findall(r"""type(?:=|: )"(date|email|number|password|search|tel|text|time|url)\"""", pages))
+    assert kinds >= {"number", "password", "text", "time", "url"}
+    assert large == {f'input[type="{kind}"]' for kind in kinds} | {"select"}
+
+
+def test_a_phone_leaves_what_is_typed_as_it_is() -> None:
+    """The keyboard of an iPhone begins a text with a capital letter and corrects it: a username, a path or cron would be wrong."""
+    pages = "".join((STATIC / name).read_text(encoding="utf-8") for name in ("login.html", "index.html"))
+    fields = re.findall(r'<input type="text"[^>]*>', pages)
+    assert len(fields) >= 9
+    for field in fields:
+        assert ' autocapitalize="off"' in field and ' autocorrect="off"' in field and ' spellcheck="false"' in field, field
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
@@ -216,6 +267,29 @@ process.stdout.write(JSON.stringify(out));
         ["unreadable"],
         [],
     ]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+@pytest.mark.parametrize(
+    ("address", "moves"),
+    [
+        ("http://nas.lan:28462/settings?x=1#a", ["https://nas.lan:28462/settings?x=1#a"]),
+        ("https://fans.example.com/settings", []),  # through a proxy that does not tell the server
+    ],
+)
+def test_the_page_of_force_https_moves_the_browser_once(address: str, moves: list[str]) -> None:
+    """It goes to the same address over HTTPS; there already, it says what is wrong and does not load itself for ever."""
+    program = f"""
+const moved = [], nodes = {{ "https-link": {{}}, "https-proxy": {{ hidden: true }} }};
+const {{ protocol, host, pathname, search, hash }} = new URL({json.dumps(address)});
+globalThis.location = {{ protocol, host, pathname, search, hash, replace: (to) => moved.push(to) }};
+globalThis.document = {{ getElementById: (id) => nodes[id] }};
+{(STATIC / "https.js").read_text(encoding="utf-8")}
+process.stdout.write(JSON.stringify([moved, nodes["https-link"].href, nodes["https-proxy"].hidden]));
+"""
+    assert run_node(program) == [moves, address.replace("http://", "https://"), bool(moves)]
+    page = (STATIC / "https.html").read_text(encoding="utf-8")
+    assert 'id="https-link"' in page and 'id="https-proxy" hidden' in page
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")

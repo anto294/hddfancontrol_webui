@@ -13,6 +13,9 @@
       <h1>hddfancontrol</h1>
       <p>This page is served over HTTPS only. · Questa pagina è servita solo in HTTPS.</p>
       <p><a id="https-link" href="/">HTTPS</a></p>
+      <p id="https-proxy" hidden>You are already on HTTPS, but the reverse proxy does not say so: let it send
+        <code>X-Forwarded-Proto: https</code>, or turn off <code>FORCE_HTTPS</code>. · Sei già in HTTPS, ma il reverse
+        proxy non lo dice: fagli inviare <code>X-Forwarded-Proto: https</code>, o disattiva <code>FORCE_HTTPS</code>.</p>
     </div>
   </main>
 </body>

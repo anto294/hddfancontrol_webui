@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
+import math
 import socket
 import sqlite3
 import threading
 import time
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -33,7 +35,7 @@ from hddfancontrol_webui.alerts import (
 )
 from hddfancontrol_webui.hardware import Hardware
 from hddfancontrol_webui.history import History
-from hddfancontrol_webui.monitor import FAN_STALL_SECONDS, FAN_WRITE_SECONDS, SPUN_KEY, Monitor
+from hddfancontrol_webui.monitor import FAN_STALL_SECONDS, FAN_WRITE_SECONDS, SPUN_KEY, ZERO_SECONDS, Monitor
 from hddfancontrol_webui.notify import NotifyError, send
 from hddfancontrol_webui.settings import NOTIFY_LANGUAGES, Settings, from_dict
 
@@ -533,6 +535,64 @@ def test_the_hot_alert_counts_the_sensors_that_are_measured(
     monitor.history.close()
 
 
+async def test_a_drive_that_says_only_zero_degrees_has_no_sensor(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A RAID volume, or a drive without a sensor, keeps its fans at the minimum however hot it gets: an alert says so.
+
+    Never for a drive that has said anything else, however cold its place
+    is, nor for one that sleeps; and the alert lasts over a restart of
+    hddfancontrol, but not once the fans do not follow that drive any more.
+    """
+    monkeypatch.setattr("hddfancontrol_webui.monitor.FRESH_SAMPLE_SECONDS", 10**9)
+    zero = "no_temp:/dev/disk/by-id/wwn-0x5000c500e0000001"
+    monitor = conditions_monitor(tmp_path, fake_sys, fake_dev, drives=[DRIVE, "/dev/sdb"])
+    clock = {"minute": 0}
+
+    def look(sda: float | None, sdb: float | None, minutes: int = 1) -> set[str]:
+        """The alerts of this kind after a sample with these temperatures, some minutes after the one before."""
+        clock["minute"] += minutes
+        measures = [{"device": "sda ST4000VN006", "temp_celcius": sda}, {"device": "sdb", "temp_celcius": sdb}]
+        line = {"time_utc": f"{RECENT[:10]}T00:{clock['minute']:02}:00Z", "measures": measures}
+        with monitor.temp_log.path.open("a") as log:
+            log.write(json.dumps(line) + "\n")
+        return zeros()
+
+    def zeros() -> set[str]:
+        """The alerts of this kind now."""
+        found = monitor.conditions({}, now=1000.0 + 60 * clock["minute"])
+        return {key for key, (kind, _) in found.items() if kind == "drive_no_temp"}
+
+    assert look(None, 30.0) == look(None, 30.0, 4) == set()  # asleep it says nothing
+    assert look(0.0, 30.0) == look(None, 30.0) == set()  # not yet
+    assert look(0.0, 0.0) == {zero}  # sdb has a sensor: it was at 30
+    assert look(None, 0.0, 10) == {zero}
+    monitor.temp_log.fence()  # hddfancontrol starts again: no sample for now
+    clock["minute"] += 1
+    assert zeros() == {zero}
+    assert monitor.alerts is not None
+    await monitor.alerts.update(monitor.conditions({}, now=1000.0 + 60 * clock["minute"]))
+    assert monitor.alerts.active[zero]["params"] == {"drive": "sda ST4000VN006"}
+    assert "drive_no_temp" not in URGENT_KINDS and ZERO_SECONDS + 300 < NOTE_GRACE_S  # a note on it lasts over a restart
+    with monkeypatch.context() as patch:
+        others = [drive for drive in monitor.hardware.drives(full=False) if drive.name != "sda"]
+        patch.setattr(monitor.hardware, "drives", lambda full=True: others)
+        assert zeros() == set()  # it is told that it is gone
+    settings = monitor._settings()
+    monitor._settings = lambda: replace(settings, pwms=())
+    assert zeros() == set()  # no fan follows it
+    monitor._settings = lambda: settings
+    assert look(21.0, 30.0) == look(0.0, 30.0) == look(0.0, 30.0, 10) == set()  # it has a sensor after all
+    monitor._measured.clear()
+    assert look(0.0, 30.0) == set() and look(0.0, 30.0, 3) == {zero}
+    clock["minute"] += 1
+    line = {"time_utc": f"{RECENT[:10]}T00:{clock['minute']:02}:00Z", "measures": [{"device": "sdb", "temp_celcius": 30.0}]}
+    with monitor.temp_log.path.open("a") as log:
+        log.write(json.dumps(line) + "\n")
+    assert zeros() == set() and monitor._zero_since == {}  # taken out of the drives that control the fans
+    monitor.history.close()
+
+
 def test_a_restart_while_the_sample_is_read_makes_no_sensor_a_hot_drive(
     tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -731,6 +791,10 @@ def test_conditions_stalled_fan(tmp_path: Path, fake_sys: Path, fake_dev: Path) 
     (fake_sys / "class/hwmon/hwmon2/pwm1").write_text("100\n")  # under halfway between stop and start
     monitor.record_once()
     assert not monitor.conditions({"mode": "running"}, now=2000)
+    (fake_sys / "class/hwmon/hwmon2/pwm1").write_text("200\n")
+    monitor.record_once()
+    assert not monitor.conditions({"mode": "running"}, now=3000)  # the time counts from now
+    assert "stalled:" + PWM1 in monitor.conditions({"mode": "running"}, now=3000 + FAN_STALL_SECONDS)
     monitor.history.close()
 
 
@@ -828,8 +892,9 @@ async def test_the_alerts_go_out_while_the_database_does_not_answer(
     (fake_sys / "class/hwmon/hwmon2/fan1_input").write_text("0\n")
     for minute, temp, active in ((2, 55.0, {f"smart:{DRIVE}", HOT}), (3, 30.0, {f"smart:{DRIVE}"})):
         sample(minute, temp)
+        monitor._written_at = -math.inf  # another half a minute later
         with pytest.raises(sqlite3.OperationalError, match="does not answer"):
-            await monitor._record_step()  # the history misses the sample, which the loop logs
+            await monitor._record_step()  # the history cannot be written, which the loop logs
         assert set(monitor.alerts.active) == active
     await monitor.alerts.flush()
     assert len(sent) == 3 and "sda" in sent[1] and "55" in sent[1] and "sda" in sent[2]

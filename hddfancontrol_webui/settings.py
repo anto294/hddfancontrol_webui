@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from .const import BMC_PWM, FAN_CMD_NOOP, SETTINGS_FILE, TEMP_LOG_KEPT, TRUE_WORDS
+from .const import BMC_PWM, FAN_CMD_NOOP, RECORD_PERIOD, SETTINGS_FILE, TEMP_LOG_KEPT, TRUE_WORDS
 from .cron import CronError, parse
 from .notify import forbidden_host
 from .storage import write_atomic
@@ -81,6 +81,9 @@ MAX_INTERVAL_S = 3600
 MAX_AVERAGE = 100
 MAX_SPIN_DOWN_S = 86400
 MAX_HISTORY_DAYS = 365
+# How often the history is written: not more often than its samples are taken, and never with more than an hour to lose.
+MIN_HISTORY_WRITE_S = int(RECORD_PERIOD)
+MAX_HISTORY_WRITE_S = 3600
 MIN_TEMP = 0.0
 # Extra hwmon sensors (a CPU runs to 100 °C).
 MAX_TEMP = 120.0
@@ -169,6 +172,8 @@ class Settings:
     control_mode: str = "curve"
     target_temp: float = 40.0
     history_days: int = 30
+    # The samples of the history are kept in memory, and written together after this long.
+    history_write_s: int = MIN_HISTORY_WRITE_S
     # The schedules are cron expressions (cron.py), in local time; empty: never.
     # SMART data is read at these times (empty: only on demand).
     smart_schedule: str = "0 */6 * * *"
@@ -507,6 +512,9 @@ def from_dict(data: Any) -> Settings:
         control_mode=check.choice(data, "control_mode", defaults.control_mode, CONTROL_MODES),
         target_temp=target if target is not None else defaults.target_temp,
         history_days=check.integer(data, "history_days", defaults.history_days, 1, MAX_HISTORY_DAYS),
+        history_write_s=check.integer(
+            data, "history_write_s", defaults.history_write_s, MIN_HISTORY_WRITE_S, MAX_HISTORY_WRITE_S
+        ),
         smart_schedule=check.cron(_smart_schedule(data), "smart_schedule", defaults.smart_schedule),
         notify_url=_notify_url(check, data.get("notify_url", defaults.notify_url)),
         notify_format=check.choice(data, "notify_format", defaults.notify_format, NOTIFY_FORMATS),
@@ -734,6 +742,7 @@ def env_document(env: Mapping[str, str]) -> dict[str, Any]:
         "SPIN_DOWN_COMMAND": "spin_down_command",
         "TARGET_TEMP": "target_temp",
         "HISTORY_DAYS": "history_days",
+        "HISTORY_WRITE_S": "history_write_s",
         "SMART_INTERVAL_H": "smart_interval_h",
         "SMART_SCHEDULE": "smart_schedule",
         "NOTIFY_URL": "notify_url",

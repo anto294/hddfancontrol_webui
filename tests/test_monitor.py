@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import sqlite3
 import time
@@ -10,6 +11,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -54,6 +56,55 @@ def test_record_once(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     assert ("temp", "/dev/disk/by-id/wwn-0x5000c500e0000001") in kinds
     assert ("rpm", "/sys/class/hwmon/hwmon2/pwm1") in kinds
     assert not any(kind == "temp" and "sdb" in name for kind, name in kinds)
+    monitor.history.close()
+
+
+def test_the_history_is_written_as_often_as_the_settings_say(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At the first look, then every history_write_s; one that fails is tried again at the next look, and loses no sample."""
+    clock = {"look": 0}
+    monkeypatch.setattr(
+        monitor_module,
+        "time",
+        SimpleNamespace(monotonic=lambda: 1000 + 30.05 * clock["look"], time=lambda: 30 * clock["look"]),
+    )
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, Settings())
+    flush, tried, full = monitor.history.flush, [], {"disk": False}
+
+    def noted() -> None:
+        tried.append(clock["look"])
+        if full["disk"]:
+            raise sqlite3.OperationalError("database or disk is full")
+        flush()
+
+    monkeypatch.setattr(monitor.history, "flush", noted)
+
+    def looks(number: int, seconds: int) -> list[int]:
+        """The looks of the next ones that wrote, or tried to, counted from the last one."""
+        monitor._settings = lambda: Settings(history_write_s=seconds)
+        first = clock["look"]
+        tried.clear()
+        for _ in range(number):
+            clock["look"] += 1
+            with contextlib.suppress(sqlite3.OperationalError):
+                monitor.record_once()
+        return [look - first for look in tried]
+
+    assert looks(21, 300) == [1, 11, 21]
+    assert looks(3, 30) == [1, 2, 3]  # new settings hold from the next look
+    assert looks(121, 3600) == [120]
+    assert looks(9, 300) == [9]
+    full["disk"] = True
+    assert looks(12, 300) == [10, 11, 12]
+    full["disk"] = False
+    assert looks(12, 300) == [1, 11]
+    rpm = next(
+        series
+        for series in monitor.history.query(24, now=30 * clock["look"], max_points=10**6)["series"]
+        if series["kind"] == "rpm"
+    )
+    assert [ts for ts, _ in rpm["points"]] == [30 * look for look in range(1, clock["look"] + 1)]
     monitor.history.close()
 
 
@@ -134,12 +185,20 @@ async def test_loops_start_and_stop(tmp_path: Path, fake_sys: Path, fake_dev: Pa
         calls.append(device)
         return {"status": "ok"}
 
+    async def selftests() -> list[tuple[str, str]]:
+        calls.append("self-tests")
+        return []
+
     monkeypatch.setattr(monitor_module.asyncio, "sleep", quick)
     monitor = make_monitor(tmp_path, fake_sys, fake_dev, from_dict({"drives": [DRIVE]}), reader)
+    lines: list[str] = []
+    monitor._log = lines.append
+    monkeypatch.setattr(monitor, "run_selftests", selftests)
     monitor.start()
     await real(0.1)
     await monitor.stop()
-    assert calls and monitor.history.query(24 * 365)["series"]
+    assert {DRIVE, "self-tests"} <= set(calls) and monitor.history.query(24 * 365)["series"]
+    assert any(line.startswith("controlled: sda") for line in lines)  # the line of the temperatures
     monitor.history.close()
 
     idle = make_monitor(tmp_path / "b", fake_sys, fake_dev, from_dict({"smart_schedule": ""}), reader)
@@ -179,6 +238,17 @@ def test_temperature_summary(tmp_path: Path, fake_sys: Path, fake_dev: Path, mon
     assert summary[1] == (
         "controlled: sda 40°C, sdb asleep (hottest sda 40°C) | fans: pwm1 50% 812 RPM | monitored (SMART): nvme-Other 38°C"
     )
+    # A fan that changes its speed changes the line, and the hottest drive is named whatever the order.
+    path = settings.pwms[0].path
+    monitor._fans[path] = (60.0, 812)
+    faster = monitor.summary()
+    assert faster is not None and faster[0] != summary[0]
+    with monkeypatch.context() as patch:
+        temps = {"sda A": 40.0, "sdb B": 44.0, "sdc C": 31.0}
+        patch.setattr(monitor.temp_log, "latest", lambda: {"time": "2026-11-16T10:00:00Z", "temps": temps})
+        warm = monitor.summary()
+        assert warm is not None and "sdc 31°C (hottest sdb 44°C)" in warm[1]
+    monitor._fans[path] = (50.2, 812)
     # One that is gone keeps its last data, but it is not at that temperature now.
     link.unlink()
     without = monitor.summary()
@@ -232,14 +302,14 @@ async def test_loops_survive_errors(tmp_path: Path, fake_sys: Path, fake_dev: Pa
 
     monitor.alerts = FakeAlerts()  # type: ignore[assignment]  # only update and active are used
     broken = {"on": True}
-    record = monitor.history.record
+    flush = monitor.history.flush
 
-    def failing_record(*args: Any) -> None:
+    def failing_flush() -> None:
         if broken["on"]:
             raise OSError("disk full")
-        record(*args)
+        flush()
 
-    monkeypatch.setattr(monitor.history, "record", failing_record)
+    monkeypatch.setattr(monitor.history, "flush", failing_flush)
 
     async def until(check: Callable[[], bool]) -> None:
         # Not a fixed pause: a slow CI runner gets up to 5 s.
@@ -382,7 +452,8 @@ def test_summary(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     )
     monitor = make_monitor(tmp_path, fake_sys, fake_dev, settings)
     monitor.alerts = Alerts(lambda: settings, lambda _: None)
-    monitor.alerts.raised = [(local(17, 13), "drive_hot")]
+    monitor.alerts.raised = [(local(16, 13), "drive_hot"), (local(17, 13), "drive_hot")]  # the first is of the day before
+    monitor.history.record(int(local(17, 12)), [("rpm", "/sys/class/hwmon/hwmon2/pwm2", 700.0)])  # not a chosen fan
     monitor.history.record(int(local(17, 12)), [("temp", "/dev/disk/by-id/wwn-0x5000c500e0000001", 41.0), ("rpm", pwm, 900.0)])
     monitor.history.record(
         int(local(17, 13)), [("temp", "/dev/disk/by-id/wwn-0x5000c500e0000001", 45.0), ("rpm", pwm, 1100.0)]
@@ -395,7 +466,7 @@ def test_summary(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     text = monitor.build_summary(due)
     assert text.splitlines()[0] == "hddfancontrol: from 17/11 09:00 to 18/11 09:00"
     assert "ST4000VN006 (sda): highest 45 °C, average 43 °C" in text  # a NAS often has several of one model
-    assert "pwm1: 1000 RPM on average" in text and "Alerts: 1 raised, 0 still active" in text
+    assert "pwm1: 1000 RPM on average" in text and "Alerts: 1 raised, 0 still active" in text and "700" not in text
     assert "SMART: 0 OK, 1 to check, 0 failing" in text
     model = fake_sys / "class/block/sda/device/model"
     model.unlink()
@@ -879,6 +950,7 @@ def test_fan_wear(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     def record(first: int, last: int, rpm: float) -> None:
         for ts in range(first, last, 600):
             monitor.history.record(ts, [("pwm", pwm, 50.0), ("rpm", pwm, rpm)])
+            monitor.history.flush()
 
     record(start, start + 7 * day, 1200.0)
     assert monitor.fan_wear(start + 10 * day) == {}  # history too young for a baseline
@@ -915,6 +987,7 @@ def test_fan_wear_needs_two_weeks_of_history(tmp_path: Path, fake_sys: Path, fak
         for first in range(start, start + 30 * day, day):
             for ts in range(first, first + day, 600):
                 monitor.history.record(ts, [("pwm", pwm, 50.0), ("rpm", pwm, 1200.0)])
+                monitor.history.flush()
             monitor.history.purge(days, now=first + day)
             monitor.fan_wear(first + day)
         assert (monitor.history.get_meta(f"fan_baseline_{pwm}") is not None) is starts
@@ -931,10 +1004,12 @@ def test_fan_wear_baseline_of_a_fan_added_later(tmp_path: Path, fake_sys: Path, 
     monitor.history.record(start, [("rpm", old, 900.0)])  # the history began long before the new fan
     for ts in range(start + 60 * day, start + 67 * day, 600):
         monitor.history.record(ts, [("pwm", new, 50.0), ("rpm", new, 1200.0)])
+        monitor.history.flush()
     assert monitor.fan_wear(start + 70 * day) == {}  # its own history is too young
     assert monitor.history.get_meta(f"fan_baseline_{new}") is None
     for ts in range(start + 74 * day, start + 81 * day, 600):
         monitor.history.record(ts, [("pwm", new, 50.0), ("rpm", new, 900.0)])
+        monitor.history.flush()
     assert monitor.fan_wear(start + 81 * day)[new] == pytest.approx(0.25, abs=0.01)
     assert monitor.history.oldest("rpm", new) == start + 60 * day and monitor.history.oldest() == start
     monitor.history.close()
@@ -952,6 +1027,7 @@ def test_fan_wear_never_compares_two_fans(tmp_path: Path, fake_sys: Path, fake_d
     def record(first: int, last: int, rpm: float) -> None:
         for ts in range(start + first * day, start + last * day, 600):
             monitor.history.record(ts, [("pwm", pwm, 50.0), ("rpm", pwm, rpm)])
+            monitor.history.flush()
 
     record(0, 21, 1500.0)
     assert monitor.fan_wear(start + 21 * day) == {}
@@ -1078,6 +1154,19 @@ def test_what_the_monitor_takes_from_the_hardware(tmp_path: Path, fake_sys: Path
     assert found[f"smart_error:{DRIVE}"][1]["drive"] == "ST4000VN006 (sda)"
     assert found[f"smart_error:{nvme}"][1]["drive"] == "Boot"
     assert "missing" not in json.dumps(list(monitor.smart_view().values()))
+    monitor.history.close()
+
+
+def test_tidy_keeps_the_names_of_the_drives(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """Once a drive is gone /dev no longer says its other names, under which the history has it."""
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, from_dict({"monitor_drives": [DRIVE]}))
+    assert monitor.drive_names(DRIVE) == {DRIVE}
+    monitor.tidy()
+    names = {DRIVE, "/dev/disk/by-id/wwn-0x5000c500e0000001"}
+    assert monitor.drive_names(DRIVE) == names
+    assert monitor.forget_drive(DRIVE) == names and monitor.drive_names(DRIVE) == {DRIVE}
+    monitor.tidy()  # monitored again, or still: they are kept again
+    assert monitor.drive_names(DRIVE) == names
     monitor.history.close()
 
 

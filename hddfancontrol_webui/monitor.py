@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import sqlite3
 import time
@@ -16,6 +17,7 @@ from .aio import cancel_and_wait
 from .alerts import (
     KIND_DRIVE_HOT,
     KIND_DRIVE_MISSING,
+    KIND_DRIVE_NO_TEMP,
     KIND_FAN_DRIVE_MISSING,
     KIND_FAN_STALLED,
     KIND_FAN_UNWRITABLE,
@@ -51,6 +53,9 @@ FAN_WRITE_SECONDS = 120.0
 # A hot drive alert ends this much under the maximum, so that it does not
 # start and end at every sample around the maximum.
 HOT_HYSTERESIS = 2.0
+# A drive that the fans follow and that has said 0 °C, and nothing else, for this long since the start has no sensor. Well
+# under NOTE_GRACE_S (alerts.py): after a restart the alert has to come back while the note taken on it still waits.
+ZERO_SECONDS = 120.0
 # SMART counters that only grow: a higher value is a new problem.
 SMART_COUNTS = (
     "reallocated_sectors",
@@ -185,9 +190,14 @@ class Monitor:
         # The last reading of each drive for the hot alert, held over a null like the fan control does.
         self._hot_temps = DriveTemps(0.0)
         self._hot_interval: float | None = None
+        # The drives, by their name in the samples, that said only 0 °C since the start, with since when; and the others.
+        self._zero_since: dict[str, float] = {}
+        self._measured: set[str] = set()
         # When the last fresh sample was taken (monotonic): hddfancontrol starts again at every save.
         self._hot_sample_at: float | None = None
         self._last_sample: str | None = None
+        # When the history was last written (monotonic): at the first look, and then every history_write_s of the settings.
+        self._written_at = -math.inf
         # PWM (%) and speed (RPM) of every output, as read by the last record_once.
         self._fans: dict[str, tuple[float | None, int | None]] = {}
         self._logged_key: tuple[Any, ...] | None = None
@@ -240,10 +250,11 @@ class Monitor:
         return min(drive.ids, key=lambda i: (not os.path.basename(i).startswith("wwn-"), i))
 
     def record_once(self) -> int:
-        """Store the newest temperatures, if new, and the fan speeds. Return how many values.
+        """Take the newest temperatures, if new, and the fan speeds for the history. Return how many values.
 
         The fans are read first: the alerts need them, whatever becomes of
-        the database.
+        the database. That is written every history_write_s of the settings,
+        and at the next look when it fails.
         """
         fans: list[tuple[str, str, float]] = []
         self._fans = {}
@@ -268,6 +279,10 @@ class Monitor:
                 self.history.record(ts, values)
         if fans:
             self.history.record(int(time.time()), fans)
+        now = time.monotonic()
+        if now - self._written_at >= self._settings().history_write_s - RECORD_PERIOD / 2:  # the look nearest to it
+            self.history.flush()
+            self._written_at = now
         return len(values) + len(fans)
 
     def summary(self) -> tuple[tuple[Any, ...], str] | None:
@@ -691,6 +706,25 @@ class Monitor:
                 self._failed("saving the fans seen turning", err)
         return self._spun
 
+    def _without_temperature(self, readings: dict[str, float | None] | None, now: float) -> list[str]:
+        """The drives that have said 0 °C and nothing else for ZERO_SECONDS, by their name in the samples.
+
+        So does the volume of a RAID card, a drive in some USB enclosures or
+        one without a sensor. One that has said anything else once has a sensor, however
+        cold its place is. readings are the drives of a fresh sample. Without
+        one (hddfancontrol starts again at every save) what was known holds.
+        """
+        if readings is not None:
+            for name, temp in readings.items():
+                if temp:
+                    self._measured.add(name)
+                    self._zero_since.pop(name, None)
+                elif temp is not None and name not in self._measured:
+                    self._zero_since.setdefault(name, now)
+            for name in self._zero_since.keys() - readings.keys():  # not one of those that the fans follow any more
+                del self._zero_since[name]
+        return [name for name, since in self._zero_since.items() if now - since >= ZERO_SECONDS]
+
     def conditions(self, status: dict[str, Any], now: float | None = None) -> dict[str, Condition]:
         """What is wrong now, as {key: (kind, params)}. Blocking: files and SQLite.
 
@@ -708,7 +742,9 @@ class Monitor:
         age = None if latest is None else time.time() - datetime.fromisoformat(latest["time"]).timestamp()
         # With an interval of 10 minutes or more every sample gets older than FRESH_SAMPLE_SECONDS before the next one.
         fresh = max(FRESH_SAMPLE_SECONDS, FRESH_SAMPLE_INTERVALS * settings.interval_s)
+        readings: dict[str, float | None] | None = None
         if latest is not None and age is not None and age < fresh and settings.drives:
+            readings = split_sample(latest, count)[0]
             self._hot_sample_at = now - max(0.0, age)
             # A null reading (sleeping, or a probe that failed during a scrub) keeps the drive's last
             # temperature for NULL_HOLD_INTERVALS, as for the fans: a failed probe must not end the
@@ -739,6 +775,12 @@ class Monitor:
                 for key, alert in list(active.items()):
                     if alert["kind"] == KIND_DRIVE_HOT:
                         found[key] = (KIND_DRIVE_HOT, dict(alert["params"]))
+
+        if settings.complete:
+            for name in self._without_temperature(readings, now):
+                if (drive := drives.get(name.split()[0])) is not None:  # one that is gone has an alert of its own
+                    key = f"no_temp:{self._stable_name(drive) if drive.ids else drive.name}"
+                    found[key] = (KIND_DRIVE_NO_TEMP, {"drive": self._drive_name(drive.ids, name)})
 
         mode = status.get("mode")
         spun = self._seen_turning(settings)

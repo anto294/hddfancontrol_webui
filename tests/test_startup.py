@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 import threading
 from collections.abc import Callable
 from typing import Any
@@ -12,7 +13,35 @@ import pytest
 from hddfancontrol_webui import __main__ as main_module
 from hddfancontrol_webui.__main__ import startup, watch_config
 from hddfancontrol_webui.aio import cancel_and_wait
+from hddfancontrol_webui.const import VERSION
 from hddfancontrol_webui.sensors import SensorReport
+
+
+@pytest.mark.parametrize(
+    ("arguments", "status", "answer"),
+    [
+        (["--version"], 0, f"hddfancontrol-webui {VERSION}\n"),
+        (["--help"], 0, main_module.USAGE + "\n"),
+        (["-h"], 0, main_module.USAGE + "\n"),
+        (["--port", "80"], 2, main_module.USAGE + "\n"),
+        (["--version", "x"], 2, main_module.USAGE + "\n"),
+    ],
+)
+def test_a_question_starts_no_second_copy(
+    arguments: list[str],
+    status: int,
+    answer: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """With anything on the command line the program answers and ends: a second copy would drive the same fans."""
+    monkeypatch.setattr(main_module, "build", lambda: pytest.fail("it started"))
+    monkeypatch.setattr(sys, "argv", ["hddfancontrol-webui", *arguments])
+    with pytest.raises(SystemExit) as ended:
+        main_module.main()
+    said = capsys.readouterr()
+    assert ended.value.code == status
+    assert (said.out, said.err) == ((answer, "") if status == 0 else ("", answer))
 
 
 async def test_hung_checks_never_hold_up_the_fans() -> None:

@@ -23,6 +23,28 @@ def test_a_planted_temporary_name_is_never_followed(tmp_path: Path) -> None:
     assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".settings.json")] == []  # no temporary left
 
 
+def test_a_file_is_on_the_disk_before_it_gets_its_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """After a power cut there is the old file or the new one, never an empty one: the text goes to the disk first, then the name."""
+    folder = tmp_path / "config" / "web"  # made when it is not there
+    done: list[str] = []
+    fsync, replace = os.fsync, os.replace
+
+    def flushed(fd: int) -> None:
+        name = Path(os.readlink(f"/proc/self/fd/{fd}"))
+        done.append("the folder" if name == folder else f"the text: {name.read_text()}")
+        fsync(fd)
+
+    def renamed(src: str, dst: Path) -> None:
+        done.append("the name")
+        replace(src, dst)
+
+    monkeypatch.setattr(os, "fsync", flushed)
+    monkeypatch.setattr(os, "replace", renamed)
+    write_atomic(folder / "auth.json", "new")
+    assert done == ["the text: new", "the name", "the folder"]
+    assert (folder / "auth.json").read_text() == "new" and (folder / "auth.json").stat().st_mode & 0o777 == 0o600
+
+
 def test_a_failed_write_leaves_no_temporary_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """When the rename fails, the temporary file is removed and the old file stays."""
     target = tmp_path / "labels.json"

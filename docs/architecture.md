@@ -63,7 +63,7 @@ and every value that reaches a command line has been checked by `settings.from_d
 | `updates.py` | Once a day, the latest release on GitHub, for the footer of the page (`CHECK_UPDATES`) |
 | `privsep.py`, `tls.py`, `auth.py` | The gateway's user and folders, TLS, credentials |
 | `watchdog.py` | A thread that puts the fans at full speed when the event loop stands still all the same |
-| `aio.py`, `storage.py`, `echo.py` | What must not hold the event loop: programs, a disk that does not answer, the lines on stdout and stderr |
+| `aio.py`, `storage.py`, `echo.py` | What must not hold the event loop: programs, a disk that does not answer, the lines on stdout and stderr (always UTF-8: `write_utf8`) |
 
 Nothing blocks the event loop: file and SQLite work goes through `asyncio.to_thread`,
 programs through `aio.start_program`. That one starts each program from a thread of its
@@ -184,6 +184,9 @@ of what hddfancontrol gets in the same way (`_away`, `missing_drives`).
 
 ## Start and stop
 
+With anything on the command line the core does not start (`_answer_arguments`): it answers
+`--version` and `--help`, and refuses the rest.
+
 Nothing about `/config` keeps the core from starting ([why](decisions.md#fan-control)).
 Settings that cannot be read give way to the environment, names and bays to none, the
 history to a later try. The gateway goes on with its folder of the runs before when
@@ -201,23 +204,25 @@ cancelled at the stop; `checks` in the status is empty until they end.
 
 1. The BMC, if any: a Dell gets its fans back before anything may take them.
 2. The startup checks (`checks.py`, `run_checks`): what the host or the container keeps
-   the web UI from doing, each logged as a WARNING with what to do and shown as a
-   banner (`checks` in the status; the page can hide one while it says the same,
-   `localStorage` `checksHidden`): the core not root (`not_root`), `/config` not
-   writable (`config_not_writable`: a temporary file of `CONFIG_ROOM`, 64 KB, is written
-   and removed, since an empty one can often still be made on a full disk), no drive in
-   `/dev/disk/by-id` (`no_drives`), a drive of the settings that is here but does not
-   open (`drive_not_readable`, an open with `O_NONBLOCK`, nothing read), a chosen PWM
-   file not writable (`pwm_not_writable`), root without `CAP_SYS_RAWIO`,
-   `CAP_SYS_ADMIN` or, with `LOAD_SENSOR_MODULES`, `CAP_SYS_MODULE`
-   (`missing_capabilities`, from `CapEff` of `/proc/self/status`), a program not in
-   `PATH` (`program_missing`). It changes nothing, and a check that breaks is logged,
-   never raised. `/sys` read only is left to its own mode and banner, a drive that is
-   gone to the `drive_missing` alert. They run once: a fix needs a restart anyway. Only
-   `/config` is tried again (`watch_config`), every `CONFIG_CHECK_S` (10 min) and every
-   `CONFIG_RETRY_S` (60 s) while it cannot be written: its disk can fill up at any time, and
-   have room again without a restart. hddfancontrol then cannot log the temperatures and
-   ends, so the fans run at full speed, and the banner says why.
+   the web UI from doing, each logged as a WARNING with what to do and shown as a banner
+   (`checks` in the status; the page can hide one while it says the same, `localStorage`
+   `checksHidden`): the core not root (`not_root`), `/config` not writable
+   (`config_not_writable`: a temporary file of `CONFIG_ROOM`, 64 KB, is written and
+   removed, since an empty one can often still be made on a full disk), `/config` that the
+   gateway can write too, on a file system without permissions (`config_open`,
+   [security.md](security.md#the-trust-boundary)), no drive in `/dev/disk/by-id`
+   (`no_drives`), a drive of the settings that is here but does not open
+   (`drive_not_readable`, an open with `O_NONBLOCK`, nothing read), a chosen PWM file not
+   writable (`pwm_not_writable`), root without `CAP_SYS_RAWIO`, `CAP_SYS_ADMIN` or, with
+   `LOAD_SENSOR_MODULES`, `CAP_SYS_MODULE` (`missing_capabilities`, from `CapEff` of
+   `/proc/self/status`), a program not in `PATH` (`program_missing`), a `TZ` that is no
+   time zone (`time_zone_unknown`: the system takes it for UTC). It changes nothing, and a
+   check that breaks is logged, never raised. `/sys` read only is left to its own mode and
+   banner, a drive that is gone to the `drive_missing` alert. They run once: a fix needs a
+   restart anyway. Only `/config` is tried again (`watch_config`), every `CONFIG_CHECK_S`
+   (10 min) and every `CONFIG_RETRY_S` (60 s) while it cannot be written: its disk can
+   fill up at any time, and have room again without a restart. hddfancontrol then cannot
+   log the temperatures and ends, so the fans run at full speed, and the banner says why.
 3. The sensor modules (`scan_sensor_modules`), unless `LOAD_SENSOR_MODULES=false`:
    `sensors-detect --auto` names the drivers of the chips, and the missing ones are loaded.
    On a Gigabyte motherboard it can block the second fan chip, so the driver `it87` is
@@ -251,7 +256,8 @@ cancelled at the stop; `checks` in the status is empty until they end.
    look of every `PLACE_PERIOD` (60 s) starts everything again (`_up`, `recheck_fans`).
 5. `Monitor.start`: recording, SMART, alerts.
 
-Stop (SIGTERM or SIGINT):
+Stop (one of `STOP_SIGNALS`: SIGTERM, SIGINT, SIGQUIT, or SIGHUP, which comes when the
+terminal that it runs in is closed, unless nohup has it ignored):
 
 1. `Supervisor.release_fans`: cancels a PWM test, ends manual control, gives every fan
    back (`fans.stop(final=True)`), and those that a killed run left too when the start,

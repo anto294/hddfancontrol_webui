@@ -396,7 +396,7 @@ function fillBanners(box, status) {
   // Safety and missing fans have their own banners.
   for (const alert of status.alerts.filter((a) => a.kind !== "safety" && a.kind !== "fans_missing")) {
     if (!shown(alert.acknowledged)) continue;
-    box.append(banner(["smart_warning", "smart_error", "fan_wear", "sensors_missing"].includes(alert.kind) ? "warning" : "error", alertText(alert), el("div", { class: "banner-actions" }, ackButton(alert.key, alert.acknowledged))));
+    box.append(banner(["smart_warning", "smart_error", "fan_wear", "sensors_missing", "drive_no_temp"].includes(alert.kind) ? "warning" : "error", alertText(alert), el("div", { class: "banner-actions" }, ackButton(alert.key, alert.acknowledged))));
   }
   const anyAcked = status.alerts.some((a) => a.acknowledged);
   if (hidden || (state.showAcked && anyAcked)) {

@@ -234,13 +234,13 @@
                 <option value="auto" data-i18n="mode.auto"></option>
               </select></label>
             <label class="field"><span data-i18n="settings.drive_temp_min"></span>
-              <input type="number" name="drive_temp_min" step="0.5" min="0" max="120">
+              <input type="number" name="drive_temp_min" step="0.5" min="0" max="80">
               <small class="error" data-error="drive_temp_min"></small></label>
             <label class="field"><span data-i18n="settings.target_temp"></span>
-              <input type="number" name="target_temp" step="0.5" min="0" max="120">
+              <input type="number" name="target_temp" step="0.5" min="0" max="80">
               <small class="error" data-error="target_temp"></small></label>
             <label class="field"><span data-i18n="settings.drive_temp_max"></span>
-              <input type="number" name="drive_temp_max" step="0.5" min="0" max="120">
+              <input type="number" name="drive_temp_max" step="0.5" min="0" max="80">
               <small class="error" data-error="drive_temp_max"></small></label>
             <label class="field"><span data-i18n="settings.min_fan_speed_prct"></span>
               <input type="number" name="min_fan_speed_prct" min="0" max="100">
@@ -257,7 +257,7 @@
           <table class="list form-table" id="drive-list"></table>
           <label class="field">
             <span data-i18n="settings.other_drives"></span>
-            <input type="text" id="other-drives" spellcheck="false" autocomplete="off">
+            <input type="text" id="other-drives" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off">
             <small class="muted" data-i18n="settings.other_drives_help"></small>
           </label>
           <p class="error" data-error="drives"></p>
@@ -365,7 +365,7 @@
             <div class="field" data-cron-field="smart_schedule">
               <label class="field-title" for="cron-input-smart_schedule" data-i18n="settings.smart_schedule"></label>
               <div class="cron-row">
-                <input type="text" id="cron-input-smart_schedule" name="smart_schedule" class="cron" list="cron-smart_schedule" autocomplete="off" spellcheck="false" autocapitalize="off">
+                <input type="text" id="cron-input-smart_schedule" name="smart_schedule" class="cron" list="cron-smart_schedule" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off">
                 <button type="button" class="secondary cron-compose" data-icon="calendar" data-i18n="cron.compose" aria-expanded="false" aria-controls="cron-builder-smart_schedule"></button>
               </div>
               <datalist id="cron-smart_schedule"></datalist>
@@ -377,7 +377,7 @@
             <div class="field" data-cron-field="selftest_short">
               <label class="field-title" for="cron-input-selftest_short" data-i18n="settings.selftest_short"></label>
               <div class="cron-row">
-                <input type="text" id="cron-input-selftest_short" name="selftest_short" class="cron" list="cron-selftest_short" autocomplete="off" spellcheck="false" autocapitalize="off">
+                <input type="text" id="cron-input-selftest_short" name="selftest_short" class="cron" list="cron-selftest_short" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off">
                 <button type="button" class="secondary cron-compose" data-icon="calendar" data-i18n="cron.compose" aria-expanded="false" aria-controls="cron-builder-selftest_short"></button>
               </div>
               <datalist id="cron-selftest_short"></datalist>
@@ -389,7 +389,7 @@
             <div class="field" data-cron-field="selftest_long">
               <label class="field-title" for="cron-input-selftest_long" data-i18n="settings.selftest_long"></label>
               <div class="cron-row">
-                <input type="text" id="cron-input-selftest_long" name="selftest_long" class="cron" list="cron-selftest_long" autocomplete="off" spellcheck="false" autocapitalize="off">
+                <input type="text" id="cron-input-selftest_long" name="selftest_long" class="cron" list="cron-selftest_long" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off">
                 <button type="button" class="secondary cron-compose" data-icon="calendar" data-i18n="cron.compose" aria-expanded="false" aria-controls="cron-builder-selftest_long"></button>
               </div>
               <datalist id="cron-selftest_long"></datalist>
@@ -401,7 +401,7 @@
             <div class="field" data-cron-field="notify_summary">
               <label class="field-title" for="cron-input-notify_summary" data-i18n="settings.notify_summary"></label>
               <div class="cron-row">
-                <input type="text" id="cron-input-notify_summary" name="notify_summary" class="cron" list="cron-notify_summary" autocomplete="off" spellcheck="false" autocapitalize="off">
+                <input type="text" id="cron-input-notify_summary" name="notify_summary" class="cron" list="cron-notify_summary" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off">
                 <button type="button" class="secondary cron-compose" data-icon="calendar" data-i18n="cron.compose" aria-expanded="false" aria-controls="cron-builder-notify_summary"></button>
               </div>
               <datalist id="cron-notify_summary"></datalist>
@@ -413,7 +413,7 @@
             <div class="field" data-cron-field="notify_quiet">
               <label class="field-title" for="cron-input-notify_quiet" data-i18n="settings.notify_quiet"></label>
               <div class="cron-row">
-                <input type="text" id="cron-input-notify_quiet" name="notify_quiet" class="cron" list="cron-notify_quiet" autocomplete="off" spellcheck="false" autocapitalize="off">
+                <input type="text" id="cron-input-notify_quiet" name="notify_quiet" class="cron" list="cron-notify_quiet" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off">
                 <button type="button" class="secondary cron-compose" data-icon="calendar" data-i18n="cron.compose" aria-expanded="false" aria-controls="cron-builder-notify_quiet"></button>
               </div>
               <datalist id="cron-notify_quiet"></datalist>
@@ -442,6 +442,10 @@
                 <input type="number" name="history_days" min="1" max="365">
                 <small class="muted" id="history-days-hint" hidden></small>
                 <small class="error" data-error="history_days"></small></label>
+              <label class="field"><span data-i18n="settings.history_write_s"></span>
+                <input type="number" name="history_write_s" min="30" max="3600">
+                <small class="muted" data-i18n="settings.history_write_help"></small>
+                <small class="error" data-error="history_write_s"></small></label>
               <label class="field"><span data-i18n="settings.verbosity"></span>
                 <select name="verbosity">
                   <option>TRACE</option><option>DEBUG</option><option>INFO</option><option>WARN</option><option>ERROR</option>
@@ -565,7 +569,7 @@
           <label class="field" id="current-field"><span data-i18n="security.current"></span>
             <input type="password" name="current" autocomplete="current-password"></label>
           <label class="field"><span data-i18n="security.username"></span>
-            <input type="text" name="username" autocomplete="username" spellcheck="false"></label>
+            <input type="text" name="username" autocomplete="username" spellcheck="false" autocapitalize="off" autocorrect="off"></label>
           <label class="field"><span data-i18n="security.password"></span>
             <input type="password" name="password" autocomplete="new-password" minlength="8"></label>
           <label class="field"><span data-i18n="security.confirm"></span>

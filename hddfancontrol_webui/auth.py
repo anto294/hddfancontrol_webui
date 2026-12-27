@@ -31,7 +31,10 @@ from typing import Any
 from .storage import write_atomic
 
 AUTH_FILE = "auth.json"
-SESSION_COOKIE = "hfc_session"
+# The cookie of a session over HTTPS, and over plain HTTP. One name would not do for both: a browser that has the first,
+# which is Secure, refuses another of its name from plain HTTP, and a login there would never last.
+SECURE_COOKIE = "__Host-hfc_session"
+PLAIN_COOKIE = "hfc_session_http"
 SESSION_LIFETIME = 7 * 86400
 # An open page asks for the status every few seconds, so only a closed one goes idle.
 SESSION_IDLE = 12 * 3600
@@ -77,7 +80,7 @@ class AuthStore:
         """Read the credentials from the environment or from auth.json."""
         env = os.environ if env is None else env
         self.path = config_dir / AUTH_FILE
-        self._env_user = env.get("WEBUI_USERNAME", "admin") or "admin"
+        self._env_user = env.get("WEBUI_USERNAME", "").strip() or "admin"
         password = env.get("WEBUI_PASSWORD", "")
         self._env_password = bool(password)
         # Checked through scrypt like a stored password, so a guess costs the same.
@@ -121,7 +124,12 @@ class AuthStore:
         return ""
 
     def check(self, username: str, password: str) -> bool:
-        """Whether the credentials are right. Takes the same time whichever part is wrong."""
+        """Whether the credentials are right. Takes the same time whichever part is wrong.
+
+        A space around the username does not count: the keyboard of a phone
+        adds one after a word that it completes.
+        """
+        username = username.strip()
         if self.source == SOURCE_ENV:
             user_ok = hmac.compare_digest(username.encode(), self._env_user.encode())
             password_ok = hmac.compare_digest(_hash(password, self._env_salt), self._env_hash)

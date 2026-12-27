@@ -12,6 +12,7 @@ from conftest import ScriptMaker
 from hddfancontrol_webui import checks
 from hddfancontrol_webui.checks import CAP_SYS_ADMIN, CAP_SYS_MODULE, CAP_SYS_RAWIO, message, run_checks, startup_checks
 from hddfancontrol_webui.hardware import Hardware
+from hddfancontrol_webui.privsep import WebUser, config_open
 from hddfancontrol_webui.settings import from_dict
 
 DRIVE = "/dev/disk/by-id/ata-ST4000VN006-3CW104_ZW627CWW"
@@ -93,6 +94,22 @@ def test_the_programs_of_the_scan_are_needed_only_with_it(tmp_path: Path, fake_d
         assert [p["params"]["program"] for p in problems if p["code"] == "program_missing"] == missing
 
 
+def test_a_time_zone_that_is_none_is_named(tmp_path: Path, fake_dev: Path, fake_sys: Path) -> None:
+    """TZ=Europe/rome, Rome or CEST is UTC for the system, which says nothing: every schedule ran an hour or two off."""
+    hardware = Hardware(fake_dev, fake_sys)
+
+    def named(zone: str) -> list[str]:
+        problems = startup_checks(tmp_path, hardware, from_dict({}), {}, load_modules=False, time_zone=zone, euid=1000)
+        return [message(p) for p in problems if p["code"] == "time_zone_unknown"]
+
+    for zone in ("", " ", "Europe/Rome", ":Europe/Rome", "utc", "GMT", "EST5EDT", "CET-1CEST,M3.5.0,M10.5.0/3", "<+03>-3"):
+        assert named(zone) == [], zone
+    (tmp_path / "zone").write_bytes(b"TZif")
+    assert named(str(tmp_path / "zone")) == []
+    for zone in ("Europe/rome", "Rome", "CEST", "Europa/Roma", "Europe", "../etc/passwd", str(tmp_path / "none"), "a\0b"):
+        assert len(named(zone)) == 1 and named(zone)[0].startswith(f"TZ is {zone[:40]}, which is no time zone"), zone
+
+
 def test_a_full_config_is_noticed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """An empty file can still be made on many a full disk: the check writes, and leaves nothing behind."""
     assert checks.config_problem(tmp_path) is None
@@ -134,15 +151,35 @@ def test_unreadable_capabilities_and_sys(
     assert hardware.open_error("/dev/disk/by-id/ata-GONE") is None
 
 
+def test_a_config_that_the_gateway_can_write(tmp_path: Path, fake_dev: Path, fake_sys: Path) -> None:
+    """Where the file system took the change of the mode and ignored it, the page says that /config is not protected."""
+    hardware, config = Hardware(fake_dev, fake_sys, fake_proc(tmp_path, ALL_CAPS)), tmp_path / "config"
+    web = WebUser("web", os.getuid() + 1, os.getgid() + 1)
+
+    def found(gateway: WebUser | None) -> list[dict[str, object]]:
+        return startup_checks(config, hardware, from_dict({}), {}, load_modules=False, euid=0, gateway=gateway)
+
+    config.mkdir()
+    config.chmod(0o755)
+    assert found(web) == []
+    config.chmod(0o777)
+    problems = found(web)
+    assert problems == [{"code": "config_open", "params": {"path": str(config)}}]
+    assert message(problems[0]).startswith(f"{config} is on a file system without permissions")
+    # Without a gateway, or with one that runs as the same user (not root), there is nobody to protect it from.
+    assert found(None) == found(WebUser("dev", None, None)) == []
+    assert not config_open(tmp_path / "nothing", web)
+
+
 def test_run_checks_logs_and_never_raises(tmp_path: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Each problem is a WARNING line; a check that breaks is logged and gives no problem."""
     hardware = Hardware(fake_dev, tmp_path / "nosys", fake_proc(tmp_path, ALL_CAPS))
     lines: list[str] = []
-    monkeypatch.setattr(checks, "startup_checks", lambda *args: [{"code": "not_root", "params": {"uid": "5"}}])
+    monkeypatch.setattr(checks, "startup_checks", lambda *args, **more: [{"code": "not_root", "params": {"uid": "5"}}])
     assert codes(run_checks(lines.append, tmp_path, hardware, from_dict({}), {}, False)) == ["not_root"]
     assert lines == ["WARNING: startup check: " + message({"code": "not_root", "params": {"uid": "5"}})]
 
-    def broken(*args: object) -> list[dict[str, object]]:
+    def broken(*args: object, **more: object) -> list[dict[str, object]]:
         raise RuntimeError("boom")
 
     monkeypatch.setattr(checks, "startup_checks", broken)

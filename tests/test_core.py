@@ -14,6 +14,7 @@ import json
 import os
 import signal
 import socket
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -43,13 +44,13 @@ SETTINGS = {
 }
 
 # The core with these trees, faster loops, and a list of what its event loop opens from the end of the start to when the
-# fans have been given back. SIGUSR1 makes it stand still; while the file "fails" is there, no sample can be recorded.
+# fans have been given back. SIGUSR1 makes it stand still; while the file "fails" is there, the history cannot be written.
 CORE = """
 import asyncio, functools, json, signal, sqlite3, stat, sys, threading, time
 from pathlib import Path
 from hddfancontrol_webui import __main__ as core, hardware, history, monitor, supervisor, watchdog
 
-base, opened, watching = Path(sys.argv[1]), [], False
+base, opened, watching, taken = Path(sys.argv.pop(1)), [], False, []
 loop_thread, fine = threading.get_ident(), (f"{base}/sys", f"{base}/dev", "/proc/")
 
 def hook(event, args):
@@ -69,13 +70,24 @@ async def release(self):
     await give_back(self)
     watching = False
 
-def record(self, ts, values):
+def look(self):
+    if (base / "fails").exists():
+        self._written_at = -1e9  # it is to be written at this look
+    return record_once(self)
+
+def flush(self):
     if (base / "fails").exists():
         raise sqlite3.OperationalError("made up")
+    return write(self)
+
+def record(self, ts, values):
+    taken.append(ts)
     return keep(self, ts, values)
 
-start, give_back, keep = core.startup, supervisor.Supervisor.release_fans, history.History.record
-core.startup, supervisor.Supervisor.release_fans, history.History.record = startup, release, record
+start, give_back = core.startup, supervisor.Supervisor.release_fans
+core.startup, supervisor.Supervisor.release_fans = startup, release
+record_once, write, keep = monitor.Monitor.record_once, history.History.flush, history.History.record
+monitor.Monitor.record_once, history.History.flush, history.History.record = look, flush, record
 core.Hardware = functools.partial(hardware.Hardware, base / "dev", base / "sys")
 core.PwmWriter = functools.partial(core.PwmWriter, base / "sys")
 hardware._IS_DRIVE_NODE = stat.S_ISREG
@@ -86,6 +98,7 @@ watchdog.BEAT_S, watchdog.PATIENCE_S = 0.1, 0.5
 sys.addaudithook(hook)
 core.main()
 (base / "opened.json").write_text(json.dumps(opened))
+(base / "taken.json").write_text(json.dumps(max(taken)))
 """
 
 HDDFANCONTROL = """
@@ -150,12 +163,15 @@ Ask = Callable[..., Awaitable[Any]]
 
 
 @contextlib.asynccontextmanager
-async def running_core(tmp_path: Path, make_script: ScriptMaker, short_path: Path) -> AsyncIterator[tuple[Ask, Path, Any]]:
+async def running_core(
+    tmp_path: Path, make_script: ScriptMaker, short_path: Path, stop: signal.Signals = signal.SIGTERM, nohup: bool = False
+) -> AsyncIterator[tuple[Ask, Path, Any]]:
     """Run the core with its /config in tmp_path: how to ask it for something, its log, and its process.
 
-    At the end it is stopped with SIGTERM. The event loop must have opened
+    At the end it is stopped with a signal. The event loop must have opened
     no file, every fan is as its chip had it, nothing that it started still
-    runs, and no other user can read what is in /config.
+    runs, no other user can read what is in /config, and the history has the
+    last samples too, which waited to be written.
     """
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -163,6 +179,7 @@ async def running_core(tmp_path: Path, make_script: ScriptMaker, short_path: Pat
     environment = {
         "PATH": os.environ["PATH"],
         "PYTHONPATH": str(REPO),
+        "PYTHONIOENCODING": "latin-1",  # as on a system whose language is not UTF-8: the log is, all the same
         "CONFIG_DIR": str(tmp_path / "config"),
         "TMPDIR": str(short_path),
         "WEBUI_PORT": str(port),
@@ -180,7 +197,7 @@ async def running_core(tmp_path: Path, make_script: ScriptMaker, short_path: Pat
     log = tmp_path / "log"
     with log.open("w") as out:
         core = subprocess.Popen(  # noqa: ASYNC220  # it starts at once
-            [sys.executable, "-c", CORE, str(tmp_path)],
+            ["sh", "-c", 'trap "" HUP; exec "$@"' if nohup else 'exec "$@"', "sh", sys.executable, "-c", CORE, str(tmp_path)],
             env=environment,
             stdout=out,
             stderr=subprocess.STDOUT,
@@ -203,7 +220,7 @@ async def running_core(tmp_path: Path, make_script: ScriptMaker, short_path: Pat
         while not await page_answers(port):
             assert time.monotonic() < end, log.read_text()
             await asyncio.sleep(0.05)
-        core.send_signal(signal.SIGTERM)
+        core.send_signal(stop)
         assert await asyncio.to_thread(core.wait, 20) == 0, log.read_text()
         assert not await page_answers(port) and still_running(tmp_path) == []
         await until(lambda: not path.parent.exists(), 1)  # the folder of the socket
@@ -214,6 +231,11 @@ async def running_core(tmp_path: Path, make_script: ScriptMaker, short_path: Pat
     assert (tmp_path / "sys/class/hwmon/hwmon2/pwm1_enable").read_text() == "5\n"  # the mode of its chip
     assert json.loads((tmp_path / "opened.json").read_text()) == [], log.read_text()
     assert [path for path in (tmp_path / "config").rglob("*") if path.stat().st_mode & 0o077] == []
+    with contextlib.closing(sqlite3.connect(tmp_path / "config/history.db")) as history:  # one look may end after the stop
+        assert (
+            history.execute("SELECT MAX(ts) FROM samples").fetchone()[0]
+            >= json.loads((tmp_path / "taken.json").read_text()) - 1
+        )
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="as root the gateway needs the user of the image")
@@ -250,6 +272,24 @@ async def test_the_event_loop_opens_no_file(
         core.send_signal(signal.SIGUSR1)
         await until(lambda: speed(fan) == 255)
         await until(lambda: "The web UI goes on" in log.read_text() and 0 < speed(fan) < 255)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="as root the gateway needs the user of the image")
+async def test_the_fans_are_given_back_when_the_terminal_is_closed(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, short_path: Path
+) -> None:
+    """SIGHUP and SIGQUIT ended the core at once: its fans stayed at their last speed for good. With nohup it goes on."""
+    (tmp_path / "temp").write_text("36")
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/settings.json").write_text(json.dumps(SETTINGS))
+    fan = fake_sys / "class/hwmon/hwmon2/pwm1"
+    async with running_core(tmp_path, make_script, short_path, signal.SIGHUP):
+        await until(lambda: 0 < speed(fan) < 255)
+    async with running_core(tmp_path, make_script, short_path, signal.SIGQUIT, nohup=True) as (_ask, _log, core):
+        await until(lambda: 0 < speed(fan) < 255 and fan.with_name("pwm1_enable").read_text() == "1\n")
+        core.send_signal(signal.SIGHUP)
+        await asyncio.sleep(0.5)
+        assert core.poll() is None and 0 < speed(fan) < 255
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes in a folder whatever its mode")

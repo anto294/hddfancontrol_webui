@@ -24,6 +24,19 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   to set a fan speed. The image now has `ipmitool`; `BMC=false` turns it
   off. The hardware support request carries what the web UI knows of the
   BMC: model, firmware, configuration, who drives the fans, every sensor.
+- **You choose how often the history is written** on the disk of `/config`: **Write history
+  every** in **Settings → Advanced**, or `HISTORY_WRITE_S`, from 30 seconds, as it was, to an
+  hour. The values are taken as often as before and wait in memory, and the page shows them
+  all. With 8 drives and 6 fans the disk gets about 400 MB of writes a day, and 70 MB when
+  they are written every 5 minutes: a USB stick or an SD card lasts longer. A power cut loses
+  the values not written yet.
+- **An alert names a drive that always says 0 °C.** The volume of a RAID card does, and so do
+  some USB enclosures. The fans take such a drive for cold, however hot it gets, and
+  stay at their minimum when they follow no other. The alert says what to do in **Settings**;
+  the fans are controlled as before.
+- **A banner says when the files of `/config` cannot be protected**: on a Windows share open to
+  everyone, or a FAT drive, there are no permissions that keep them from the part of the web UI
+  that is on the network. Keep `/config` on ext4, XFS, Btrfs or ZFS.
 
 ### Fixed
 
@@ -100,10 +113,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **The choice between giving the fans back and leaving them at full speed at the stop
   counts at once.** Saved just before a stop, while the web UI was still restarting, the
   old one was used, and the log said the opposite of what it did.
-- **A hot drive is one alert, also when it is measured seldom.** With an **Interval** of
-  more than ten minutes the alert was over ten minutes after each measure and began again
-  at the next: every time an urgent notification, and one that said that all was well with
-  the drive as hot as before.
+- **A hot drive is one alert, also when it is measured seldom.** With **Measure every** at more
+  than ten minutes the alert was over ten minutes after each measure and began again at the
+  next: every time an urgent notification, and one that said that all was well with the drive
+  as hot as before.
 - **A NAS that sleeps sends no false alarm when it wakes up.** The last temperatures were
   hours old, and about every other time the web UI warned, before the next measure some
   seconds later, that the fans ran at full speed for safety: an urgent notification, and
@@ -179,18 +192,63 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   temperature of each extra sensor: thousands of lines a day, which pushed the alerts and the
   warnings out of the **Logs** tab in a few hours. The `[temps]` line says it all, when
   something changes.
+- On bare metal, with a system language that is not UTF-8, `journalctl` showed each line with a
+  temperature as "blob data", and a line with a name in another alphabet was lost. The log is
+  always UTF-8 now.
 - **Requests that are no valid HTTP no longer fill the log.** Each left a dozen lines, before
   any login: a scanner of the network, or a device that speaks something else on that port,
   pushed the lines that matter out of the **Logs** tab. Now there is one line an hour for
   each address. The answer to such a request named the versions of Python and aiohttp too.
 - **The drives are measured at least every minute while you move the fans by hand, and
-  during a PWM test**, which could be over before the first measure of a long **Interval**:
-  no hot drive would have stopped it.
+  during a PWM test**. With a long **Measure every** the test could be over before the first
+  measure: no hot drive would have stopped it.
+- **The history works on mergerfs** (usual on OpenMediaVault) also with `cache.files=off`, and on
+  other file systems that cannot share memory between programs. There was none, nor the SMART
+  data and the notes on the alerts after a restart, and the log said `disk I/O error`.
+- **With `/config` on a Windows share somebody can log in.** The credentials of the first setup
+  could not be saved there. They last until the next start now, as on a FAT drive: the README
+  says where to keep `/config`.
+- **On bare metal the web UI starts also after an upgrade of the distribution.** Its packages were
+  in a folder of the Python that it was installed with. With a newer one (Debian 12 to 13,
+  Proxmox VE 8 to 9, each new Fedora, Arch) the service did not start any more, and nobody
+  controlled the fans. Run `install.sh` of this release once, also when yours no longer starts:
+  from then on an upgrade needs nothing.
+- `install.sh` takes a newer Python that is installed next to an old one: on RHEL 9, Rocky and
+  Alma, whose `python3` is 3.9, install `python3.12`; on Ubuntu 22.04 `python3.11-venv`.
+- On a hardened host, whose `umask` is 027 or 077, `install.sh` made a program that only root
+  could read: the web server, which is not root, could not start.
+- `install.sh` says where the setup code of the first visit is and, where a firewall keeps the
+  other computers out of the page, as on Fedora Server, RHEL and openSUSE, how to open the port.
 - **HTTPS comes back after a first start on a full disk.** The two files of the self-signed
   certificate were left empty there, and nothing made them again: the web UI stayed without
   HTTPS at every start, until somebody deleted them by hand. A power cut right after the
   first start could do the same. Now an empty certificate is made again, and with the disk
   still full the web UI starts over plain HTTP, as it says in the log.
+- **A `TZ` that is no time zone is named in a banner.** `Europe/rome`, `Rome` or `CEST` meant UTC,
+  without a word: the schedules and the quiet hours were an hour or two off.
+- **An empty or wrong `WEBUI_PORT` no longer leaves you without the page.** The usual port is
+  used, and the log says so. When the port cannot be opened (another program has it, or it is
+  under 1024 on bare metal), the log says that in a line, and not with a traceback at every try
+  after a line that said it was listening.
+- **You can log in over plain HTTP also after a login over HTTPS.** The same port answers both,
+  but a browser that had logged in at `https://` came back to the login page at `http://`, with
+  the right password and without a word, for up to a week.
+- On an iPhone the page no longer grows when you tap a field, at the login already, where you had
+  to make it smaller again by hand each time.
+- On a phone the login no longer fails for the capital letter that the keyboard of an iPhone
+  puts at the beginning of the username, or for the space that one adds after it.
+- The arrows of the temperature fields of **Settings** stop where the web UI does: at 80 °C, or
+  70 °C for the own limits of a SATA or SAS drive. They went on up to 120 °C, which cannot be
+  saved.
+- **You can log in behind every usual reverse proxy.** With nginx or Apache as they come, or
+  with Nginx Proxy Manager before 2.17 on a port other than 443, the login only answered
+  `Request refused.`, and the log said nothing. Where the web UI cannot know its own page by
+  itself, the log now says what to set, and the README has a part on reverse proxies.
+- A host name with an underscore, such as `hddfancontrol_webui`, is one like any other. nginx
+  gives the name of the container that it asks, and the only answer was `Bad Request`. What is
+  no host name at all leaves a line in the log now.
+- With `FORCE_HTTPS`, behind a reverse proxy that does not say that the browser uses HTTPS, the
+  page was loaded again and again, without end. Now it says what the proxy has to send.
 - **With an address in `WEBUI_HOST` the container is no longer unhealthy.** Its health check
   asked 127.0.0.1, where the web UI does not listen then. And `WEBUI_HOST=::` stands for every
   address now, IPv4 and IPv6: it took IPv6 alone.
@@ -209,6 +267,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   minutes on some hosts. Stopped before that, it left them at their last speed, maybe a
   low one, with nothing watching them until the next start or a reboot. Now they go back
   to the motherboard at the stop too.
+- **Closing the terminal gives the fans back.** Started by hand, or with `docker run` without
+  `-d`, the web UI ended at once when its terminal was closed or the SSH connection dropped:
+  the fans stayed at their last speed, with nobody to change it when the drives got hotter.
+  Now it stops in order, as with `docker stop`. With `nohup` it goes on.
+- `--version` and `--help` are answered. The program ignored what was on its command line, and
+  whoever asked its version started a second copy, on the same fans as the one that runs.
 - **A fan that another program gives back to the motherboard is taken again.** The web UI
   put its fans in manual mode once. When `fancontrol` was stopped after that, or the
   module of the fan chip was loaded again, they went back to automatic mode, and many

@@ -10,5 +10,7 @@
     link.href = target;
     link.textContent = target;
   }
-  location.replace(target);
+  // Here over HTTPS already: a proxy in between does not tell the server. Going there again would never end.
+  if (location.protocol === "https:") document.getElementById("https-proxy").hidden = false;
+  else location.replace(target);
 })();

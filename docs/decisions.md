@@ -422,6 +422,19 @@ only the mode, is not tried every minute: it is safe, and its chip would refuse 
 like the clock of the samples above, by running the supervisor with a clock of its own
 through random faults, for days of its time. (2026-12-25)
 
+**A terminal that is closed stops the core in order.** SIGHUP and SIGQUIT give the fans back
+like SIGTERM. Why: a web UI started by hand, or with `docker run` without `-d`, has a
+terminal that can be closed, or an SSH connection that can drop. The core ended at once then,
+with the fans in manual mode at their last speed and nobody to change it, however hot the
+drives got. With `nohup` SIGHUP is ignored, and stays so: whoever uses it wants the program to
+go on. (2026-12-26)
+
+**With anything on the command line the program does not start.** It answers `--version` and
+`--help`, and refuses the rest. Why: it ignored them. `docker exec` with `--version` started a
+second copy next to the one that runs, with the same settings, and the two drove the same fans.
+Its settings are environment variables and the page's: there is nothing else to say to it there.
+(2026-12-26)
+
 **Every start looks for the chips first, and so does the watch when one seems gone.**
 `_start_daemons` calls `_look_again` before it starts anything; and the watch of the
 missing chips (`PLACE_PERIOD`) also looks while a fan cannot be written, or while
@@ -634,6 +647,29 @@ without it the driver always does. (2026-12-24)
 average into a fixed number of points, so a chart of a year is as light for the page as
 one of an hour. (2026-11-16)
 
+**The history is written as often as the user likes** (`history_write_s`, from 30 s, the
+default, to an hour). The samples are taken every 30 s as before and wait in memory; then they
+are written together. Why: a write changes a page of every series, so it costs the disk nearly
+the same with one sample as with ten. With 8 drives and 6 fans that is 400 MB a day, and six
+times less when written every 5 minutes. An SSD does not feel it, but a USB stick or an SD
+card, from which many small servers run, wears out. Taking fewer samples would spare the disk
+too, but the charts, the highest temperature of the summary and the wear of the fans would
+lose by it. The samples that wait are not merged into the answers: whoever reads writes them
+first, so that there is one place to read from, and nothing can tell them apart. (2026-12-27)
+
+**A drive that always says 0 °C is told, and the fans are left alone** (alert `drive_no_temp`).
+Why: that is what smartctl says of the volume of a RAID card (Dell PERC, LSI MegaRAID and HP
+among them, in the outputs that their owners posted) and of some USB enclosures and sticks, and
+hddfancontrol takes it as it is. For the fans that is a cold drive: when they follow no other,
+they stay at their minimum for good, and nothing said so. Full speed, as for a drive that is
+gone, would be safe but wrong: that drive never had a temperature, so the fans would run at full
+speed for ever, in a machine that has worked like that for months, after an update. Only its
+owner knows what else tells how hot that drive is: the alert says to take it out of the drives
+that control the fans, or to add a sensor with a range. A reading of 0 alone proves nothing in a
+cold garage, so one of any other value, ever since the start, rules it out. The alert waits 2
+minutes and not longer, so that a note taken on it holds over a restart (`NOTE_GRACE_S`).
+(2026-12-27)
+
 **The CSV of the history is sent while it is read, one series at a time.** The gateway
 passes it on in pieces too. Why: both processes built it whole. With 8 drives and 6 fans,
 a month (27 MB of text) took the core from 51 to 255 MB and the gateway from 59 to 109,
@@ -661,6 +697,14 @@ to delete a drive with a year of samples, takes under a second on a fast process
 may take `LONG_PATIENCE_S` (120 s). The write of a setting or a name waits for as long
 as the disk does, instead: given up, and then done by the disk hours later, it would
 come into force at the next start, after the page had said that it failed. (2026-12-25)
+
+**Where memory cannot be shared, the history is the web UI's alone.** WAL keeps an index in a
+file that each program with the database open maps in its memory. mergerfs without its cache
+of files (`cache.files=off`, usual on OpenMediaVault) and others on FUSE cannot do that, and
+SQLite gives an I/O error at every use: there was no history at all, nor anything else that
+the database keeps. After such an error it is opened once more with `locking_mode=EXCLUSIVE`,
+which keeps the index in the memory of the core. Only there, because nobody else can look
+into the file meanwhile. (2026-12-26)
 
 **Only a file that is no history is set aside.** SQLite says why it cannot open a file
 (`sqlite_errorcode`). Damaged, no database, or with tables of something else: it never will be
@@ -924,6 +968,14 @@ IPv6 only: the browsers of the LAN found the port closed, and so did the health 
 one asked 127.0.0.1 whatever the setting, so with an address of the host the container was
 unhealthy though all worked. (2026-12-26)
 
+**The page of the web UI is known behind a reverse proxy that changes the host name.** Its
+`Origin` had to be the `Host` of the request. But nginx and Apache by themselves put their own
+name for the web UI there, and Nginx Proxy Manager left out the port until 2.17: the login page
+opened, the login answered only "Request refused.", and the log said nothing.
+Why this is no weaker: what stops a page of another site is the header that it cannot send
+without a preflight, and `Sec-Fetch-Site`; it cannot send `X-Forwarded-Host` either. An `Origin`
+with another port is still refused when the `Host` has one, as without a proxy. (2026-12-26)
+
 **Refuse an address, only slow down its IPv6 /64.** Why: the /64 was the client before,
 so ten wrong passwords from one host of a SLAAC or ULA LAN (and every `fe80::` address)
 locked out every other host of it, the owner too; and a right password of the owner
@@ -934,12 +986,46 @@ address for every ten tries at full speed. (2026-11-20)
 HTTPS share one port. Why: encrypted by default without any setup; HSTS would lock users
 out of a self-signed certificate for good. (0.7.0/0.9.0, 2026-11-17)
 
+**The session cookie has one name over HTTPS and another over plain HTTP.** Why: the one of
+HTTPS is `Secure`, and a browser that has it refuses another with the same name from plain HTTP,
+which the same port answers. Who had logged in over HTTPS and then opened `http://` got back to
+the login page after the right password, without a word, for as long as that cookie lasted. The
+name over HTTPS has the prefix `__Host-`: no other host of the same domain can set it.
+(2026-12-26)
+
+**The self-signed certificate lasts ten years** (`CERT_DAYS`). Why: with each new one every
+browser warns again. Apple wants 825 days at most, but its systems do not check that of a
+certificate that the user has trusted, and of any other they add it to the reasons of a warning
+that can be passed all the same (`SecPolicyCheckOtherTrustValidityPeriod` and
+`SecPolicyChecks.list` in the sources of its Security framework; not tried on an iPhone).
+(2026-12-27)
+
 **The gateway writes the self-signed certificate that `openssl` prints.** Why: on a full
 disk `openssl` ends as if all were well, and leaves two empty files. They were there, so
 they were never made again, and HTTPS was off for good; without their folder the gateway
 ended, over and over. Written like the other files of `/config`, they are whole or not
 there. A pair that holds something but cannot be loaded is left alone: whoever put a
 certificate of their own in that folder must not lose its key. (2026-12-26)
+
+**Whether the gateway can write its folder is looked at after giving it.** Why: a Windows share
+takes a `chown` without an error and ignores it. The gateway could not write in its folder, so
+the credentials of the first setup could not be saved, and nobody could log in. It gets a
+temporary folder then, as where the change is refused (FAT): the credentials last until the
+next start. On a share that is open to everyone (`dir_mode=0777`) the folder is of use, and
+stays the one. The mode of `/config` is looked at after closing it too, and the log no longer
+says that it was closed when it was not. (2026-12-26)
+
+**Where the file system has no permissions, the page stays and says so** (the startup check
+`config_open`). A `/config` that the gateway can write, because the host refuses to close it
+(NFS with `root_squash`, an ACL), gives no web page at all. On FAT, exFAT or a Windows share
+mounted open to everyone the change is taken and ignored, and there the web UI goes on, with a
+banner. Why the difference: what a gateway taken over could gain from an open `/config` is
+above all a link, which makes root write somewhere else. On FAT and exFAT links cannot be made,
+nor on a share as it is mounted by default (tried with Samba; with the option `mfsymlinks` they
+can). It could still change what the files say, but the core checks what it reads there, and
+the settings can be changed through the API too. And whoever keeps `/config` on such a disk has
+the page today: an update that took it away would be a poor trade for so little. The banner
+says where to move the folder. (2026-12-27)
 
 **A certificate given as a symbolic link is copied, after a check of every step.** Why:
 certbot gives its certificates as links (`live/` to `archive/`), and refusing a last link
@@ -1068,6 +1154,15 @@ fitted). The pure wheels of aiohttp and its dependencies serve every architectur
 Python version at once; their C speedups are not needed for one page on a LAN.
 (2026-11-20)
 
+**On bare metal the packages are in a folder of no Python version.** `install.sh` puts them in
+`/opt/hddfancontrol-webui/lib` (`pip install --target`), and the service finds them there with
+`PYTHONPATH`. Why: in a venv they are in `lib/python3.11`, or whatever it was made with. After
+an upgrade of the distribution (Debian 12 to 13, Proxmox VE 8 to 9, each new Fedora, Arch) the
+service looked for them in the folder of the new version and did not start, and nobody
+controlled the fans. They are pure Python, so any version can use them. The venv stays, empty:
+it keeps the Python packages of the distribution out, which would be taken otherwise (another
+aiohttp, or aiodns, which aiohttp uses when it finds it). (2026-12-26)
+
 **Three CI workflows: Lint, Test, Build.** `lint.yml` (black, flake8, ruff, mypy, the
 JSON and JavaScript checks, Bandit, shellcheck, hadolint, actionlint), `test.yml`
 (pytest on Python 3.11 and 3.14, coverage at least 95 %) and `build.yml` (the image,
@@ -1075,6 +1170,12 @@ built and started), on the same events as before. The jobs keep their names. Why
 GitHub gives a status badge per workflow, not per job; with one `ci.yml` the README
 could show only one light for everything, and a failing lint looked like a broken build.
 (2026-12-10)
+
+**The programs for arm64 are started before they are published.** `docker.yml` and
+`release.yml` run each of them once, under emulation, and publish nothing when one does not
+start. Why: they were compiled and pushed, and no check ran them: `build.yml` starts the image
+of amd64 alone. One that does not even start would have been found by the owner of a Raspberry
+Pi, after the release. (2026-12-27)
 
 **The tests of Python 3.11 run on the wheels of the bare metal tarball.** Why: those of
 aiohttp and of what it needs are all in Python there, while a plain `pip install`, like the
@@ -1087,6 +1188,13 @@ is looked for, and the new hash or commit of a dependency is checked against its
 Why: many people now run this as root on their own NAS, where a small mistake reaches
 their fans and drives; and a green CI does not see a wrong sentence, a stale version or a
 workflow that no longer starts. (2026-12-17)
+
+**Dependabot proposes a new version once it has been out for a week** (`cooldown` in
+`dependabot.yml`; GitHub's own wait is 3 days). Why: a release that somebody tampered with is
+found out and withdrawn within days as a rule, and here it would end in an image that runs as
+root. A review of the new hash or commit does not see what is wrong with it if nobody knows
+yet. What closes a known hole need not wait: GitHub's alerts name it at once, and the update
+can be made by hand. (2026-12-27)
 
 **Conflicting pull requests are labelled on a schedule, not by `pull_request_target`.**
 `conflicts.yml` runs at every push to `main` and every six hours. Why: since December

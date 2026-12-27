@@ -433,7 +433,7 @@ async def test_long_lines_and_kill(make_script: ScriptMaker, monkeypatch: pytest
     daemon = Daemon("z", make_script("stubborn", body), logs)
     daemon.start([])
     await wait_for(lambda: any(line["text"] == "after" for line in logs.since(0)))
-    await daemon.stop()
+    await asyncio.wait_for(daemon.stop(), 10)  # long before it would end by itself
     assert any("too long" in line["text"] for line in logs.since(0))
 
 
@@ -624,10 +624,12 @@ async def test_manual_ends_without_a_page(setup: tuple[Supervisor, Path], fake_s
     await supervisor.set_manual(True)
     await asyncio.sleep(0.1)
     supervisor.set_pwm(PWM1, 99)
-    for _ in range(6):  # an open page keeps it going
-        await asyncio.sleep(0.05)
-        supervisor.touch_manual()
-    assert supervisor.manual
+    # An open page keeps it going, and so does a program that only sets the fans.
+    for keep in (supervisor.touch_manual, partial(supervisor.set_pwm, PWM1, 98)):
+        for _ in range(6):
+            await asyncio.sleep(0.05)
+            keep()
+        assert supervisor.manual
     # Then manual control ends and fan control takes over again.
     await wait_for(lambda: not supervisor.manual and supervisor.fans.mode == "curve")
     assert any("leaving manual control" in line["text"] for line in supervisor.logs.since(0))
@@ -1149,6 +1151,28 @@ async def test_the_drives_are_measured_often_while_the_fans_do_not_follow_them(
     await supervisor.stop()
 
 
+async def test_pwm_test_waits_for_a_slow_measure(
+    tmp_path: Path, fake_sys: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Old temperatures stop the test only after three intervals, and never before PWM_TEST_STALE_MIN_S."""
+    supervisor = watched_supervisor(tmp_path, fake_sys, make_script, lambda: None)
+    supervisor.settings = replace(supervisor.settings, interval_s=0.01)
+    patience: list[float] = []
+
+    def watch(settings: Any, temps: Any, started: float, stale_after: float) -> Any:
+        patience.append(stale_after)
+        raise RuntimeError("enough")  # which ends the watch, and the test
+
+    monkeypatch.setattr(supervisor.fans, "watch_drives", watch)
+    for least in (120.0, 0.001):
+        monkeypatch.setattr(supervisor_module, "PWM_TEST_STALE_MIN_S", least)
+        test = asyncio.create_task(asyncio.sleep(10))
+        await supervisor._watch_test(test, lambda _: None)
+        with pytest.raises(asyncio.CancelledError):
+            await test
+    assert patience == [120.0, pytest.approx(0.03)]
+
+
 async def test_pwm_test_stops_when_the_temperatures_stop(
     tmp_path: Path, fake_sys: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1398,6 +1422,9 @@ async def test_a_missing_sensor_is_not_measured(
     await wait_for(lambda: f"--hwmons {back}:40:80 --hwmons {PLAIN_SENSOR}:0:120 " in read(calls))
     await wait_for(lambda: fans.active)
     assert not fans._sensor_lost and store.load()[0] == supervisor.settings
+    told = [entry["text"] for entry in supervisor.logs.since(0) if "extra sensors are" in entry["text"]]
+    assert told[-1] == f"These extra sensors are back, they are measured again: {back}"
+    assert len(told) > 1 and not any(PLAIN_SENSOR in line for line in told)  # the other one never went away
     await supervisor.stop()
 
 
@@ -1470,6 +1497,7 @@ async def test_a_drive_that_is_gone_is_not_measured(
     (fake_dev / "nvme0n1").rename(tmp_path / "gone")
     calls.write_text("")
     await wait_for(lambda: "--drives ata --fan-cmd" in read(calls))
+    assert not any("came back" in entry["text"] for entry in supervisor.logs.since(0))
     # They are back.
     calls.write_text("")
     (tmp_path / "gone").rename(fake_dev / "nvme0n1")
@@ -2739,25 +2767,32 @@ async def test_a_pwm_test_cancelled_as_an_output_ends(setup: tuple[Supervisor, P
     await supervisor.stop()
 
 
+@pytest.mark.parametrize(
+    ("err", "error", "line"),
+    [
+        (RuntimeError("can't start new thread"), 'RuntimeError("can\'t start new thread")', "ERROR: the test of {} failed: "),
+        (OSError(22, "Invalid argument"), "[Errno 22] Invalid argument", "Cannot put {} in manual mode: "),  # its chip refuses
+    ],
+)
 async def test_a_pwm_test_goes_on_after_an_output_that_fails(
-    setup: tuple[Supervisor, Path], monkeypatch: pytest.MonkeyPatch
+    setup: tuple[Supervisor, Path], monkeypatch: pytest.MonkeyPatch, err: Exception, error: str, line: str
 ) -> None:
-    """An error that nobody expects fails the test of one output, which does not stay "running", and not that of the others."""
+    """An error fails the test of one output, which does not stay "running", and not that of the others."""
     supervisor, _ = setup
     take = supervisor.fans.writer.take
 
     def failing(path: str) -> None:
         if path != PWM1:
-            raise RuntimeError("can't start new thread")
+            raise err
         take(path)
 
     monkeypatch.setattr(supervisor.fans.writer, "take", failing)
     other = PWM1.replace("pwm1", "pwm2")
     await supervisor.start_pwm_test([other, PWM1])
     await wait_for(lambda: not supervisor.test.running)
-    assert supervisor.test.results[other] == {"status": "failed", "error": 'RuntimeError("can\'t start new thread")'}
+    assert supervisor.test.results[other] == {"status": "failed", "error": error}
     assert supervisor.test.results[PWM1]["status"] == "done"
-    assert any(f"the test of {other} failed" in line["text"] for line in supervisor.logs.since(0))
+    assert line.format(other) + error in [entry["text"] for entry in supervisor.logs.since(0)]
     await supervisor.stop()
 
 

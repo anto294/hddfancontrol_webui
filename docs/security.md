@@ -37,9 +37,12 @@ gateway could write (its own, its group's, or everyone's, even with the sticky b
 which protects only names that already exist) is given to root and closed at start
 (`_close_config`). When the host refuses (NFS with `root_squash`, an ACL), there is no
 gateway at all: the core drives the fans alone, as with a missing `WEBUI_USER`, and
-the log says why. Even so, `PwmWriter` reads back from `pwm-state.json` only PWM
-outputs (`is_pwm_path`) with numbers from 0 to 255, and checks the path again before
-each write.
+the log says why. A file system without owners and modes of its own may take the change
+and ignore it (a Windows share mounted with `dir_mode=0777`, FAT with `umask=0`): the
+folder stays open to the gateway then, and the log and a banner of the page say so (the
+startup check `config_open`; [why](decisions.md#security)). In any case `PwmWriter` reads
+back from `pwm-state.json` only PWM outputs (`is_pwm_path`) with numbers from 0 to 255,
+and checks the path again before each write.
 
 ## A request, step by step
 
@@ -72,7 +75,9 @@ The gateway's middlewares run in this order:
    for each address.
 2. **`host_check`**: the `Host` header must be an IP address, `localhost`, a dotless
    name, a name under `LOCAL_SUFFIXES` (`.lan`, `.local`, `.home.arpa`, `.ts.net`…) or
-   one of `WEBUI_HOSTS`. This stops DNS rebinding. `/healthz` answers any name.
+   one of `WEBUI_HOSTS`. This stops DNS rebinding. An underscore is let in, though DNS has
+   none in a host name: the containers do, and nginx passes theirs on. `/healthz` answers
+   any name.
 3. **`security_headers`**: a strict CSP (`script-src 'self'`, `style-src 'self'`, no
    inline code), `frame-ancestors 'none'`, COOP and CORP same-origin, a
    `Permissions-Policy` that turns off devices, and `Server` without a version (also in
@@ -83,21 +88,28 @@ The gateway's middlewares run in this order:
    the login is off until the page is ready.
 4. **`https_only`** (`FORCE_HTTPS`): over plain HTTP only `/healthz` and the redirect
    page are served. That page moves the browser to HTTPS from its own `location`, never
-   from the `Host` header.
+   from the `Host` header. Opened over HTTPS already, through a reverse proxy that does not
+   send `X-Forwarded-Proto`, it says so and stays where it is.
 5. **`authentication`**: without credentials only the setup works (with the one-time
-   code from the log); then a session cookie or HTTP Basic. `LoginLimiter` refuses an
-   address after 10 failures in 15 minutes (`LOGIN_MAX_FAILURES`, `LOGIN_WINDOW`) and
+   code from the log); then a session cookie (`SECURE_COOKIE` over HTTPS, `PLAIN_COOKIE`
+   over plain HTTP: [why two](decisions.md#security)) or HTTP Basic. `LoginLimiter` refuses
+   an address after 10 failures in 15 minutes (`LOGIN_MAX_FAILURES`, `LOGIN_WINDOW`) and
    allows one check at a time per address. An IPv6 /64 that sent as many is only slowed
    down (every address of it waits 2 s, doubled for every 10 more failures, at most
    30 s): a LAN often shares one /64, and a host that takes a new address for each try
    still cannot guess at full speed. Past 100 failures overall it slows down only the
-   clients that failed. Nobody is ever locked out by others.
+   clients that failed. Nobody is ever locked out by others, but for those who come through
+   the same reverse proxy: its address is the only one that the gateway sees.
 6. **`csrf`**: every request that is not a GET needs `X-Requested-With: fetch` (a
-   header other sites cannot send without a preflight) and a matching `Origin`. The API
-   and `/metrics` refuse any request, GETs too, that the browser marks as sent by
-   another site (`Sec-Fetch-Site: same-site` or `cross-site`, `FOREIGN_SITES`):
-   `SameSite=Strict` counts sites, not ports, so another app of the same NAS could
-   otherwise keep manual control alive with an `<img>` of `/api/status`.
+   header other sites cannot send without a preflight) and, when the browser sends one,
+   an `Origin` that is this web UI (`_own_page`): the `Host` that the request came to, with
+   its port or without one, which is how some reverse proxies pass it; the
+   `X-Forwarded-Host` of a proxy, which no page can send either; or a name of
+   `WEBUI_HOSTS`. A change refused for its `Origin` is logged, once an hour for each, with
+   the name to set. The API and `/metrics` refuse any request, GETs too, that the browser
+   marks as sent by another site (`Sec-Fetch-Site: same-site` or `cross-site`,
+   `FOREIGN_SITES`): `SameSite=Strict` counts sites, not ports, so another app of the same
+   NAS could otherwise keep manual control alive with an `<img>` of `/api/status`.
 
 Then the gateway answers its own endpoints (`/api/login`, `/api/logout`, `/api/setup`,
 `/api/auth`) and pages, or forwards `/api/…` and `/metrics` to the core with
@@ -205,3 +217,7 @@ release downloads them with `--require-hashes` into `wheels/`, and `install.sh`
 installs them with `--no-index --find-links wheels --require-hashes`, then the program's
 wheel with `--no-index --no-deps`: nothing comes from PyPI, and nothing is built from
 source, as root on the host. `tests/test_packaging.py` checks all of this.
+
+Dependabot proposes the new versions of the base images, of the Python packages, of the
+build tools and of the GitHub Actions, each once it has been out for a week (`cooldown` in
+`dependabot.yml`; [why](decisions.md#branches-and-images)).

@@ -35,6 +35,9 @@ def test_environment_credentials(tmp_path: Path) -> None:
     with pytest.raises(AuthError, match="auth_from_env"):
         auth.set_credentials("a", "longenough", "s3cret-pass")
     assert AuthStore(tmp_path, {"WEBUI_PASSWORD": "x"}).username == "admin"
+    assert AuthStore(tmp_path, {"WEBUI_USERNAME": " ", "WEBUI_PASSWORD": "x"}).username == "admin"
+    spaces = AuthStore(tmp_path, {"WEBUI_USERNAME": " nas ", "WEBUI_PASSWORD": "x"})
+    assert spaces.username == "nas" and spaces.check("nas ", "x")
 
 
 def test_environment_password_goes_through_scrypt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -67,6 +70,9 @@ def test_stored_credentials(tmp_path: Path) -> None:
     assert "first-password" not in stored and json.loads(stored)["username"] == "anto"
     assert (tmp_path / "auth.json").stat().st_mode & 0o077 == 0
     assert auth.check("anto", "first-password")
+    # The keyboard of a phone adds a space to a word that it completes; one in the password is part of it.
+    assert auth.check("anto ", "first-password") and auth.check_basic(basic(" anto", "first-password"))
+    assert not auth.check("an to", "first-password") and not auth.check("anto", "first-password ")
 
     reloaded = AuthStore(tmp_path, {})
     assert reloaded.source == "file" and reloaded.check("anto", "first-password")

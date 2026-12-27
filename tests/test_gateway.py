@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import signal
+import socket
 import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -405,6 +406,69 @@ async def test_csrf(make_gateway: GatewayMaker) -> None:
     assert (await gw.client.post("/api/restart", headers=FETCH)).status == 200
 
 
+@pytest.mark.parametrize(
+    ("host", "forwarded", "origin"),
+    [
+        (
+            "fans.example.com:8443",
+            None,
+            "https://fans.example.com:8443",
+        ),  # the proxy passes the browser's Host: Caddy, Traefik
+        ("fans.example.com", None, "https://fans.example.com"),
+        ("nas.lan", None, "https://nas.lan:8443"),  # without the port: Nginx Proxy Manager before 2.17
+        ("[fd00::1]", None, "https://[fd00::1]:8443"),
+        ("webui:28462", "nas.lan:8443", "https://nas.lan:8443"),  # its own name, and the browser's: Apache
+        ("webui:28462", "nas.lan, proxy.lan", "https://nas.lan"),
+        ("webui:28462", None, "https://fans.example.com:8443"),  # its own name alone: nginx, with WEBUI_HOSTS
+        ("webui:28462", None, "https://a.lab.example.org"),
+        ("NAS.lan:28462", None, "http://nas.lan:28462"),
+    ],
+)
+async def test_a_change_gets_through_a_reverse_proxy(
+    make_gateway: GatewayMaker, host: str, forwarded: str | None, origin: str
+) -> None:
+    """Whatever name the proxy passes, the page of the web UI is known as its own."""
+    gw = await make_gateway(CREDENTIALS, hosts=parse_hosts("fans.example.com *.lab.example.org"))
+    headers = {**FETCH, "Host": host, "Origin": origin} | ({} if forwarded is None else {"X-Forwarded-Host": forwarded})
+    assert (await gw.client.post("/api/login", json=GOOD, headers=headers)).status == 200
+    assert not [line for line in gw.lines if line.startswith("Refused")]
+
+
+@pytest.mark.parametrize("webui_hosts", ["fans.example.com", "any"])
+async def test_a_page_that_is_not_ours_changes_nothing(make_gateway: GatewayMaker, webui_hosts: str) -> None:
+    """Another site, another port of the NAS or a name that only looks like ours is refused; the log says it once."""
+    gw = await make_gateway(CREDENTIALS, hosts=parse_hosts(webui_hosts))
+    host = "nas.lan:28462"
+    for origin in (
+        "http://evil.example",
+        "http://nas.lan:8080",  # another app of the same NAS
+        "http://nas.lan",
+        "http://nas.lan:284620",
+        "http://nas.lan.evil.example:28462",
+        "http://192.168.1.77",  # a name of the LAN is not one of the web UI's
+        "https://xfans.example.com",
+        "https://fans.example.com.evil.example",
+        "null",
+        "http://[",
+        "",
+    ):
+        for _ in range(2):
+            headers = {**FETCH, "Host": host, "Origin": origin, "X-Forwarded-Host": ""}
+            response = await gw.client.post("/api/login", json=GOOD, headers=headers)
+            assert response.status == 403 and (await response.json())["error"] == "csrf", origin
+        assert len([line for line in gw.lines if line.startswith(f"Refused a change: the page is {origin!r}, ")]) == 1
+    assert gw.seen == []
+    refused = [line for line in gw.lines if line.startswith("Refused")]
+    assert refused[0] == (
+        "Refused a change: the page is 'http://evil.example', the request came to 'nas.lan:28462' "
+        "(if a reverse proxy is in between, let it pass the Host of the browser, or set WEBUI_HOSTS=evil.example)"
+    )
+    assert refused[-1].endswith("let it pass the Host of the browser)")  # no name to set
+    # A page without an address of its own, as long as a header may be, leaves a line of the usual length.
+    await gw.client.post("/api/login", json=GOOD, headers={**FETCH, "Origin": "https://" + "x" * 7000 + ".example"})
+    assert len(gw.lines[-1]) < 400
+
+
 async def test_requests_of_other_sites_never_reach_the_api(make_gateway: GatewayMaker) -> None:
     """A browser marks a request sent by a page of another site (another port of the NAS too): no API, no metrics, even a GET.
 
@@ -696,13 +760,33 @@ async def test_past_the_global_limit_the_right_password_still_logs_in(
     assert loop.time() - started < 20  # at once, but for a busy machine
 
 
-async def test_session_cookie_is_secure_behind_an_https_proxy(make_gateway: GatewayMaker) -> None:
-    """The session cookie is marked Secure when a reverse proxy says the browser used HTTPS."""
+async def test_https_and_plain_http_have_a_session_cookie_each(make_gateway: GatewayMaker) -> None:
+    """A browser that has the Secure cookie of HTTPS takes no other of its name from plain HTTP: the login there would not last.
+
+    Over HTTPS (here behind a proxy that says so) it is Secure, with the prefix that a browser checks.
+    """
     gw = await make_gateway(CREDENTIALS)
-    plain = await gw.client.post("/api/login", json=GOOD, headers=FETCH)
-    assert "Secure" not in plain.headers["Set-Cookie"]
     proxied = await gw.client.post("/api/login", json=GOOD, headers={**FETCH, "X-Forwarded-Proto": "https, http"})
-    assert "Secure" in proxied.headers["Set-Cookie"]
+    plain = await gw.client.post("/api/login", json=GOOD, headers=FETCH)
+    gw.client.session.cookie_jar.clear()  # which cookies go with a request is said below
+    secure, other = proxied.headers["Set-Cookie"], plain.headers["Set-Cookie"]
+    # A cookie with this prefix is taken only with Secure, for the whole host and with no domain.
+    assert (
+        secure.startswith("__Host-hfc_session=") and "; Secure" in secure and "; Path=/;" in secure and "Domain" not in secure
+    )
+    assert other.startswith("hfc_session_http=") and "Secure" not in other
+    both = [cookie.partition(";")[0] for cookie in (secure, other)]
+    for cookies in (both[0], both[1], "; ".join(both)):
+        assert (await gw.client.get("/api/status", headers={"Cookie": cookies})).status == 200
+    out = await gw.client.post("/api/logout", headers={**FETCH, "Cookie": "; ".join(both)})
+    ended = out.headers.getall("Set-Cookie")
+    assert [cookie.partition("=")[0] for cookie in ended] == ["__Host-hfc_session", "hfc_session_http"]
+    assert all("Max-Age=0" in cookie and "Path=/" in cookie for cookie in ended) and ["Secure" in c for c in ended] == [
+        True,
+        False,
+    ]
+    for cookie in both:
+        assert (await gw.client.get("/api/status", headers={"Cookie": cookie})).status == 401
 
 
 async def test_web_app_manifest(make_gateway: GatewayMaker) -> None:
@@ -725,6 +809,8 @@ async def test_web_app_manifest(make_gateway: GatewayMaker) -> None:
         "[::1]",
         "localhost:8080",
         "truenas",
+        "hddfancontrol_webui:28462",  # the name of a container, which nginx passes on
+        "my_nas.lan",
         "truenas.local",
         "nas.lan",
         "nas.home.arpa",
@@ -771,7 +857,11 @@ async def test_other_host_names_are_refused(make_gateway: GatewayMaker) -> None:
     assert (await gw.client.get("/api/login", headers={"Host": "nas.example.org"})).status == 403
     assert (await gw.client.get("/healthz", headers={"Host": "rebind.attacker.example"})).status != 403
     for bad in ("", "a b", "[zz::1]", "x" * 300, "user@host"):
-        assert (await gw.client.get("/login", headers={"Host": bad})).status == 400, bad
+        for _ in range(2):
+            assert (await gw.client.get("/login", headers={"Host": bad})).status == 400, bad
+    assert [line for line in gw.lines if "not a valid host name" in line] == [
+        f"Refused a request for {bad!r}: not a valid host name" for bad in ("a b", "[zz::1]", "x" * 100, "user@host")
+    ]
 
 
 async def test_refusals_logged_are_capped_per_hour(make_gateway: GatewayMaker, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -863,13 +953,47 @@ def test_build_from_the_environment(tmp_path: Path) -> None:
     assert not any("FIRST SETUP" in line for line in lines)
 
 
+def test_the_port_falls_back_to_the_usual_one(tmp_path: Path) -> None:
+    """An empty or wrong WEBUI_PORT ended the gateway at each start: no web UI, and a traceback over and over."""
+    env = {"HFC_CORE_SOCKET": str(tmp_path / "s"), "HFC_WEB_DIR": str(tmp_path), "ENABLE_TLS": "false", "WEBUI_HOST": " "}
+    for text, port, wrong in (
+        ("", 28462, False),
+        (" 9999 ", 9999, False),
+        ("65535", 65535, False),
+        *((text, 28462, True) for text in ("abc", "0", "65536", "-1", "99999999999", "80.5", "²", "9" * 5000)),
+    ):
+        lines: list[str] = []
+        assert gateway_module.build({**env, "WEBUI_PORT": text}, lines.append)[1:3] == ("0.0.0.0", port), text
+        assert any("WEBUI_PORT is not a port" in line and "using 28462" in line for line in lines) is wrong, text
+
+
+async def test_a_port_that_cannot_be_opened_is_one_line(tmp_path: Path) -> None:
+    """A port that another program has left a traceback at each try, after a line that said it was listening."""
+    env = {"HFC_CORE_SOCKET": str(tmp_path / "s"), "HFC_WEB_DIR": str(tmp_path), "ENABLE_TLS": "false"}
+    with socket.create_server(("127.0.0.1", 0)) as taken:
+        port = taken.getsockname()[1]
+        for host, why in (
+            ("127.0.0.1", "Address already in use (another program has it: set WEBUI_PORT to a free one)"),
+            ("192.0.2.1", "Cannot assign requested address (look at WEBUI_HOST and WEBUI_PORT)"),
+        ):
+            lines: list[str] = []
+            app, *where, context = gateway_module.build({**env, "WEBUI_HOST": host, "WEBUI_PORT": str(port)}, lines.append)
+            with pytest.raises(gateway_module.CannotListen) as error:
+                await gateway_module._serve(app, *where, context)
+            assert str(error.value) == f"cannot listen on {host} port {port}: {why}"
+            assert not any("listening" in line for line in lines)
+    missing = OSError(-2, "Name or service not known (while attempting to bind on address ('nas', 80))")
+    told = "cannot listen on nas port 80: Name or service not known (look at WEBUI_HOST and WEBUI_PORT)"
+    assert str(gateway_module.CannotListen("nas", 80, missing)) == told
+
+
 def test_https_is_on_by_default(tmp_path: Path) -> None:
     """Without ENABLE_TLS the gateway serves HTTPS too, with a self-signed pair; without openssl, HTTP only and an error."""
     lines: list[str] = []
     env = {"HFC_CORE_SOCKET": str(tmp_path / "s"), "HFC_WEB_DIR": str(tmp_path), **CREDENTIALS}
-    _, _, _, context = gateway_module.build(env, lines.append)
+    app, _, _, context = gateway_module.build(env, lines.append)
     assert context is not None and (tmp_path / "tls" / "cert.pem").exists()
-    assert any("HTTPS and HTTP" in line for line in lines)
+    assert "(HTTPS and HTTP)" in app[gateway_module.LISTENING]
     lines.clear()
     other = tmp_path / "other"
     other.mkdir()
@@ -976,7 +1100,8 @@ async def test_requests_that_are_no_http_leave_one_line(
         text = await answer(request)
         assert b" 400 " in text.split(b"\r\n")[0]
         assert b"Server: hddfancontrol-webui\r\n" in text and b"aiohttp/" not in text
-    assert lines[before:] == ["Refused a request of 127.0.0.1: it is no valid HTTP (BadStatusLine)"]
+    assert "listening on port" in lines[before]
+    assert lines[before + 1 :] == ["Refused a request of 127.0.0.1: it is no valid HTTP (BadStatusLine)"]
     assert not [record for record in caplog.records if record.name == "aiohttp.server"]
     logging.getLogger("aiohttp.server").error("Error handling request from %s", "x", exc_info=ValueError("a bug of ours"))
     assert [record.name for record in caplog.records if record.name == "aiohttp.server"] == ["aiohttp.server"]

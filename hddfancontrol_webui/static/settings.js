@@ -92,7 +92,7 @@ function renderSettings() {
   if (!settings) return;
   const form = $("settings-form");
   $("settings-source").textContent = t(`settings.source_${state.settingsSource}`);
-  for (const name of ["control_mode", "drive_temp_min", "drive_temp_max", "target_temp", "min_fan_speed_prct", "interval_s", "average", "history_days", "verbosity", "spin_down_time_s", "spin_down_command", "notify_url", "notify_format", "notify_language", "notify_repeat_h", ...CRON_FIELDS]) {
+  for (const name of ["control_mode", "drive_temp_min", "drive_temp_max", "target_temp", "min_fan_speed_prct", "interval_s", "average", "history_days", "history_write_s", "verbosity", "spin_down_time_s", "spin_down_command", "notify_url", "notify_format", "notify_language", "notify_repeat_h", ...CRON_FIELDS]) {
     form[name].value = settings[name];
   }
   form.restore_fan_settings.checked = settings.restore_fan_settings;
@@ -273,6 +273,10 @@ function renderGroups(settings) {
   }
 }
 
+// The highest limits of its own that a drive can have (settings.py): NVMe, and SATA or SAS.
+const MAX_DRIVE_TEMP = 80;
+const MAX_SATA_TEMP = 70;
+
 // Limits per drive: own minimum, target and maximum (empty = the common one),
 // with the highest temperature the drive itself recommends as a hint.
 function renderLimits(settings) {
@@ -289,7 +293,8 @@ function renderLimits(settings) {
     const values = !fresh && typed.has(drive.key) ? typed.get(drive.key) : ["min", "target", "max"].map((k) => own[k] ?? "");
     const smart = state.smartData ? Object.entries(state.smartData).find(([id]) => ids.includes(id)) : undefined;
     const recommended = smart ? smart[1].temp_limit ?? null : null;
-    const max = numberInput("limit_max", values[2], { step: 0.5, min: 0, max: 120, placeholder: form.drive_temp_max.value, "aria-label": `${t("settings.limit_max")} · ${drive.name}` });
+    const top = drive.id.split("/").pop().includes("nvme") ? MAX_DRIVE_TEMP : MAX_SATA_TEMP;
+    const max = numberInput("limit_max", values[2], { step: 0.5, min: 0, max: top, placeholder: form.drive_temp_max.value, "aria-label": `${t("settings.limit_max")} · ${drive.name}` });
     const hint =
       recommended === null
         ? el("span", { class: "muted", text: "–" })
@@ -299,8 +304,8 @@ function renderLimits(settings) {
         "tr",
         { "data-drive": drive.key, "data-id": drive.id },
         el("td", {}, el("strong", { text: drive.name }), " ", el("small", { class: "muted", text: drive.kernel })),
-        el("td", {}, numberInput("limit_min", values[0], { step: 0.5, min: 0, max: 120, placeholder: form.drive_temp_min.value, "aria-label": `${t("settings.limit_min")} · ${drive.name}` })),
-        el("td", {}, numberInput("limit_target", values[1], { step: 0.5, min: 0, max: 120, placeholder: form.target_temp.value, "aria-label": `${t("settings.limit_target")} · ${drive.name}` })),
+        el("td", {}, numberInput("limit_min", values[0], { step: 0.5, min: 0, max: top, placeholder: form.drive_temp_min.value, "aria-label": `${t("settings.limit_min")} · ${drive.name}` })),
+        el("td", {}, numberInput("limit_target", values[1], { step: 0.5, min: 0, max: top, placeholder: form.target_temp.value, "aria-label": `${t("settings.limit_target")} · ${drive.name}` })),
         el("td", {}, max),
         el("td", {}, hint),
       ),
@@ -330,7 +335,7 @@ function optionalNumber(value) {
 function collectSettings() {
   const form = $("settings-form");
   const doc = {};
-  for (const name of ["drive_temp_min", "drive_temp_max", "target_temp", "min_fan_speed_prct", "interval_s", "average", "history_days", "spin_down_time_s", "notify_repeat_h"]) {
+  for (const name of ["drive_temp_min", "drive_temp_max", "target_temp", "min_fan_speed_prct", "interval_s", "average", "history_days", "history_write_s", "spin_down_time_s", "notify_repeat_h"]) {
     doc[name] = form[name].value === "" ? null : Number(form[name].value);
   }
   for (const name of ["control_mode", "verbosity", "spin_down_command", "notify_url", "notify_format", "notify_language"]) doc[name] = form[name].value;

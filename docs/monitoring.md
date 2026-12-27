@@ -12,6 +12,21 @@ a user's point of view, is in the [README](../README.md#alerts).
   `/dev/disk/by-id` name (`wwn-` first, never `sdX`, which can change at a reboot);
 - the PWM value and RPM of every output every `RECORD_PERIOD` (30 s).
 
+**Written together.** `History.record` keeps the samples in memory, and `flush` writes those
+that wait in one transaction, every `history_write_s` seconds of the settings: 30 as a rule,
+up to an hour (**Write history every** in the page, `HISTORY_WRITE_S`;
+[why](decisions.md#data)). Whoever reads the samples has those that wait written first
+(`_up_to_date`): the charts, the CSV, the summary, the wear of the fans and the purge never
+see a history that is behind, and the page has it written every minute while it shows a chart
+or the arrows of the overview. So does the stop; a power cut or a kill loses what waited. A
+write that fails is tried again at the next look, with the samples taken meanwhile, up to
+`WAITING_MAX` calls of `record`: two hours, then the oldest are lost. What is in the database
+can be read all the same. Each write changes a page
+of every series, however few samples it brings. On ext4, 8 drives and 6 fans come to 400 MB of
+writes a day every 30 s, 69 MB every 5 minutes, 34 MB every 15 and 22 MB every hour. The
+temperature log of hddfancontrol is written at every measure all the same: 56 MB a day with 8
+drives and the usual 20 s.
+
 The tables are `series(kind, name)` and `samples(series, ts, value)`. A query averages
 into at most `HISTORY_MAX_POINTS` (600) buckets per series, so a chart of a year is as
 light for the page as one of an hour. It reads one series at a time and goes from bucket
@@ -203,6 +218,7 @@ now fails is sent as failing, and shows even if the warning was taken note of.
 | `smart_failing`, `smart_warning`, `smart_error` | The SMART verdict, worrying attributes, or SMART that cannot be read |
 | `drive_missing` | A monitored drive gone from `/dev` |
 | `fan_drive_missing` | The same for a drive that the fans follow, monitored or not: they are at full speed ([fan control](fan-control.md#a-drive-that-is-gone)), and it has to be taken out of their drives before it can be archived. Not with `/sys` read only, where nobody drives them |
+| `drive_no_temp` | A drive that the fans follow has said 0 °C at every reading since the start, for `ZERO_SECONDS` (120 s) or more: its controller hides its temperature, as for the volume of a RAID card or in some USB enclosures, or it has no sensor. The fans take it for cold, however hot it gets ([why it is only told](decisions.md#data)). A drive that has said anything else once has a sensor, and is never named; a null says nothing. Not urgent: it has been so since the drive was chosen |
 | `fans_missing` | The chip of a chosen fan is gone (often a kernel update) |
 | `sensors_missing` | An extra temperature sensor of the settings is not on the host, or gives no temperature that can be read (`missing_hwmons`): it is not measured, and while it has a range the fans run at full speed. Not urgent: nothing is left without cooling |
 | `fan_unwritable` | The PWM file of a chosen fan could not be written for `FAN_WRITE_SECONDS` (120 s), with no write that worked: the driver refuses it. A chip that went away, or changed its hwmon number, fails too, but the supervisor looks for it within a minute (`recheck_fans`): the fan is then followed, or reported by `fans_missing`. The time is counted between failed writes (`unwritable` in the status of the fan controller), so one failed write never raises it |
@@ -294,7 +310,9 @@ short one over a long one.
 In a container the local time is that of `TZ`, UTC without it. The image carries
 `tzdata` for this: without it a zone such as `Europe/Rome` is silently UTC (so it was
 until 0.14.3). `build.yml` starts the image with a `TZ` and reads the zone back from
-`/api/cron`.
+`/api/cron`. A `TZ` that is no time zone is UTC as well, for every program: `Europe/rome`,
+or `CEST`, which even shows its own name. The startup check `time_zone_unknown` names it in
+the log and in a banner.
 
 ## Hardware support request
 

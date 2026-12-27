@@ -7,6 +7,7 @@ import random
 import sqlite3
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +15,7 @@ import pytest
 
 from hddfancontrol_webui import history as history_module
 from hddfancontrol_webui.const import HISTORY_MAX_POINTS
-from hddfancontrol_webui.history import PATIENCE_S, History
+from hddfancontrol_webui.history import PATIENCE_S, WAITING_MAX, History
 
 NOW = 1_800_000_000
 
@@ -25,6 +26,7 @@ def test_record_and_query(tmp_path: Path) -> None:
     for i in range(3600):
         ts = NOW - 3600 + i
         history.record(ts, [("temp", "sda", 40 + (i % 2)), ("rpm", "/sys/p1", 800)])
+        history.flush()
     history.record(NOW - 10, [("temp", "sda", 99)])  # repeated time: ignored
     data = history.query(1, now=NOW)
     assert data["bucket"] == 6
@@ -49,6 +51,7 @@ def test_query_averages_the_samples_of_each_bucket(tmp_path: Path) -> None:
     for name, values in samples.items():
         for ts, value in values.items():
             history.record(ts, [("temp", name, value)])
+            history.flush()
     for hours, points in ((24, 600), (24, 7), (1, 600), (1, 1), (0.01, 600), (24 * 365, 600)):
         data = history.query(hours, now=NOW, max_points=points)
         start, bucket = NOW - int(hours * 3600), data["bucket"]
@@ -101,8 +104,8 @@ def test_smart_store(tmp_path: Path) -> None:
     history.close()
 
 
-def test_failed_record_does_not_block_the_next(tmp_path: Path) -> None:
-    """A failed insert (a full disk, say) is rolled back, so later samples are still stored."""
+def test_a_failed_write_does_not_block_the_next(tmp_path: Path) -> None:
+    """A failed insert (a full disk, say) is rolled back, and its samples are written with the next ones."""
     history = History(tmp_path / "h.db")
     real = history._connection
 
@@ -116,11 +119,12 @@ def test_failed_record_does_not_block_the_next(tmp_path: Path) -> None:
             raise sqlite3.OperationalError("database or disk is full")
 
     history._connection = FullDisk()  # type: ignore[assignment]  # a stand-in for the connection
+    history.record(NOW - 60, [("temp", "sda", 40.0)])
     with pytest.raises(sqlite3.OperationalError):
-        history.record(NOW, [("temp", "sda", 40.0)])
+        history.flush()
+    history.record(NOW, [("temp", "sda", 41.0)])
     history._connection = real
-    history.record(NOW, [("temp", "sda", 40.0)])
-    assert history.query(1, now=NOW)["series"][0]["points"] == [[NOW, 40.0]]
+    assert history.query(1, now=NOW, max_points=3600)["series"][0]["points"] == [[NOW - 60, 40.0], [NOW, 41.0]]
     history.close()
 
 
@@ -141,12 +145,105 @@ def test_failed_commit_does_not_block_the_next(tmp_path: Path) -> None:
             return real.execute(sql, *args)
 
     history._connection = BusyCommit()  # type: ignore[assignment]  # a stand-in for the connection
+    history.record(NOW, [("temp", "sda", 40.0)])
     with pytest.raises(sqlite3.OperationalError):
-        history.record(NOW, [("temp", "sda", 40.0)])
+        history.flush()
     history._connection = real
     assert not real.in_transaction
-    history.record(NOW, [("temp", "sda", 41.0)])  # the failed sample was rolled back: this one is stored
-    assert history.query(1, now=NOW)["series"][0]["points"] == [[NOW, 41.0]]
+    assert real.execute("SELECT COUNT(*) FROM samples").fetchone() == (0,)
+    history.record(NOW, [("temp", "sda", 41.0)])  # the same time: the first one, which waited, is the one that counts
+    assert history.query(1, now=NOW)["series"][0]["points"] == [[NOW, 40.0]]
+    history.close()
+
+
+def test_a_full_disk_can_still_be_read_and_purged(tmp_path: Path) -> None:
+    """The charts show what is in the database while it takes nothing more, and the purge can make room in it."""
+    history = History(tmp_path / "history.db")
+    day = 86400
+    for age in range(40, 0, -1):
+        history.record(NOW - age * day, [("temp", f"sd{letter}", 40.0) for letter in "abcdefgh"])
+    history.flush()
+    history._db.execute(f"PRAGMA max_page_count={history._db.execute('PRAGMA page_count').fetchone()[0]}")  # no room for more
+    history.record(NOW, [("temp", f"/dev/disk/by-id/wwn-{number:0400}", 41.0) for number in range(40)])
+    with pytest.raises(sqlite3.OperationalError, match="full"):
+        history.flush()
+    data = history.query(24 * 50, now=NOW, max_points=50)["series"]
+    assert len(data) == 8 and all(len(series["points"]) == 40 for series in data)
+    assert history.oldest() == NOW - 40 * day and len(history.stats(0)) == 8
+    with pytest.raises(sqlite3.OperationalError, match="full"):
+        history.forget_drive("/dev/sda", {"sda"})  # those that wait may be of this drive
+    assert history.purge(30, now=NOW) == 10 * 8 and len(history._waiting) == 1
+    history._db.execute("PRAGMA max_page_count=100000")
+    assert len(history.query(1, now=NOW)["series"]) == 40 and history._waiting == []
+    history.close()
+
+
+def test_samples_wait_in_memory_until_they_are_written_together(tmp_path: Path) -> None:
+    """record() writes nothing: flush() does, all of them in one transaction, and so does whoever reads the samples."""
+    path = tmp_path / "history.db"
+    history = History(path)
+    pwm = "/sys/class/hwmon/hwmon2/pwm1"
+    with contextlib.closing(sqlite3.connect(path)) as other:
+
+        def stored() -> int:
+            return int(other.execute("SELECT COUNT(*) FROM samples").fetchone()[0])
+
+        readers: list[Callable[[], Any]] = [
+            history.flush,
+            lambda: history.query(1, now=NOW),
+            lambda: list(history._points({"series": 1, "start": 0, "end": NOW, "size": 1})),
+            lambda: history.stats(0),
+            history.oldest,
+            lambda: history.oldest("temp", "sda"),
+            lambda: history.fan_curve(pwm, 0, NOW),
+            lambda: history.purge(365, now=NOW),
+        ]
+        for number, read in enumerate(readers):
+            changes = history._db.total_changes
+            history.record(NOW - 2 * number, [("temp", "sda", 40.0)])
+            history.record(NOW - 2 * number - 1, [("pwm", pwm, 50.0), ("rpm", pwm, 900.0)])
+            assert (stored(), history._db.total_changes) == (3 * number, changes)
+            read()
+            assert stored() == 3 * (number + 1)
+        history.smart()  # not for the samples: nothing to write first
+        history.record(NOW + 1, [("temp", "sda", 41.0)])
+        history.smart()
+        assert stored() == 3 * len(readers)
+        history.close()
+        assert stored() == 3 * len(readers) + 1  # the stop loses none
+
+
+def test_the_samples_that_wait_are_not_kept_for_ever(tmp_path: Path) -> None:
+    """While the disk takes nothing the newest ones wait, up to a limit; they are all written when it does."""
+    history = History(tmp_path / "history.db")
+    history._connection, real = None, history._connection
+    history._path = tmp_path / "history.db" / "never"  # a folder that cannot be made
+    for i in range(WAITING_MAX + 5):
+        history.record(NOW - WAITING_MAX - 5 + i, [("temp", "sda", 40.0)])
+        if i % 100 == 0:
+            with pytest.raises(sqlite3.OperationalError):
+                history.flush()
+    assert len(history._waiting) == WAITING_MAX
+    history._connection = real
+    assert history.oldest() == NOW - WAITING_MAX and history._waiting == []
+    # A name that no database can take loses what waits with it, once: it does not come back at every try.
+    history.record(NOW, [("temp", "\ud800", 40.0)])
+    with pytest.raises(UnicodeEncodeError):
+        history.flush()
+    history.record(NOW, [("temp", "sda", 42.0)])
+    assert history.query(1, now=NOW)["series"][0]["points"][-1] == [NOW, 42.0]
+    history.close()
+
+
+def test_a_deleted_drive_does_not_come_back_with_the_samples_that_wait(tmp_path: Path) -> None:
+    """Those of the drive go with it, whenever they were taken; those of the others stay."""
+    history = History(tmp_path / "history.db")
+    history.record(NOW - 60, [("temp", "wwn-1", 40.0), ("temp", "wwn-2", 41.0)])
+    history.flush()
+    history.record(NOW, [("temp", "wwn-1", 42.0), ("temp", "wwn-2", 43.0)])
+    history.forget_drive("/dev/disk/by-id/wwn-1", {"wwn-1"})
+    data = history.query(1, now=NOW, max_points=3600)["series"]
+    assert [(s["name"], s["points"]) for s in data] == [("wwn-2", [[NOW - 60, 41.0], [NOW, 43.0]])]
     history.close()
 
 
@@ -189,15 +286,15 @@ def test_a_database_that_cannot_be_opened_is_tried_again(tmp_path: Path, caplog:
     folder.write_text("no folder")
     history = History(folder / "history.db")
     assert "goes on without the history" in caplog.text
+    history.record(1000, [("temp", "a", 40.0)])
     with pytest.raises(sqlite3.OperationalError):
-        history.record(1000, [("temp", "a", 40.0)])
+        history.flush()
     folder.unlink()
     (folder / "history.db").mkdir(parents=True)  # as Docker makes one for the file of a volume that is not there
     with pytest.raises(sqlite3.OperationalError):
         history.query(1, now=1000)
     assert "can be used now" not in caplog.text
     (folder / "history.db").rmdir()
-    history.record(1000, [("temp", "a", 40.0)])
     assert history.query(1, now=1000)["series"][0]["points"] == [[996, 40.0]]
     assert caplog.text.count("can be used now") == 1
     assert not [path.name for path in folder.iterdir() if "corrupt" in path.name]
@@ -308,6 +405,41 @@ def test_archive_and_forget_a_drive(tmp_path: Path) -> None:
     history.close()
 
 
+def test_a_file_system_that_cannot_share_memory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """On mergerfs without its cache of files SQLite gives an I/O error in WAL mode: there was never a history there."""
+
+    class Unshared(sqlite3.Connection):
+        """The index of WAL cannot be mapped: only a database that is this program's alone opens."""
+
+        alone = broken = False
+
+        def execute(self, sql: str, *args: Any) -> sqlite3.Cursor:
+            self.alone |= sql == "PRAGMA locking_mode=EXCLUSIVE"
+            if sql == "PRAGMA journal_mode=WAL" and (self.broken or not self.alone):
+                error = sqlite3.OperationalError("disk I/O error")
+                error.sqlite_errorcode = sqlite3.SQLITE_IOERR_READ if self.broken else sqlite3.SQLITE_IOERR_SHMMAP
+                raise error
+            return super().execute(sql, *args)
+
+    connect = sqlite3.connect
+    monkeypatch.setattr(sqlite3, "connect", lambda path, **options: connect(path, factory=Unshared, **options))
+    caplog.set_level("INFO")
+    for value in (30, 31):  # and once more after a restart
+        history = History(tmp_path / "history.db")
+        history.record(NOW + value, [("temp", "/dev/a", value)])
+        assert history._db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+        assert history._db.execute("PRAGMA locking_mode").fetchone() == ("exclusive",)
+        history.close()
+    assert caplog.text.count("cannot share memory") == 2
+    # A disk that does have errors is still one, and nothing is set aside.
+    monkeypatch.setattr(Unshared, "broken", True)
+    with pytest.raises(sqlite3.OperationalError, match="disk I/O error"):
+        History(tmp_path / "history.db").notes()
+    assert [path.name for path in tmp_path.iterdir() if "corrupt" in path.name] == []
+
+
 def test_a_change_that_fails_half_way_changes_nothing(tmp_path: Path) -> None:
     """A drive is forgotten, and a reading takes the place of that of the day, whole or not at all; then it works again."""
     history = History(tmp_path / "history.db")
@@ -391,12 +523,13 @@ def test_a_disk_that_does_not_answer_holds_nobody(tmp_path: Path) -> None:
     for ask in (history.smart, history.notes, history.archived, lambda: history.query(1, now=NOW), lambda: history.purge(1)):
         with pytest.raises(sqlite3.OperationalError, match="does not answer"):
             ask()
+    history.record(NOW - 30, [("temp", "sda", 41.0)])  # it waits for the disk, and nobody waits for it
     with pytest.raises(sqlite3.OperationalError, match="does not answer"):
-        history.record(NOW, [("temp", "sda", 41.0)])
+        history.flush()
     assert time.monotonic() - began < PATIENCE_S / 2
     answers.set()
     assert history._disk._late is not None and history._disk._late.result(5)
     assert history.smart()["/dev/a"]["status"] == "ok"
     history.record(NOW, [("temp", "sda", 42.0)])
-    assert [value for _, value in history.query(1, now=NOW)["series"][0]["points"]] == [40.0, 42.0]
+    assert [value for _, value in history.query(1, now=NOW)["series"][0]["points"]] == [40.0, 41.0, 42.0]
     history.close()

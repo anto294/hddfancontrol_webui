@@ -26,8 +26,16 @@ def test_not_root_runs_as_the_same_user() -> None:
 
 @pytest.fixture
 def as_root(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int, int]]:
-    """Pretend to be root: chown is recorded instead of done, and never through a link."""
+    """Pretend to be root: chown is recorded instead of done, and never through a link; stat gives the owner it recorded."""
     chowns: list[tuple[str, int, int]] = []
+    real_stat, real_lstat = Path.stat, Path.lstat
+
+    def owned(path: Path, info: os.stat_result) -> os.stat_result:
+        fields = list(info)
+        for name, uid, gid in chowns:
+            if name == str(path):
+                fields[stat.ST_UID], fields[stat.ST_GID] = uid, fields[stat.ST_GID] if gid == -1 else gid
+        return os.stat_result(fields)
 
     def chown(path: Any, uid: int, gid: int, *, follow_symlinks: bool = True) -> None:
         assert not (follow_symlinks and os.path.islink(path)), f"root would give away what {path} leads to"
@@ -35,6 +43,10 @@ def as_root(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int, int]]:
 
     monkeypatch.setattr(privsep.os, "geteuid", lambda: 0)
     monkeypatch.setattr(privsep.os, "chown", chown)
+    monkeypatch.setattr(
+        Path, "stat", lambda self, *, follow_symlinks=True: owned(self, real_stat(self, follow_symlinks=follow_symlinks))
+    )
+    monkeypatch.setattr(Path, "lstat", lambda self: owned(self, real_lstat(self)))
     return chowns
 
 
@@ -490,6 +502,53 @@ def test_a_config_folder_of_another_group_stays_as_it_is(tmp_path: Path, as_root
     assert prepare_web_dir(config, WebUser("web", os.getuid() + 1, os.getgid() + 1), log) == config / "web"
     assert stat.S_IMODE(config.stat().st_mode) == 0o771 and lines == []  # only the search bit of others
     assert all(path != str(config) for path, _, _ in as_root)
+
+
+def test_a_file_system_that_ignores_owners_and_modes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A Windows share takes a chown and a chmod without an error, and nothing changes.
+
+    The gateway could not write in its folder, so the credentials of the
+    first setup could not be saved: nobody could log in. It gets a temporary
+    one now, as on FAT, which refuses the chown; but where the share is open
+    to everyone its folder is of use. A /config open like that was said to be
+    closed, and was not.
+    """
+    config = tmp_path / "config"
+    config.mkdir()
+    config.chmod(0o777)
+    (tmp_path / "tmp").mkdir()
+    monkeypatch.setattr(privsep.tempfile, "tempdir", str(tmp_path / "tmp"))
+    monkeypatch.setattr(privsep.os, "geteuid", lambda: 0)
+    real_chmod, given = Path.chmod, []
+
+    def chown(path: Any, uid: int, gid: int, **options: Any) -> None:
+        if Path(path).is_relative_to(tmp_path / "tmp"):  # the temporary folder is of the container
+            given.append(Path(path))
+
+    def chmod(self: Path, mode: int) -> None:
+        if not self.is_relative_to(config):
+            real_chmod(self, mode)
+
+    monkeypatch.setattr(privsep.os, "chown", chown)
+    monkeypatch.setattr(Path, "chmod", chmod)
+    real_lstat = Path.lstat
+
+    def lstat(self: Path) -> os.stat_result:
+        info = list(real_lstat(self))
+        info[stat.ST_UID] += self in given
+        return os.stat_result(info)
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+    lines: list[str] = []
+    log = logging.getLogger("test-share")
+    log.addHandler(_ListHandler(lines))
+    user = WebUser("web", os.getuid() + 1, os.getgid() + 1)
+    folder = prepare_web_dir(config, user, log)
+    assert folder is not None and folder.parent == tmp_path / "tmp" and given == [folder]
+    assert any("its file system ignored that" in line for line in lines)
+    assert any("its file system has no owners" in line and "until the next start" in line for line in lines)
+    real_chmod(config / "web", 0o777)  # as every folder of a share mounted with dir_mode=0777
+    assert prepare_web_dir(config, user, log) == config / "web"
 
 
 def test_a_config_folder_that_cannot_be_closed_is_not_used(

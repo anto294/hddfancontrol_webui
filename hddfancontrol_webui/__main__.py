@@ -50,7 +50,7 @@ from .const import (
     VERSION,
     env_flag,
 )
-from .echo import LogHandler
+from .echo import LogHandler, write_utf8
 from .fancontrol import FanController, PwmWriter
 from .hardware import Hardware
 from .history import History
@@ -82,9 +82,19 @@ PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 # A failed start of fan control is tried again after this long, doubling up to the maximum.
 START_RETRY_S = 5.0
 START_RETRY_MAX_S = 60.0
+# What stops the core, which gives the fans back first. SIGHUP comes when the terminal that it runs in is closed, SIGQUIT
+# with Ctrl+\ there: left alone they end a program at once, and the fans stay at their last speed with nobody to change it.
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT)
 # How often /config is tried after the start, and while it cannot be written.
 CONFIG_CHECK_S = 600.0
 CONFIG_RETRY_S = 60.0
+USAGE = """usage: hddfancontrol-webui [--help | --version]
+
+Controls the fans and serves the web UI until it is stopped. It has no other options: the settings are
+made in the page, or are environment variables (the README lists them).
+
+Where it runs already, as a service or in a container, do not start it by hand: the two would drive
+the same fans."""
 
 
 # ---------------------------
@@ -248,6 +258,8 @@ def build() -> Core:
                 supervisor.settings,
                 programs,
                 load_modules,
+                env.get("TZ", ""),
+                user,
             )
 
         async def start_all() -> None:
@@ -395,7 +407,7 @@ async def startup(
 #   serve
 # ---------------------------
 async def serve(core: Core) -> None:
-    """Serve the core on its socket and run the gateway, until SIGTERM or SIGINT; then give the fans back and clean up.
+    """Serve the core on its socket and run the gateway, until one of STOP_SIGNALS; then give the fans back and clean up.
 
     The fans go back first (Supervisor.release_fans), before the gateway
     and the daemons, which may take STOP_TIMEOUT each to stop: Docker
@@ -408,8 +420,10 @@ async def serve(core: Core) -> None:
     await runner.setup()
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
-    for signum in (signal.SIGINT, signal.SIGTERM):
-        loop.add_signal_handler(signum, stop.set)
+    for signum in STOP_SIGNALS:
+        # nohup has SIGHUP ignored: then the web UI is to go on without its terminal.
+        if signum != signal.SIGHUP or signal.getsignal(signum) is not signal.SIG_IGN:
+            loop.add_signal_handler(signum, stop.set)
     try:
         if core.gateway is not None and core.socket_path is not None and core.user is not None:
             await web.UnixSite(runner, str(core.socket_path)).start()
@@ -431,10 +445,31 @@ async def serve(core: Core) -> None:
 
 
 # ---------------------------
+#   _answer_arguments
+# ---------------------------
+def _answer_arguments(arguments: list[str]) -> None:
+    """End here when there is anything on the command line: say the version, or how to use the program.
+
+    Who asks for the version must not start a second copy, which would
+    drive the same fans as the one that runs.
+    """
+    if not arguments:
+        return
+    if arguments == ["--version"]:
+        print(f"hddfancontrol-webui {VERSION}")
+        sys.exit(0)
+    asked = arguments in (["-h"], ["--help"])
+    print(USAGE, file=sys.stdout if asked else sys.stderr)
+    sys.exit(0 if asked else 2)
+
+
+# ---------------------------
 #   main
 # ---------------------------
 def main() -> None:
-    """Run until SIGTERM or SIGINT, which stop the daemons and give the fans back."""
+    """Run until one of STOP_SIGNALS, which stop the daemons and give the fans back."""
+    _answer_arguments(sys.argv[1:])
+    write_utf8()
     logging.basicConfig(level=logging.INFO, format="[webui] %(levelname)s %(name)s: %(message)s", handlers=[LogHandler()])
     # Everything the core writes in /config (history, settings, labels) is root's alone.
     os.umask(0o077)

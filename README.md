@@ -31,7 +31,7 @@ With Docker Compose (for TrueNAS SCALE, Proxmox VE and the others, see [Installa
 mkdir hddfancontrol && cd hddfancontrol
 curl -fsSLO https://raw.githubusercontent.com/anto294/hddfancontrol_webui/main/docker-compose.yml
 docker compose up -d
-docker compose logs | grep 'FIRST SETUP'
+docker compose logs | grep 'FIRST SETUP' | tail -n 1
 ```
 
 Open `https://<host>:28462` (the certificate is self-signed: accept it once), type the setup code from the last command, choose a username and a password, and follow the guided setup.
@@ -54,6 +54,7 @@ Open `https://<host>:28462` (the certificate is self-signed: accept it once), ty
   - [Schedules](#schedules)
 - [Security](#security)
   - [HTTPS](#https)
+  - [Behind a reverse proxy](#behind-a-reverse-proxy)
 - [Environment variables](#environment-variables)
 - [Resource use](#resource-use)
 - [Troubleshooting](#troubleshooting)
@@ -88,7 +89,7 @@ Also: spin-down of idle drives with hd-idle (reading their temperature and their
 - A motherboard whose fan headers are PWM-controlled through a Linux hwmon driver (`nct6775`, `it87`, …). Most consumer and many server boards work; if a BIOS fan mode exists, the fans must not be locked at full speed.
 - **Linux on the machine that has the fans and the drives**, x86_64 or arm64. The web UI must run on that host (or in a privileged container on it): a virtual machine does not see the fan chip, and an unprivileged LXC container cannot write it.
 - **Docker:** any host with Docker. TrueNAS SCALE 24.10 or later runs it as a Custom App, Unraid as a container.
-- **Bare metal:** Linux with systemd and Python 3.11 or later (Debian 12, Ubuntu 24.04, Proxmox VE 8, OpenMediaVault 7, Fedora, Arch, …), plus `smartmontools` and `hdparm`.
+- **Bare metal:** Linux with systemd and Python 3.11 or later (Debian 12, Ubuntu 24.04, Proxmox VE 8, OpenMediaVault 7, Fedora, Arch, …; on RHEL 9, Rocky and Alma install `python3.12`, on Ubuntu 22.04 `python3.11-venv`), plus `smartmontools` and `hdparm`.
 
 ### Tested hardware
 
@@ -114,7 +115,7 @@ Only one program can drive a fan. If something else sets the speed of the same f
 
 1. Create a dataset for the settings, for example `apps/hddfancontrol`. If your hard drives have to spin down, create it on a pool of SSDs (see [Spin-down](#spin-down)).
 2. Go to **Apps → Discover Apps → ⋮ → Install via YAML**, name the app `hddfancontrol`, and paste [docker-compose.yml](docker-compose.yml) with the `./config` volume changed to your dataset (`/mnt/tank/apps/hddfancontrol:/config`).
-3. Open `https://<truenas>:28462` and accept the self-signed certificate. The first visit asks for the **setup code**, which is in the logs of the app (**Apps → hddfancontrol → Logs**, the line with `FIRST SETUP`), then for a username and a password.
+3. Open `https://<truenas>:28462` and accept the self-signed certificate. The first visit asks for the **setup code**, which is in the logs of the app (**Apps → hddfancontrol → Logs**, the last line with `FIRST SETUP`), then for a username and a password.
 
 Keep the `stop_grace_period: 60s` of the example. When the app stops, the web UI first gives the fans back to the chip, then stops the daemons and its web server, and that can take longer than Docker's default of 10 seconds. If your app was installed from an older YAML without it, go to **Apps → hddfancontrol → Edit**, add the line under `init: false`, and save.
 
@@ -130,7 +131,7 @@ If the web UI says it cannot load a kernel module (for example `nct6775`), TrueN
 mkdir hddfancontrol && cd hddfancontrol
 curl -fsSLO https://raw.githubusercontent.com/anto294/hddfancontrol_webui/main/docker-compose.yml
 docker compose up -d
-docker compose logs | grep 'FIRST SETUP'   # the setup code the first visit asks for
+docker compose logs | grep 'FIRST SETUP' | tail -n 1   # the setup code the first visit asks for
 ```
 
 The image is `ghcr.io/anto294/hddfancontrol_webui`, with these tags:
@@ -155,6 +156,7 @@ Download `hddfancontrol-webui-<version>-linux-<arch>.tar.gz` from the [latest re
 tar xzf hddfancontrol-webui-*-linux-amd64.tar.gz
 cd hddfancontrol-webui-*-linux-amd64
 sudo ./install.sh
+sudo journalctl -u hddfancontrol-webui | grep 'FIRST SETUP' | tail -n 1   # the setup code the first visit asks for
 ```
 
 To check first that the tarball was built by this repository's release workflow from the tagged source (with the [GitHub CLI](https://cli.github.com/)):
@@ -163,9 +165,10 @@ To check first that the tarball was built by this repository's release workflow 
 gh attestation verify hddfancontrol-webui-*-linux-amd64.tar.gz --repo anto294/hddfancontrol_webui
 ```
 
-The tarball carries static builds of hddfancontrol 2, hd-idle and sdparm, so the version of your distribution does not matter (Debian still ships hddfancontrol 1, whose options differ), and the Python packages it needs (aiohttp and its dependencies, checked against their hashes): the install downloads nothing. `install.sh` puts everything in `/opt/hddfancontrol-webui`, the settings in `/etc/hddfancontrol-webui/env`, the data in `/var/lib/hddfancontrol-webui`, and starts the `hddfancontrol-webui` service. Run it again from a newer tarball to update.
+The tarball carries static builds of hddfancontrol 2, hd-idle and sdparm, so the version of your distribution does not matter (Debian still ships hddfancontrol 1, whose options differ), and the Python packages it needs (aiohttp and its dependencies, checked against their hashes): the install downloads nothing. `install.sh` puts everything in `/opt/hddfancontrol-webui`, the settings in `/etc/hddfancontrol-webui/env`, the data in `/var/lib/hddfancontrol-webui`, and starts the `hddfancontrol-webui` service. Run it again from a newer tarball to update. An upgrade of the distribution that brings a newer Python needs nothing, unless it removes the one that `install.sh` took (`python3.11` on Ubuntu 22.04): then run `install.sh` again, as after any upgrade with an install of 0.17.0 or older, which no longer starts.
 
 - Logs: `journalctl -u hddfancontrol-webui`
+- If the page does not open from another computer, a firewall keeps it out. With firewalld (Fedora Server, RHEL, Rocky, Alma, openSUSE): `sudo firewall-cmd --permanent --add-port=28462/tcp && sudo firewall-cmd --reload`
 - Remove, keeping settings, history and the `hddfancontrol-webui` user that owns the login data: `sudo ./install.sh --uninstall`
 - Remove everything, the user too: `sudo ./install.sh --purge`
 
@@ -190,7 +193,7 @@ On the first start, with no drive and no fan chosen, the web UI opens the **guid
 
 In every mode hddfancontrol only measures: it reads the drive temperatures without waking sleeping drives, and the web UI writes the PWM files.
 
-- **Curve:** the same curve as hddfancontrol, with a margin so that the fans do not keep speeding up and slowing down: a drive asks for more speed as soon as it warms up, but for less only once it is 2 °C cooler, and a fan slows down by at most 10 % per check. **Average** (`AVERAGE`) averages the last samples of each drive first.
+- **Curve:** the same curve as hddfancontrol, with a margin so that the fans do not keep speeding up and slowing down: a drive asks for more speed as soon as it warms up, but for less only once it is 2 °C cooler, and a fan slows down by at most 10 % per check. With **Samples averaged** (`AVERAGE`) above 1 it goes by the average of the last samples of each drive.
 - **Auto:** a PI controller (feedback control, not machine learning). It speeds up at once when the drives warm up, and slows down at most 10 % per check, so a short dip does not stop the fans.
 - **Fan groups:** in **Settings**, each fan can follow only some drives; by default it follows all of them.
 - **Limits per drive:** each drive can have its own minimum, target and maximum instead of the common ones. The **Drives** tab shows the highest temperature the drive itself recommends. It is only a hint and is never applied by itself: some drives, such as the Seagate Exos, report 40 °C, well under the limit of their datasheet.
@@ -212,11 +215,11 @@ These hold in every mode, whatever the settings:
 
 hd-idle spins the chosen drives down after an idle time. One time applies to every drive, and the drive list of **Settings** can set another per drive, where 0 keeps that drive spinning. Drives that are not chosen are never spun down. Use `scsi` as the command type for SAS drives and for USB enclosures that do not pass ATA commands. A SAS drive goes in standby and wakes up by itself when something uses it, which takes some seconds.
 
-**Keep `/config` off the drives that have to sleep.** The web UI writes the temperatures and the history there two or three times a minute, so the drive that holds it, and with it every drive of its pool, never becomes idle. An SSD or the system drive will do.
+**Keep `/config` off the drives that have to sleep.** The web UI writes there all the time, the temperatures at every measure and the history, so the drive that holds it, and with it every drive of its pool, never becomes idle. An SSD or the system drive will do.
 
 ## History, SMART data and names
 
-- **History:** every 30 seconds the web UI stores the drive temperatures that hddfancontrol measured (each drive under its `/dev/disk/by-id` name, since `sda` can be another drive after a reboot), and the PWM and speed of every fan, in `/config/history.db` (SQLite). It keeps 30 days by default; longer windows are averaged, so a chart never has more than 600 points per line.
+- **History:** every 30 seconds the web UI stores the drive temperatures that hddfancontrol measured (each drive under its `/dev/disk/by-id` name, since `sda` can be another drive after a reboot), and the PWM and speed of every fan, in `/config/history.db` (SQLite). It keeps 30 days by default; longer windows are averaged, so a chart never has more than 600 points per line. When `/config` is on a USB stick or an SD card, let it write less often (**Write history every** in **Settings → Advanced**): the values are taken as often as before and wait in memory, and the page shows them all.
 - **Logs:** besides the lines of hddfancontrol (but for what it repeats at every measure), hd-idle and the web UI, `docker logs` and the **Logs** tab show a `[temps]` line: the drives the fans follow (and the hottest one), the chosen fans with their PWM and speed, and the drives that are only monitored, with their last SMART temperature (`gone` for one that is no longer there). The line is written when a value changes by a degree or a percent, and at least every 10 minutes.
 - **SMART:** `smartctl -a -n standby` reads the drives marked as monitored in **Settings** (by default, the drives the fans follow) every 6 hours by default, and when you press **Read SMART now**. A drive that is asleep is not woken and keeps its last data.
 - **SMART self-tests:** set **Short/Long SMART self-test** in **Settings → Schedules** (cron expressions, such as `0 3 * * sun`) and the web UI starts the tests on every monitored drive. It never starts one on a sleeping drive (it tries again for 3 hours), runs the long test first, and starts no other test on that drive for a day. The drive runs the test by itself. Meanwhile it is not spun down, which would interrupt the test, and its SMART data is read every 5 minutes, so the result shows as soon as the test is over; a failed test is a SMART warning. TrueNAS can schedule self-tests too: use one or the other, not both. The web UI sees a test started by TrueNAS only at its next SMART read, and until then hd-idle may stop the drive.
@@ -250,6 +253,7 @@ The web UI watches for:
 - a chosen fan that stops: 0 RPM for 2 minutes while its PWM value is well over its stop value (only fans that were seen turning, even before a restart, so a connector without a speed sensor never counts);
 - SMART saying that a monitored drive is failing, or reporting a problem (an attribute under its threshold only in the past is shown on the drive card, not raised);
 - a drive that is monitored, or that the fans follow, and is no longer on the host; or a monitored drive whose SMART data cannot be read;
+- a drive the fans follow that says 0 °C and nothing else for 2 minutes after the start: a RAID card or a USB enclosure hides its temperature, or it has no sensor, and the fans take it for cold however hot it gets;
 - a chosen fan that turns 15 % slower than it used to at the same PWM, which is how worn bearings show before the fan stops (the baseline is the first week of the fan's history, taken once that history is two weeks old, so `HISTORY_DAYS` must be 14 or more);
 - drive temperatures that stop coming in, or an error in fan control itself, which put every fan at full speed;
 - a chosen fan whose PWM value cannot be written for 2 minutes, so it is not controlled (the error is in the alert);
@@ -278,7 +282,7 @@ The container runs privileged, because the fans and the drives need it, so the w
 
 - **Two processes.** The core, which drives the fans and the drives, runs as root and listens only on a Unix socket. The web server (the gateway) runs as an unprivileged user and passes on only the requests of a logged-in user.
 - **No open first start.** Creating the credentials needs a one-time code written in the container's log.
-- **Private networks and names of the LAN only**, by default: other addresses and other host names get a bare 403. Behind a reverse proxy with a public domain, set `WEBUI_HOSTS`; for other networks, `WEBUI_ALLOW`.
+- **Private networks and names of the LAN only**, by default: other addresses and other host names get a bare 403. [Behind a reverse proxy](#behind-a-reverse-proxy) with a public domain, set `WEBUI_HOSTS`; for other networks, `WEBUI_ALLOW`.
 - **Every change** needs a valid session, a header other sites cannot send and a matching origin, and goes to the audit log.
 
 To reach the web UI from outside your network, use a VPN, or a reverse proxy with HTTPS in your LAN. The details, and how to report a vulnerability, are in [SECURITY.md](SECURITY.md).
@@ -287,9 +291,23 @@ To reach the web UI from outside your network, use a VPN, or a reverse proxy wit
 
 The web UI speaks HTTPS on its own port (`ENABLE_TLS=false` turns it off). Without `TLS_CERT` and `TLS_KEY` it makes a self-signed certificate at the first start, in `/config/web/tls` (valid 10 years, for the host name, `localhost` and `127.0.0.1`): the browser warns once, and you accept it for that address. To avoid the warning, give your own certificate and key (PEM files, mounted in the container) with `TLS_CERT` and `TLS_KEY`. They may be symbolic links, as in the `live/` folder of certbot: mount the whole `/etc/letsencrypt`, read only, since those links lead to its `archive/` folder. The pair is read when the app starts: restart it after a renewal.
 
-The same port still answers plain HTTP, so an old bookmark keeps working; with `FORCE_HTTPS=true` a page requested over HTTP sends the browser to the same address over HTTPS, and the API and `/metrics` refuse plain HTTP (403). `/healthz` stays on HTTP for the container health check. Behind a reverse proxy that terminates HTTPS, `FORCE_HTTPS` alone does the same for the requests the proxy marks as HTTP (`X-Forwarded-Proto`). The move to HTTPS is made by the browser from its own address bar, never from the `Host` header, which a client can forge. The web UI sends no `Strict-Transport-Security`: with a self-signed certificate the browser would then refuse the page instead of warning.
+The same port still answers plain HTTP, so an old bookmark keeps working; with `FORCE_HTTPS=true` a page requested over HTTP sends the browser to the same address over HTTPS, and the API and `/metrics` refuse plain HTTP (403). `/healthz` stays on HTTP for the container health check. Behind a reverse proxy that terminates HTTPS, it goes by what the proxy says of the browser (`X-Forwarded-Proto`), so the proxy has to say it. The move to HTTPS is made by the browser from its own address bar, never from the `Host` header, which a client can forge. The web UI sends no `Strict-Transport-Security`: with a self-signed certificate the browser would then refuse the page instead of warning.
 
 If the certificate cannot be read or made, the web UI starts over plain HTTP (no redirect) and says why in the log: the fans are controlled either way. Opened over plain HTTP from another host, the login page warns that the password would cross the network in clear text, with a link to the same address over HTTPS.
+
+### Behind a reverse proxy
+
+Give the web UI a host name of its own, such as `fans.example.com` (a folder, such as `example.com/fans/`, does not work), and write that name in `WEBUI_HOSTS`, unless it is a name of the LAN such as `fans.lan`. Point the proxy to `http://<host>:28462`. Caddy, Traefik, Nginx Proxy Manager and Apache need nothing else. nginx by itself does not pass on the name that the browser uses, nor that it uses HTTPS:
+
+```nginx
+location / {
+    proxy_pass http://192.168.1.10:28462;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+For the web UI every browser then has the address of the proxy. Ten wrong passwords in 15 minutes stop the logins through it, whoever sent them, until the 15 minutes are over. The pages that are open go on, and you can still log in at `https://<host>:28462`.
 
 ## Environment variables
 
@@ -338,6 +356,7 @@ The variables of **Web UI and access**, the advanced ones and `TZ` are read only
 | Variable | Default | Meaning |
 |---|---|---|
 | `HISTORY_DAYS` | `30` | Days of history to keep, up to 365 (about 1.6 MB a day with 8 drives and 6 fans) |
+| `HISTORY_WRITE_S` | `30` | Every how many seconds the history is written, up to `3600`. With 8 drives and 6 fans the disk of `/config` gets about 400 MB of writes a day, and 70 MB with `300`: a USB stick or an SD card lasts longer. A power cut loses the values not written yet |
 | `SMART_SCHEDULE` | `0 */6 * * *` | When SMART is read (cron, see [Schedules](#schedules)); empty reads only on demand. The older `SMART_INTERVAL_H` (hours) still works |
 | `SELFTEST_SHORT` | — | When a short SMART self-test starts (cron), such as `0 3 * * sun` |
 | `SELFTEST_LONG` | — | When a long SMART self-test starts (cron), such as `0 3 1 * *` |
@@ -347,7 +366,7 @@ The variables of **Web UI and access**, the advanced ones and `TZ` are read only
 | `NOTIFY_REPEAT_H` | `0` | Every how many hours an alert that is still active is sent again, unless you marked it as noted; `0` sends it only once |
 | `NOTIFY_QUIET` | — | Quiet hours, the minutes a cron expression matches, such as `* 22-23,0-6 * * *`: only urgent alerts go out, the rest when they end |
 | `NOTIFY_SUMMARY` | — | When a summary is sent (cron), such as `0 9 * * mon` |
-| `TZ` | — | Time zone of the container (such as `Europe/Rome`), for the schedules |
+| `TZ` | — | Time zone of the container (such as `Europe/Rome`, capital letters included), for the schedules |
 
 <details>
 <summary><b>Advanced</b>: the user of the web server, folders, programs, access log</summary>
@@ -365,15 +384,17 @@ The variables of **Web UI and access**, the advanced ones and `TZ` are read only
 
 ## Resource use
 
-The web UI is two Python processes with aiohttp, the core and the gateway, which use about 45 MB of memory each; a login briefly takes 16 MB more (scrypt), and hddfancontrol and hd-idle add a few MB. The compose example sets a 256 MB limit. The browser asks for data only while its tab is visible, the temperature log is read from its end only, and the history is written every 30 seconds in one transaction. The image is based on Alpine 3.25, with Python and aiohttp (3.14.5) from Alpine's own packages.
+The web UI is two Python processes with aiohttp, the core and the gateway, which use about 45 MB of memory each; a login briefly takes 16 MB more (scrypt), and hddfancontrol and hd-idle add a few MB. The compose example sets a 256 MB limit. The browser asks for data only while its tab is visible, the temperature log is read from its end only, and the history is written every 30 seconds in one transaction, or less often if you like (`HISTORY_WRITE_S`). The image is based on Alpine 3.25, with Python and aiohttp (3.14.5) from Alpine's own packages.
 
 ## Troubleshooting
 
 **The Fans tab shows no PWM output.** The kernel module of the fan chip is not loaded. The web UI names the module it found and could not load; on TrueNAS, load it on the host as shown in [Installation](#truenas-scale). If `dmesg` then shows a resource conflict with ACPI, the chip also needs the kernel option `acpi_enforce_resources=lax`; on TrueNAS SCALE, run `midclt call system.advanced.update '{"kernel_extra_options": "acpi_enforce_resources=lax"}'` in the shell and reboot. For the driver `it87` (Gigabyte motherboards among others) its own option is enough from Linux 6.2, and changes nothing else: `modprobe it87 ignore_resource_conflict=1`.
 
-**The log says the gateway could write `/config`.** The settings folder must be writable by root only, since the core trusts what it finds there. The web UI gives it to root and removes the write permission of group and others by itself (also from a folder with the sticky bit, such as mode 1777); when the host refuses (an ACL, NFS with root squash), the web UI does not start at all: the fans are still controlled, but the page is not served until the folder is fixed. Fix the permissions of the dataset (owner root, no write for others) and restart.
+**The log says the gateway could write `/config`.** The settings folder must be writable by root only, since the core trusts what it finds there. The web UI gives it to root and removes the write permission of group and others by itself (also from a folder with the sticky bit, such as mode 1777); when the host refuses (an ACL, NFS with root squash), the web UI does not start at all: the fans are still controlled, but the page is not served until the folder is fixed. Fix the permissions of the dataset (owner root, no write for others) and restart. Where the file system has no permissions at all (a Windows share open to everyone, a FAT or exFAT drive), the page is served, and a yellow banner says that the files are not protected: move `/config` to ext4, XFS, Btrfs or ZFS.
 
-**A yellow banner names a problem with permissions, devices or programs.** At start the web UI checks what it needs (root, a writable `/config`, the drives in `/dev`, the fan files, the capabilities for SMART and the sensor modules, the programs) and says what to do for each one it lacks; the log has the same lines (`startup check:`). Most are fixed by `privileged: true` and the volumes of the example; restart after the fix. **Hide** hides one in that browser while it says the same.
+**It asks for the setup code again after every restart.** `/config` is on a file system without owners (FAT, exFAT, a Windows share), where the web UI cannot keep its credentials: they last until the next start, as the log says. Keep `/config` on ext4, XFS, Btrfs or ZFS, or set `WEBUI_USERNAME` and `WEBUI_PASSWORD`. On a Windows share there is no history either, since SQLite cannot lock its file there.
+
+**A yellow banner names a problem with permissions, devices or programs.** At start the web UI checks what it needs (root, a writable `/config`, the drives in `/dev`, the fan files, the capabilities for SMART and the sensor modules, the programs, the time zone) and says what to do for each one it lacks; the log has the same lines (`startup check:`). Most are fixed by `privileged: true` and the volumes of the example; restart after the fix. **Hide** hides one in that browser while it says the same.
 
 **All the fans run at full speed.** The page says why. A drive may be at its maximum temperature, or gone from the host: plug it in again, or take it out in **Settings** if it is gone for good. Or the web UI does not know the temperatures: hddfancontrol does not run (the **Logs** tab has its last words; when they name a drive that does not answer any more, take it out in **Settings**), or `/config` is full or read only, and the temperatures cannot be written there. Then a banner names the error; make room on its disk, and the fans follow the drives again within a minute or two, without a restart.
 

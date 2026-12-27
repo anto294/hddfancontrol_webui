@@ -16,13 +16,16 @@ banner (read_only). A drive that is gone is the drive_missing alert's.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from .hardware import Hardware
+from .privsep import WebUser, config_open
 from .settings import Settings
 
 # Capabilities (linux/capability.h) and what needs them.
@@ -33,6 +36,8 @@ CAPABILITY_NAMES = {CAP_SYS_MODULE: "CAP_SYS_MODULE", CAP_SYS_RAWIO: "CAP_SYS_RA
 # What the check of /config writes there: room for a few settings files, and for what SQLite needs to open the history.
 CONFIG_ROOM = 65536
 CONFIG_NOT_WRITABLE = "config_not_writable"
+# A time zone as POSIX writes it, with its hours from UTC (CET-1CEST): the system takes it as it is.
+_POSIX_ZONE = re.compile(r"(?:<[^<>]{3,}>|[A-Za-z]{3,})[+-]?[0-9]{1,2}")
 
 # The English line of each problem in the log; the page translates the code (check.<code>).
 MESSAGES = {
@@ -40,6 +45,8 @@ MESSAGES = {
     CONFIG_NOT_WRITABLE: "{path} cannot be written ({error}): settings, names and history are not saved, and the fans run at "
     "full speed, because the drive temperatures are logged there too. Free some space on its disk, or mount a writable "
     "volume there.",
+    "config_open": "{path} is on a file system without permissions (a Windows share, a FAT drive): the gateway, which is open "
+    "to the network, can write the files there too. For full protection keep it on ext4, XFS, Btrfs or ZFS.",
     "no_drives": "/dev/disk/by-id lists no drive: the drives cannot be found. Give the container /dev "
     "(privileged: true, or a /dev:/dev volume).",
     "drive_not_readable": "{drive} cannot be opened ({error}): its temperature and SMART data cannot be read. "
@@ -48,6 +55,8 @@ MESSAGES = {
     "missing_capabilities": "the core lacks {caps}: SMART (CAP_SYS_RAWIO, CAP_SYS_ADMIN for NVMe) or loading "
     "the sensor modules (CAP_SYS_MODULE) will fail. Run the container with privileged: true.",
     "program_missing": "{program} is not installed or not in PATH: {what} cannot run.",
+    "time_zone_unknown": "TZ is {tz}, which is no time zone here: the schedules and the quiet hours follow UTC. "
+    "Write it like Europe/Rome, capital letters included.",
 }
 # What each program does, for program_missing.
 PROGRAM_USES = {
@@ -128,6 +137,22 @@ def _capabilities(hardware: Hardware, load_modules: bool) -> Problem | None:
 
 
 # ---------------------------
+#   _time_zone
+# ---------------------------
+def _time_zone(text: str) -> Problem | None:
+    """A TZ that the system does not know, such as Europe/rome or CEST. It takes that for UTC, and says so nowhere."""
+    zone = text.strip().removeprefix(":")
+    if not zone or zone.upper() in ("UTC", "GMT") or _POSIX_ZONE.match(zone):
+        return None
+    try:
+        if not (zone.startswith("/") and Path(zone).is_file()):
+            ZoneInfo(zone)
+    except (KeyError, ValueError, OSError):
+        return _problem("time_zone_unknown", tz=zone[:40])
+    return None
+
+
+# ---------------------------
 #   startup_checks
 # ---------------------------
 def startup_checks(
@@ -136,14 +161,17 @@ def startup_checks(
     settings: Settings,
     programs: Mapping[str, str],
     load_modules: bool,
+    time_zone: str = "",
     euid: int | None = None,
+    gateway: WebUser | None = None,
 ) -> list[Problem]:
     """Every problem found, as {code, params}. Blocking: files of /dev, /sys, /proc and /config.
 
     programs maps each program (hddfancontrol, hd-idle, smartctl, and
     sensors-detect and modprobe with load_modules) to its path or name in
-    PATH. Without root, the capabilities and the fans are not looked at:
-    not_root says it all.
+    PATH; time_zone is the variable TZ; gateway is the user of the gateway,
+    if one runs. Without root, the capabilities and the fans are not looked
+    at: not_root says it all.
     """
     euid = os.geteuid() if euid is None else euid
     problems: list[Problem] = []
@@ -151,6 +179,8 @@ def startup_checks(
         problems.append(_problem("not_root", uid=euid))
     if (found := config_problem(config_dir)) is not None:
         problems.append(found)
+    if gateway is not None and config_open(config_dir, gateway):
+        problems.append(_problem("config_open", path=config_dir))
     problems += _drives(hardware, settings)
     if euid == 0:
         if (found := _capabilities(hardware, load_modules)) is not None:
@@ -164,6 +194,8 @@ def startup_checks(
             continue
         if shutil.which(program) is None:
             problems.append(_problem("program_missing", program=name, what=PROGRAM_USES.get(name, name)))
+    if (found := _time_zone(time_zone)) is not None:
+        problems.append(found)
     return problems
 
 
@@ -177,10 +209,12 @@ def run_checks(
     settings: Settings,
     programs: Mapping[str, str],
     load_modules: bool,
+    time_zone: str = "",
+    gateway: WebUser | None = None,
 ) -> list[Problem]:
     """startup_checks, each problem logged as a WARNING with log(text); a check that fails is logged, never raised. Blocking."""
     try:
-        problems = startup_checks(config_dir, hardware, settings, programs, load_modules)
+        problems = startup_checks(config_dir, hardware, settings, programs, load_modules, time_zone, gateway=gateway)
     except Exception as err:  # the checks only report: they must never stop the start
         log(f"WARNING: the startup checks failed: {err!r}")
         return []

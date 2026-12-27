@@ -25,6 +25,7 @@ which cannot write the fans, read the drives or read the rest of /config.
 from __future__ import annotations
 
 import asyncio
+import errno
 import hmac
 import ipaddress
 import logging
@@ -45,7 +46,7 @@ import aiohttp
 from aiohttp import web, web_response
 from aiohttp.http_exceptions import HttpProcessingError
 
-from .auth import SESSION_COOKIE, SESSION_LIFETIME, AuthError, AuthStore
+from .auth import PLAIN_COOKIE, SECURE_COOKIE, SESSION_LIFETIME, AuthError, AuthStore
 from .const import (
     CORE_SOCKET_ENV,
     DEFAULT_PORT,
@@ -55,6 +56,7 @@ from .const import (
     WEB_DIR_ENV,
     env_flag,
 )
+from .echo import write_utf8
 from .httputil import json_error, read_json
 from .tls import DualListener, TlsError, ssl_context
 
@@ -135,8 +137,9 @@ DEFAULT_ALLOW = (
 # by anyone (DNS rebinding): a page of theirs would then talk to the web UI
 # from the browser of someone on the LAN.
 LOCAL_SUFFIXES = (".local", ".lan", ".home.arpa", ".internal", ".localdomain", ".fritz.box", ".home", ".ts.net")
-# A Host header: a name (letters, digits, dots, hyphens) or an IPv6 address in brackets, then maybe a port.
-_HOST = re.compile(r"^(?:\[(?P<v6>[0-9A-Fa-f:.]+)\]|(?P<name>[A-Za-z0-9.-]{1,253}))(?::[0-9]{1,5})?$")
+# A Host header: a name or an IPv6 address in brackets, then maybe a port. A name may have an underscore, against the rules
+# of DNS: those of the containers often do, and nginx puts the one in its proxy_pass there.
+_HOST = re.compile(r"^(?:\[(?P<v6>[0-9A-Fa-f:.]+)\]|(?P<name>[A-Za-z0-9._-]{1,253}))(?::[0-9]{1,5})?$")
 REFUSED_LOG_PERIOD = 3600.0
 # Lines about refused addresses and host names in all, per REFUSED_LOG_PERIOD: past it they
 # are counted, and the count is logged once the period is over (RefusalLog).
@@ -426,6 +429,8 @@ REFUSED: web.AppKey[dict[str, float]] = web.AppKey("refused", dict)
 HOSTS: web.AppKey[tuple[str, ...] | None] = web.AppKey("hosts")
 REFUSED_HOSTS: web.AppKey[dict[str, float]] = web.AppKey("refused_hosts", dict)
 REFUSAL_LOG: web.AppKey[RefusalLog] = web.AppKey("refusal_log", RefusalLog)
+# What to say once the port is open.
+LISTENING: web.AppKey[str] = web.AppKey("listening", str)
 
 
 # ---------------------------
@@ -528,6 +533,14 @@ def host_of(header: str | None) -> str | None:
 
 
 # ---------------------------
+#   _named
+# ---------------------------
+def _named(host: str, names: tuple[str, ...]) -> bool:
+    """Whether a host name is one of the names of WEBUI_HOSTS, or under one with "*."."""
+    return any(host == name or (name.startswith("*.") and host.endswith(name[1:])) for name in names)
+
+
+# ---------------------------
 #   host_allowed
 # ---------------------------
 def host_allowed(host: str, names: tuple[str, ...] | None) -> bool:
@@ -541,7 +554,7 @@ def host_allowed(host: str, names: tuple[str, ...] | None) -> bool:
         pass
     if host == "localhost" or "." not in host or host.endswith(LOCAL_SUFFIXES):
         return True
-    return any(host == name or (name.startswith("*.") and host.endswith(name[1:])) for name in names)
+    return _named(host, names)
 
 
 # ---------------------------
@@ -644,7 +657,7 @@ def admit_address(app: web.Application, address: str) -> bool:
 # ---------------------------
 @web.middleware
 async def host_check(request: web.Request, handler: Handler) -> web.StreamResponse:
-    """Answer only the host names of host_allowed: a bare 403 for others (logged once an hour per name), 400 without one.
+    """Answer only the host names of host_allowed: a bare 403 for others, 400 for what is no name (each logged once an hour).
 
     Against DNS rebinding: a page of a site whose name was pointed at the
     NAS reaches it from the browser with that name in the Host header.
@@ -652,8 +665,12 @@ async def host_check(request: web.Request, handler: Handler) -> web.StreamRespon
     """
     if request.path == "/healthz":
         return await handler(request)
-    host = host_of(request.headers.get("Host"))
+    header = request.headers.get("Host", "")
+    host = host_of(header)
     if host is None:
+        name = header[:100]
+        if name and first_this_hour(request.app[REFUSED_HOSTS], name):
+            request.app[REFUSAL_LOG].write(f"Refused a request for {name!r}: not a valid host name")
         return web.Response(status=400, text="Bad Request")
     if host_allowed(host, request.app[HOSTS]):
         return await handler(request)
@@ -723,6 +740,15 @@ async def https_only(request: web.Request, handler: Handler) -> web.StreamRespon
 
 
 # ---------------------------
+#   _logged_in
+# ---------------------------
+def _logged_in(request: web.Request) -> bool:
+    """Whether a request has the cookie of an open session, that of HTTPS or that of plain HTTP; it counts as used now."""
+    auth = request.app[AUTH]
+    return any(auth.session_valid(request.cookies.get(name)) for name in (SECURE_COOKIE, PLAIN_COOKIE))
+
+
+# ---------------------------
 #   authentication
 # ---------------------------
 @web.middleware
@@ -745,7 +771,7 @@ async def authentication(request: web.Request, handler: Handler) -> web.StreamRe
         if path.startswith("/api/") or path == "/metrics":
             return json_error(401, "setup_required")
         raise web.HTTPFound("/login")
-    if auth.session_valid(request.cookies.get(SESSION_COOKIE)):
+    if _logged_in(request):
         return await handler(request)
     header = request.headers.get("Authorization", "")
     if header:
@@ -770,6 +796,42 @@ async def authentication(request: web.Request, handler: Handler) -> web.StreamRe
 
 
 # ---------------------------
+#   _page_address
+# ---------------------------
+def _page_address(origin: str) -> tuple[str, str | None]:
+    """The host and port of an Origin, and the host alone; ("", None) when it is no address ("null", "http://[")."""
+    try:
+        address = urlsplit(origin).netloc.lower()
+    except ValueError:
+        return "", None
+    return address, host_of(address)
+
+
+# ---------------------------
+#   _own_page
+# ---------------------------
+def _own_page(request: web.Request, origin: str) -> bool:
+    """Whether the page of an Origin is this web UI: its address is the one that the request came to.
+
+    A reverse proxy may change that one. It may leave out the port (Nginx
+    Proxy Manager before 2.17), or put its own name for the web UI there:
+    Apache then gives the browser's in X-Forwarded-Host, and with nginx,
+    which says nothing, only WEBUI_HOSTS tells the name. A page of another
+    site gains nothing from this: it cannot send that header, nor
+    CSRF_HEADER.
+    """
+    page, name = _page_address(origin)
+    if name is None:
+        return False
+    forwarded = request.headers.get("X-Forwarded-Host", "").split(",")[0].strip()
+    for address in (request.host.lower(), forwarded.lower()):
+        if address and (page == address or page.startswith(f"{address}:")):
+            return True
+    names = request.app[HOSTS]
+    return names is not None and _named(name, names)
+
+
+# ---------------------------
 #   csrf
 # ---------------------------
 @web.middleware
@@ -778,7 +840,9 @@ async def csrf(request: web.Request, handler: Handler) -> web.StreamResponse:
 
     A change needs the X-Requested-With header, which a page of another
     site cannot send without a CORS preflight (never accepted here), and,
-    when the browser sends one, an Origin that matches the host.
+    when the browser sends one, an Origin that is this web UI (_own_page).
+    One that is not is logged once an hour, with what to set: behind a
+    reverse proxy it may well be the user's own page.
 
     The API and /metrics also refuse any request, a GET too, that the
     browser marks as sent by another site (Sec-Fetch-Site same-site or
@@ -795,11 +859,15 @@ async def csrf(request: web.Request, handler: Handler) -> web.StreamResponse:
     if request.headers.get(CSRF_HEADER) != "fetch":
         return json_error(403, "csrf")
     origin = request.headers.get("Origin")
-    try:
-        foreign = origin is not None and urlsplit(origin).netloc != request.host
-    except ValueError:  # not an address ("http://["): no browser sends it, and it matches no host
-        foreign = True
-    if foreign:
+    if origin is not None and not _own_page(request, origin):
+        origin = origin[:100]
+        if first_this_hour(request.app[REFUSED_HOSTS], origin):
+            name = _page_address(origin)[1]
+            hint = f", or set WEBUI_HOSTS={name}" if name else ""
+            request.app[REFUSAL_LOG].write(
+                f"Refused a change: the page is {origin!r}, the request came to {request.host[:100]!r} "
+                f"(if a reverse proxy is in between, let it pass the Host of the browser{hint})"
+            )
         return json_error(403, "csrf")
     return await handler(request)
 
@@ -809,13 +877,14 @@ async def csrf(request: web.Request, handler: Handler) -> web.StreamResponse:
 # ---------------------------
 def _open_session(request: web.Request, response: web.Response) -> None:
     """Give the client a new session cookie."""
+    secure = _is_https(request)
     response.set_cookie(
-        SESSION_COOKIE,
+        SECURE_COOKIE if secure else PLAIN_COOKIE,
         request.app[AUTH].new_session(),
         max_age=SESSION_LIFETIME,
         httponly=True,
         samesite="Strict",
-        secure=_is_https(request),
+        secure=secure,
         path="/",
     )
 
@@ -834,7 +903,7 @@ async def index(request: web.Request) -> web.FileResponse:
 async def login_page(request: web.Request) -> web.StreamResponse:
     """Serve the login page (also the first setup), or the main page with a session."""
     auth = request.app[AUTH]
-    if auth.enabled and auth.session_valid(request.cookies.get(SESSION_COOKIE)):
+    if auth.enabled and _logged_in(request):
         raise web.HTTPFound("/")
     return web.FileResponse(STATIC_DIR / "login.html")
 
@@ -887,10 +956,12 @@ async def post_login(request: web.Request) -> web.Response:
 #   post_logout
 # ---------------------------
 async def post_logout(request: web.Request) -> web.Response:
-    """Close the session."""
-    request.app[AUTH].end_session(request.cookies.get(SESSION_COOKIE))
+    """Close the session: over HTTPS, which gets both cookies, that of plain HTTP too."""
     response = web.json_response({"ok": True})
-    response.del_cookie(SESSION_COOKIE, path="/")
+    for name, secure in ((SECURE_COOKIE, True), (PLAIN_COOKIE, False)):
+        if name in request.cookies:
+            request.app[AUTH].end_session(request.cookies[name])
+            response.del_cookie(name, path="/", secure=secure)
     return response
 
 
@@ -901,7 +972,7 @@ async def get_auth(request: web.Request) -> web.Response:
     """Whether credentials exist (else the setup is needed), where they come from, and the username for a session."""
     auth = request.app[AUTH]
     status = auth.status()
-    if not auth.session_valid(request.cookies.get(SESSION_COOKIE)):
+    if not _logged_in(request):
         # Before the login, nothing about the account.
         status["username"] = ""
     return web.json_response(status)
@@ -951,7 +1022,7 @@ async def post_setup(request: web.Request) -> web.Response:
 async def put_auth(request: web.Request) -> web.Response:
     """Change the username and password (with a session). Every session ends; the caller gets a new one."""
     auth = request.app[AUTH]
-    if not auth.session_valid(request.cookies.get(SESSION_COOKIE)):
+    if not _logged_in(request):
         return json_error(401, "unauthorized")
     data = await read_json(request)
     if not isinstance(data, dict) or not all(isinstance(data.get(k, ""), str) for k in ("username", "password", "current")):
@@ -1096,19 +1167,54 @@ def create_gateway(
 
 
 # ---------------------------
+#   CannotListen
+# ---------------------------
+class CannotListen(OSError):
+    """The port cannot be opened: its text says why, and what to change."""
+
+    def __init__(self, host: str, port: int, error: OSError) -> None:
+        """Put the reason of the system and a hint together, without the address that Python adds to it."""
+        code = error.errno or 0  # negative when it was the name that could not be resolved
+        reason = os.strerror(code) if code > 0 else (error.strerror or str(error)).split(" (while")[0]
+        hint = {
+            errno.EADDRINUSE: "another program has it: set WEBUI_PORT to a free one",
+            errno.EACCES: "the web UI does not run as root: set WEBUI_PORT to 1024 or more",
+        }.get(code, "look at WEBUI_HOST and WEBUI_PORT")
+        super().__init__(f"cannot listen on {host} port {port}: {reason} ({hint})")
+
+
+# ---------------------------
+#   parse_port
+# ---------------------------
+def parse_port(text: str | None) -> int:
+    """The port of WEBUI_PORT; missing or empty is DEFAULT_PORT. Raises ValueError when it is none."""
+    text = (text or "").strip()
+    if not text:
+        return DEFAULT_PORT
+    if not re.fullmatch(r"[0-9]{1,5}", text) or not 0 < int(text) < 65536:
+        raise ValueError(f"{text[:20]!r}")
+    return int(text)
+
+
+# ---------------------------
 #   build
 # ---------------------------
 def build(env: dict[str, str], log: Callable[[str], None]) -> tuple[web.Application, str, int, ssl.SSLContext | None]:
     """Build the gateway from its environment (as the core gives it): the app, host, port and TLS context.
 
-    A WEBUI_ALLOW that is not valid falls back to the private networks, and
-    a certificate that cannot be read or made leaves HTTPS (and the move to
-    it) off: either way with an error in the log, never a port open wider.
+    A WEBUI_ALLOW that is not valid falls back to the private networks, a
+    WEBUI_PORT to the usual port, and a certificate that cannot be read or
+    made leaves HTTPS (and the move to it) off: with an error in the log,
+    and never a port open wider.
     """
     socket_path = env[CORE_SOCKET_ENV]
     web_dir = Path(env[WEB_DIR_ENV])
-    port = int(env.get("WEBUI_PORT", str(DEFAULT_PORT)))
-    host = env.get("WEBUI_HOST", "0.0.0.0")  # noqa: S104  # nosec B104  # Docker decides what is published
+    host = env.get("WEBUI_HOST", "").strip() or "0.0.0.0"  # noqa: S104  # nosec B104  # Docker decides what is published
+    try:
+        port = parse_port(env.get("WEBUI_PORT"))
+    except ValueError as err:
+        log(f"ERROR: WEBUI_PORT is not a port ({err}); using {DEFAULT_PORT}")
+        port = DEFAULT_PORT
     try:
         allow = parse_allow(env.get("WEBUI_ALLOW"))
     except ValueError as err:
@@ -1141,7 +1247,7 @@ def build(env: dict[str, str], log: Callable[[str], None]) -> tuple[web.Applicat
     )
     scheme = "HTTPS and HTTP" if context else "HTTP"
     moved = ", HTTP moved to HTTPS" if force_https else ""
-    log(f"hddfancontrol-webui {VERSION}: listening on port {port} ({scheme}{moved}) as uid {os.getuid()}")
+    app[LISTENING] = f"hddfancontrol-webui {VERSION}: listening on port {port} ({scheme}{moved}) as uid {os.getuid()}"
     log("Allowed networks: " + ", ".join(str(net) for net in allow))
     if tls_error:
         log(f"ERROR: HTTPS is off: {tls_error}")
@@ -1158,13 +1264,18 @@ def build(env: dict[str, str], log: Callable[[str], None]) -> tuple[web.Applicat
 # ---------------------------
 def main() -> None:  # pragma: no cover  # the process entry point; build and _serve are tested
     """Run the gateway as started by the core: the socket of the core and the web folder come in the environment."""
+    write_utf8()  # what the core reads
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s", stream=sys.stdout)
 
     def log(text: str) -> None:
         print(text, flush=True)
 
     app, host, port, context = build(dict(os.environ), log)
-    asyncio.run(_serve(app, host, port, context, env_flag(os.environ, "WEBUI_ACCESS_LOG")))
+    try:
+        asyncio.run(_serve(app, host, port, context, env_flag(os.environ, "WEBUI_ACCESS_LOG")))
+    except CannotListen as err:  # the core tries again, later each time
+        log(f"ERROR: {err}")
+        sys.exit(1)
 
 
 # ---------------------------
@@ -1195,7 +1306,11 @@ async def _serve(app: web.Application, host: str, port: int, context: ssl.SSLCon
         if server is None:  # setup() made it
             raise RuntimeError("the server was not made")
         listener = DualListener(server, host, port, context, admit=lambda address: admit_address(app, address))
-        await listener.start()
+        try:
+            await listener.start()
+        except OSError as err:
+            raise CannotListen(host, port, err) from err
+        app[LOG](app[LISTENING])
         await stop.wait()
     finally:
         for signum in (signal.SIGINT, signal.SIGTERM):
