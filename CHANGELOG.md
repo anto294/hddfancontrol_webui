@@ -206,6 +206,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   to make it smaller again by hand each time.
 - On a phone the login no longer fails for the capital letter that the keyboard of an iPhone
   puts at the beginning of the username, or for the space that one adds after it.
+- The arrows of the temperature fields of **Settings** stop where the web UI does: at 80 °C, or
+  70 °C for the own limits of a SATA or SAS drive. They went on up to 120 °C, which cannot be
+  saved.
 - **You can log in behind every usual reverse proxy.** With nginx or Apache as they come, or
   with Nginx Proxy Manager before 2.17 on a port other than 443, the login only answered
   `Request refused.`, and the log said nothing. Where the web UI cannot know its own page by

@@ -6,15 +6,16 @@ import json
 import re
 import shutil
 import subprocess
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from hddfancontrol_webui import const
+from hddfancontrol_webui import const, settings
 from hddfancontrol_webui.alerts import DECIMAL_COMMA
 from hddfancontrol_webui.gateway import CORE_TIMEOUT_S
-from hddfancontrol_webui.settings import NOTIFY_LANGUAGES, from_dict
+from hddfancontrol_webui.settings import NOTIFY_LANGUAGES, Settings, SettingsError, from_dict
 
 STATIC = Path(__file__).parent.parent / "hddfancontrol_webui" / "static"
 NODE = shutil.which("node")
@@ -53,6 +54,35 @@ def test_the_logs_tab_lists_every_source() -> None:
     assert listed is not None
     sources = {value for name, value in vars(const).items() if name.startswith("SOURCE_")}
     assert set(re.findall(r"<option>([^<]+)</option>", listed.group(0))) == sources
+
+
+def test_the_form_has_every_setting_with_its_limits() -> None:
+    """A setting that the form leaves out would go back to its default at every save; its numbers stop where the server's do."""
+    page = (STATIC / "index.html").read_text(encoding="utf-8")
+    form = page[page.index('<form id="settings-form"') :]
+    form = form[: form.index("</form>")]
+    script = (STATIC / "settings.js").read_text(encoding="utf-8")
+    schedules = re.search(r"^const CRON_FIELDS = .*$", script, re.MULTILINE)
+    assert schedules is not None
+    sent = function_source("settings.js", "collectSettings") + schedules.group(0)
+    assert [name for name in asdict(Settings()) if not re.search(rf"\b{name}\b", sent)] == []
+
+    def refused(name: str, value: float) -> bool:
+        """Whether the server finds this number out of range."""
+        try:
+            from_dict({name: value})
+        except SettingsError as err:
+            return any(problem["field"] == name and problem["code"] == "out_of_range" for problem in err.problems)
+        return False
+
+    fields = re.findall(r'<input type="number" name="(\w+)"[^>]* min="(\d+)" max="(\d+)">', form)
+    assert len(fields) == form.count('type="number"') > 8
+    limits = {name: (int(low), int(high)) for name, low, high in fields}
+    wrong = {n: (low, high) for n, (low, high) in limits.items() if refused(n, low) or refused(n, high)}
+    wide = {n: (low, high) for n, (low, high) in limits.items() if not (refused(n, low - 1) and refused(n, high + 1))}
+    assert (wrong, wide) == ({}, {})
+    for name in ("MAX_DRIVE_TEMP", "MAX_SATA_TEMP"):  # the own limits of a drive, in the table of the page
+        assert re.findall(rf"^const {name} = (\d+);$", script, re.MULTILINE) == [f"{getattr(settings, name):.0f}"]
 
 
 def test_every_field_has_a_name() -> None:
