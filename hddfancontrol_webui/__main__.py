@@ -242,6 +242,7 @@ def build() -> Core:
                 programs,
                 load_modules,
                 env.get("TZ", ""),
+                user,
             )
 
         task = asyncio.create_task(

@@ -12,6 +12,7 @@ from conftest import ScriptMaker
 from hddfancontrol_webui import checks
 from hddfancontrol_webui.checks import CAP_SYS_ADMIN, CAP_SYS_MODULE, CAP_SYS_RAWIO, message, run_checks, startup_checks
 from hddfancontrol_webui.hardware import Hardware
+from hddfancontrol_webui.privsep import WebUser, config_open
 from hddfancontrol_webui.settings import from_dict
 
 DRIVE = "/dev/disk/by-id/ata-ST4000VN006-3CW104_ZW627CWW"
@@ -150,15 +151,35 @@ def test_unreadable_capabilities_and_sys(
     assert hardware.open_error("/dev/disk/by-id/ata-GONE") is None
 
 
+def test_a_config_that_the_gateway_can_write(tmp_path: Path, fake_dev: Path, fake_sys: Path) -> None:
+    """Where the file system took the change of the mode and ignored it, the page says that /config is not protected."""
+    hardware, config = Hardware(fake_dev, fake_sys, fake_proc(tmp_path, ALL_CAPS)), tmp_path / "config"
+    web = WebUser("web", os.getuid() + 1, os.getgid() + 1)
+
+    def found(gateway: WebUser | None) -> list[dict[str, object]]:
+        return startup_checks(config, hardware, from_dict({}), {}, load_modules=False, euid=0, gateway=gateway)
+
+    config.mkdir()
+    config.chmod(0o755)
+    assert found(web) == []
+    config.chmod(0o777)
+    problems = found(web)
+    assert problems == [{"code": "config_open", "params": {"path": str(config)}}]
+    assert message(problems[0]).startswith(f"{config} is on a file system without permissions")
+    # Without a gateway, or with one that runs as the same user (not root), there is nobody to protect it from.
+    assert found(None) == found(WebUser("dev", None, None)) == []
+    assert not config_open(tmp_path / "nothing", web)
+
+
 def test_run_checks_logs_and_never_raises(tmp_path: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Each problem is a WARNING line; a check that breaks is logged and gives no problem."""
     hardware = Hardware(fake_dev, tmp_path / "nosys", fake_proc(tmp_path, ALL_CAPS))
     lines: list[str] = []
-    monkeypatch.setattr(checks, "startup_checks", lambda *args: [{"code": "not_root", "params": {"uid": "5"}}])
+    monkeypatch.setattr(checks, "startup_checks", lambda *args, **more: [{"code": "not_root", "params": {"uid": "5"}}])
     assert codes(run_checks(lines.append, tmp_path, hardware, from_dict({}), {}, False)) == ["not_root"]
     assert lines == ["WARNING: startup check: " + message({"code": "not_root", "params": {"uid": "5"}})]
 
-    def broken(*args: object) -> list[dict[str, object]]:
+    def broken(*args: object, **more: object) -> list[dict[str, object]]:
         raise RuntimeError("boom")
 
     monkeypatch.setattr(checks, "startup_checks", broken)

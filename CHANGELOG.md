@@ -19,6 +19,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   some USB enclosures. The fans take such a drive for cold, however hot it gets, and
   stay at their minimum when they follow no other. The alert says what to do in **Settings**;
   the fans are controlled as before.
+- **A banner says when the files of `/config` cannot be protected**: on a Windows share open to
+  everyone, or a FAT drive, there are no permissions that keep them from the part of the web UI
+  that is on the network. Keep `/config` on ext4, XFS, Btrfs or ZFS.
 
 ### Fixed
 

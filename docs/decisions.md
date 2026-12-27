@@ -1015,6 +1015,18 @@ next start. On a share that is open to everyone (`dir_mode=0777`) the folder is 
 stays the one. The mode of `/config` is looked at after closing it too, and the log no longer
 says that it was closed when it was not. (2026-12-26)
 
+**Where the file system has no permissions, the page stays and says so** (the startup check
+`config_open`). A `/config` that the gateway can write, because the host refuses to close it
+(NFS with `root_squash`, an ACL), gives no web page at all. On FAT, exFAT or a Windows share
+mounted open to everyone the change is taken and ignored, and there the web UI goes on, with a
+banner. Why the difference: what a gateway taken over could gain from an open `/config` is
+above all a link, which makes root write somewhere else. On FAT and exFAT links cannot be made,
+nor on a share as it is mounted by default (tried with Samba; with the option `mfsymlinks` they
+can). It could still change what the files say, but the core checks what it reads there, and
+the settings can be changed through the API too. And whoever keeps `/config` on such a disk has
+the page today: an update that took it away would be a poor trade for so little. The banner
+says where to move the folder. (2026-12-27)
+
 **A certificate given as a symbolic link is copied, after a check of every step.** Why:
 certbot gives its certificates as links (`live/` to `archive/`), and refusing a last link
 left HTTPS off for a reason hard to guess. The link was refused because a gateway taken

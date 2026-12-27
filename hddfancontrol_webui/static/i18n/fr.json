@@ -475,6 +475,7 @@
   "drive.archived_back": "Il est de nouveau présent",
   "check.not_root": "L’interface web tourne sous l’utilisateur {uid}, et non root : elle ne peut ni piloter les ventilateurs ni lire les données SMART. Lancez-la en root.",
   "check.config_not_writable": "{path} n’est pas accessible en écriture ({error}) : paramètres, noms et historique ne sont pas enregistrés, et les ventilateurs tournent à plein régime, car les températures des disques y sont aussi consignées. Libérez de l’espace sur son disque ou montez-y un volume inscriptible.",
+  "check.config_open": "{path} se trouve sur un système de fichiers sans permissions (un partage Windows, un disque FAT) : ses fichiers ne sont donc pas protégés du serveur web, la partie du programme exposée au réseau. Les ventilateurs sont contrôlés normalement. Pour une protection complète, placez {path} sur ext4, XFS, Btrfs ou ZFS.",
   "check.no_drives": "/dev/disk/by-id ne liste aucun disque : les disques sont introuvables. Transmettez /dev au conteneur (privileged: true, ou un volume /dev:/dev).",
   "check.drive_not_readable": "{drive} ne peut pas être ouvert ({error}) : sa température et ses données SMART sont illisibles. Transmettez le périphérique au conteneur (privileged: true).",
   "check.pwm_not_writable": "{path} n’est pas accessible en écriture : ce ventilateur ne peut pas être piloté. Lancez le conteneur avec privileged: true.",

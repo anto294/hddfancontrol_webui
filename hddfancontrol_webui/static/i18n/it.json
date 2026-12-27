@@ -475,6 +475,7 @@
   "drive.archived_back": "È di nuovo presente",
   "check.not_root": "L'interfaccia web è in esecuzione come utente {uid}, non root: non può comandare le ventole né leggere i dati SMART. Avviala come root.",
   "check.config_not_writable": "{path} non è scrivibile ({error}): impostazioni, nomi e storico non vengono salvati e le ventole vanno al massimo, perché anche le temperature dei dischi vengono registrate lì. Libera spazio sul suo disco oppure monta lì un volume scrivibile.",
+  "check.config_open": "{path} si trova su un file system senza permessi (una condivisione Windows, un disco FAT), quindi i file che contiene non sono protetti dal server web, la parte del programma esposta alla rete. Le ventole sono controllate normalmente. Per una protezione completa tieni {path} su ext4, XFS, Btrfs o ZFS.",
   "check.no_drives": "/dev/disk/by-id non elenca nessun disco, quindi i dischi non si trovano. Passa /dev al container (privileged: true, oppure un volume /dev:/dev).",
   "check.drive_not_readable": "{drive} non si può aprire ({error}): temperatura e dati SMART non sono leggibili. Passa il dispositivo al container (privileged: true).",
   "check.pwm_not_writable": "{path} non è scrivibile: questa ventola non si può comandare. Avvia il container con privileged: true.",

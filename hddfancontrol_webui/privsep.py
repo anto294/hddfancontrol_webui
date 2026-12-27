@@ -288,7 +288,8 @@ def _close_config(config_dir: Path, user: WebUser, log: logging.Logger) -> None:
     sticky bit too: it only protects names that exist, and the gateway
     could create pwm-state.json or templog/ before root) is given to root
     and closed to writes by others. A file system without modes of its own
-    may take that without an error and ignore it: then the log says so.
+    may take that without an error and ignore it: then the web UI goes on,
+    and the log and the page say so (config_open).
     """
     info = config_dir.stat()
     mode = stat.S_IMODE(info.st_mode)
@@ -311,6 +312,17 @@ def _close_config(config_dir: Path, user: WebUser, log: logging.Logger) -> None:
         log.error(
             "%s: its file system ignored that: the gateway can still write it. Keep it on ext4, XFS, Btrfs or ZFS", config_dir
         )
+
+
+# ---------------------------
+#   config_open
+# ---------------------------
+def config_open(config_dir: Path, user: WebUser) -> bool:
+    """Whether the gateway can write /config all the same: its file system has no modes of its own (_close_config). Blocking."""
+    try:
+        return user.uid is not None and _open_to(user, config_dir.stat())
+    except OSError:  # it is not there: config_problem tells of it
+        return False
 
 
 # ---------------------------

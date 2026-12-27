@@ -25,6 +25,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from .hardware import Hardware
+from .privsep import WebUser, config_open
 from .settings import Settings
 
 # Capabilities (linux/capability.h) and what needs them.
@@ -44,6 +45,8 @@ MESSAGES = {
     CONFIG_NOT_WRITABLE: "{path} cannot be written ({error}): settings, names and history are not saved, and the fans run at "
     "full speed, because the drive temperatures are logged there too. Free some space on its disk, or mount a writable "
     "volume there.",
+    "config_open": "{path} is on a file system without permissions (a Windows share, a FAT drive): the gateway, which is open "
+    "to the network, can write the files there too. For full protection keep it on ext4, XFS, Btrfs or ZFS.",
     "no_drives": "/dev/disk/by-id lists no drive: the drives cannot be found. Give the container /dev "
     "(privileged: true, or a /dev:/dev volume).",
     "drive_not_readable": "{drive} cannot be opened ({error}): its temperature and SMART data cannot be read. "
@@ -160,13 +163,15 @@ def startup_checks(
     load_modules: bool,
     time_zone: str = "",
     euid: int | None = None,
+    gateway: WebUser | None = None,
 ) -> list[Problem]:
     """Every problem found, as {code, params}. Blocking: files of /dev, /sys, /proc and /config.
 
     programs maps each program (hddfancontrol, hd-idle, smartctl, and
     sensors-detect and modprobe with load_modules) to its path or name in
-    PATH; time_zone is the variable TZ. Without root, the capabilities and
-    the fans are not looked at: not_root says it all.
+    PATH; time_zone is the variable TZ; gateway is the user of the gateway,
+    if one runs. Without root, the capabilities and the fans are not looked
+    at: not_root says it all.
     """
     euid = os.geteuid() if euid is None else euid
     problems: list[Problem] = []
@@ -174,6 +179,8 @@ def startup_checks(
         problems.append(_problem("not_root", uid=euid))
     if (found := config_problem(config_dir)) is not None:
         problems.append(found)
+    if gateway is not None and config_open(config_dir, gateway):
+        problems.append(_problem("config_open", path=config_dir))
     problems += _drives(hardware, settings)
     if euid == 0:
         if (found := _capabilities(hardware, load_modules)) is not None:
@@ -203,10 +210,11 @@ def run_checks(
     programs: Mapping[str, str],
     load_modules: bool,
     time_zone: str = "",
+    gateway: WebUser | None = None,
 ) -> list[Problem]:
     """startup_checks, each problem logged as a WARNING with log(text); a check that fails is logged, never raised. Blocking."""
     try:
-        problems = startup_checks(config_dir, hardware, settings, programs, load_modules, time_zone)
+        problems = startup_checks(config_dir, hardware, settings, programs, load_modules, time_zone, gateway=gateway)
     except Exception as err:  # the checks only report: they must never stop the start
         log(f"WARNING: the startup checks failed: {err!r}")
         return []

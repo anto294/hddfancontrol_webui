@@ -475,6 +475,7 @@
   "drive.archived_back": "Es ist wieder auf dem Host",
   "check.not_root": "Die Weboberfläche läuft als Benutzer {uid}, nicht als root: Sie kann weder die Lüfter steuern noch SMART-Daten auslesen. Starte sie als root.",
   "check.config_not_writable": "{path} ist nicht beschreibbar ({error}): Einstellungen, Namen und Verlauf werden nicht gespeichert, und die Lüfter laufen mit voller Drehzahl, weil auch die Laufwerkstemperaturen dort protokolliert werden. Schaffe Platz auf dem Laufwerk oder binde dort ein beschreibbares Volume ein.",
+  "check.config_open": "{path} liegt auf einem Dateisystem ohne Zugriffsrechte (etwa einer Windows-Freigabe oder einem FAT-Laufwerk). Die Dateien dort sind daher nicht vor dem Webserver geschützt, dem Teil des Programms, der aus dem Netzwerk erreichbar ist. Die Lüfter werden normal gesteuert. Für vollen Schutz lege {path} auf ext4, XFS, Btrfs oder ZFS.",
   "check.no_drives": "In /dev/disk/by-id ist kein Laufwerk aufgeführt, daher werden keine Laufwerke gefunden. Reiche /dev an den Container durch (privileged: true oder ein Volume /dev:/dev).",
   "check.drive_not_readable": "{drive} lässt sich nicht öffnen ({error}): Temperatur und SMART-Daten können nicht gelesen werden. Reiche das Gerät an den Container durch (privileged: true).",
   "check.pwm_not_writable": "{path} ist nicht beschreibbar: Dieser Lüfter kann nicht gesteuert werden. Starte den Container mit privileged: true.",
