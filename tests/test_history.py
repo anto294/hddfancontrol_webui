@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import contextlib
+import math
 import random
+import shutil
 import sqlite3
 import threading
 import time
@@ -15,7 +17,7 @@ import pytest
 
 from hddfancontrol_webui import history as history_module
 from hddfancontrol_webui.const import HISTORY_MAX_POINTS
-from hddfancontrol_webui.history import PATIENCE_S, WAITING_MAX, History
+from hddfancontrol_webui.history import MEND_PAUSE_S, PATIENCE_S, WAITING_MAX, History
 
 NOW = 1_800_000_000
 
@@ -322,9 +324,9 @@ def test_only_a_file_that_is_no_history_is_set_aside(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int | None, aside: bool
 ) -> None:
     """A disk that is full or read only at the start says nothing of the history: it stays, and goes on when there is room."""
-    path = tmp_path / "history.db"
+    path, now = tmp_path / "history.db", int(time.time()) // 6 * 6  # the chart of an hour has a point every 6 seconds
     before = History(path)
-    before.record(1000, [("temp", "a", 40.0)])
+    before.record(now - 12, [("temp", "a", 40.0)])
     before.close()
     connect, tries = sqlite3.connect, []
 
@@ -339,11 +341,197 @@ def test_only_a_file_that_is_no_history_is_set_aside(
 
     monkeypatch.setattr(history_module.sqlite3, "connect", refusing)
     history = History(path)
-    assert len(tries) == (2 if aside else 1)  # a new one at once, or none for now
-    history.record(1010, [("temp", "a", 42.0)])  # a series that the file has already
-    points = [point for series in history.query(1, now=1010)["series"] for point in series["points"]]
-    assert points == ([[1008, 42.0]] if aside else [[996, 40.0], [1008, 42.0]])
+    new_one = [True, True, False]  # the file, a new one at once, and what can be read of the old one
+    assert [str(args[0]) == str(path) for args in tries] == (new_one if aside else [True])
+    history.record(now, [("temp", "a", 42.0)])  # a series that the file has already
+    points = [point for series in history.query(1, now=now)["series"] for point in series["points"]]
+    assert points == ([[now, 42.0]] if aside else [[now - 12, 40.0], [now, 42.0]])
     assert bool([file for file in tmp_path.iterdir() if ".corrupt-" in file.name]) is aside
+    history.flush()  # what could be read of the old one is there again
+    points = [point for series in history.query(1, now=now)["series"] for point in series["points"]]
+    assert points == [[now - 12, 40.0], [now, 42.0]]
+    history.close()
+
+
+# ---------------------------
+#   a_history
+# ---------------------------
+def a_history(path: Path, days: int = 3) -> dict[tuple[str, str], int]:
+    """A database with samples of 12 series every 5 minutes until now, SMART data and notes; how many samples each has."""
+    history, now = History(path), int(time.time())
+    names = [("temp", f"/dev/disk/by-id/wwn-{n}") for n in range(8)] + [
+        ("rpm", f"/sys/class/hwmon/hwmon2/pwm{n}") for n in range(4)
+    ]
+    for look in range(days * 288):
+        history.record(now - days * 86400 + 300 * look, [(kind, name, 30.0 + look % 20) for kind, name in names])
+        if look % 200 == 0:
+            history.flush()
+    for n in range(8):
+        history.save_smart(f"/dev/disk/by-id/wwn-{n}", {"status": "ok", "model": "M" * 300})
+        history.record_smart(f"/dev/disk/by-id/wwn-{n}", {"power_on_hours": 100.0 + n}, now)
+        history.save_note(f"smart:/dev/disk/by-id/wwn-{n}", "{}")
+    history.set_meta("summary_last", "0 9 * * 1|1000")
+    history.archive("/dev/disk/by-id/wwn-old", 1000)
+    history.close()
+    return dict.fromkeys(names, days * 288)
+
+
+# ---------------------------
+#   samples_of
+# ---------------------------
+def samples_of(history: History) -> dict[tuple[str, str], int]:
+    """How many samples each series has."""
+    query = "SELECT kind, name, COUNT(*) FROM samples JOIN series ON series.id = series GROUP BY series"
+    return {(kind, name): count for kind, name, count in history._db.execute(query)}
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_a_damaged_page_costs_only_what_it_held(tmp_path: Path, seed: int, caplog: pytest.LogCaptureFixture) -> None:
+    """With one the charts and the purge failed for good. What can be read goes on in a new database, and all works again."""
+    path, chance = tmp_path / "history.db", random.Random(seed)
+    before = a_history(path)
+    page = chance.randrange(2, path.stat().st_size // 4096)  # not the first two: without them it is no database at all
+    with path.open("r+b") as file:
+        file.seek(page * 4096)
+        file.write(chance.randbytes(4096) if seed % 2 else bytes(4096))
+    history, now = History(path), int(time.time())
+    for _ in range(2):  # whatever comes upon it first; then the next look of the monitor
+        history.record(now, [("temp", "/dev/disk/by-id/wwn-0", 50.0)])
+        history.flush()
+        assert len(history.query(24 * 4, now=now)["series"]) >= 1 and len(history.smart()) >= 1 and history.notes()
+        history.purge(30, now=now)
+    after = samples_of(history)
+    # A page holds up to a day of a series here: that of another table costs no sample, one between the pages a little more.
+    lost = {name: count - after.get(name, 0) for name, count in before.items() if count - after.get(name, 0) > 1}
+    assert len(lost) <= 1 and sum(lost.values()) <= 600, lost
+    assert history.behind is False and history.get_meta("aside") is None
+    charts = {series["name"]: series["points"] for series in history.query(1, now=now)["series"]}
+    assert charts["/dev/disk/by-id/wwn-0"][-1][1] == 50.0
+    asides = [file.name for file in tmp_path.iterdir() if ".corrupt-" in file.name]
+    assert len(asides) == caplog.text.count("set aside as") <= 1  # none when nothing had to read that page
+    history.close()
+
+
+def test_a_few_changed_bytes_do_no_harm(tmp_path: Path) -> None:
+    """SQLite does not see them within a page: one drive without SMART data for now, and no chart that fails for a sample."""
+    path, now = tmp_path / "history.db", int(time.time())
+    history = History(path)
+    for n in range(3):
+        history.save_smart(f"/dev/{n}", {"status": "ok"})
+    history._db.execute("UPDATE smart SET data = '{\"status\": \"o' WHERE device = '/dev/1'")
+    assert sorted(history.smart()) == ["/dev/0", "/dev/2"]
+    history.record(now - 60, [("temp", "sda", 40.0)])
+    history.record(now, [("temp", "sda", 41.0)])
+    history.flush()
+    odd = [(now - 50, "text"), (now - 40, float("inf")), (now - 30, -1e300), (now + 10**9, 40.0), (5, 40.0), ("x", 40.0)]
+    history._db.executemany("INSERT INTO samples (series, ts, value) VALUES (1, ?, ?)", odd)
+    history._db.execute("INSERT INTO alert_notes (key, signature, ts) VALUES ('n', CAST(X'FFFE41' AS TEXT), 1)")
+    history.save_note("sound", "x")
+    assert history.notes() == {"sound": "x"} and history.behind  # a text that is none any more: set aside
+    history.flush()
+    assert history.query(24 * 365, now=now, max_points=10**8)["series"][0]["points"] == [[now - 60, 40.0], [now, 41.0]]
+    assert samples_of(history) == {("temp", "sda"): 2}
+    history.close()
+    with pytest.raises(sqlite3.ProgrammingError):  # closed is not damaged
+        history.notes()
+    assert len(list(tmp_path.glob("*.corrupt-*"))) == 1
+
+
+def test_a_damaged_database_is_mended_once_a_day(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """On a disk that goes bad each time would add a copy; and without room for one, the file stays as it is."""
+    path = tmp_path / "history.db"
+    a_history(path, days=1)
+    history = History(path)
+
+    def damaged(*_: Any) -> None:
+        error = sqlite3.DatabaseError("database disk image is malformed")
+        error.sqlite_errorcode = sqlite3.SQLITE_CORRUPT
+        raise error
+
+    usage = shutil.disk_usage(tmp_path)
+    monkeypatch.setattr(history, "_up_to_date", damaged)
+    with monkeypatch.context() as patch:
+        patch.setattr(history_module.shutil, "disk_usage", lambda _: usage._replace(free=1000))
+        with pytest.raises(sqlite3.DatabaseError, match="malformed"):
+            history.stats(0)
+    assert len(list(tmp_path.glob("*.corrupt-*"))) == 0
+    history._mended_at = -math.inf
+    for _ in range(3):
+        with pytest.raises(sqlite3.DatabaseError, match="malformed"):
+            history.stats(0)
+    assert len(list(tmp_path.glob("*.corrupt-*"))) == 1 and history.behind
+    history._mended_at -= MEND_PAUSE_S
+    monkeypatch.setattr(history_module.time, "strftime", lambda _: "tomorrow")
+    with pytest.raises(sqlite3.DatabaseError, match="malformed"):
+        history.stats(0)
+    assert len(list(tmp_path.glob("*.corrupt-*"))) == 2
+    history.close()  # the stop never begins such a work
+
+
+@pytest.mark.parametrize(
+    ("code", "mended"),
+    [
+        (sqlite3.SQLITE_CORRUPT, True),
+        (sqlite3.SQLITE_CORRUPT_INDEX, True),
+        (sqlite3.SQLITE_NOTADB, True),
+        (sqlite3.SQLITE_IOERR_READ, True),  # ZFS and Btrfs, for a block whose checksum is wrong
+        (sqlite3.SQLITE_IOERR_WRITE, False),
+        (sqlite3.SQLITE_IOERR_FSYNC, False),
+        (sqlite3.SQLITE_FULL, False),
+        (sqlite3.SQLITE_BUSY, False),
+        (sqlite3.SQLITE_CONSTRAINT, False),
+    ],
+)
+def test_only_what_says_that_the_file_is_damaged_is_mended(tmp_path: Path, code: int, mended: bool) -> None:
+    """A disk that is full, or that fails to write now, has a sound history: it must not be set aside for that."""
+    history = History(tmp_path / "history.db")
+    history.save_note("a", "b")
+    error = sqlite3.DatabaseError("made up")
+    error.sqlite_errorcode = code
+    assert history._disk.call(lambda: history._mend(error)) is mended
+    assert bool(list(tmp_path.glob("*.corrupt-*"))) is mended and history.notes() == {"a": "b"}
+    history.close()
+
+
+def test_a_taking_over_that_was_cut_short_goes_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The web UI stops in the middle, or the disk fills up: the next run, or a later look, brings the rest."""
+    path = tmp_path / "history.db"
+    before = a_history(path, days=1)
+    with path.open("r+b") as file:  # the schema is gone: noticed at the start, and nothing of it can be read
+        file.write(bytes(100))
+    history = History(path)
+    assert history.notes() == {} and history.behind
+    history.flush()
+    assert samples_of(history) == {} and not history.behind
+    history.close()
+
+    path = tmp_path / "again" / "history.db"
+    a_history(path, days=1)
+    history = History(path)
+    take, taken = history._take_series, []
+
+    def cut(*args: Any) -> int:
+        if len(taken) == 3:
+            raise sqlite3.OperationalError("database or disk is full")
+        taken.append(take(*args))
+        return taken[-1]
+
+    error = sqlite3.DatabaseError("database disk image is malformed")
+    error.sqlite_errorcode = sqlite3.SQLITE_CORRUPT
+    assert history._disk.call(lambda: history._mend(error))
+    assert len(history.notes()) == 8 and len(history.smart()) == 8 and "/dev/disk/by-id/wwn-old" in history.archived()
+    assert history.get_meta("summary_last") == "0 9 * * 1|1000" and history.get_meta("aside") is not None
+    monkeypatch.setattr(history, "_take_series", cut)
+    with pytest.raises(sqlite3.OperationalError, match="full"):
+        history.flush()
+    assert len(samples_of(history)) == 3 and not history.behind  # not at every look: it begins anew each time
+    history.flush()
+    history.save_note("new", "since")
+    history.close()
+    history = History(path)
+    assert history.behind and history.notes()["new"] == "since"
+    history.flush()
+    assert samples_of(history) == before and history.get_meta("aside") is None
     history.close()
 
 

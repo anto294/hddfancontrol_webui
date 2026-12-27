@@ -284,7 +284,8 @@ class Monitor:
         if fans:
             self.history.record(int(time.time()), fans)
         now = time.monotonic()
-        if now - self._written_at >= self._settings().history_write_s - RECORD_PERIOD / 2:  # the look nearest to it
+        due = now - self._written_at >= self._settings().history_write_s - RECORD_PERIOD / 2  # the look nearest to it
+        if due or self.history.behind:
             self.history.flush()
             self._written_at = now
         return len(values) + len(fans)

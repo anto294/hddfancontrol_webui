@@ -99,6 +99,8 @@ def test_the_history_is_written_as_often_as_the_settings_say(
     assert looks(12, 300) == [10, 11, 12]
     full["disk"] = False
     assert looks(12, 300) == [1, 11]
+    monitor.history._aside = tmp_path / "history.db.corrupt-1"  # samples of a damaged file to take over: they do not wait
+    assert looks(3, 3600) == [1]
     rpm = next(
         series
         for series in monitor.history.query(24, now=30 * clock["look"], max_points=10**6)["series"]

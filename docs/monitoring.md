@@ -44,14 +44,28 @@ to drop, because `history_days` was made shorter, `purge` takes a day of samples
 time, and nobody waits for the end of it.
 
 At the start a file that is no history (damaged, no database, or with other tables:
-`_NOT_A_HISTORY`) is set aside as `history.db.corrupt-<time>`, and a new one is started.
+`_NOT_A_HISTORY`) is set aside as `history.db.corrupt-<time>`, and a new one is started, with
+what can still be read of it.
 One that only cannot be opened then stays where it is: its disk is full or read only, or
 another program has it. The web UI starts without the history, and each use tries to open
 it again (`History._db`). The notes on alerts and the starts of the runs before are read as
 soon as they can be (`Alerts._recall`); until then what was taken note of shows again.
 
+A part of the file may be damaged and the rest be fine: a block that the disk lost, a power cut.
+One such page out of hundreds was enough for every chart that reaches it to fail, and for the
+purge, so that the file grew for ever. Whoever comes upon it now (`_is_damage`: SQLite finds no
+sense in a page, or the disk cannot read it, which is what ZFS and Btrfs say of a block with a
+wrong checksum) has the database mended (`_mend`). The file is set aside as above, a new one
+goes on at once with the small tables, among them the notes on the alerts, and the next `flush`
+brings the samples, as far as they can be read (`_take_over`): past a damaged page it goes on a
+little later, then twice as far each time. A damaged page costs a few hours of one series. The
+samples of a year take a minute or so, more on a slow disk, during which the page says that the
+history cannot be read; a stop in the middle is made up for by the next run (`ASIDE_KEY` in
+`meta`). Not more than once a day (`MEND_PAUSE_S`), since each time leaves a copy, and not
+without room for one: then the history stays as it is, with the error in the log.
+
 While the web UI runs, a database that cannot be used (its disk does not answer or is
-full, the file was damaged since) takes only the history away. The error is logged once,
+full, the file is damaged and cannot be mended) takes only the history away. The error is logged once,
 until it works again. The alerts go by the temperature log, by the fans as they are read
 at that moment and by the SMART data read last (`Monitor.smart`), and so does
 `GET /metrics`; the page says that the history cannot be read. The drives are read at the

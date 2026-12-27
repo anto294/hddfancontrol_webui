@@ -79,6 +79,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   fans are at full speed; the **Drives** and **History** tabs went on loading for ever.
   Now only the history is missing until the disk is back, and the page says so. The same
   holds for a database that is damaged while the web UI runs.
+- **A history that is damaged in one place mends itself.** After a power cut or a bad block the
+  charts could fail for good, and the old samples were not deleted any more, until you removed
+  the file by hand with all that it held. Now what can still be read, nearly all of it as a
+  rule, goes on in a new file within minutes, and the old one stays next to it as
+  `history.db.corrupt-…`: delete it when you like.
 - **A drive that begins to fail raises its alert also when `/config` is full.** The
   first SMART reading that could not be saved ended the round: the other drives were not
   read, and neither the alerts nor the page knew of anything new.
