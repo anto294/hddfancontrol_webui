@@ -29,6 +29,7 @@ import pytest
 from conftest import ScriptMaker
 
 from hddfancontrol_webui.history import History
+from hddfancontrol_webui.storage import _in_memory
 
 DRIVE = "/dev/disk/by-id/ata-ST4000VN006-3CW104_ZW627CWW"
 PWM1 = "/sys/class/hwmon/hwmon2/pwm1"
@@ -163,6 +164,15 @@ def still_running(folder: Path) -> list[str]:
         with contextlib.suppress(OSError):  # it has ended meanwhile
             found.append(process.read_text(errors="replace").replace("\0", " "))
     return [line for line in found if f"{folder}/bin/" in line]
+
+
+def temperature_log(folder: Path) -> Path | None:
+    """The file that the hddfancontrol of make_script was told to write, once it has."""
+    for line in still_running(folder):
+        if " --temp-log " in line:
+            path = Path(line.split(" --temp-log ")[1].split(" ")[0])
+            return path if path.exists() else None
+    return None
 
 
 # Asks the core for something and expects this status, as the gateway does: ask(method, url, body, status).
@@ -386,8 +396,8 @@ async def test_the_temperature_log_leaves_config(
     (tmp_path / "config/settings.json").write_text(json.dumps(SETTINGS))
     fan = fake_sys / "class/hwmon/hwmon2/pwm1"
     async with running_core(tmp_path, make_script, short_path) as (_ask, log, _core):
-        temps = await until(lambda: next(short_path.glob("*/temps.jsonl"), None))
-        assert stat.S_IMODE(temps.parent.stat().st_mode) == 0o700
+        temps = await until(lambda: temperature_log(tmp_path))  # not in short_path where /tmp is on a disk, as on GitHub
+        assert _in_memory(str(temps.parent)) and stat.S_IMODE(temps.parent.stat().st_mode) == 0o700
         await until(lambda: "Deleted 2 temperature logs in " in log.read_text())
         sizes = []
         for _ in range(60):
@@ -395,4 +405,4 @@ async def test_the_temperature_log_leaves_config(
             await asyncio.sleep(0.1)
         assert max(sizes) < 1500 and any(after < before for before, after in zip(sizes, sizes[1:], strict=False))
         assert 0 < speed(fan) < 255 and fan.with_name("pwm1_enable").read_text() == "1\n"
-    assert not (tmp_path / "config/templog").exists()
+    assert not (tmp_path / "config/templog").exists() and not temps.parent.exists()
