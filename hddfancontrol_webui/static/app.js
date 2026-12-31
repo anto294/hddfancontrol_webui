@@ -27,16 +27,17 @@ const state = {
   trend: new Map(),
   // The last SMART data, for the hints of the settings (recommended maximum).
   smartData: null,
-  // Where each drive sits in the case (drives.js).
+  // Where each drive sits in the case (drives.js); and whether that could not be read, and is to be asked for again.
   bays: null,
+  baysFailed: false,
   // Rates from the last two hardware snapshots: per kernel name {busy (0-1),
   // read and write (bytes/s)}, and the share of time the processors were busy.
   io: new Map(),
   cpuUsage: null,
   // The counters of the snapshot the rates were taken from.
   counters: null,
-  // How many SMART readings the last status counted, and whether it showed a sensor scan
-  // under way: both run in the background, and their end is seen in the status.
+  // How many SMART readings the last status counted (-1: the data could not be loaded since), and whether it showed a
+  // sensor scan under way: both run in the background, and their end is seen in the status.
   smartReadings: null,
   scanning: false,
 };
@@ -780,6 +781,10 @@ async function pollHardware() {
     if (state.tab === "overview") renderOverview();
     if (state.tab === "fans") renderFans();
     if (state.tab === "pwmtest") renderPwmTestList();
+    if (state.baysFailed) {
+      state.baysFailed = false;
+      loadBays();
+    }
   } catch {
     // The next poll tries again; pollStatus shows network problems.
   }

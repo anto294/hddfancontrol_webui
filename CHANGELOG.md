@@ -33,6 +33,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **With `LEAVE_OUT_DEAD_DRIVES=true`, a drive that works is not taken for dead** when
   hddfancontrol, which could not start for another reason, can again just while the drives are
   asked one by one. It was not measured for ten minutes then, and you got an alert for it.
+- **The bay map is safe from a page that could not read it.** When the web UI did not answer for a
+  moment just as its page was opened, the map looked empty, and saved from there it was. And the
+  data of a SMART reading that did not reach the page are asked for again.
 - **Archiving, restoring or deleting a drive while settings are being saved** no longer brings the
   list of monitored drives back to the one of before.
 - **No drive keeps the others from their SMART self-tests.** An answer of one that the web UI does

@@ -1061,6 +1061,64 @@ process.stdout.write(JSON.stringify(seen));
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_what_could_not_be_loaded_is_asked_for_again() -> None:
+    """A map of the bays that could not be read was an empty one for the page, and a save put that in its place.
+
+    And SMART data that did not come after a reading waited for the next one, hours later.
+    """
+    page = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert '<details id="bay-edit" hidden>' in page  # until the map is there
+    program = page_source() + """
+const map = { rows: 1, cols: 2, slots: ["/dev/disk/by-id/ata-A", ""] };
+const fails = new Set(["/api/bays", "/api/smart"]); let asked = [];
+globalThis.api = async (method, path) => {
+  asked.push(path);
+  if (fails.has(path)) throw Object.assign(new Error("history_unavailable"), { data: { error: "history_unavailable" } });
+  return { "/api/bays": map, "/api/smart": {}, "/api/drives/archived": {} }[path] || state.hardware;
+};
+const banners = [];
+globalThis.alertBanner = (text, key) => banners.push(key);
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+const status = async (readings) => {
+  asked = [];
+  state.status = { smart_refreshing: false, smart_readings: readings, latest: null };
+  renderSmartState();
+  await settle();
+  return asked.filter((path) => path === "/api/smart").length;
+};
+(async () => {
+  $("bay-edit").hidden = true;
+  state.tab = "fans";
+  await loadBays();
+  const out = [state.bays, $("bay-edit").hidden];
+  await pollHardware();  // it cannot be had yet
+  await settle();
+  fails.delete("/api/bays");
+  await pollHardware();
+  await settle();
+  out.push(state.bays, $("bay-edit").hidden, $("bay-cols").value);
+  asked = [];
+  await pollHardware();
+  out.push(asked);
+  // The SMART data for the bays did not come: at each status, until they are there; without a word while no tab shows them.
+  out.push([await status(4), await status(4)], banners.length);
+  state.tab = "smart";
+  await status(4);
+  out.push([...banners]);
+  fails.clear();
+  out.push([await status(4), await status(4), await status(5), await status(5)]);
+  process.stdout.write(JSON.stringify(out));
+})();
+"""
+    before, hidden, bays, still_hidden, cols, asked, failing, silent, told, loads = run_node(program)
+    assert (before, hidden) == (None, True)
+    assert (bays["slots"], still_hidden, cols) == (["/dev/disk/by-id/ata-A", ""], False, 2)
+    assert asked == ["/api/hardware"]  # the map is asked for no more
+    assert (failing, silent, told) == ([1, 1], 0, ["smart"])
+    assert loads == [1, 0, 1, 0]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
 @pytest.mark.parametrize(
     ("lang", "windows"),
     [

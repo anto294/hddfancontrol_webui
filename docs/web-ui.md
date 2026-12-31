@@ -233,6 +233,11 @@ which goes 5 °C under it.
 Names (`labels.json`) and the bay map (`bays.json`) are saved on their own endpoints and
 never restart fan control.
 
+What could not be loaded is not empty, nor loaded: the page asks for it again. The settings and
+the names at the next status (`followSettings`), and so the SMART data (`smartReadings` is -1
+then); the bay map with the next snapshot of the hardware (`baysFailed`), and its editor stays
+hidden until it is there, since a save would put an empty map in the place of the real one.
+
 A tile of the bay map (up to 12 in a row) holds the drawing of its drive and the text beside
 it, or under it where it is too narrow for both: the text wraps by itself (`.bay-text`,
 `flex: 1 1 4.4em`), whatever the number of columns and the width of the screen. No tile gets

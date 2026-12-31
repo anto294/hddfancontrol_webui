@@ -373,7 +373,9 @@ async function loadSmart() {
     renderSmart(smart);
     renderArchived(archived);
   } catch (error) {
-    if (error.data !== undefined) alertBanner(errorText(error), "smart"); // without any answer, pollStatus says so
+    state.smartReadings = -1; // renderSmartState asks again at the next status
+    // Without any answer, pollStatus says so.
+    if (error.data !== undefined && state.tab === "smart") alertBanner(errorText(error), "smart");
   }
 }
 
@@ -799,24 +801,31 @@ async function saveBays() {
   }
 }
 
+// The map that the server keeps. One that cannot be read now is not an empty one, which a save would put in its place:
+// its editor is hidden until it is there, and pollHardware asks again.
 async function loadBays() {
   try {
     state.bays = await api("GET", "/api/bays");
   } catch {
-    state.bays = { rows: 0, cols: 0, slots: [] };
+    state.baysFailed = true;
+    return;
   }
+  $("bay-edit").hidden = false;
   // The last SMART data the server keeps (nothing is read from the drives):
   // the bays show the temperature of drives that are only monitored, and SMART problems.
   if (state.bays.slots.some(Boolean) && !state.smartData) {
     try {
       state.smartData = await api("GET", "/api/smart");
     } catch {
-      // The bays show without it.
+      state.smartReadings = -1; // the bays show without it, until renderSmartState has it
     }
   }
   $("bay-rows").value = state.bays.rows || "";
   $("bay-cols").value = state.bays.cols || "";
   renderBays();
+  // An editor that is open (a drive was deleted) still has the map of before, and would save it.
+  $("bay-editor").replaceChildren();
+  if ($("bay-edit").open) renderBayEditor();
 }
 
 document.addEventListener("DOMContentLoaded", () => {
