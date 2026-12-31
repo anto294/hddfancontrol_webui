@@ -101,7 +101,9 @@ The gateway's middlewares run in this order:
    turns off. `LoginLimiter` refuses
    an address after 10 failures in 15 minutes (`LOGIN_MAX_FAILURES`, `LOGIN_WINDOW`) and
    allows one check at a time per address, which the requests that come meanwhile with the
-   same HTTP Basic credentials share (`_basic_right`). An IPv6 /64 that sent as many is only slowed
+   same HTTP Basic credentials share (`_basic_right`). A program that goes on with the password
+   of before makes one guess, however often: it counts once (`repeated`,
+   [why](decisions.md#security)). An IPv6 /64 that sent as many is only slowed
    down (every address of it waits 2 s, doubled for every 10 more failures, at most
    30 s): a LAN often shares one /64, and a host that takes a new address for each try
    still cannot guess at full speed. The clients behind one trusted proxy are slowed down
@@ -224,6 +226,11 @@ password of HTTP Basic with any username. It only reads: any request but a GET g
 guesses it, and shown only when it is made. A new password does not end it: a new token does, or
 **Delete it**. The core is told that the request is a program's (`X-Webui-Program`): it is no open
 page, and does not keep manual control alive.
+
+A program that goes on with an old one gets 401, and the log says so, once an hour for each
+address. It is no wrong password, and does not count as one (`AccessToken.tried`,
+[why](decisions.md#security)). An `Authorization` that is neither a token nor HTTP Basic, such as
+the `Negotiate` that a proxy may pass on, is let alone, as if it were not there.
 
 ### A login that nobody can pass
 

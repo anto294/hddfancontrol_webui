@@ -26,6 +26,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import time
 from collections.abc import Mapping
@@ -37,8 +38,9 @@ from .storage import write_atomic
 
 AUTH_FILE = "auth.json"
 ACCESS_FILE = "token.json"
-# What an access token begins with, for whoever finds one to know what it is.
+# What an access token begins with, for whoever finds one to know what it is; and the whole of it (AccessToken.make).
 ACCESS_PREFIX = "hfc_"
+_ACCESS_TOKEN = re.compile(ACCESS_PREFIX + r"[\w-]{43}", re.ASCII)
 # The cookie of a session over HTTPS, and over plain HTTP. One name would not do for both: a browser that has the first,
 # which is Secure, refuses another of its name from plain HTTP, and a login there would never last.
 SECURE_COOKIE = "__Host-hfc_session"
@@ -131,15 +133,24 @@ class AccessToken:
         self.path.unlink(missing_ok=True)
         self._data = None
 
+    @staticmethod
+    def _given(header: str) -> str:
+        """What an Authorization header has as the token: all of Bearer, or the password of Basic, for what knows no other."""
+        if header.startswith("Bearer "):
+            return header[7:].strip()
+        return (basic_text(header) or "").partition(":")[2]
+
+    @classmethod
+    def tried(cls, header: str) -> bool:
+        """Whether what an Authorization header has is a token, right or wrong, and no password."""
+        return header.startswith("Bearer ") or _ACCESS_TOKEN.fullmatch(cls._given(header)) is not None
+
     def check(self, header: str) -> bool:
-        """Whether an Authorization header has the token: as Bearer, or as the password of Basic for what knows no other."""
+        """Whether an Authorization header has the token."""
         if self._data is None:
             return False
-        if header.startswith("Bearer "):
-            given = header[7:].strip()
-        else:
-            given = (basic_text(header) or "").partition(":")[2]
-        return hmac.compare_digest(hashlib.sha256(given.encode(errors="replace")).hexdigest(), self._data["hash"])
+        given = self._given(header).encode(errors="replace")
+        return hmac.compare_digest(hashlib.sha256(given).hexdigest(), self._data["hash"])
 
 
 # ---------------------------

@@ -236,7 +236,7 @@ The web UI fits a phone screen, and can go on its home screen as an app: in Safa
 
 ## Prometheus and Grafana
 
-`/metrics` gives the state in the Prometheus text format: drive temperatures (and whether each drive sleeps), PWM and RPM of every fan, the speed fan control asks of each chosen fan, SMART state and warnings, alerts in force by kind, and whether the fans run at full speed for safety. Make an access token for it in the **Security** tab: it only reads, and works with the two-factor login too.
+`/metrics` gives the state in the Prometheus text format: drive temperatures (and whether each drive sleeps), PWM and RPM of every fan, the speed fan control asks of each chosen fan, SMART state and warnings, alerts in force by kind, and whether the fans run at full speed for safety. Make an access token for it in the **Security** tab: it only reads, and works with the two-factor login too. A new token ends the one before: the log says `Wrong access token` while a program still uses that one.
 
 ```yaml
 scrape_configs:

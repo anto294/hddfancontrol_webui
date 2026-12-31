@@ -1185,6 +1185,19 @@ were right. It would save the 50 ms of each check too, but keep in memory a quic
 password, from which it can be guessed. A program that asks often has the access token, which
 needs no such check. (2027-01-01)
 
+**A program with the token or the password of before keeps nobody from logging in.** The owner makes
+a new token, or changes the password, and forgets one program, which goes on with the old one every
+15 seconds. Each of its requests counted as a wrong password: ten of them, and its address was
+blocked, again and again for as long as it ran. That is the address of the owner too, on the same
+computer, and of everybody behind a reverse proxy that is not in `WEBUI_TRUSTED_PROXIES`. The limit
+is there against guessing, and that is none. Nobody guesses the 256 random bits of a token, so a
+wrong one never counts; the log had called it "HTTP Basic credentials". The same wrong password from
+the same address says nothing new to whoever guesses, so it counts once (`LoginLimiter.repeated`,
+with the last ten of each address, as hashes under a key of the run); it is checked anew every time,
+since it may be right by now. Only for programs: whoever types a password in the login form does not
+do so all day. As the password of HTTP Basic a token is known by its shape, `hfc_` and 43 characters,
+and looked at as a password all the same, should it be one. (2027-01-01)
+
 **The self-signed certificate lasts ten years** (`CERT_DAYS`). Why: with each new one every
 browser warns again. Apple wants 825 days at most, but its systems do not check that of a
 certificate that the user has trusted, and of any other they add it to the reasons of a warning

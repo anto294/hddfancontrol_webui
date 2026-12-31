@@ -662,15 +662,89 @@ async def test_basic_auth_and_metrics(make_gateway: GatewayMaker, monkeypatch: p
     """Scripts and Prometheus send Basic credentials; wrong ones count as wrong logins."""
     gw = await make_gateway(CREDENTIALS)
     good = "Basic " + base64.b64encode(b"anto:a-long-password").decode()
-    bad = "Basic " + base64.b64encode(b"anto:x").decode()
+    bad, worse, worst = ("Basic " + base64.b64encode(f"anto:{x}".encode()).decode() for x in "xyz")
     assert (await gw.client.get("/metrics")).status == 401
     assert (await gw.client.get("/metrics", headers={"Authorization": good})).status == 200
     monkeypatch.setattr(gw.client.app[LOGINS], "_max", 2)
-    for header, status in ((bad, 401), (good, 200), (bad, 401), (good, 200)):  # a right one resets the count
+    for header, status in ((bad, 401), (good, 200), (worse, 401), (good, 200)):  # a right one resets the count
         assert (await gw.client.get("/api/status", headers={"Authorization": header})).status == status
-    for _ in range(2):
-        assert (await gw.client.get("/api/status", headers={"Authorization": bad})).status == 401
+    for header in (worst, "Basic !"):
+        assert (await gw.client.get("/api/status", headers={"Authorization": header})).status == 401
     assert (await gw.client.get("/metrics", headers={"Authorization": good})).status == 429
+
+
+async def test_an_old_token_keeps_nobody_from_logging_in(make_gateway: GatewayMaker, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A program goes on with the token of before: ten times, and its address, that of a proxy too, was blocked for its owner."""
+    gw = await make_gateway(CREDENTIALS)
+    client, limiter = gw.client, gw.client.app[LOGINS]
+    monkeypatch.setattr(gateway_module, "AUTH_FAILURE_DELAY", 0)
+    monkeypatch.setattr(limiter, "_max", 2)
+    await said(client.post("/api/login", json=GOOD, headers=FETCH))
+    current = {"current": GOOD["password"]}
+    old, new = [(await said(client.post("/api/auth/token", json=current, headers=FETCH)))["token"] for _ in range(2)]
+    client.session.cookie_jar.clear()
+    gw.lines.clear()
+
+    def basic(text: str) -> str:
+        return "Basic " + base64.b64encode(text.encode()).decode()
+
+    assert (await client.get("/metrics", headers={"Authorization": f"Bearer {new}"})).status == 200
+    # As Bearer, as the password of what knows no other, and what a proxy has for itself.
+    for header in (f"Bearer {old}", basic(f"x:{old}"), "Negotiate YII", "Bearer eyJhbGciOiJSUzI1NiJ9.e30.x"):
+        for _ in range(3):
+            assert await said(client.get("/api/status", headers={"Authorization": header}), 401) == "unauthorized"
+    assert limiter._failures == {} and limiter._global == []
+    assert len(gw.lines) == 1 and "Wrong access token" in gw.lines[0]  # once an hour, not at every request
+    # Whatever has another shape is a password, and a wrong one counts.
+    for wrong in (old[:-1], f"{old}x", old.replace("hfc_", "hfd_")):
+        assert await said(client.get("/api/status", headers={"Authorization": basic(f"x:{wrong}")}), 401) == "unauthorized"
+        assert len(limiter._failures["127.0.0.1"]) == 1
+        limiter.succeeded("127.0.0.1")
+    assert await said(client.post("/api/login", json=GOOD, headers=FETCH)) == {"ok": True}
+
+
+async def test_a_program_with_the_old_password_keeps_nobody_from_logging_in(
+    make_gateway: GatewayMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It makes the same guess at every request: once, for whoever counts them. Another one is another guess."""
+    gw = await make_gateway(CREDENTIALS)
+    client, limiter = gw.client, gw.client.app[LOGINS]
+    monkeypatch.setattr(gateway_module, "AUTH_FAILURE_DELAY", 0)
+    monkeypatch.setattr(limiter, "_max", 3)
+    clock = {"now": time.monotonic()}
+    monkeypatch.setattr(gateway_module.time, "monotonic", lambda: clock["now"])
+
+    async def tried(password: str) -> int:
+        header = {"Authorization": "Basic " + base64.b64encode(f"anto:{password}".encode()).decode()}
+        return (await client.get("/api/status", headers=header)).status
+
+    def told() -> int:
+        return sum("Wrong HTTP Basic credentials" in line for line in gw.lines)
+
+    assert [await tried("the-old-one") for _ in range(6)] == [401] * 6
+    assert len(limiter._failures["127.0.0.1"]) == len(limiter._global) == told() == 1
+    await said(client.post("/api/login", json=GOOD, headers=FETCH))  # its owner, from the same address
+    client.session.cookie_jar.clear()
+    clock["now"] += 3601
+    assert [await tried("the-old-one") for _ in range(3)] == [401] * 3
+    assert told() == 2 and not limiter._recent("127.0.0.1", clock["now"])  # still there, and said once an hour
+    # Two programs with a password of before each, one after the other, are no guessers either.
+    assert [await tried(password) for password in ("older", "the-old-one") * 3] == [401] * 6
+    assert len(limiter._failures["127.0.0.1"]) == 1 and told() == 3
+    # Whoever tries other ones is stopped, also at one of them that was tried before.
+    assert [await tried(password) for password in ("a", "b", "c", "a", "a-long-password")] == [401, 401, 429, 429, 429]
+    assert await said(client.post("/api/login", json=GOOD, headers=FETCH), 429) == "too_many_attempts"
+
+
+def test_the_guesses_that_are_remembered_are_few(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Of many clients, and of each: a table that is full starts again, and a guess counts once more at worst."""
+    monkeypatch.setattr(gateway_module, "LOGIN_MAX_ADDRESSES", 2)
+    limiter = LoginLimiter(max_failures=2)
+    assert [limiter.repeated("a", guess) for guess in "xyxyzx"] == [False, False, True, True, False, False]
+    assert limiter.repeated("::ffff:10.0.0.1", "x") is False and limiter.repeated("10.0.0.1", "x") is True
+    assert limiter.repeated("a", "x") is True and limiter.repeated("c", "x") is False
+    assert limiter.repeated("a", "x") is False
+    assert limiter.repeated("a", "the-old-one") is False and "the-old-one" not in repr(vars(limiter))
 
 
 async def test_a_program_asks_for_several_things_at_once(make_gateway: GatewayMaker, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -938,13 +1012,17 @@ async def test_programs_and_the_two_factor_login(make_gateway: GatewayMaker, pho
             assert await said(client.request(method, url, json={}, headers={**headers, **FETCH}), 403) == "token_read_only"
         assert (await said(client.get("/api/auth", headers=headers)))["username"] == ""
     gateway.lines.clear()
-    for url in ("/metrics", "/api/status"):
+    for url in ("/metrics", "/api/status", "/api/hardware"):
         assert await said(client.get(url, headers=basic), 401) == "token_required"
     assert (
         await client.get("/", headers=basic, allow_redirects=False)
     ).status == 302  # a proxy may add credentials of its own
     assert len(gateway.lines) == 1 and "need the access token" in gateway.lines[0]
-    assert (await client.get("/metrics", headers={"Authorization": "Bearer nonsense"})).status == 401
+    # A token that is wrong is told so, and not that a token is needed.
+    old = ("Bearer nonsense", "Basic " + base64.b64encode(f"x:hfc_{'A' * 43}".encode()).decode())
+    for header in old:
+        assert await said(client.get("/metrics", headers={"Authorization": header}), 401) == "unauthorized"
+    assert len(gateway.lines) == 2 and "Wrong access token" in gateway.lines[1]
     # The core learns that it is no open page (manual control ends with the last one), and nothing else.
     seen = [record["headers"] for record in gateway.seen]
     assert all((HEADER_PROGRAM in headers) is (n >= pages) for n, headers in enumerate(seen))

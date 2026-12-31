@@ -39,6 +39,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **A program with the username and password can ask for several things at once.** Of the requests
   that came together only the first was answered, and the others got 429 `too_many_attempts`, with
   the right password. The access token never had this limit.
+- **A program that still has the old password, or an old access token, no longer blocks the logins
+  from its address.** Each of its requests counted as a guess. Ten of them, and nobody could log in
+  from there, or from anywhere behind the same reverse proxy, for as long as it went on. The log
+  says once an hour that its password, or its token, is wrong.
 - **A page left open shows what is there now.** Names given on another page, the bay map, and the
   drives and fan chips that came, went or changed place showed only once the page was loaded again,
   or hours later; an access token made elsewhere, once the **Security** tab was opened again. A

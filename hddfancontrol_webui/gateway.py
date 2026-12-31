@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -41,6 +42,7 @@ import signal
 import ssl
 import sys
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any, TypeVar
@@ -219,6 +221,9 @@ class LoginLimiter:
         self._global: list[float] = []
         # The clients with a password check waiting or running.
         self._busy: set[str] = set()
+        # The last wrong guesses of the programs of each client, as hashes under a key of this run (repeated).
+        self._guesses: dict[str, deque[bytes]] = {}
+        self._key = secrets.token_bytes(32)
 
     def begin(self, address: str) -> bool:
         """Start a password check of the client of address; False when it is blocked or has one under way."""
@@ -321,6 +326,24 @@ class LoginLimiter:
             if len(table) >= LOGIN_MAX_ADDRESSES:
                 return
         table.setdefault(key, []).append(now)
+
+    def repeated(self, address: str, guess: str) -> bool:
+        """Whether a wrong guess is one that a program of the client of address made already; it is one of them now.
+
+        A program goes on with the password of before, after a change, for
+        as long as nobody tells it the new one. It makes the same guess at
+        every request, which says nothing new to whoever guesses, and would
+        keep its address from logging in all the time.
+        """
+        client = self.client(address)
+        if client not in self._guesses and len(self._guesses) >= LOGIN_MAX_ADDRESSES:
+            self._guesses.clear()
+        known = self._guesses.setdefault(client, deque(maxlen=self._max))
+        digest = hashlib.blake2b(guess.encode(errors="replace"), key=self._key, digest_size=16).digest()
+        if digest in known:
+            return True
+        known.append(digest)
+        return False
 
     def succeeded(self, address: str) -> None:
         """Forget the failures of address after a right password; not those of its /64, which may hold a guesser."""
@@ -939,6 +962,12 @@ async def _basic_right(request: web.Request, header: str) -> bool | None:
     in for the first and refused for the others. Those that come with
     the same credentials while they are being checked wait for that
     check. It counts once, whoever waits for it, and nothing is kept.
+
+    A program that goes on with the password or the access token of
+    before is no guesser, and would keep its address, behind a reverse
+    proxy that of everybody, from logging in. So the same wrong password
+    counts once (LoginLimiter.repeated), and is told in the log once an
+    hour; a token never does, since nobody guesses 256 bits.
     """
     logins, checks = request.app[LOGINS], request.app[BASIC_CHECKS]
     address = request.remote or ""
@@ -953,9 +982,12 @@ async def _basic_right(request: web.Request, header: str) -> bool | None:
             return None
         if right:
             logins.succeeded(address)
-        else:
-            _failed_login(request, address)
-            _log(request, "Wrong HTTP Basic credentials")
+        elif not AccessToken.tried(header):
+            new = not logins.repeated(address, header)
+            if new:
+                _failed_login(request, address)
+            if first_this_hour(request.app[REFUSED], f"Basic of {request.remote}") or new:
+                _log(request, "Wrong HTTP Basic credentials")
         return bool(right)
 
     key = (logins.client(address), header)
@@ -996,13 +1028,17 @@ async def authentication(request: web.Request, handler: Handler) -> web.StreamRe
         if request.method not in ("GET", "HEAD"):
             return json_error(403, "token_read_only")
         return await handler(request)
-    if header and request.app[TWO_FACTOR].enabled:
+    wrong_token = AccessToken.tried(header)
+    if wrong_token and first_this_hour(request.app[REFUSED], f"token of {request.remote}"):
+        _log(request, "Wrong access token: it was replaced or deleted, or is not written right")
+    basic = header.startswith("Basic ")  # anything else is for somebody else, as what a proxy has for itself
+    if basic and request.app[TWO_FACTOR].enabled:
         # A password alone would be a way around the second step. Whether it is right is not told, nor looked at.
-        if program and first_this_hour(request.app[REFUSED], f"password of {request.remote}"):
-            _log(request, "HTTP Basic credentials refused: with the two-factor login programs need the access token")
-        if program:
+        if program and not wrong_token:
+            if first_this_hour(request.app[REFUSED], f"password of {request.remote}"):
+                _log(request, "HTTP Basic credentials refused: with the two-factor login programs need the access token")
             return json_error(401, "token_required")
-    elif header:
+    elif basic:
         right = await _basic_right(request, header)
         if right is None:
             return json_error(429, "too_many_attempts")
