@@ -24,6 +24,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   been away for some minutes could get all the messages half an hour later, the urgent ones too.
 - **A long self-test goes on when its drive is taken out of the monitored ones and put back.** The
   web UI forgot the test then, and the drive could be spun down in the middle of it, which ends it.
+- **The web UI always stops when it is told to.** An error of the alerts at that very moment kept it
+  waiting until Docker killed it. The fans had their own control back by then.
 - **Settings saved just as a summary is made** no longer lose it, with an error in the log.
 - **The label with the version of the Docker image is whole.** `docker inspect` showed `0.19` for
   0.19.0 and for 0.19.1 alike (`org.opencontainers.image.version`); from this release on it shows

@@ -79,6 +79,9 @@ LOOK_PERIOD = 5.0
 # How long the code may take to follow a change, beyond an interval and PLACE_PERIOD: threads, a program that stops slowly.
 MARGIN_S = 25.0
 
+# A stop that lasts longer has no end: it waits for a disk, and for each program that does not stop, but not for ever.
+STOP_MAX_S = 1800.0
+
 # The bytes at which a log in memory is emptied: few, for it to happen every quarter of an hour or so.
 LOG_ROOM = 4096
 
@@ -1402,10 +1405,15 @@ class Life:
             return "enough"
         how = events.result()
         if how == "stop":
-            await core.sup.release_fans()
-            settings = core.sup.settings  # a save that hangs may still change them
-            self.rules.stop(settings)  # nobody may wait for the rest
-            await core.stop()
+            try:
+                async with asyncio.timeout(STOP_MAX_S):
+                    await core.sup.release_fans()
+                    settings = core.sup.settings  # a save that hangs may still change them
+                    self.rules.stop(settings)  # nobody may wait for the rest
+                    await core.stop()
+            except TimeoutError:
+                self.rules.broken("stop", f"the web UI has not stopped in {STOP_MAX_S / 60:.0f} minutes")
+                return "kill"
             await asyncio.sleep(1)  # the program ends after its threads
             self.rules.stop(settings)
         return how

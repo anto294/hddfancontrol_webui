@@ -489,14 +489,25 @@ class Monitor:
         }
 
     async def _record_step(self) -> None:
-        """Record once, log the temperatures and update the alerts; the alerts run even if recording fails."""
+        """Record once, log the temperatures and update the alerts; the alerts run even if recording fails.
+
+        But not when it is cancelled, as they would in a finally: an error of
+        theirs would take the place of the cancellation, the loop would go on
+        after it as after any other, and stop() would wait for its end for ever.
+        """
         try:
             await asyncio.to_thread(self.record_once)
             self._log_summary(await asyncio.to_thread(self.summary))
-        finally:
-            if self.alerts is not None:
-                status = self._status() if self._status is not None else {}
-                await self.alerts.update(await asyncio.to_thread(self.conditions, status))
+        except Exception:
+            await self._update_alerts()  # should it fail too, the log has both errors
+            raise
+        await self._update_alerts()
+
+    async def _update_alerts(self) -> None:
+        """Tell the alerts what is wrong now."""
+        if self.alerts is not None:
+            status = self._status() if self._status is not None else {}
+            await self.alerts.update(await asyncio.to_thread(self.conditions, status))
 
     def _fan_since(self, path: str, now: float) -> int:
         """Since when the history of a PWM path is that of the fan there now (0: all of it). Blocking.

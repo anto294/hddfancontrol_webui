@@ -659,6 +659,54 @@ async def test_a_drive_under_test_that_cannot_be_read(tmp_path: Path, fake_sys: 
     monitor.history.close()
 
 
+async def test_a_stop_ends_the_loop_whatever_fails_then(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """An error of the alerts took the place of the cancellation: the loop went on, and the stop waited until the web UI was killed."""
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, from_dict({"drives": [DRIVE]}))
+    monitor.alerts = Alerts(lambda: from_dict({}), lambda _: None)
+    loop, recording = asyncio.get_running_loop(), asyncio.Event()
+
+    def slow() -> int:
+        loop.call_soon_threadsafe(recording.set)
+        time.sleep(0.2)
+        return 0
+
+    def failing(status: dict[str, Any], now: float | None = None) -> dict[str, Any]:
+        raise RuntimeError("can't start new thread")
+
+    monitor.record_once = slow  # type: ignore[method-assign]
+    monitor.conditions = failing  # type: ignore[method-assign]
+    monitor.start()
+    await recording.wait()
+    async with asyncio.timeout(10):
+        await monitor.stop()
+    monitor.history.close()
+
+
+async def test_a_recording_that_fails_is_told_after_the_alerts(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """The alerts have their turn also when nothing can be recorded; when they fail too, the log can show both errors."""
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, from_dict({"drives": [DRIVE]}))
+    monitor.alerts = Alerts(lambda: from_dict({}), lambda _: None)
+    looks: list[dict[str, Any]] = []
+
+    def full() -> int:
+        raise OSError("no space left on device")
+
+    def conditions(status: dict[str, Any], now: float | None = None) -> dict[str, Any]:
+        looks.append(status)
+        if len(looks) > 1:
+            raise RuntimeError("can't start new thread")
+        return {}
+
+    monitor.record_once = full  # type: ignore[method-assign]
+    monitor.conditions = conditions  # type: ignore[method-assign]
+    with pytest.raises(OSError, match="no space"):
+        await monitor._record_step()
+    with pytest.raises(RuntimeError, match="new thread") as both:
+        await monitor._record_step()
+    assert len(looks) == 2 and isinstance(both.value.__context__, OSError)
+    monitor.history.close()
+
+
 async def test_a_self_test_outlives_a_restart_of_the_web_ui(
     tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
