@@ -9,7 +9,7 @@ import os
 import signal
 import threading
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -216,7 +216,7 @@ async def test_hd_idle_puts_a_sas_drive_in_standby(
 
 
 async def test_hd_idle_leaves_a_drive_under_test_alone(
-    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """While a self-test runs on a drive, hd-idle runs without it, whatever its name; nothing else is restarted."""
     sda, same = "/dev/disk/by-id/ata-ST4000VN006-3CW104_ZW627CWW", "/dev/disk/by-id/wwn-0x5000c500e0000001"
@@ -263,6 +263,21 @@ async def test_hd_idle_leaves_a_drive_under_test_alone(
     idle, said = supervisor.hdidle.pid, len(lines())
     await supervisor.keep_awake([same])
     assert supervisor.hdidle.pid == idle and len(lines()) == said
+    # When the drives cannot be told just then, the monitor says it again a minute later: it is not taken for done.
+    arguments = supervisor._hdidle_args
+
+    async def refused() -> None:
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as patch, pytest.raises(RuntimeError, match="new thread"):
+        patch.setattr(supervisor, "_hdidle_args", refused)
+        await supervisor.keep_awake([other])
+    assert supervisor._hdidle_args == arguments and supervisor.hdidle.pid == idle
+    await supervisor.keep_awake([other])
+    assert not supervisor.hdidle.active  # the other one is never spun down
+    await supervisor.keep_awake([])
+    await wait_for(lambda: supervisor.hdidle.pid)
+    idle = supervisor.hdidle.pid
     # Once the web UI is stopping, hd-idle is not started again.
     await supervisor.release_fans()
     await supervisor.keep_awake([other])
@@ -324,10 +339,16 @@ async def test_pwm_test(setup: tuple[Supervisor, Path]) -> None:
     await supervisor.start()
     await supervisor.start_pwm_test([PWM1, "/sys/class/hwmon/hwmon2/pwm2"])
     assert supervisor.mode == "pwm_test"
-    with pytest.raises(Busy):
-        await supervisor.restart()
-    with pytest.raises(Busy):
-        await supervisor.start_pwm_test([PWM1])
+    changes: list[Callable[[], Awaitable[Any]]] = [
+        supervisor.restart,
+        supervisor.reset,
+        lambda: supervisor.apply(supervisor.settings),
+        lambda: supervisor.set_manual(True),
+        lambda: supervisor.start_pwm_test([PWM1]),
+    ]
+    for change in changes:  # each of them starts the programs again
+        with pytest.raises(Busy):
+            await change()
     await wait_for(lambda: not supervisor.test.running)
     results = supervisor.status()["pwm_test"]["results"]
     assert results[PWM1] == {"status": "done", "start": 180, "stop": 62}
