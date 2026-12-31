@@ -13,6 +13,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -172,7 +173,7 @@ async def test_status_tells_the_sensors_from_the_drives(make_client: ClientMaker
     """The extra sensors of the settings are named in the sample, so that the page draws no CPU as a drive."""
     client = await make_client(env={"HWMONS": "/sys/class/hwmon/hwmon0/temp1_input"})
     measures = [("sda X", 41.0), ("sdb Y", None), ("coretemp.0/1", 60.0)]
-    line = {"time_utc": "2026-11-16T10:01:00Z", "measures": [{"device": d, "temp_celcius": t} for d, t in measures]}
+    line = {"time_utc": datetime.now(UTC).isoformat(), "measures": [{"device": d, "temp_celcius": t} for d, t in measures]}
     client.server.app[TEMP_LOG].path.write_text(json.dumps(line) + "\n")
     latest = (await (await client.get("/api/status")).json())["latest"]
     assert latest["temps"] == dict(measures) and latest["sensors"] == [["coretemp.0/1", 60.0]]
@@ -190,7 +191,7 @@ async def test_status_leaves_a_missing_sensor_out(make_client: ClientMaker) -> N
     kept = (await (await client.get("/api/settings")).json())["settings"]["hwmons"]
     assert [(h["path"], h["chip"]) for h in kept] == [(ghost, None), (there, "/sys/devices/platform/nct6775.656")]
     measures = [("sda X", 41.0), ("sdb Y", 39.0), ("nct6775.656/1", 41.5)]
-    line = {"time_utc": "2026-11-16T10:01:00Z", "measures": [{"device": d, "temp_celcius": t} for d, t in measures]}
+    line = {"time_utc": datetime.now(UTC).isoformat(), "measures": [{"device": d, "temp_celcius": t} for d, t in measures]}
     client.server.app[TEMP_LOG].path.write_text(json.dumps(line) + "\n")
     status = await (await client.get("/api/status")).json()
     assert status["missing_hwmons"] == [ghost]
@@ -320,7 +321,7 @@ async def test_a_restart_between_two_reads_makes_no_sensor_a_drive(
     app = client.server.app
     sensors = [Hwmon("/sys/class/hwmon/hwmon2/temp1_input"), Hwmon("/sys/class/hwmon/hwmon2/temp2_input")]
     measures = [("sda X", 41.0), ("nct6775.656/1", 38.0), ("coretemp.0/1", 88.0)]
-    line = {"time_utc": "2026-11-16T10:01:00Z", "measures": [{"device": d, "temp_celcius": t} for d, t in measures]}
+    line = {"time_utc": datetime.now(UTC).isoformat(), "measures": [{"device": d, "temp_celcius": t} for d, t in measures]}
     app[TEMP_LOG].path.write_text(json.dumps(line) + "\n")
     app[SUPERVISOR]._started_with = tuple(sensors)
     latest = app[TEMP_LOG].latest
@@ -799,8 +800,8 @@ async def test_metrics(make_client: ClientMaker, fake_sys: Path) -> None:
     monitor.history.save_smart(gone, {"status": "ok"})  # what it said last, before it went
     monitor.alerts = Alerts(monitor._settings, lambda _: None)
     monitor.alerts.active = {key: {"kind": "drive_hot", "params": {}, "since": 0} for key in ("hot:a", "hot:b")}
-    line = {"time_utc": "2026-11-16T10:01:00Z", "measures": [{"device": "sda", "temp_celcius": 41.5}]}
-    line["measures"].append({"device": "sdz Old", "temp_celcius": None})  # type: ignore[attr-defined]  # the list above
+    measures = [{"device": "sda", "temp_celcius": 41.5}, {"device": "sdz Old", "temp_celcius": None}]
+    line = {"time_utc": datetime.now(UTC).isoformat(), "measures": measures}
     client.app[TEMP_LOG].path.write_text(json.dumps(line) + "\n")
     response = await client.get("/metrics")
     assert response.status == 200 and response.content_type == "text/plain"
@@ -830,6 +831,15 @@ async def test_metrics(make_client: ClientMaker, fake_sys: Path) -> None:
     for kind in ("HELP", "TYPE"):  # each has its own, once
         about = [line.split(" ")[2] for line in lines if line.startswith(f"# {kind} ")]
         assert set(about) == named and len(about) == len(named)
+    assert (await (await client.get("/api/status")).json())["latest"]["stale"] is False
+    # hddfancontrol hangs, or does not run: these are not the temperatures of now, and no line has their time.
+    line["time_utc"] = (datetime.now(UTC) - timedelta(minutes=10)).isoformat()
+    client.app[TEMP_LOG].path.write_text(json.dumps(line) + "\n")
+    later = (await (await client.get("/metrics")).text()).splitlines()
+    left_out = ("hddfancontrol_drive_temperature_celsius{", "hddfancontrol_drive_asleep{")
+    assert [text for text in later if text.startswith(left_out)] == []
+    assert [text for text in lines if not text.startswith(left_out)] == later
+    assert (await (await client.get("/api/status")).json())["latest"]["stale"] is True
 
 
 @pytest.mark.parametrize("why", ["failsafe", "safety", "error"])

@@ -485,6 +485,31 @@ def test_the_overview_leaves_its_lines_where_they_are() -> None:
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_a_temperature_that_nobody_measures_any_more_is_in_no_tile() -> None:
+    """The list of the overview has the time of its temperatures; the tiles over it have not."""
+    program = page_source() + """
+const tiles = {};
+globalThis.setStat = (id, value) => { tiles[id] = value; };
+globalThis.putNodes = (box, nodes) => box.replaceChildren(...nodes);
+for (const name of ["trendMark", "bar", "renderBays", "icon"]) globalThis[name] = () => new PageNode();
+$("fan-summary").querySelectorAll = () => [];
+state.settings = { drive_temp_min: 35, drive_temp_max: 50, pwms: [], drives: [], monitor_drives: [], drive_limits: {} };
+const daemon = { state: "running", restarts: 0, args: [], last_exit: null };
+const seen = [false, true].map((stale) => {
+  state.status = {
+    mode: "running", control_mode: "curve", missing_pwms: [], daemons: { hddfancontrol: daemon, "hd-idle": daemon },
+    fans: { mode: "curve", auto: { speed: null, speeds: {} } },
+    latest: { time: "2026-12-31T20:45:00+00:00", temps: { "sda X": 41, "sdb X": null }, sensors: [], stale },
+  };
+  renderOverview();
+  return [tiles["stat-hottest"], tiles["stat-drives"], $("drive-temps").children.length, $("latest-time").textContent !== ""];
+});
+process.stdout.write(JSON.stringify(seen));
+"""
+    assert run_node(program) == [["41.0 °C", "1 / 2", 2, True], ["–", "–", 2, True]]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_a_tab_that_was_tapped_comes_into_sight() -> None:
     """Below many alerts, or with the page scrolled past its beginning, it would seem that nothing happened."""
     program = function_source("app.js", "showTop") + """
@@ -1373,10 +1398,13 @@ const poll = async (temps) => {
   out.push(await poll(now));
   showTab("smart");  // what the page has, at once: the cards are asked for again, and that can take a while
   out.push([all()]);
+  state.status = { ...measured(now), latest: { ...measured(now).latest, stale: true } };  // nobody measures any more
+  renderSmartTemps();
+  out.push([all()]);
   process.stdout.write(JSON.stringify(out));
 })();
 """
-    first, second, again, hidden, shown = run_node(program)
+    first, second, again, hidden, shown, old = run_node(program)
     assert (first[1], first[2]) == (True, 0)
     assert {name: said for name, said in second[0].items() if said != first[0][name]} == {
         "awake": ["50.0 °C", "hot"],
@@ -1387,6 +1415,9 @@ const poll = async (temps) => {
     }
     assert second[1] is True and second[2] == 5 and again == [second[0], True, 0]
     assert hidden == [second[0], True, 0] and shown == [first[0]]
+    # What SMART said last, with its mark and no colour, or nothing.
+    assert old[0]["awake"] == ["55.0 °C · SMART", ""] and old[0]["no-smart-temperature"] is None
+    assert all(said is None or said[0] == "asleep" or said[0].endswith(" · SMART") for said in old[0].values())
 
 
 @pytest.mark.skipif(NODE is None, reason="needs node")

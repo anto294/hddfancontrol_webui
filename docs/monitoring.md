@@ -79,12 +79,16 @@ small `meta` table (last summary sent, fan wear baselines, fans seen turning, se
 A `[temps]` line goes to the log when the temperatures change, and at least every
 `TEMPS_HEARTBEAT` (10 min). The drives that are only monitored are in it with the
 temperature of their last SMART reading, `?` without one, or `gone` when they are not on
-the host any more. hddfancontrol says the same at every measure, a line for each
+the host any more. When the sample of the others is too old (`FRESH_SAMPLE_SECONDS`, 10 min) it
+says since when they are not measured. hddfancontrol says the same at every measure, a line for each
 extra sensor and one for the speed of its fan, which is only a command that does nothing
 (`FAN_CMD_NOOP`): those stay out of the log (`_EVERY_MEASURE` of `supervisor.py`;
 [why](decisions.md#page)).
 
-`GET /metrics` gives the same values in the Prometheus text format, behind the login.
+`GET /metrics` gives the same values in the Prometheus text format, behind the login. The page
+says when the temperatures were measured, and these lines cannot: a sample that the fans do not
+trust any more (`FanController.blind`) is left out, or a dashboard would go on drawing it as the
+temperature of now.
 
 ## SMART
 

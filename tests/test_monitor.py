@@ -35,7 +35,7 @@ def make_monitor(tmp_path: Path, fake_sys: Path, fake_dev: Path, settings: Setti
     log.write_text(
         json.dumps(
             {
-                "time_utc": RECENT,
+                "time_utc": (datetime.now(UTC) - timedelta(minutes=1)).isoformat(),
                 "measures": [{"device": "sda", "temp_celcius": 40.0}, {"device": "sdb", "temp_celcius": None}],
             }
         )
@@ -297,9 +297,16 @@ def test_temperature_summary(tmp_path: Path, fake_sys: Path, fake_dev: Path, mon
     assert faster is not None and faster[0] != summary[0]
     with monkeypatch.context() as patch:
         temps = {"sda A": 40.0, "sdb B": 44.0, "sdc C": 31.0}
-        patch.setattr(monitor.temp_log, "latest", lambda: {"time": "2026-11-16T10:00:00Z", "temps": temps})
+        sample = {"time": datetime.now(UTC).isoformat(), "temps": temps}
+        patch.setattr(monitor.temp_log, "latest", lambda: sample)
         warm = monitor.summary()
         assert warm is not None and "sdc 31°C (hottest sdb 44°C)" in warm[1]
+        # hddfancontrol hangs: the line said the same temperatures for as long, as if they were those of now.
+        since = datetime.now() - timedelta(seconds=monitor_module.FRESH_SAMPLE_SECONDS + 5)
+        sample["time"] = since.astimezone().isoformat()
+        old = monitor.summary()
+        assert old is not None and old[0] != warm[0]
+        assert old[1].startswith(f"controlled: not measured since {since:%d/%m %H:%M} | fans: ")
     monitor._fans[path] = (50.2, 812)
     # One that is gone keeps its last data, but it is not at that temperature now.
     link.unlink()

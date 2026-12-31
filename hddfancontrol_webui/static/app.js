@@ -574,7 +574,9 @@ function renderOverview() {
     $("latest-time").textContent = t("overview.no_temps");
   }
   putNodes($("drive-temps"), temps);
-  if (values.length) {
+  // The tiles have no time: a sample that is too old says nothing in them.
+  const now = status.latest && !status.latest.stale;
+  if (values.length && now) {
     const hottest = Math.max(...values);
     // The tile takes the worst level of any drive, each against its own limits.
     const order = ["cool", "mild", "warm", "hot"];
@@ -586,7 +588,7 @@ function renderOverview() {
   } else {
     setStat("stat-hottest", "–");
   }
-  const total = values.length + asleep;
+  const total = now ? values.length + asleep : 0;
   setStat("stat-drives", total ? `${values.length} / ${total}` : "–");
   $("stat-drives").title = asleep ? t("overview.asleep_count", { count: asleep }) : "";
 

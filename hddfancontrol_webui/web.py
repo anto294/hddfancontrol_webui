@@ -239,7 +239,9 @@ async def get_status(request: web.Request) -> web.Response:
     latest = app[TEMP_LOG].latest()
     if latest is not None:
         _, measured = split_sample(latest, count)
-        latest = {"time": latest["time"], "temps": latest["temps"], "sensors": measured}
+        # Too old to trust, as for the fans: it says nothing of now.
+        stale = app[SUPERVISOR].fans.blind(app[SUPERVISOR].settings)
+        latest = {"time": latest["time"], "temps": latest["temps"], "sensors": measured, "stale": stale}
     data.update(
         version=VERSION,
         sensors=report.to_dict(),
@@ -1094,7 +1096,8 @@ async def get_metrics(request: web.Request) -> web.Response:
     by_name = {drive.name: drive for drive in drives}
     temps: list[tuple[dict[str, Any], float]] = []
     asleep: list[tuple[dict[str, Any], float]] = []
-    if latest:
+    # Without its time, a temperature that nobody measures any more would be drawn on and on as that of now.
+    if latest and not supervisor.fans.blind(supervisor.settings):
         for name, value in split_sample(latest, count)[0].items():
             kernel = name.split()[0]
             drive = by_name.get(kernel)

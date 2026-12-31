@@ -39,6 +39,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **Names and bays that could not be read at the start are not lost.** With a `labels.json` or
   `bays.json` that is damaged, or that the disk did not give, the web UI starts without them, and
   the first change wrote over the file. Now it is kept under another name, or read again.
+- **No old temperature passes for that of now.** With hddfancontrol hanging or not running, the last
+  ones stayed in the Drives tab, in the bays, in the tiles of the overview, in the log and in
+  `/metrics`. Now they are not there, or say when they were measured.
 - **Archiving, restoring or deleting a drive while settings are being saved** no longer brings the
   list of monitored drives back to the one of before.
 - **No drive keeps the others from their SMART self-tests.** An answer of one that the web UI does

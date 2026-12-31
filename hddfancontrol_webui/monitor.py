@@ -310,7 +310,10 @@ class Monitor:
         key: list[Any] = []
         count = self._sensors()  # before the sample
         latest = self.temp_log.latest()
-        if latest is not None and settings.drives:
+        if latest is not None and settings.drives and self._age(latest) >= self._fresh(settings):
+            key.append(latest["time"])
+            parts.append(f"controlled: not measured since {datetime.fromisoformat(latest['time']).astimezone():%d/%m %H:%M}")
+        elif latest is not None and settings.drives:
             by_name, measured = split_sample(latest, count)
             drives = [(name.split()[0], temp) for name, temp in by_name.items()]
             key += [(name, None if temp is None else round(temp)) for name, temp in drives]
@@ -350,6 +353,20 @@ class Monitor:
         if not parts:
             return None
         return tuple(key), " | ".join(parts)
+
+    @staticmethod
+    def _age(latest: dict[str, Any]) -> float:
+        """How old a sample is, in seconds, by its own time."""
+        return time.time() - datetime.fromisoformat(latest["time"]).timestamp()
+
+    @staticmethod
+    def _fresh(settings: Settings) -> float:
+        """Until what age, in seconds, a sample says something of now.
+
+        With an interval of 10 minutes or more every sample gets older than
+        FRESH_SAMPLE_SECONDS before the next one.
+        """
+        return max(FRESH_SAMPLE_SECONDS, FRESH_SAMPLE_INTERVALS * settings.interval_s)
 
     def _log_summary(self, summary: tuple[tuple[Any, ...], str] | None) -> None:
         """Log the line when it changed, or when the last one is TEMPS_HEARTBEAT old."""
@@ -782,9 +799,8 @@ class Monitor:
 
         count = self._sensors()  # before the sample
         latest = self.temp_log.latest()
-        age = None if latest is None else time.time() - datetime.fromisoformat(latest["time"]).timestamp()
-        # With an interval of 10 minutes or more every sample gets older than FRESH_SAMPLE_SECONDS before the next one.
-        fresh = max(FRESH_SAMPLE_SECONDS, FRESH_SAMPLE_INTERVALS * settings.interval_s)
+        age = None if latest is None else self._age(latest)
+        fresh = self._fresh(settings)
         readings: dict[str, float | None] | None = None
         if latest is not None and age is not None and age < fresh and settings.drives:
             readings = split_sample(latest, count)[0]

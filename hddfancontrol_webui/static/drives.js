@@ -479,7 +479,9 @@ function renderSmartState() {
 // The drive of the host behind a stable name, and its temperature entry.
 function bayDrive(id) {
   const drive = state.hardware.drives.find((d) => d.ids.includes(id) || `/dev/${d.name}` === id);
-  const temps = state.status && state.status.latest ? state.status.latest.temps : {};
+  // One that is too old says nothing of now: here there is no room for its time, as the overview has.
+  const latest = state.status && state.status.latest;
+  const temps = latest && !latest.stale ? latest.temps : {};
   const entry = drive ? Object.entries(temps).find(([name]) => name.split(" ")[0] === drive.name) : undefined;
   let temp = entry ? entry[1] : undefined;
   let fromSmart = false;

@@ -1220,7 +1220,8 @@ overview and the bays say, and follows the polls; where a SMART reading is all t
 a drive that is only monitored, it says that too. Rejected: the time of an old reading in red,
 proposed in the issue, because data a few hours old is normal and red would look like a fault;
 more frequent readings, one more command to every drive for a number that the page already has.
-(2026-12-31)
+For the same reason a measure too old for the fans to trust says nothing of now either, where its
+time cannot be told: in the cards, in the bays, in the tiles, in `/metrics`. (2026-12-31)
 
 **What hddfancontrol repeats at every measure stays out of the log.** With an interval of 20
 seconds it was a line every time, "Fan /bin/true speed set to 33.3%", and one more for each
