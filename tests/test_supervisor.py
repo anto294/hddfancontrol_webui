@@ -1793,6 +1793,28 @@ async def test_none_is_left_out_when_it_is_not_about_one(muted: Mute, monkeypatc
     await wait_for(lambda: muted.asked() == 2 * runs)
 
 
+@pytest.mark.parametrize(
+    ("answer", "silent", "said"),
+    [
+        ({DRIVE, SECOND}, set(), "every drive answers"),
+        ({DRIVE}, set(), "every drive that could be asked answers"),
+        (set(), {DRIVE}, "no drive answers"),
+        (set(), set(), "no drive could be asked"),
+    ],
+)
+async def test_the_log_says_what_the_drives_answered(
+    muted: Mute, monkeypatch: pytest.MonkeyPatch, answer: set[str], silent: set[str], said: str
+) -> None:
+    """Whoever looks for the reason goes by it: one that could not be asked, for want of a process, did not answer."""
+
+    async def asked(*_: Any) -> tuple[set[str], set[str]]:
+        return answer, silent
+
+    monkeypatch.setattr(supervisor_module.answers, "ask", asked)
+    await muted.supervisor._ask_drives(everyone=True)
+    assert f"Asked alone, {said}: none is left out" in muted.lines()[-1] and not muted.supervisor._silent
+
+
 @pytest.mark.parametrize("manual", [False, True])
 async def test_a_drive_that_makes_hddfancontrol_hang(muted: Mute, monkeypatch: pytest.MonkeyPatch, manual: bool) -> None:
     """It does not end, and measures nothing at several looks in a row: the drives are asked, in manual control too."""

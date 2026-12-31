@@ -825,7 +825,10 @@ class Supervisor:
                 self._ends = 0
                 if not silent or not answer:
                     self._ask_all_at = now + ASK_AGAIN_S
-                    why = "every drive answers" if answer else "no drive answers"
+                    if answer:  # one that could not be asked, for want of a process, is in neither
+                        why = "every drive answers" if answer.issuperset(here) else "every drive that could be asked answers"
+                    else:
+                        why = "no drive answers" if silent else "no drive could be asked"
                     self._log(f"Asked alone, {why}: none is left out. Look at the last words of hddfancontrol")
                     silent = set()
             self._silent = (before - answer) | silent
