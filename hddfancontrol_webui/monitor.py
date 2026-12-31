@@ -211,6 +211,8 @@ class Monitor:
         self.smart_readings = 0
         # The monitored drives that had no SMART data, read out of turn since the start (read_new_drives).
         self._introduced: set[str] = set()
+        # The monitored drives whose last long self-test was looked up, as it may still be under way (_recall_selftests).
+        self._recalled: set[str] = set()
         # Fans turning slower than their baseline: {path: drop}, checked daily.
         self.wear: dict[str, float] = {}
         self._wear_at = -WEAR_PERIOD
@@ -487,14 +489,25 @@ class Monitor:
         }
 
     async def _record_step(self) -> None:
-        """Record once, log the temperatures and update the alerts; the alerts run even if recording fails."""
+        """Record once, log the temperatures and update the alerts; the alerts run even if recording fails.
+
+        But not when it is cancelled, as they would in a finally: an error of
+        theirs would take the place of the cancellation, the loop would go on
+        after it as after any other, and stop() would wait for its end for ever.
+        """
         try:
             await asyncio.to_thread(self.record_once)
             self._log_summary(await asyncio.to_thread(self.summary))
-        finally:
-            if self.alerts is not None:
-                status = self._status() if self._status is not None else {}
-                await self.alerts.update(await asyncio.to_thread(self.conditions, status))
+        except Exception:
+            await self._update_alerts()  # should it fail too, the log has both errors
+            raise
+        await self._update_alerts()
+
+    async def _update_alerts(self) -> None:
+        """Tell the alerts what is wrong now."""
+        if self.alerts is not None:
+            status = self._status() if self._status is not None else {}
+            await self.alerts.update(await asyncio.to_thread(self.conditions, status))
 
     def _fan_since(self, path: str, now: float) -> int:
         """Since when the history of a PWM path is that of the fan there now (0: all of it). Blocking.
@@ -575,14 +588,14 @@ class Monitor:
             self._runs_unsaved.pop(key, None)
             self._worked("saving the times of the summary and the self-tests")
 
-    def summary_due(self, now: float | None = None) -> float | None:
-        """The time of the summary to send now, or None. Blocking: SQLite.
+    def summary_due(self, now: float | None = None, settings: Settings | None = None) -> float | None:
+        """The time of the summary to send now, or None, with these settings (None: those in force). Blocking: SQLite.
 
         The first time (or after the expression changed, or with a last time
         saved by a clock that was ahead) nothing is sent: the time is only
         recorded, and the first summary comes at the next run.
         """
-        settings = self._settings()
+        settings = settings or self._settings()
         if not settings.notify_summary or not settings.notify_url:
             return None
         now = time.time() if now is None else now
@@ -595,9 +608,9 @@ class Monitor:
             return None
         return due if due > float(last) else None
 
-    def build_summary(self, due: float) -> str:
+    def build_summary(self, due: float, settings: Settings | None = None) -> str:
         """The text of the summary that ends at due, in the language of the alerts. Blocking: files and SQLite."""
-        settings = self._settings()
+        settings = settings or self._settings()
         lang = settings.notify_language
         before = parse(settings.notify_summary).previous(due - 60)
         since = int(max(before or 0, due - MAX_SUMMARY_DAYS * 86400))
@@ -636,15 +649,20 @@ class Monitor:
         return "\n".join(lines)
 
     async def _send_summary(self) -> None:
-        """Send the summary when one is due."""
+        """Send the summary when one is due.
+
+        The settings are the same for the whole of it: those that somebody
+        saves meanwhile may have another schedule, or none.
+        """
         if self.alerts is None:
             return
-        due = await asyncio.to_thread(self.summary_due)
+        settings = self._settings()
+        due = await asyncio.to_thread(self.summary_due, None, settings)
         if due is None:
             return
-        text = await asyncio.to_thread(self.build_summary, due)
+        text = await asyncio.to_thread(self.build_summary, due, settings)
         self.alerts.send_summary(text)
-        await asyncio.to_thread(self._save_run, SUMMARY_KEY, f"{self._settings().notify_summary}|{due}")
+        await asyncio.to_thread(self._save_run, SUMMARY_KEY, f"{settings.notify_summary}|{due}")
 
     def _drive_name(self, ids: list[str], fallback: str) -> str:
         """The name given to a drive, by any of its stable names, or fallback."""
@@ -1009,10 +1027,19 @@ class Monitor:
             await self._keep_awake(frozenset(d for d, (since, _) in self._under_test.items() if now - since < SELFTEST_MAX))
 
     async def _recall_selftests(self, now: float | None = None) -> None:
-        """After a start of the web UI, a long self-test of the run before may still be under way: follow_selftests looks."""
+        """A drive that is monitored only now may be in the middle of a long self-test: follow_selftests looks.
+
+        All of them are after a start of the web UI. So is one that was taken
+        out of the settings and is back: nobody has followed its test since.
+        """
         now = time.time() if now is None else now
-        for device in self._settings().monitor_drives:
+        monitored = self._settings().monitor_drives
+        self._recalled.intersection_update(monitored)
+        for device in monitored:
+            if device in self._recalled:
+                continue
             began = await asyncio.to_thread(self._last_run, f"selftest_long_started_{device}")
+            self._recalled.add(device)
             if began is not None and 0 <= now - float(began) < LONG_TEST_GUARD:
                 self._under_test.setdefault(device, (float(began), 0.0))
 
@@ -1030,6 +1057,7 @@ class Monitor:
         for device, (since, looked) in list(self._under_test.items()):
             if device not in monitored:
                 del self._under_test[device]  # not ours to read any more
+                self._recalled.discard(device)  # it may be back before the next round
             elif now - since < SELFTEST_MAX and not 0 <= now - looked < SELFTEST_POLL:
                 due.append(device)
         if due:
@@ -1094,13 +1122,10 @@ class Monitor:
         A drive added in between does not wait for that (read_new_drives).
         """
         last: float | None = None
-        recalled = False
         while True:
             await asyncio.sleep(SMART_CHECK_PERIOD)
             try:
-                if not recalled:
-                    await self._recall_selftests()
-                    recalled = True
+                await self._recall_selftests()
                 await self.run_selftests()
                 await self.follow_selftests()
                 self._worked("SMART self-test")

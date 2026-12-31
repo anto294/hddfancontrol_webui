@@ -405,6 +405,19 @@ only in a VM. Rejected: real time, since half a day would last half a day; `hypo
 one more dependency, which looks for the shortest failure by running the case again and
 again, too slow for lives this long. (2026-12-25)
 
+**The alerts live on the simulated host too, in a simulation of their own.**
+`tests/alert_simulation.py` ([what it checks](monitoring.md#the-simulated-host)). Why: an alert
+that never comes is noticed by nobody, and it is the end of a longer chain than a fan: loops,
+threads, a database, a server, schedules by a clock that may be set. On its first day it found
+six defects that were in the releases and that no test had seen: a self-test was forgotten when
+its drive left the monitored ones for a while; each new alert put off the messages that waited
+for their server; an error of the alerts just at a stop kept the web UI from ending; a clock set
+after the start sent every alert again; settings saved while a summary was made lost it; a drive
+that works was taken for dead (`LEAVE_OUT_DEAD_DRIVES`). Why not one simulation for both: the
+monitor makes a life twice as slow, and what alerts are about lasts for hours, while a fan has to
+follow in seconds. They share the host, its events and the rules of the fan control, which are
+checked in both. (2026-12-31)
+
 **An output whose chip refuses its old mode gets full speed.** Why: `restore()` logged the
 error and left the output in manual mode at its last value, however low, with nobody to
 drive it. A chip can refuse: tried with two chips made by the kernel (`i2c-stub` in a
@@ -482,6 +495,10 @@ to probe for drive state`); `smartctl`, which may read a drive that hddfancontro
 other way round; a change to hddfancontrol that makes it go on, since its log has the same null
 for a drive that sleeps and for one that is dead, and the fans would slow down for either. None
 is left out unless another drive answers: otherwise the cause is not a drive. (2026-12-27)
+And one with which the program ended counts as dead only if it ends again once the others have
+answered. Each one was asked twice, and when hddfancontrol, broken for another reason, began to
+work again between the second time of one drive and that of the next, the first was left out for
+ten minutes, though nothing was wrong with it. Found by the simulation of the alerts. (2026-12-31)
 
 **The look of every minute checks where the chips are, not only what failed.** Why: a chip that
 changed number was found when a write to one of its fans failed. In manual control the next
@@ -1065,6 +1082,24 @@ opened, the login answered only "Request refused.", and the log said nothing.
 Why this is no weaker: what stops a page of another site is the header that it cannot send
 without a preflight, and `Sec-Fetch-Site`; it cannot send `X-Forwarded-Host` either. An `Origin`
 with another port is still refused when the `Host` has one, as without a proxy. (2026-12-26)
+
+**A reverse proxy is believed about the address of the browser only when the owner names it**
+(`WEBUI_TRUSTED_PROXIES`, empty by default). Why: anybody can send `X-Forwarded-For`. Believed
+from everyone, it would give whoever guesses passwords a new address for each try, and a
+stranger one that `WEBUI_ALLOW` lets in. For the same reason it is read from its end, up to the
+first address that is no trusted proxy: what stands before it is what the browser said of itself.
+Why the logins through one proxy are slowed down together as well: some let the browser make its
+address up, and nothing in the request shows it. nginx and HAProxy pass on what it wrote until
+they are told to write the header themselves; Nginx Proxy Manager takes the address from the
+`X-Real-IP` of any client on a private network (seen with 2.17.1). A guesser then waits like in an
+IPv6 /64, whatever address it makes up.
+Why `WEBUI_ALLOW` holds for the browser too: it says who may use the web UI, and a proxy that is
+open to the Internet would otherwise carry everybody past it. The proxy itself may connect without
+being in it, since only its clients count.
+Rejected: to believe every private address, as many programs do, since every container and every
+host of the LAN has one; `X-Real-IP` and `Forwarded`, two more headers to get right when every
+proxy can send `X-Forwarded-For`; the names of containers, which would have to be asked to a DNS
+at each connection. (2026-12-31)
 
 **Refuse an address, only slow down its IPv6 /64.** Why: the /64 was the client before,
 so ten wrong passwords from one host of a SLAAC or ULA LAN (and every `fe80::` address)

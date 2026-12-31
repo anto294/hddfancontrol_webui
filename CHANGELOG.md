@@ -24,9 +24,30 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   to set a fan speed. The image now has `ipmitool`; `BMC=false` turns it
   off. The hardware support request carries what the web UI knows of the
   BMC: model, firmware, configuration, who drives the fans, every sensor.
+- **The address of the browser behind a reverse proxy.** Every browser behind one has the address
+  of the proxy for the web UI: the log cannot tell who logged in, and ten wrong passwords of
+  anybody stop the logins of everybody. Write the address of the proxy in the new variable
+  `WEBUI_TRUSTED_PROXIES`, and the web UI takes that of the browser from it, in the log and for the
+  limit on wrong passwords. `WEBUI_ALLOW` then holds for the browsers too: one that comes from the
+  Internet through the proxy is refused, unless you let its network in. Nobody else is believed,
+  and without the variable nothing changes. The README has the line that nginx needs.
 
 ### Fixed
 
+- **A notification that could not be sent arrives soon after its server is back.** Every new alert
+  put the next try off, and made the pause before it longer: after a few of them, a server that had
+  been away for some minutes could get all the messages half an hour later, the urgent ones too.
+- **A long self-test goes on when its drive is taken out of the monitored ones and put back.** The
+  web UI forgot the test then, and the drive could be spun down in the middle of it, which ends it.
+- **The web UI always stops when it is told to.** An error of the alerts at that very moment kept it
+  waiting until Docker killed it. The fans had their own control back by then.
+- **Setting the clock** no longer sends every active alert again at once, as one that had lasted for
+  years: a host without a battery for its clock sets it some seconds after the start. And a
+  message that waited while the host slept now says when it was written.
+- **Settings saved just as a summary is made** no longer lose it, with an error in the log.
+- **With `LEAVE_OUT_DEAD_DRIVES=true`, a drive that works is not taken for dead** when
+  hddfancontrol, which could not start for another reason, can again just while the drives are
+  asked one by one. It was not measured for ten minutes then, and you got an alert for it.
 - **The label with the version of the Docker image is whole.** `docker inspect` showed `0.19` for
   0.19.0 and for 0.19.1 alike (`org.opencontainers.image.version`); from this release on it shows
   the full version, like the tag. The images already published keep the label they have. The

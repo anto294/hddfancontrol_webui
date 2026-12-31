@@ -50,7 +50,8 @@ and checks the path again before each write.
 
 Before any middleware, the listener (`tls.DualListener`, with TLS on or off) closes a
 connection from an address outside `WEBUI_ALLOW` at accept, before reading a byte or
-making a handshake (`admit_address`, logged once an hour). It keeps at most
+making a handshake (`admit_connection`, logged once an hour), but for the reverse proxies of
+`WEBUI_TRUSTED_PROXIES`, whose clients are known only later. It keeps at most
 `MAX_CONNECTIONS_PER_ADDRESS` (64) open connections per address and `MAX_CONNECTIONS`
 (512) in all, closing the rest at once. It drops a connection when one of its requests
 (headers, then a body by its `Content-Length` or chunked, up to the last chunk and its
@@ -68,7 +69,8 @@ The gateway's middlewares run in this order:
 
 1. **`network_filter`**: the client address must be in `WEBUI_ALLOW` (private, loopback,
    link-local and CGNAT networks by default); otherwise a bare 403, logged once an hour.
-   The listener already refused such an address; this is the same rule again. The lines
+   The listener already refused such an address; this is the same rule again, and the only
+   one for a client behind [a trusted proxy](#behind-a-reverse-proxy). The lines
    about refused addresses and host names are also capped in all (`RefusalLog`,
    `REFUSED_LOG_MAX`, 20 an hour): past it they are counted, and the count is logged
    when the hour is over, so random names cannot push the audit out of the log. The same
@@ -101,9 +103,11 @@ The gateway's middlewares run in this order:
    allows one check at a time per address. An IPv6 /64 that sent as many is only slowed
    down (every address of it waits 2 s, doubled for every 10 more failures, at most
    30 s): a LAN often shares one /64, and a host that takes a new address for each try
-   still cannot guess at full speed. Past 100 failures overall it slows down only the
+   still cannot guess at full speed. The clients behind one trusted proxy are slowed down
+   together in the same way. Past 100 failures overall it slows down only the
    clients that failed. Nobody is ever locked out by others, but for those who come through
-   the same reverse proxy: its address is the only one that the gateway sees.
+   a reverse proxy that is not in `WEBUI_TRUSTED_PROXIES`: its address is the only one that
+   the gateway sees.
 6. **`csrf`**: every request that is not a GET needs `X-Requested-With: fetch` (a
    header other sites cannot send without a preflight) and, when the browser sends one,
    an `Origin` that is this web UI (`_own_page`): the `Host` that the request came to, with
@@ -136,6 +140,27 @@ paths, `pwmN` files under `/sys/class/hwmon`, hwmon inputs and chips under `/sys
 `..`, everything checked before it reaches a command line or a file. Each pattern is
 matched whole (`fullmatch`, or `\Z`): `$` also matches before a final newline, which
 would have let `/dev/sda\n` through.
+
+### Behind a reverse proxy
+
+A proxy of `WEBUI_TRUSTED_PROXIES` (addresses and networks, none by default; not a name, nor
+the network of every address) says in `X-Forwarded-For` whose request it passes on.
+`client_of` reads that header from its end, all its lines together, up to the first address
+that is no trusted proxy: each proxy adds there the address that it got the request from,
+and what stands before is what the client wrote itself. `network_filter` then hands on a
+request whose `remote` is the client. `WEBUI_ALLOW`, the limits on wrong passwords, the log,
+the audit of the core and the access log (`ClientAccessLogger`) all go by it.
+[Why only the proxies that the owner names](decisions.md#security).
+
+- From anybody else the header is not looked at, as without the variable.
+- A trusted proxy that gives no address (no header, `unknown`) counts as the client itself.
+  When the request has some other sign of a proxy (`PROXY_HEADERS`), a warning in the log
+  says that `X-Forwarded-For` is missing, once an hour.
+- A proxy that gives an address which the browser made up cannot be told from the others.
+  nginx and HAProxy pass the header on as it came until they are told to write it, and Nginx
+  Proxy Manager 2.17 believes the `X-Real-IP` of any client on a private network. For this
+  reason the wrong passwords that come through one proxy count together too, like those of an
+  IPv6 /64: past `LOGIN_MAX_FAILURES` every login through it waits, and nobody is refused.
 
 ## Credentials and sessions
 

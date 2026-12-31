@@ -6,6 +6,7 @@ import errno
 import logging
 import os
 import pwd
+import re
 import stat
 from pathlib import Path
 from typing import Any
@@ -462,6 +463,16 @@ def test_gateway_env(tmp_path: Path) -> None:
     # A half pair reaches the gateway, which reports it.
     half = gateway_env(env, tmp_path / "s", tmp_path, "/c.pem", "")
     assert half["TLS_CERT"] == "/c.pem" and "TLS_KEY" not in half
+
+
+def test_every_variable_that_the_gateway_reads_reaches_it() -> None:
+    """One that GATEWAY_ENV lacks would do nothing, and nothing would say so."""
+    read: set[str] = set()
+    for name in ("gateway.py", "auth.py"):
+        source = (Path(privsep.__file__).parent / name).read_text(encoding="utf-8")
+        read |= set(re.findall(r'(?:env\.get\(|env_flag\((?:env|os\.environ), )"([A-Z_]+)"', source))
+    assert read >= {"WEBUI_PORT", "WEBUI_ALLOW", "WEBUI_TRUSTED_PROXIES", "WEBUI_PASSWORD", "FORCE_HTTPS", "WEBUI_ACCESS_LOG"}
+    assert read - set(privsep.GATEWAY_ENV) == {"TLS_CERT", "TLS_KEY"}  # these two come as arguments of gateway_env
 
 
 @pytest.mark.parametrize(

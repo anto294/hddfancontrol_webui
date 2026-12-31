@@ -6,7 +6,8 @@ listens on a Unix socket that this gateway can open. The gateway, started by
 the core as WEBUI_USER, holds everything a client reaches before logging in:
 
 - the port, plain HTTP and HTTPS (tls.py), and WEBUI_ALLOW, the networks
-  allowed to connect (private ones by default);
+  allowed to connect (private ones by default); the reverse proxies of
+  WEBUI_TRUSTED_PROXIES say whose requests they pass on (client_of);
 - the login: sessions, HTTP Basic credentials and the access token for
   programs, the second step (twofactor.py), the limit on wrong passwords,
   and the credentials themselves (auth.py, in /config/web, which only this
@@ -40,7 +41,7 @@ import signal
 import ssl
 import sys
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any, TypeVar
 from urllib.parse import urlsplit
@@ -48,6 +49,7 @@ from urllib.parse import urlsplit
 import aiohttp
 from aiohttp import web, web_response
 from aiohttp.http_exceptions import HttpProcessingError
+from aiohttp.web_log import AccessLogger
 
 from .auth import PLAIN_COOKIE, SECURE_COOKIE, SESSION_LIFETIME, SOURCE_ENV, AccessToken, AuthError, AuthStore
 from .const import (
@@ -106,6 +108,9 @@ PUBLIC_PREFIXES = ("/static/i18n/",)
 # window ends. An IPv6 /64 that sent as many is slowed down instead (see
 # LoginLimiter.delay): a host holds as many addresses of its /64 as it
 # likes, but a whole LAN often shares one, and nobody may lock the owner out.
+# So are the clients behind one trusted proxy together: one that does not
+# write X-Forwarded-For itself passes on what the client wrote there, which
+# could be a new address for each try.
 LOGIN_MAX_FAILURES = 10
 LOGIN_WINDOW = 900.0
 LOGIN_MAX_ADDRESSES = 10000
@@ -192,12 +197,13 @@ class TooManyAttempts(Exception):
 class LoginLimiter:
     """Count the wrong passwords of each address, IPv6 /64 and of all of them.
 
-    An address past its limit is refused; a /64 past it, or all clients
-    past the global limit, are slowed down only. The scrypt checks already
-    run one at a time; this stops one client from guessing for hours, and
-    from keeping the checks busy for everyone else, without letting a
-    neighbour of the same /64 lock the owner out. Behind a reverse proxy
-    every client has the address of the proxy.
+    An address past its limit is refused; a /64 past it, the clients behind
+    one trusted proxy past it, or all clients past the global limit, are
+    slowed down only. The scrypt checks already run one at a time; this
+    stops one client from guessing for hours, and from keeping the checks
+    busy for everyone else, without letting a neighbour of the same /64 lock
+    the owner out. Behind a reverse proxy that is not in
+    WEBUI_TRUSTED_PROXIES every client has the address of the proxy.
     """
 
     def __init__(
@@ -208,7 +214,7 @@ class LoginLimiter:
         self._max_global = max_global
         self._window = window
         self._failures: dict[str, list[float]] = {}
-        # The failures of each IPv6 /64, which only slow down its addresses.
+        # The failures of each IPv6 /64 and behind each trusted proxy, which only slow down who is there.
         self._networks: dict[str, list[float]] = {}
         self._global: list[float] = []
         # The clients with a password check waiting or running.
@@ -271,7 +277,7 @@ class LoginLimiter:
         """Whether the client of address sent too many wrong passwords lately."""
         return len(self._recent(self.client(address), time.monotonic())) >= self._max
 
-    def delay(self, address: str) -> float:
+    def delay(self, address: str, proxy: str = "") -> float:
         """How long the next password check of address waits; the longer of the global and the /64 delay.
 
         Global: 0 below the global limit or for a client without failures;
@@ -282,11 +288,12 @@ class LoginLimiter:
         wrong passwords, every address of it waits LOGIN_SLOW_BASE, doubled
         for every max_failures more, at most LOGIN_SLOW_MAX: a guesser that
         takes a new address for each try is slowed, its neighbours never
-        refused.
+        refused. The clients behind one trusted proxy are slowed down
+        together in the same way.
         """
         now = time.monotonic()
         waits = [0.0]
-        if (network := self.network(address)) is not None:
+        if (network := proxy or self.network(address)) is not None:
             excess = len(self._recent(network, now, self._networks)) - self._max
             if excess >= 0:
                 waits.append(min(LOGIN_SLOW_MAX, LOGIN_SLOW_BASE * 2 ** (excess // self._max)))
@@ -295,12 +302,12 @@ class LoginLimiter:
             waits.append(min(LOGIN_SLOW_MAX, LOGIN_SLOW_BASE * 2 ** (excess // LOGIN_SLOW_STEP)))
         return float(max(waits))
 
-    def failed(self, address: str) -> bool:
-        """Count a wrong password of address; True when it is the one that starts slowing down the checks."""
+    def failed(self, address: str, proxy: str = "") -> bool:
+        """Count a wrong password of address, which came through proxy; True when it starts slowing down the checks."""
         now = time.monotonic()
         self._global.append(now)
         stopped = self._recent_global(now) == self._max_global
-        network = self.network(address)
+        network = proxy or self.network(address)
         if network is not None:
             self._count(self._networks, network, now)
         self._count(self._failures, self.client(address), now)
@@ -477,6 +484,7 @@ PASSWORD_CHECKS: web.AppKey[asyncio.Semaphore] = web.AppKey("password_checks", a
 SLOW_CHECKS: web.AppKey[asyncio.Lock] = web.AppKey("slow_checks", asyncio.Lock)
 FORCE_HTTPS: web.AppKey[bool] = web.AppKey("force_https", bool)
 ALLOW: web.AppKey[tuple[Network, ...]] = web.AppKey("allow", tuple)
+PROXIES: web.AppKey[tuple[Network, ...]] = web.AppKey("proxies", tuple)
 CORE: web.AppKey[aiohttp.ClientSession] = web.AppKey("core", aiohttp.ClientSession)
 LOG: web.AppKey[Callable[[str], None]] = web.AppKey("log")
 REFUSED: web.AppKey[dict[str, float]] = web.AppKey("refused", dict)
@@ -485,6 +493,26 @@ REFUSED_HOSTS: web.AppKey[dict[str, float]] = web.AppKey("refused_hosts", dict)
 REFUSAL_LOG: web.AppKey[RefusalLog] = web.AppKey("refusal_log", RefusalLog)
 # What to say once the port is open.
 LISTENING: web.AppKey[str] = web.AppKey("listening", str)
+# On a request that a trusted proxy passed on: the address of its client, and that of the proxy.
+CLIENT: web.RequestKey[str] = web.RequestKey("client", str)
+PROXY: web.RequestKey[str] = web.RequestKey("proxy", str)
+# What a proxy adds to the requests that it passes on. X-Forwarded-For is the one with the address of the client.
+PROXY_HEADERS = ("X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host", "X-Real-IP", "Forwarded")
+
+
+# ---------------------------
+#   parse_network
+# ---------------------------
+def parse_network(text: str) -> Network:
+    """A network or an address of a variable. Raises ValueError.
+
+    With WEBUI_HOST=:: the log writes an IPv4 address as ::ffff:a.b.c.d: copied from there, it is the IPv4 one.
+    """
+    network = ipaddress.ip_network(text, strict=False)
+    if isinstance(network, ipaddress.IPv6Network) and network.prefixlen >= 96:
+        if (first := network.network_address.ipv4_mapped) is not None:
+            return ipaddress.IPv4Network((first, network.prefixlen - 96))
+    return network
 
 
 # ---------------------------
@@ -506,8 +534,47 @@ def parse_allow(text: str | None) -> tuple[Network, ...]:
         elif word == "private":
             networks += [ipaddress.ip_network(net) for net in DEFAULT_ALLOW]
         else:
-            networks.append(ipaddress.ip_network(item, strict=False))
+            networks.append(parse_network(item))
     return tuple(networks)
+
+
+# ---------------------------
+#   parse_proxies
+# ---------------------------
+def parse_proxies(text: str | None) -> tuple[Network, ...]:
+    """The reverse proxies of WEBUI_TRUSTED_PROXIES (addresses or CIDRs, by commas or spaces); none by default.
+
+    Raises ValueError on a value that is not a network, and on the network
+    of every address: whoever reaches the port could then claim to be anybody.
+    """
+    proxies = tuple(parse_network(item) for item in (text or "").replace(",", " ").split())
+    for network in proxies:
+        if network.prefixlen == 0:
+            raise ValueError(f"{network} is every address, not a proxy")
+    return proxies
+
+
+# ---------------------------
+#   plain_address
+# ---------------------------
+def plain_address(text: str | None) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """An address without its zone, and as IPv4 when it is one mapped in IPv6; None when it is no address."""
+    try:
+        ip = ipaddress.ip_address((text or "").split("%")[0])
+    except ValueError:
+        return None
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    return ip
+
+
+# ---------------------------
+#   within
+# ---------------------------
+def within(address: str | None, networks: tuple[Network, ...]) -> bool:
+    """Whether an address is in one of the networks."""
+    ip = plain_address(address)
+    return ip is not None and any(ip.version == net.version and ip in net for net in networks)
 
 
 # ---------------------------
@@ -515,16 +582,32 @@ def parse_allow(text: str | None) -> tuple[Network, ...]:
 # ---------------------------
 def allowed(address: str | None, networks: tuple[Network, ...]) -> bool:
     """Whether a client address is loopback or in one of the networks; an IPv4 address mapped in IPv6 counts as IPv4."""
-    if not address:
-        return False
-    try:
-        ip = ipaddress.ip_address(address.split("%")[0])
-    except ValueError:
-        return False
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
+    ip = plain_address(address)
     # The machine itself always: the health check of the container comes from 127.0.0.1.
-    return ip.is_loopback or any(ip.version == net.version and ip in net for net in networks)
+    return ip is not None and (ip.is_loopback or within(address, networks))
+
+
+# ---------------------------
+#   client_of
+# ---------------------------
+def client_of(peer: str, forwarded: Sequence[str], proxies: tuple[Network, ...]) -> str | None:
+    """The address of the client of a request, as the trusted proxies say it; None when peer is none of them, or does not say it.
+
+    peer is the address that the request came from, forwarded are its
+    X-Forwarded-For headers, in their order. Each proxy adds at the end the
+    address that it got the request from. So they are read from the end, up
+    to the first address that is no trusted proxy: what stands before it is
+    only what that one said of itself.
+    """
+    client = None
+    for hop in reversed(",".join(forwarded).split(",")):
+        if not within(client or peer, proxies):
+            break
+        address = plain_address(hop.strip()) or plain_address(host_of(hop))  # some write the port too
+        if address is None:  # "unknown", or nothing
+            break
+        client = str(address)
+    return client
 
 
 # ---------------------------
@@ -645,8 +728,8 @@ async def _password_work(request: web.Request, address: str, func: Callable[...,
     if not logins.begin(address):
         raise TooManyAttempts()
     try:
-        if wait := logins.delay(address):
-            # Past the global limit: the slowed checks wait one after the other,
+        if wait := logins.delay(address, request.get(PROXY, "")):
+            # Past one of the limits: the slowed checks wait one after the other,
             # outside the queue of the checks, so a client without failures goes first.
             async with request.app[SLOW_CHECKS]:
                 await asyncio.sleep(wait)
@@ -671,7 +754,7 @@ def _log(request: web.Request, text: str) -> None:
 # ---------------------------
 def _failed_login(request: web.Request, address: str) -> None:
     """Count a wrong password (or setup code) of address, and log when it starts slowing down the checks."""
-    if request.app[LOGINS].failed(address):
+    if request.app[LOGINS].failed(address, request.get(PROXY, "")):
         request.app[LOG](
             f"{LOGIN_MAX_GLOBAL} wrong passwords in {int(LOGIN_WINDOW // 60)} minutes from all clients: "
             "the logins of clients that sent a wrong one are slowed down (open sessions go on)"
@@ -686,9 +769,22 @@ async def network_filter(request: web.Request, handler: Handler) -> web.StreamRe
     """Answer only the addresses of WEBUI_ALLOW; the others get a bare 403, logged once an hour.
 
     _serve already closes their connections at accept (admit_address):
-    this is the same rule again, for any other way a request comes in.
+    this is the same rule again, for any other way a request comes in, and
+    for the clients of the trusted proxies, which are known only now.
+    Everything after this has the address of the client in request.remote.
     """
-    if admit_address(request.app, request.remote or ""):
+    app, peer = request.app, request.remote or ""
+    client = client_of(peer, request.headers.getall("X-Forwarded-For", ()), app[PROXIES])
+    if client is not None:
+        request[CLIENT], request[PROXY] = client, peer  # here, for the access log: it gets the request as it came
+        request = request.clone(remote=client)
+    elif within(peer, app[PROXIES]) and any(name in request.headers for name in PROXY_HEADERS):
+        if first_this_hour(app[REFUSED], f"proxy {peer}"):
+            app[LOG](
+                f"WARNING: the proxy {peer} does not say whose requests it passes on: they count as its own. "
+                "Let it write the address of the browser in X-Forwarded-For"
+            )
+    if admit_address(app, client or peer, request.get(PROXY, "")):
         return await handler(request)
     return web.Response(status=403, text="Forbidden")
 
@@ -696,14 +792,38 @@ async def network_filter(request: web.Request, handler: Handler) -> web.StreamRe
 # ---------------------------
 #   admit_address
 # ---------------------------
-def admit_address(app: web.Application, address: str) -> bool:
-    """Whether a client address is in WEBUI_ALLOW (or loopback); a refused one is logged once an hour."""
+def admit_address(app: web.Application, address: str, proxy: str = "") -> bool:
+    """Whether a client address is in WEBUI_ALLOW (or loopback); a refused one is logged once an hour.
+
+    proxy is the one that passed its request on, if any.
+    """
     if allowed(address, app[ALLOW]):
         return True
     address = address or "?"
     if first_this_hour(app[REFUSED], address):
-        app[REFUSAL_LOG].write(f"Refused {address}: not in WEBUI_ALLOW{refused_hint(address)}")
+        through = f", through the proxy {proxy}" if proxy else ""
+        app[REFUSAL_LOG].write(f"Refused {address}{through}: not in WEBUI_ALLOW{refused_hint(address)}")
     return False
+
+
+# ---------------------------
+#   admit_connection
+# ---------------------------
+def admit_connection(app: web.Application, address: str) -> bool:
+    """Whether an address may connect: one of WEBUI_ALLOW, or a trusted proxy, for the clients behind it."""
+    return within(address, app[PROXIES]) or admit_address(app, address)
+
+
+# ---------------------------
+#   ClientAccessLogger
+# ---------------------------
+class ClientAccessLogger(AccessLogger):
+    """The access log of aiohttp, with the address of the client in the place of that of a trusted proxy."""
+
+    def log(self, request: web.BaseRequest, response: web.StreamResponse, time: float) -> None:
+        """Write the line of a request."""
+        client = request.get(CLIENT)
+        super().log(request if client is None else request.clone(remote=client), response, time)
 
 
 # ---------------------------
@@ -1465,12 +1585,14 @@ def create_gateway(
     force_https: bool = False,
     allow: tuple[Network, ...] | None = None,
     hosts: tuple[str, ...] | None = (),
+    proxies: tuple[Network, ...] = (),
 ) -> web.Application:
     """Build the gateway around a session to the core (or a function that makes one at startup).
 
     hosts are the names of WEBUI_HOSTS besides those of the LAN; None lets
-    every name in. The second step of the login and the access token are
-    kept next to the credentials of auth.
+    every name in. proxies are those of WEBUI_TRUSTED_PROXIES. The second
+    step of the login and the access token are kept next to the
+    credentials of auth.
     """
     app = web.Application(
         middlewares=[network_filter, host_check, security_headers, https_only, authentication, csrf],
@@ -1486,6 +1608,7 @@ def create_gateway(
     app[SLOW_CHECKS] = asyncio.Lock()
     app[FORCE_HTTPS] = force_https
     app[ALLOW] = parse_allow(None) if allow is None else allow
+    app[PROXIES] = proxies
     app[LOG] = log
     app[REFUSED] = {}
     app[HOSTS] = hosts
@@ -1584,6 +1707,11 @@ def build(env: dict[str, str], log: Callable[[str], None]) -> tuple[web.Applicat
     except ValueError as err:
         log(f"ERROR: WEBUI_HOSTS is not valid ({err}); only the names of the LAN are allowed")
         hosts = ()
+    try:
+        proxies = parse_proxies(env.get("WEBUI_TRUSTED_PROXIES"))
+    except ValueError as err:
+        log(f"ERROR: WEBUI_TRUSTED_PROXIES is not valid ({err}); no proxy is trusted")
+        proxies = ()
     context: ssl.SSLContext | None = None
     tls_error = ""
     if env_flag(env, "ENABLE_TLS", True):
@@ -1603,11 +1731,14 @@ def build(env: dict[str, str], log: Callable[[str], None]) -> tuple[web.Applicat
         force_https=force_https,
         allow=allow,
         hosts=hosts,
+        proxies=proxies,
     )
     scheme = "HTTPS and HTTP" if context else "HTTP"
     moved = ", HTTP moved to HTTPS" if force_https else ""
     app[LISTENING] = f"hddfancontrol-webui {VERSION}: listening on port {port} ({scheme}{moved}) as uid {os.getuid()}"
     log("Allowed networks: " + ", ".join(str(net) for net in allow))
+    if proxies:
+        log("Trusted proxies: " + ", ".join(str(net) for net in proxies))
     if tls_error:
         log(f"ERROR: HTTPS is off: {tls_error}")
     if not auth.enabled:
@@ -1651,7 +1782,12 @@ async def _serve(app: web.Application, host: str, port: int, context: ssl.SSLCon
     script is logged; off by default, since the page polls every few
     seconds and would bury everything else.
     """
-    runner = web.AppRunner(app, access_log=logging.getLogger("aiohttp.access") if access_log else None, handle_signals=False)
+    runner = web.AppRunner(
+        app,
+        access_log=logging.getLogger("aiohttp.access") if access_log else None,
+        access_log_class=ClientAccessLogger,
+        handle_signals=False,
+    )
     malformed, server_log = MalformedRequests(app[REFUSAL_LOG]), logging.getLogger("aiohttp.server")
     server_log.addFilter(malformed)
     await runner.setup()
@@ -1664,7 +1800,7 @@ async def _serve(app: web.Application, host: str, port: int, context: ssl.SSLCon
         server = runner.server
         if server is None:  # setup() made it
             raise RuntimeError("the server was not made")
-        listener = DualListener(server, host, port, context, admit=lambda address: admit_address(app, address))
+        listener = DualListener(server, host, port, context, admit=lambda address: admit_connection(app, address))
         try:
             await listener.start()
         except OSError as err:

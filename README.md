@@ -312,17 +312,26 @@ If the certificate cannot be read or made, the web UI starts over plain HTTP (no
 
 ### Behind a reverse proxy
 
-Give the web UI a host name of its own, such as `fans.example.com` (a folder, such as `example.com/fans/`, does not work), and write that name in `WEBUI_HOSTS`, unless it is a name of the LAN such as `fans.lan`. Point the proxy to `http://<host>:28462`. Caddy, Traefik, Nginx Proxy Manager and Apache need nothing else. nginx by itself does not pass on the name that the browser uses, nor that it uses HTTPS:
+Give the web UI a host name of its own, such as `fans.example.com` (a folder, such as `example.com/fans/`, does not work), and write that name in `WEBUI_HOSTS`, unless it is a name of the LAN such as `fans.lan`. Point the proxy to `http://<host>:28462`. Caddy, Traefik, Nginx Proxy Manager and Apache need nothing else. nginx by itself does not pass on the name that the browser uses, nor its address, nor that it uses HTTPS:
 
 ```nginx
 location / {
     proxy_pass http://192.168.1.10:28462;
     proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
 }
 ```
 
-For the web UI every browser then has the address of the proxy. Ten wrong passwords in 15 minutes stop the logins through it, whoever sent them, until the 15 minutes are over. The pages that are open go on, and you can still log in at `https://<host>:28462`.
+For the web UI every browser then has the address of the proxy: that is the one in the log, and ten wrong passwords in 15 minutes stop the logins through the proxy, whoever sent them, until the 15 minutes are over. The pages that are open go on, and you can still log in at `https://<host>:28462`.
+
+To tell the browsers apart, write the address of the proxy in `WEBUI_TRUSTED_PROXIES`, as the log shows it after a login: `Login of admin (from 172.18.0.5)`. The web UI then takes the address of the browser from the proxy (`X-Forwarded-For`):
+
+- the log says who logged in, and who changed what;
+- ten wrong passwords stop only the address that sent them, and slow down the other logins through the proxy;
+- `WEBUI_ALLOW` holds for the browsers too: one that comes from the Internet through the proxy gets a bare 403, unless you let its network in there (`all` is every address).
+
+Write only addresses that nobody but the proxy has: whoever has one of them can claim to be anybody. Give a proxy in a container a fixed address, or write the network that only it is in, such as `172.18.0.0/16`. With two proxies in a row, write both. HAProxy needs `option forwardfor`.
 
 ## Environment variables
 
@@ -338,6 +347,7 @@ The variables of **Web UI and access**, the advanced ones and `TZ` are read only
 | `WEBUI_HOST` | `0.0.0.0` | Address to listen on: `0.0.0.0` is every IPv4 address, `::` every address, IPv4 and IPv6 |
 | `WEBUI_ALLOW` | private networks | Networks allowed to connect, as CIDRs separated by commas or spaces; `private` stands for the default networks, `all` for every address; loopback is always allowed. See [Security](#security) |
 | `WEBUI_HOSTS` | names of the LAN | Host names the browser may use besides IP addresses and names of the LAN, separated by commas or spaces; `*.example.com` for subdomains, `any` for every name. Needed behind a reverse proxy with a public domain. See [Security](#security) |
+| `WEBUI_TRUSTED_PROXIES` | — | Addresses of your reverse proxies, or their networks as CIDRs, separated by commas or spaces: the web UI takes from them the address of the browser. See [Behind a reverse proxy](#behind-a-reverse-proxy) |
 | `ENABLE_TLS` | `true` | Serve HTTPS (and plain HTTP) on `WEBUI_PORT`; `false` serves plain HTTP only; see [HTTPS](#https) |
 | `FORCE_HTTPS` | `false` | Redirect plain HTTP to HTTPS |
 | `TLS_CERT`, `TLS_KEY` | — | Certificate and key (PEM) to use; without them a self-signed pair is made in `/config/web/tls`. They are copied to `/config/web-tls` at start, so the gateway can read them |

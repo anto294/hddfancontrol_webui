@@ -27,7 +27,7 @@ PROBE_INTERVAL_S = 1
 # A drive may need 20 s to spin up, and the kernel may try a command again for as long: past this it does not answer.
 ANSWER_LIMIT_S = 60.0
 LOOK_S = 0.5
-# One with which hddfancontrol ends is asked once more after this: at that moment it may have lacked something else (a process).
+# One with which hddfancontrol ends is asked again after this: at that moment it may have lacked something else (a process).
 AGAIN_S = 2.0
 # As many are asked at the same time: each is a program that starts others, and a container has few (pids_limit).
 AT_ONCE = 8
@@ -70,46 +70,55 @@ async def _run(binary: str, drive: str, log: Path) -> bool:
 
 
 # ---------------------------
-#   _answers
-# ---------------------------
-async def _answers(binary: str, drive: str, logs: Path) -> bool | None:
-    """Whether hddfancontrol measures this drive, alone; None when that cannot be found out."""
-    try:
-        if await _run(binary, drive, logs / "first.jsonl"):
-            return True
-        await asyncio.sleep(AGAIN_S)
-        return await _run(binary, drive, logs / "second.jsonl")
-    except TimeoutError:
-        return False
-    except Exception:  # no program, or no thread for it: that says nothing about the drive
-        return None
-
-
-# ---------------------------
 #   ask
 # ---------------------------
 async def ask(binary: str, drives: Collection[str], folder: Path) -> tuple[set[str], set[str]]:
     """Ask each of these drives alone; return those that answer, and those that do not. Raises OSError.
 
-    One of which nobody can tell is in neither. The logs go in a folder of
-    their own under folder, where hddfancontrol has its log. Nobody waits for
-    it to be deleted, nor for a program to end: when this is cancelled, the
-    fans are to be given back, and that disk may not answer.
+    One of which nobody can tell is in neither. Those with which
+    hddfancontrol ends are asked again, and once more as long as another one
+    of them answers: something else may have ended it, and may have been over
+    only just before that one was asked.
+
+    The logs go in a folder of their own under folder, where hddfancontrol
+    has its log. Nobody waits for it to be deleted, nor for a program to end:
+    when this is cancelled, the fans are to be given back, and that disk may
+    not answer.
     """
     place = Path(await asyncio.to_thread(tempfile.mkdtemp, None, "answers-", folder))
     turns = asyncio.Semaphore(AT_ONCE)
+    answer: set[str] = set()
+    silent: set[str] = set()
 
-    async def answer(number: int, drive: str) -> bool | None:
+    async def ends(drive: str, logs: Path) -> bool:
+        """Ask a drive. True when hddfancontrol ends with it; else what there is to know of it is known."""
         async with turns:
-            logs = place / str(number)
             await asyncio.to_thread(logs.mkdir)
-            return await _answers(binary, drive, logs)
+            try:
+                measured = await _run(binary, drive, logs / "answer.jsonl")
+            except TimeoutError:
+                silent.add(drive)
+                return False
+            except Exception:  # no program, or no thread for it: that says nothing about the drive
+                return False
+        if measured:
+            answer.add(drive)
+        return not measured
 
     try:
-        async with asyncio.TaskGroup() as group:
-            asked = {drive: group.create_task(answer(number, drive)) for number, drive in enumerate(drives)}
+        left, times = list(drives), 0
+        while left:
+            before, times = len(answer), times + 1
+            async with asyncio.TaskGroup() as group:
+                asked = {
+                    drive: group.create_task(ends(drive, place / f"{times}-{number}")) for number, drive in enumerate(left)
+                }
+            left = [drive for drive, task in asked.items() if task.result()]
+            if times > 1 and len(answer) == before:
+                silent.update(left)
+                break
+            if left:
+                await asyncio.sleep(AGAIN_S)
     finally:
         threading.Thread(target=shutil.rmtree, args=(place, True), name="answers", daemon=True).start()
-    return {drive for drive, task in asked.items() if task.result()}, {
-        drive for drive, task in asked.items() if task.result() is False
-    }
+    return answer, silent

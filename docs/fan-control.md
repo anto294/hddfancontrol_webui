@@ -122,10 +122,13 @@ twice, or when there was no fresh temperature at `BLIND_LOOKS` (3) looks of `PLA
 row (`FanController.blind`): a drive may make it hang, too. The program does not say in a sure way
 which drive it was, so each one is asked alone (`answers.ask`): hddfancontrol is started with
 that drive only and an interval of 1 s, and what it does tells. It measures the drive, or finds
-it asleep: that one answers. It ends, twice in a row, or has said nothing after `ANSWER_LIMIT_S`
-(60 s): that one does not. A drive is left out only if another one answers. When all of them do,
-or none, something else is wrong, such as the program or an extra sensor: the log says so, none
-is left out, and the drives are asked again after `ASK_AGAIN_S` (10 min) if it goes on.
+it asleep: that one answers. It has said nothing after `ANSWER_LIMIT_S` (60 s): that one does not.
+When it ends, something else may have ended it: the drives with which it did are asked again, and
+once more as long as another one of them answers, since what was wrong may have been over only
+just before that one was asked. Those with which it still ends do not answer. A drive is left out
+only if another one answers. When all of them do, or none, something else is wrong, such as the
+program or an extra sensor: the log says so, none is left out, and the drives are asked again
+after `ASK_AGAIN_S` (10 min) if it goes on.
 
 Once hddfancontrol has ended it takes one or two minutes until the fans follow the others. With a
 drive that makes it hang it takes about five from the last temperature. They are at full speed
@@ -383,6 +386,9 @@ python -m tests.simulation 1000-1200    # some minutes, on every processor
 A rule that does not hold is printed with what happened before it. Its seed gives the
 same life again, line by line and on any machine, and `-v` shows it whole (as root the
 lives are others: no file refuses a write).
+
+The monitor and the alerts live on the same host in a simulation of their own, where these
+rules are checked as well ([monitoring.md](monitoring.md#the-simulated-host)).
 
 ## The PWM test
 

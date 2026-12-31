@@ -186,13 +186,15 @@ day ago (`LONG_TEST_GUARD`), since it would abort it.
 A drive under test is not spun down: hd-idle sees no I/O of the test, and would stop the
 drive after its idle time and so interrupt it. The monitor knows the drives under test
 (`_under_test`): those whose test it started, those that any SMART reading finds with
-`testing` (a test started by TrueNAS), and, after a start of the web UI, those whose long
-test began within `LONG_TEST_GUARD`, until a reading says otherwise. It reads each of them
-again every `SELFTEST_POLL` (5 min) until the test is over (`follow_selftests`); that last
-reading has the result, so the page shows it at once. A reading that fails says nothing,
-for up to `LONG_TEST_GUARD`. A test that still runs after `SELFTEST_MAX` (3 days) does not
-count any more: some old drives say forever that one is running. `Supervisor.keep_awake`
-takes the list and starts hd-idle again without those drives, and nothing else.
+`testing` (a test started by TrueNAS), and those whose long test began within
+`LONG_TEST_GUARD` when it begins to monitor them: after a start of the web UI, and after a
+drive was taken out of the settings and put back (`_recall_selftests`). They count until a
+reading says otherwise. It reads each of them again every `SELFTEST_POLL` (5 min) until the
+test is over (`follow_selftests`); that last reading has the result, so the page shows it at
+once. A reading that fails says nothing, for up to `LONG_TEST_GUARD`. A test that still runs
+after `SELFTEST_MAX` (3 days) does not count any more: some old drives say forever that one
+is running. `Supervisor.keep_awake` takes the list and starts hd-idle again without those
+drives, and nothing else.
 
 **Drives that are gone.** A monitored drive no longer in `/dev` shows on its card as gone
 (`GET /api/smart` marks it `missing`, by the same rule as the `drive_missing` alert:
@@ -254,9 +256,9 @@ gets worse. The name of a drive known by its by-id path is left out too: it can 
 kernel name (`sda`), which can change at every boot. The hot alert is kept under the
 by-id path for the same reason, so a note never passes to another drive that took the
 letter. A note ends with its alert. After a restart the notes wait `NOTE_GRACE_S`
-(600 s) for their alert to come back, because the first look does not know yet of a hot
-drive (there is no sample) or of fan wear (checked just after); an alert that does not
-come back in that time is over, and so is its note.
+(600 s, but for those that the host sleeps) for their alert to come back, because the
+first look does not know yet of a hot drive (there is no sample) or of fan wear (checked
+just after); an alert that does not come back in that time is over, and so is its note.
 
 ## Notifications
 
@@ -286,7 +288,8 @@ networks (`10/8`, `192.168/16`, `fc00::/7`…) stay allowed.
   what Cloudflare says when the server behind it is not there: `_LATER`), is tried again
   after `RETRY_S` (15 s), then after twice as long each time up to `RETRY_MAX_S` (30 min),
   until it is `GIVE_UP_S` (a day) old. The others wait behind it, in order. The next
-  message, or a change of the address, ends the pause; each try takes the address in force.
+  message, or a change of the address, is a reason to try at once, and puts off none of
+  those tries; each one takes the address in force.
   One that is delivered more than `LATE_S` (5 min) after it was written begins with that day
   and time; one that is not urgent waits for the end of the quiet hours if they have begun
   meanwhile. No reminders are sent meanwhile: those of a day would arrive together.
@@ -300,7 +303,8 @@ networks (`10/8`, `192.168/16`, `fc00::/7`…) stay allowed.
   otherwise. The messages held in a night, or a summary of many drives, can be longer, above
   all in the languages whose letters take two or three bytes.
 - **Reminders:** an alert that is still active is sent again every `notify_repeat_h` hours, unless
-  someone took note of it.
+  someone took note of it. The hours, like the age of a message, are those of a clock that nobody
+  sets and that goes on while the host sleeps (`since_boot`).
 - **Restart:** the alerts that are on are sent again at a start, because the list of
   alerts is not kept, only the notes are. One taken note of, and no worse, is sent again
   only when its kind is urgent (the kinds below).
@@ -336,6 +340,41 @@ until 0.14.3). `build.yml` starts the image with a `TZ` and reads the zone back 
 `/api/cron`. A `TZ` that is no time zone is UTC as well, for every program: `Europe/rome`,
 or `CEST`, which even shows its own name. The startup check `time_zone_unknown` names it in
 the log and in a banner.
+
+## The simulated host
+
+`tests/alert_simulation.py` puts the monitor, the alerts and the history on the simulated host
+of the fan control ([how it works](fan-control.md#the-simulated-host)), built as `__main__`
+does, with drives that answer SMART and a server for the messages. More happens there: drives
+count errors, fail, are replaced or answer something that the code does not expect, self-tests
+run, fans get stuck, an output takes no value any more, the server is down for a while,
+refuses the messages or takes them without a word, and somebody takes note of an alert. Some
+lives go over a change of the hour.
+
+The rules of the fan control hold there too. Those of the alerts (`ALERT_RULES`) are checked in
+the same way, from what the simulation knows of its host:
+
+- What is wrong has its alert within minutes, and what is over has none: a hot drive, one
+  that is gone, a fan that stands still or that cannot be written, what SMART says, full speed
+  for safety, a chip or a sensor that is missing.
+- The drives are read, tested and summed up at the runs of their schedules, once each, and a
+  drive under a self-test is not spun down.
+- Every message arrives: at once, after the quiet hours, or soon after the server is back. It
+  arrives once, or at most `UNSURE_TRIES` times when the answer is lost, and an alert that lasts
+  is told again.
+- What was taken note of stays so while its alert lasts, over every restart.
+- The temperatures get to the history, and no job of the monitor fails for a reason that the
+  simulation did not make.
+
+Fan wear and the drives that only say 0 °C are not in it.
+
+The tests live the same six half days at every run, and for each rule one more with a mistake
+put in the code (`BREAKS`). After a change to the alerts, the monitor or the history, look
+further with new seeds:
+
+```bash
+python -m tests.alert_simulation 1000-1200    # some minutes, on every processor
+```
 
 ## Hardware support request
 

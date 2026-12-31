@@ -659,6 +659,54 @@ async def test_a_drive_under_test_that_cannot_be_read(tmp_path: Path, fake_sys: 
     monitor.history.close()
 
 
+async def test_a_stop_ends_the_loop_whatever_fails_then(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """An error of the alerts took the place of the cancellation: the loop went on, and the stop waited until the web UI was killed."""
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, from_dict({"drives": [DRIVE]}))
+    monitor.alerts = Alerts(lambda: from_dict({}), lambda _: None)
+    loop, recording = asyncio.get_running_loop(), asyncio.Event()
+
+    def slow() -> int:
+        loop.call_soon_threadsafe(recording.set)
+        time.sleep(0.2)
+        return 0
+
+    def failing(status: dict[str, Any], now: float | None = None) -> dict[str, Any]:
+        raise RuntimeError("can't start new thread")
+
+    monitor.record_once = slow  # type: ignore[method-assign]
+    monitor.conditions = failing  # type: ignore[method-assign]
+    monitor.start()
+    await recording.wait()
+    async with asyncio.timeout(10):
+        await monitor.stop()
+    monitor.history.close()
+
+
+async def test_a_recording_that_fails_is_told_after_the_alerts(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """The alerts have their turn also when nothing can be recorded; when they fail too, the log can show both errors."""
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, from_dict({"drives": [DRIVE]}))
+    monitor.alerts = Alerts(lambda: from_dict({}), lambda _: None)
+    looks: list[dict[str, Any]] = []
+
+    def full() -> int:
+        raise OSError("no space left on device")
+
+    def conditions(status: dict[str, Any], now: float | None = None) -> dict[str, Any]:
+        looks.append(status)
+        if len(looks) > 1:
+            raise RuntimeError("can't start new thread")
+        return {}
+
+    monitor.record_once = full  # type: ignore[method-assign]
+    monitor.conditions = conditions  # type: ignore[method-assign]
+    with pytest.raises(OSError, match="no space"):
+        await monitor._record_step()
+    with pytest.raises(RuntimeError, match="new thread") as both:
+        await monitor._record_step()
+    assert len(looks) == 2 and isinstance(both.value.__context__, OSError)
+    monitor.history.close()
+
+
 async def test_a_self_test_outlives_a_restart_of_the_web_ui(
     tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -677,6 +725,7 @@ async def test_a_self_test_outlives_a_restart_of_the_web_ui(
     monitor.history.set_meta(f"selftest_long_started_{DRIVE}", str(time.time() - 2 * 86400))
     await monitor._recall_selftests()
     assert monitor._under_test == {}  # two days ago: over by now, or seen by the next reading
+    monitor._recalled.clear()
     monitor.history.set_meta(f"selftest_long_started_{DRIVE}", str(time.time() - 3600))
     monkeypatch.setattr(monitor_module, "SMART_CHECK_PERIOD", 0.01)
     task = asyncio.create_task(monitor._smart_loop())
@@ -688,6 +737,53 @@ async def test_a_self_test_outlives_a_restart_of_the_web_ui(
     with pytest.raises(asyncio.CancelledError):
         await task
     assert told[0] == {DRIVE}
+    monitor.history.close()
+
+
+async def test_a_self_test_outlives_a_drive_that_is_not_monitored_for_a_while(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Taken out of the settings and put back during a long test, the drive was spun down until the next SMART reading."""
+    monitored = from_dict({"drives": [DRIVE], "monitor_drives": [DRIVE], "smart_schedule": ""})
+    left_out = from_dict({"drives": [DRIVE], "monitor_drives": [], "smart_schedule": ""})
+    reads: list[str] = []
+    told: list[set[str]] = []
+
+    async def reader(device: str) -> dict[str, Any]:
+        reads.append(device)
+        return {"status": "ok", "testing": True}
+
+    async def keep_awake(drives: frozenset[str]) -> None:
+        told.append(set(drives))
+
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, monitored, reader)
+    monitor._keep_awake = keep_awake
+    monitor.history.set_meta(f"selftest_long_started_{DRIVE}", str(time.time() - 3600))
+    monkeypatch.setattr(monitor_module, "SMART_CHECK_PERIOD", 0.01)
+    task = asyncio.create_task(monitor._smart_loop())
+    for settings, awake in ((monitored, {DRIVE}), (left_out, set()), (monitored, {DRIVE})):
+        monitor._settings = lambda settings=settings: settings
+        for _ in range(200):
+            if told and told[-1] == awake:
+                break
+            await asyncio.sleep(0.02)
+        assert told[-1] == awake
+    rounds = len(told)
+    for _ in range(200):
+        if len(told) >= rounds + 5:
+            break
+        await asyncio.sleep(0.02)
+    # Each time it says whether the test still goes on, and then it is not asked at every round.
+    assert len(told) >= rounds + 5 and reads == [DRIVE] * 2
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    monitor._settings = lambda: left_out  # taken out in the middle of a round
+    await monitor.follow_selftests()
+    monitor._settings = lambda: monitored  # and back before the next one
+    await monitor._recall_selftests()
+    await monitor.follow_selftests()
+    assert told[-2:] == [set(), {DRIVE}]
     monitor.history.close()
 
 
@@ -710,6 +806,31 @@ async def test_summary_is_sent_once(tmp_path: Path, fake_sys: Path, fake_dev: Pa
     await monitor._send_summary()
     assert len(sent) == 1 and sent[0].startswith("hddfancontrol: from ")
     monitor.history.close()
+
+
+async def test_settings_saved_while_a_summary_is_made(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """Without a schedule any more, making it failed with an error in the log; with another one, the next came at once."""
+    before = from_dict({"drives": [DRIVE], "notify_url": "https://x.example/", "notify_summary": "0 9 * * 1"})
+    for schedule in ("", "* * * * *"):
+        monitor = make_monitor(tmp_path, fake_sys, fake_dev, before)
+        sent: list[str] = []
+        monitor.alerts = Alerts(lambda: before, lambda _: None)
+        monitor.alerts.send_summary = sent.append  # type: ignore[method-assign]
+        monitor.history.set_meta("summary_last", "0 9 * * 1|0")
+        after = from_dict({**before.to_dict(), "notify_summary": schedule})
+        build = monitor.build_summary
+
+        def saved_meanwhile(*args: Any, build: Any = build, monitor: Any = monitor, after: Any = after) -> str:
+            monitor._settings = lambda: after
+            return str(build(*args))
+
+        monitor.build_summary = saved_meanwhile  # type: ignore[method-assign]
+        await monitor._send_summary()
+        assert len(sent) == 1 and sent[0].startswith("hddfancontrol: from ")
+        assert (monitor.history.get_meta("summary_last") or "").startswith("0 9 * * 1|")
+        await monitor._send_summary()  # the new schedule begins at its next run
+        assert len(sent) == 1
+        monitor.history.close()
 
 
 async def test_selftests_follow_their_schedule(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
