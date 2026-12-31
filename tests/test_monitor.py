@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import sqlite3
+import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -900,6 +901,79 @@ async def test_one_drive_never_keeps_the_others_from_their_self_tests(tmp_path: 
     assert sum("ERROR" in line for line in lines) == 1
     odd.clear()
     assert await monitor.run_selftests(now + 120) == [(DRIVE, "short")]  # it was tried again every minute
+    monitor.history.close()
+
+
+async def test_a_long_self_test_that_begins_at_a_stop_is_known_to_the_next_run(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path
+) -> None:
+    """Its times were saved one after the other: a stop in between left a test that nobody knew of, and the drive was spun down."""
+    loop, saving, go_on = asyncio.get_running_loop(), asyncio.Event(), threading.Event()
+
+    async def selftest(device: str, kind: str) -> dict[str, Any]:
+        return {"status": "started"}
+
+    settings = from_dict({"drives": [DRIVE], "monitor_drives": [DRIVE], "selftest_long": "0 3 * * *"})
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, settings)
+    monitor._selftest, save = selftest, monitor.history.set_meta
+
+    def slowly(key: str, value: str) -> None:
+        loop.call_soon_threadsafe(saving.set)
+        go_on.wait(10)
+        save(key, value)
+
+    monitor.history.set_meta = slowly  # type: ignore[method-assign]
+    now = time.mktime((2026, 11, 18, 3, 0, 0, 0, 0, -1))
+    task = asyncio.create_task(monitor.run_selftests(now))
+    await saving.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    go_on.set()
+    for key in (f"selftest_long_{DRIVE}", f"selftest_long_started_{DRIVE}"):
+        for _ in range(200):
+            if monitor.history.get_meta(key) is not None:
+                break
+            await asyncio.sleep(0.01)
+        assert monitor.history.get_meta(key) == str(now)
+    monitor.history.close()
+
+
+async def test_what_has_run_is_known_without_a_thread_to_save_it(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The summary went out again at the next look, and the drive of a test just begun was spun down."""
+    sent: list[str] = []
+    started: list[str] = []
+    to_thread, threads = asyncio.to_thread, {"left": True}
+
+    async def selftest(device: str, kind: str) -> dict[str, Any]:
+        started.append(kind)
+        return {"status": "started"}
+
+    async def a_thread(func: Any, *args: Any) -> Any:
+        if not threads["left"] and func.__name__.startswith("_save"):
+            raise RuntimeError("can't start new thread")
+        return await to_thread(func, *args)
+
+    schedules = {"selftest_long": "0 3 * * *", "notify_summary": "0 3 * * *", "notify_url": "https://x.example/"}
+    settings = from_dict({"drives": [DRIVE], "monitor_drives": [DRIVE], **schedules})
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, settings)
+    monitor._selftest = selftest
+    monitor.alerts = Alerts(lambda: settings, lambda _: None)
+    monitor.alerts.send_summary = sent.append  # type: ignore[method-assign]
+    monitor.history.set_meta("summary_last", "0 3 * * *|0")
+    now = time.mktime((2026, 11, 18, 3, 1, 0, 0, 0, -1))
+    monkeypatch.setattr(time, "time", lambda: now)
+    monkeypatch.setattr(monitor_module.asyncio, "to_thread", a_thread)
+    threads["left"] = False
+    for job in (monitor._send_summary, monitor.run_selftests):
+        with pytest.raises(RuntimeError, match="new thread"):
+            await job()
+        await job()
+    assert len(sent) == 1 and started == ["long"] and set(monitor._under_test) == {DRIVE}
+    monitor.tidy()
+    assert monitor._runs_unsaved == {} and monitor.history.get_meta(f"selftest_long_started_{DRIVE}") == str(time.time())
     monitor.history.close()
 
 

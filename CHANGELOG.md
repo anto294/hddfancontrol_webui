@@ -35,6 +35,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   asked one by one. It was not measured for ten minutes then, and you got an alert for it.
 - **No drive keeps the others from their SMART self-tests.** An answer of one that the web UI does
   not expect cost the others theirs, and a drive in the middle of a test could be spun down.
+- **No summary is sent twice, and no self-test starts twice,** in a container at its limit of
+  processes; and a long self-test that began just as the web UI was stopped is not forgotten.
 - **The label with the version of the Docker image is whole.** `docker inspect` showed `0.19` for
   0.19.0 and for 0.19.1 alike (`org.opencontainers.image.version`); from this release on it shows
   the full version, like the tag. The images already published keep the label they have. The

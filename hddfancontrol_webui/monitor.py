@@ -420,8 +420,7 @@ class Monitor:
         """
         settings = self._settings()
         self.remember_ids()
-        for key, value in list(self._runs_unsaved.items()):  # the disk may have room again
-            self._save_run(key, value)
+        self._save_runs(dict(self._runs_unsaved))  # the disk may have room again
         if not self._settings_ok():
             if not self._tidy_held and self._log is not None:
                 self._log(
@@ -588,6 +587,20 @@ class Monitor:
             self._runs_unsaved.pop(key, None)
             self._worked("saving the times of the summary and the self-tests")
 
+    async def _note_runs(self, runs: dict[str, str]) -> None:
+        """Keep when these ran, by their keys of meta: in memory at once, whatever becomes of the thread, and then on the disk.
+
+        All in one call: a stop between two would leave a long self-test
+        that the next run knows nothing of, and its drive would be spun down.
+        """
+        self._runs_unsaved.update(runs)
+        await asyncio.to_thread(self._save_runs, runs)
+
+    def _save_runs(self, runs: dict[str, str]) -> None:
+        """_save_run for each of these. Blocking: SQLite."""
+        for key, value in runs.items():
+            self._save_run(key, value)
+
     def summary_due(self, now: float | None = None, settings: Settings | None = None) -> float | None:
         """The time of the summary to send now, or None, with these settings (None: those in force). Blocking: SQLite.
 
@@ -662,7 +675,7 @@ class Monitor:
             return
         text = await asyncio.to_thread(self.build_summary, due, settings)
         self.alerts.send_summary(text)
-        await asyncio.to_thread(self._save_run, SUMMARY_KEY, f"{settings.notify_summary}|{due}")
+        await self._note_runs({SUMMARY_KEY: f"{settings.notify_summary}|{due}"})
 
     def _drive_name(self, ids: list[str], fallback: str) -> str:
         """The name given to a drive, by any of its stable names, or fallback."""
@@ -1102,12 +1115,12 @@ class Monitor:
                     continue
                 if result.get("status") == STATUS_STANDBY:
                     continue
-                await asyncio.to_thread(self._save_run, key, str(now))
+                runs = {key: str(now)}
                 if result.get("status") == "started":
                     started.append((device, kind))
                     self._under_test[device] = (now, now)
                     if kind == "long":
-                        await asyncio.to_thread(self._save_run, f"selftest_long_started_{device}", str(now))
+                        runs[f"selftest_long_started_{device}"] = str(now)
                     if self._log is not None:
                         self._log(f"SMART {kind} self-test started on {name}")
                 elif self._log is not None:
@@ -1115,6 +1128,7 @@ class Monitor:
                     self._log(
                         f"WARNING: cannot start the SMART {kind} self-test on {name}: {'; '.join(result.get('messages', []))}"
                     )
+                await self._note_runs(runs)
         if started:
             await self._tell_tests(now)
         return started
