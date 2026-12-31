@@ -12,6 +12,9 @@ from typing import Any, TypeVar
 
 T = TypeVar("T")
 
+# How long a program that was killed is waited for (killed).
+KILL_WAIT_S = 5.0
+
 if sys.version_info < (3, 12):
     # The first releases of Python 3.11 hold every thread while they start a program (vfork without giving up the GIL),
     # until the kernel has read it: the thread of start_program would be of no use.
@@ -187,6 +190,23 @@ async def start_program(*argv: str, **options: Any) -> Program:
 
 
 # ---------------------------
+#   killed
+# ---------------------------
+async def killed(proc: Program) -> bool:
+    """Kill a program, and wait KILL_WAIT_S at most for its end; return whether it has ended.
+
+    One that is stuck in the kernel (a drive or a disk that does not
+    answer) dies only when its I/O returns, which may be never. It runs no
+    code of its own any more: whoever stops it can go on.
+    """
+    proc.kill()
+    with contextlib.suppress(TimeoutError):
+        async with asyncio.timeout(KILL_WAIT_S):
+            await proc.wait()
+    return proc.returncode is not None
+
+
+# ---------------------------
 #   run_program
 # ---------------------------
 async def run_program(*argv: str, limit_s: float, **options: Any) -> tuple[int, bytes]:
@@ -204,11 +224,7 @@ async def run_program(*argv: str, limit_s: float, **options: Any) -> tuple[int, 
             return await proc.wait(), output
     except TimeoutError:
         if proc is not None:
-            proc.kill()
-            # A process stuck in the kernel dies only when its I/O returns: do not wait for it.
-            with contextlib.suppress(TimeoutError):
-                async with asyncio.timeout(5):
-                    await proc.wait()
+            await killed(proc)
         raise
     except asyncio.CancelledError:
         if proc is not None:

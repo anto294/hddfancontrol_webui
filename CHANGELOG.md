@@ -19,6 +19,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- **Settings can be saved again while a drive does not answer.** hddfancontrol may hang in the kernel
+  with a dying drive, where nothing ends it, not even a kill. A save or **Restart** then waited for as
+  long as the drive was silent, minutes or for good, and so the drive could not be taken out of the
+  settings either. Now the web UI goes on after 20 seconds, and measures the other drives.
 - **A notification that could not be sent arrives soon after its server is back.** Every new alert
   put the next try off, and made the pause before it longer: after a few of them, a server that had
   been away for some minutes could get all the messages half an hour later, the urgent ones too.

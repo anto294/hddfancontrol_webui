@@ -82,6 +82,9 @@ MARGIN_S = 25.0
 # A stop that lasts longer has no end: it waits for a disk, and for each program that does not stop, but not for ever.
 STOP_MAX_S = 1800.0
 
+# A change that lasts longer has none either: it stops the programs and starts them again.
+BUSY_MAX_S = 180.0
+
 # The bytes at which a log in memory is emptied: few, for it to happen every quarter of an hour or so.
 LOG_ROOM = 4096
 
@@ -555,6 +558,9 @@ class Program:
         self._over = asyncio.Event()
         # Some daemons take longer than STOP_TIMEOUT to stop: only a SIGKILL ends them. The PWM test dies at once.
         self._stubborn = "pwm-test" not in argv and programs.rng.random() < 0.05
+        # Half of those that hang with a drive hang in the kernel: no signal ends them before the drive answers.
+        self._in_kernel = programs.rng.random() < 0.5
+        self._began = self._killed = False
         self._task = asyncio.create_task(self._run())
 
     @property
@@ -564,7 +570,7 @@ class Program:
 
     async def _run(self) -> None:
         """Do its work, then end as a process does."""
-        code = -15
+        code, self._began = -15, True
         try:
             if self.measures:
                 await self._measure()
@@ -579,11 +585,15 @@ class Program:
             self.stdout.feed_data(f"Error: {err}\n".encode())
             code = 1
         finally:
-            self.returncode = code
-            if self in self._programs.running:
-                self._programs.running.remove(self)
-            self.stdout.feed_eof()
-            self._over.set()
+            self._end(code)
+
+    def _end(self, code: int) -> None:
+        """The process is over."""
+        self.returncode = code
+        if self in self._programs.running:
+            self._programs.running.remove(self)
+        self.stdout.feed_eof()
+        self._over.set()
 
     def _option(self, name: str) -> list[str]:
         """The values given to an option."""
@@ -604,6 +614,8 @@ class Program:
         while True:
             log_hangs = 0.0 if self._asks else self._programs.host.log_hangs_until
             if self._programs.host.clock.now >= max(self._programs.hangs_until, log_hangs) and not self._hanging():
+                if self._killed:  # it comes back from the kernel only to end: it runs no code of its own any more
+                    raise asyncio.CancelledError
                 self._write_sample()
             await asyncio.sleep(int(self._option("--interval")[0].removesuffix("s")))
 
@@ -660,18 +672,26 @@ class Program:
         self.stdout.feed_data(b"INFO start/stop thresholds: 120/60\n")
 
     def crash(self) -> None:
-        """End at once, on its own."""
-        self._task.cancel()
+        """End at once, on its own, or by a signal. Not while it waits in the kernel: then as soon as that is over."""
+        if self.returncode is not None:
+            return
+        if self.measures and self._in_kernel and self._hanging():
+            asyncio.get_running_loop().call_later(LOOK_PERIOD, self.crash)
+        elif self._began:
+            self._task.cancel()
+        else:  # a task cancelled before its first step takes none, not even the one that says that it is over
+            self._task.cancel()
+            self._end(-15)
 
     def terminate(self) -> None:
         """SIGTERM."""
-        if self.returncode is None and not self._stubborn:
-            self._task.cancel()
+        if not self._stubborn:
+            self.crash()
 
     def kill(self) -> None:
         """SIGKILL."""
-        if self.returncode is None:
-            self._task.cancel()
+        self._killed = True
+        self.crash()
 
     async def wait(self) -> int | None:
         """Wait for its end."""
@@ -870,6 +890,7 @@ class Rules:
         self._alarmed = False  # whether the control said so at the last look
         self._left: dict[Output, float] = {}  # since when an output that nobody drives is not in its own mode
         self._held: dict[Output, str | None] = {}  # the value of each output that nobody drives
+        self._held_since = self.now  # since when the supervisor has been in the middle of a change
 
     @property
     def enough(self) -> bool:
@@ -1238,6 +1259,15 @@ class Rules:
         due = {drive for drive in settings.drives if settings.spin_down_of(drive) > 0} - self.core.selftests
         yield None if given == due else f"hd-idle has {sorted(given)}, not {sorted(due)}"
 
+    def free(self) -> Iterator[str | None]:
+        """Whoever changes the settings, or stops or starts something, gets there within minutes, whatever a program does."""
+        if not self.core.sup._lock.locked() or self.sup.closing:
+            self._held_since = self.now
+        since = max(self._held_since, self.host.threads_end)
+        yield (
+            f"a change has kept all the others waiting for {self.now - since:.0f} s" if self.now - since > BUSY_MAX_S else None
+        )
+
     def told(self) -> Iterator[str | None]:
         """The log says that something took a fan back only when something did, since the web UI last had it in hand."""
         for output in filter(None, self.core.warned):
@@ -1292,7 +1322,19 @@ class Rules:
 
 
 CONTROL_RULES = ("hot", "stale", "stopped", "failed", "sensor", "drive", "unguided", "calm", "taken", "alarm")
-LOOK_RULES = ("followed", "measured", "own", "foreign", "given_back", "pwm_test", "manual_ends", "spin_down", "told", "error")
+LOOK_RULES = (
+    "followed",
+    "measured",
+    "own",
+    "foreign",
+    "given_back",
+    "pwm_test",
+    "manual_ends",
+    "spin_down",
+    "free",
+    "told",
+    "error",
+)
 RULES = (*CONTROL_RULES, *LOOK_RULES, "still", "slider", "saved", "stop")
 
 
@@ -1981,6 +2023,13 @@ def _none_away(self: supervisor.Supervisor, settings: Settings) -> list[str]:
     return []
 
 
+async def _for_ever(proc: Program) -> bool:
+    """supervisor._terminate that waits until the program has ended, whatever it waits for."""
+    proc.kill()
+    await proc.wait()
+    return True
+
+
 # For each rule, a small mistake in the code that must not go unnoticed: what is replaced, and with what.
 BREAKS: dict[str, tuple[Any, str, Any]] = {
     "hot": (fancontrol, "split_sample", _colder),
@@ -2001,6 +2050,7 @@ BREAKS: dict[str, tuple[Any, str, Any]] = {
     "pwm_test": (supervisor.Supervisor, "_watch_test", _nothing),
     "manual_ends": (supervisor.Supervisor, "_watch_manual", _nothing),
     "spin_down": (supervisor.Supervisor, "keep_awake", _only_note),
+    "free": (supervisor, "_terminate", _for_ever),
     "told": (fancontrol, "PWM_FULL", 300),
     "error": (fancontrol, "curve_speed", lambda temp, low, high, min_speed: 1 / 0),
     "still": (fancontrol.PwmWriter, "full_speed_at_once", lambda self: None),

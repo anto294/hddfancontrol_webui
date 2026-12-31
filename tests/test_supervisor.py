@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 from conftest import HangThreads, ScriptMaker
 
+from hddfancontrol_webui import aio as aio_module
 from hddfancontrol_webui import answers
 from hddfancontrol_webui import supervisor as supervisor_module
 from hddfancontrol_webui.fancontrol import FanController, PwmWriter
@@ -454,6 +455,42 @@ async def test_long_lines_and_kill(make_script: ScriptMaker, monkeypatch: pytest
     await wait_for(lambda: any(line["text"] == "after" for line in logs.since(0)))
     await asyncio.wait_for(daemon.stop(), 10)  # long before it would end by itself
     assert any("too long" in line["text"] for line in logs.since(0))
+
+
+async def test_a_program_stuck_in_the_kernel_is_not_waited_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With a drive that does not answer not even SIGKILL ends it: a save or a restart that stopped it never ended."""
+    signals: list[str] = []
+
+    class Stuck:
+        """What the daemon uses of a process that waits for its I/O."""
+
+        pid, returncode = 4242, None
+
+        def __init__(self) -> None:
+            self.stdout = asyncio.StreamReader()
+            self.kill, self.terminate = lambda: signals.append("KILL"), lambda: signals.append("TERM")
+
+        async def wait(self) -> int:
+            await asyncio.Event().wait()
+            return 0
+
+    async def start(*argv: str, **options: Any) -> Stuck:
+        return Stuck()
+
+    monkeypatch.setattr(supervisor_module, "start_program", start)
+    monkeypatch.setattr(supervisor_module, "STOP_TIMEOUT", 0.05)
+    monkeypatch.setattr(aio_module, "KILL_WAIT_S", 0.05)
+    logs = LogBuffer(echo=False)
+    daemon = Daemon("hddfancontrol", "hddfancontrol", logs)
+    daemon.start(["--drives", "/dev/sda"])
+    await wait_for(lambda: daemon.pid == 4242)
+    async with asyncio.timeout(5):
+        await daemon.stop()
+    assert signals == ["TERM", "KILL"] and not daemon.active and daemon.pid is None
+    assert "it was killed and does not end" in logs.since(0)[-1]["text"]
+    daemon.start(["--drives", "/dev/sdb"])  # and the next one starts beside it
+    await wait_for(lambda: daemon.pid == 4242)
+    await daemon.stop()
 
 
 def test_settings_error_in_status(tmp_path: Path, fake_sys: Path) -> None:

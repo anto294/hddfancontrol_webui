@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from . import answers
-from .aio import Program, cancel_and_wait, start_program
+from .aio import Program, cancel_and_wait, killed, start_program
 from .const import (
     FAN_CMD_NOOP,
     HDDFANCONTROL_BIN,
@@ -189,17 +189,17 @@ class LogBuffer:
 # ---------------------------
 #   _terminate
 # ---------------------------
-async def _terminate(proc: Program) -> None:
-    """Ask a process to stop, and kill it if it does not in time."""
+async def _terminate(proc: Program) -> bool:
+    """Ask a process to stop, and kill it if it does not in time; return whether it has ended (killed says why it may not)."""
     if proc.returncode is not None:
-        return
+        return True
     proc.terminate()
     try:
         async with asyncio.timeout(STOP_TIMEOUT):
             await proc.wait()
     except TimeoutError:
-        proc.kill()
-        await proc.wait()
+        return await killed(proc)
+    return True
 
 
 # ---------------------------
@@ -319,7 +319,8 @@ class Daemon:
                     self.last_exit = await proc.wait()
                 finally:
                     # Cancelled by stop(): the program must not outlive it.
-                    await asyncio.shield(_terminate(proc))
+                    if not await asyncio.shield(_terminate(proc)):
+                        log("WARNING: it was killed and does not end: it waits for a drive or a disk that does not answer")
                     self.pid = None
                 log(f"Exited with code {self.last_exit}")
                 self.state = STATE_RESTARTING

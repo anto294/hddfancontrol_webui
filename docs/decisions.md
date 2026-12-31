@@ -507,6 +507,19 @@ answered. Each one was asked twice, and when hddfancontrol, broken for another r
 work again between the second time of one drive and that of the next, the first was left out for
 ten minutes, though nothing was wrong with it. Found by the simulation of the alerts. (2026-12-31)
 
+**A program that not even SIGKILL ends is left behind.** One that waits in the kernel for a drive
+that does not answer dies only when its I/O returns: after the kernel gives up, which takes
+minutes, or never. The stop of hddfancontrol waited for that with the lock of the supervisor, so
+whoever wanted to take the dead drive out of the settings could not: the save never came to its
+end, and every later one waited behind it. (The fans were at full speed, and a stop of the web UI
+gave them back: neither waits for the lock.) Why it is safe to go on: a process that was killed
+runs no code of its own any more, so it writes no sample and no fan, whenever it wakes up. A write
+to the log that was under way may still end, and its time says that it is old. Tried on a VM with a
+drive of `scsi_debug` that times out: with the old code the save was still waiting after 50 s, now
+the other drives are measured after 20. Found by letting two things happen at once at every step
+of each other in the simulated host, which now has such programs, and the rule `free`: no change
+keeps the others waiting for more than some minutes. (2026-12-31)
+
 **The look of every minute checks where the chips are, not only what failed.** Why: a chip that
 changed number was found when a write to one of its fans failed. In manual control the next
 write may be the one for a drive at its maximum: that fan stayed slow until the look after
