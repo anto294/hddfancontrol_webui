@@ -40,6 +40,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   drives and fan chips that came, went or changed place showed only once the page was loaded again,
   or hours later. A drive that had failed and vanished went on being **OK** in the **Drives** tab, and
   after a sensor scan the **Fans** tab said that there was no fan above the fans that it had found.
+- **A page behind a proxy that logs in by itself is loaded again when the web UI starts again**, as
+  at an update. It went on with the scripts of the version before, and its **Logs** tab stood still.
 - **Settings saved just as a summary is made** no longer lose it, with an error in the log.
 - **With `LEAVE_OUT_DEAD_DRIVES=true`, a drive that works is not taken for dead** when
   hddfancontrol, which could not start for another reason, can again just while the drives are

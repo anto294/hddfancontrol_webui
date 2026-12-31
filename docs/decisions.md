@@ -1284,6 +1284,14 @@ let through, when the status is asked for every 3 seconds anyway. Tried in Firef
 22 changes made elsewhere, a page left open on each tab was compared with one opened at that
 moment. (2027-01-01)
 
+**A page loads itself again when the web UI has started again.** A session ends with its run, and
+the page goes to the login; behind a proxy that logs in, with the access token for a panel that only
+reads, nothing sent it there. After an update it went on with the scripts of the version before, and
+its Logs tab stood still: it asked for the lines after the last one that it had, a number that the
+new log had not reached. Rejected: numbers that go on from one run to the next, for the log and for
+every count of the status, which would leave the old scripts where they are. What is typed is lost,
+as it is with a session. (2027-01-01)
+
 **What hddfancontrol repeats at every measure stays out of the log.** With an interval of 20
 seconds it was a line every time, "Fan /bin/true speed set to 33.3%", and one more for each
 extra sensor: 42 of the 59 lines of the first minute, tried with 2.1.2 and an interval of 2

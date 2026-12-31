@@ -98,6 +98,10 @@ The footer shows the running version and, when `status.update` names a newer rel
   (`settingsTouched`), and its save names the revision it was drawn from (`formRevision`), so
   that the server follows what moved since ([architecture](architecture.md#settings)). The
   editor of the bays waits while it is in use, and keeps the choices that were not saved.
+- **A page does not outlive its web UI.** All it knows is of one run: its scripts, the revisions,
+  the last line of the log that it has. A session ends with the run, and the page goes to the
+  login. Where a proxy logs in with a header of its own the page would go on: when the status
+  names another run (`run`), it loads itself again.
 - **Words stay whole.** The label column of a table (`.list.labels`) is as wide as its
   longest word, in every language; only names that are not ours (drives, fans, paths,
   smartctl's attributes: `.code`) may break anywhere.

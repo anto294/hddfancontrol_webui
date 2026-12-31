@@ -1057,6 +1057,32 @@ const round = async () => {
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_a_page_does_not_outlive_its_web_ui() -> None:
+    """Behind a proxy that logs in, it went on with the scripts, the revisions and the log of the run before."""
+    program = page_source() + """
+let run = "a", reloads = 0, drawn = 0;
+globalThis.location = { reload: () => (reloads += 1) };
+globalThis.api = async () => {
+  if (!run) throw new Error("502");
+  return { run, version: "dev" };
+};
+for (const name of ["renderBanners", "renderOverview", "renderSmartState", "followBays", "wizardOnStatus", "followScan", "followSettings", "putNodes"]) {
+  globalThis[name] = () => {};
+}
+globalThis.renderHeader = () => (drawn += 1);
+(async () => {
+  const out = [];
+  for (run of ["a", "a", "", "a", "", "b"]) {
+    await pollStatus();
+    out.push([drawn, reloads]);
+  }
+  process.stdout.write(JSON.stringify(out));
+})();
+"""
+    assert run_node(program) == [[1, 0], [2, 0], [2, 0], [3, 0], [3, 0], [3, 1]]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_a_form_in_use_is_not_drawn_again() -> None:
     """The Settings form counts as touched while a field has the focus or holds something else than when it was drawn."""
     program = function_source("settings.js", "formFields") + function_source("settings.js", "settingsTouched") + """

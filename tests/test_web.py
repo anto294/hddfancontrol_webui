@@ -40,6 +40,7 @@ from hddfancontrol_webui.updates import RELEASE_PAGE, UpdateCheck
 from hddfancontrol_webui.web import (
     CHANGES,
     HARDWARE,
+    HISTORY,
     LABELS,
     MONITOR,
     STATE,
@@ -1000,6 +1001,15 @@ async def test_bays_api(make_client: ClientMaker) -> None:
     assert wide.status == 400 and (await wide.json())["problems"][0]["params"] == {"min": 0, "max": 12}
     bad = await client.put("/api/bays", json={"rows": 1, "cols": 1, "slots": ["/tmp/x"]}, headers=FETCH)
     assert bad.status == 400 and (await bad.json())["error"] == "invalid_dev_path"
+
+
+async def test_the_status_names_the_run(make_client: ClientMaker) -> None:
+    """The same at every status and another at every start: a page that is still open from the run before sees it."""
+    client = await make_client()
+    first, again = [(await (await client.get("/api/status")).json())["run"] for _ in range(2)]
+    app = client.app
+    other = create_app(app[SUPERVISOR], app[HARDWARE], app[TEMP_LOG], app[HISTORY], app[MONITOR], app[LABELS])
+    assert first == again != other[STATE]["run"] and len(first) == 16
 
 
 async def test_the_status_tells_the_pages_what_to_read_again(make_client: ClientMaker) -> None:

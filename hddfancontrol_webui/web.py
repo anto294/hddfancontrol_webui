@@ -21,6 +21,7 @@ import io
 import logging
 import os
 import re
+import secrets
 import socket
 import sqlite3
 import struct
@@ -251,6 +252,7 @@ async def get_status(request: web.Request) -> web.Response:
         latest=latest,
         smart_refreshing=app[MONITOR].smart_refreshing,
         smart_readings=app[MONITOR].smart_readings,
+        run=app[STATE]["run"],
         checks=app[STATE]["checks"],
         alerts=alerts.status() if alerts is not None else [],
         # As settings_revision: a page that is open reads the names and the bays again when somebody changed them.
@@ -1256,8 +1258,9 @@ def create_app(
     app[SENSOR_SCAN] = sensor_scan or default_scan
     app[LOAD_MODULES] = load_modules
     app[CHANGES] = asyncio.Lock()
-    # checks: what the startup checks found (checks.py), filled by the lifecycle of __main__.
-    app[STATE] = {"sensors": SensorReport(), "checks": []}
+    # checks: what the startup checks found (checks.py), filled by the lifecycle of __main__. run: another one at each
+    # start, for the pages that are still open from the run before.
+    app[STATE] = {"sensors": SensorReport(), "checks": [], "run": secrets.token_hex(8)}
     router = app.router
     router.add_get("/healthz", healthz)
     router.add_get("/api/status", get_status)

@@ -722,10 +722,17 @@ function renderHeader() {
 }
 
 async function pollStatus() {
+  const before = state.status;
   try {
     state.status = await api("GET", "/api/status", undefined, POLL_LIMIT_MS);
   } catch (error) {
     if (error.message !== "unauthorized") putNodes($("banners"), [banner("error", t("error.network"))]);
+    return;
+  }
+  // The web UI has started again, maybe as another version, and this page has the scripts and the counts of the run
+  // before. A session ends with its run, and its page is at the login by now; behind a proxy that logs in it is not.
+  if (before && before.run !== state.status.run) {
+    location.reload();
     return;
   }
   // A bug in one part of the page is no network problem: it goes to the console,
