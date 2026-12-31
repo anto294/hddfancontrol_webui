@@ -760,6 +760,31 @@ async def test_summary_is_sent_once(tmp_path: Path, fake_sys: Path, fake_dev: Pa
     monitor.history.close()
 
 
+async def test_settings_saved_while_a_summary_is_made(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """Without a schedule any more, making it failed with an error in the log; with another one, the next came at once."""
+    before = from_dict({"drives": [DRIVE], "notify_url": "https://x.example/", "notify_summary": "0 9 * * 1"})
+    for schedule in ("", "* * * * *"):
+        monitor = make_monitor(tmp_path, fake_sys, fake_dev, before)
+        sent: list[str] = []
+        monitor.alerts = Alerts(lambda: before, lambda _: None)
+        monitor.alerts.send_summary = sent.append  # type: ignore[method-assign]
+        monitor.history.set_meta("summary_last", "0 9 * * 1|0")
+        after = from_dict({**before.to_dict(), "notify_summary": schedule})
+        build = monitor.build_summary
+
+        def saved_meanwhile(*args: Any, build: Any = build, monitor: Any = monitor, after: Any = after) -> str:
+            monitor._settings = lambda: after
+            return str(build(*args))
+
+        monitor.build_summary = saved_meanwhile  # type: ignore[method-assign]
+        await monitor._send_summary()
+        assert len(sent) == 1 and sent[0].startswith("hddfancontrol: from ")
+        assert (monitor.history.get_meta("summary_last") or "").startswith("0 9 * * 1|")
+        await monitor._send_summary()  # the new schedule begins at its next run
+        assert len(sent) == 1
+        monitor.history.close()
+
+
 async def test_selftests_follow_their_schedule(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     """Self-tests start at the runs of their expressions, for a few hours; a sleeping drive is tried later."""
     other = "/dev/disk/by-id/nvme-Samsung_980_S64"

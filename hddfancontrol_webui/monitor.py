@@ -577,14 +577,14 @@ class Monitor:
             self._runs_unsaved.pop(key, None)
             self._worked("saving the times of the summary and the self-tests")
 
-    def summary_due(self, now: float | None = None) -> float | None:
-        """The time of the summary to send now, or None. Blocking: SQLite.
+    def summary_due(self, now: float | None = None, settings: Settings | None = None) -> float | None:
+        """The time of the summary to send now, or None, with these settings (None: those in force). Blocking: SQLite.
 
         The first time (or after the expression changed, or with a last time
         saved by a clock that was ahead) nothing is sent: the time is only
         recorded, and the first summary comes at the next run.
         """
-        settings = self._settings()
+        settings = settings or self._settings()
         if not settings.notify_summary or not settings.notify_url:
             return None
         now = time.time() if now is None else now
@@ -597,9 +597,9 @@ class Monitor:
             return None
         return due if due > float(last) else None
 
-    def build_summary(self, due: float) -> str:
+    def build_summary(self, due: float, settings: Settings | None = None) -> str:
         """The text of the summary that ends at due, in the language of the alerts. Blocking: files and SQLite."""
-        settings = self._settings()
+        settings = settings or self._settings()
         lang = settings.notify_language
         before = parse(settings.notify_summary).previous(due - 60)
         since = int(max(before or 0, due - MAX_SUMMARY_DAYS * 86400))
@@ -638,15 +638,20 @@ class Monitor:
         return "\n".join(lines)
 
     async def _send_summary(self) -> None:
-        """Send the summary when one is due."""
+        """Send the summary when one is due.
+
+        The settings are the same for the whole of it: those that somebody
+        saves meanwhile may have another schedule, or none.
+        """
         if self.alerts is None:
             return
-        due = await asyncio.to_thread(self.summary_due)
+        settings = self._settings()
+        due = await asyncio.to_thread(self.summary_due, None, settings)
         if due is None:
             return
-        text = await asyncio.to_thread(self.build_summary, due)
+        text = await asyncio.to_thread(self.build_summary, due, settings)
         self.alerts.send_summary(text)
-        await asyncio.to_thread(self._save_run, SUMMARY_KEY, f"{self._settings().notify_summary}|{due}")
+        await asyncio.to_thread(self._save_run, SUMMARY_KEY, f"{settings.notify_summary}|{due}")
 
     def _drive_name(self, ids: list[str], fallback: str) -> str:
         """The name given to a drive, by any of its stable names, or fallback."""
