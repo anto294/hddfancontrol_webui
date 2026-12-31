@@ -482,6 +482,8 @@ TWO_FACTOR: web.AppKey[TwoFactor] = web.AppKey("two_factor", TwoFactor)
 TOKEN: web.AppKey[AccessToken] = web.AppKey("token", AccessToken)
 PASSWORD_CHECKS: web.AppKey[asyncio.Semaphore] = web.AppKey("password_checks", asyncio.Semaphore)
 SLOW_CHECKS: web.AppKey[asyncio.Lock] = web.AppKey("slow_checks", asyncio.Lock)
+# The checks of HTTP Basic credentials under way, by client and header: requests that come together share one.
+BASIC_CHECKS: web.AppKey[dict[tuple[str, str], asyncio.Task[bool | None]]] = web.AppKey("basic_checks", dict)
 FORCE_HTTPS: web.AppKey[bool] = web.AppKey("force_https", bool)
 ALLOW: web.AppKey[tuple[Network, ...]] = web.AppKey("allow", tuple)
 PROXIES: web.AppKey[tuple[Network, ...]] = web.AppKey("proxies", tuple)
@@ -927,6 +929,43 @@ def _logged_in(request: web.Request) -> bool:
 
 
 # ---------------------------
+#   _basic_right
+# ---------------------------
+async def _basic_right(request: web.Request, header: str) -> bool | None:
+    """Whether HTTP Basic credentials are right; None when their client is refused without a look at them.
+
+    A client has one check at a time (_password_work), and a program
+    asks for several things at once: with the right password it was let
+    in for the first and refused for the others. Those that come with
+    the same credentials while they are being checked wait for that
+    check. It counts once, whoever waits for it, and nothing is kept.
+    """
+    logins, checks = request.app[LOGINS], request.app[BASIC_CHECKS]
+    address = request.remote or ""
+    if logins.blocked(address):
+        return None
+
+    async def check() -> bool | None:
+        """Look at the credentials, and count them."""
+        try:
+            right = await _password_work(request, address, request.app[AUTH].check_basic, header)
+        except TooManyAttempts:
+            return None
+        if right:
+            logins.succeeded(address)
+        else:
+            _failed_login(request, address)
+            _log(request, "Wrong HTTP Basic credentials")
+        return bool(right)
+
+    key = (logins.client(address), header)
+    if (under_way := checks.get(key)) is None:
+        under_way = checks[key] = asyncio.create_task(check(), name="basic-check")
+        under_way.add_done_callback(lambda _: checks.pop(key, None))
+    return await asyncio.shield(under_way)  # whoever leaves does not end it for the others
+
+
+# ---------------------------
 #   authentication
 # ---------------------------
 @web.middleware
@@ -964,19 +1003,11 @@ async def authentication(request: web.Request, handler: Handler) -> web.StreamRe
         if program:
             return json_error(401, "token_required")
     elif header:
-        logins = request.app[LOGINS]
-        address = request.remote or ""
-        if logins.blocked(address):
-            return json_error(429, "too_many_attempts")
-        try:
-            right = await _password_work(request, address, auth.check_basic, header)
-        except TooManyAttempts:
+        right = await _basic_right(request, header)
+        if right is None:
             return json_error(429, "too_many_attempts")
         if right:
-            logins.succeeded(address)
             return await handler(request)
-        _failed_login(request, address)
-        _log(request, "Wrong HTTP Basic credentials")
         await asyncio.sleep(AUTH_FAILURE_DELAY)
     if program:
         return json_error(401, "unauthorized")
@@ -1626,6 +1657,7 @@ def create_gateway(
     app[TOKEN] = AccessToken(auth.path.parent)
     app[PASSWORD_CHECKS] = asyncio.Semaphore(1)
     app[SLOW_CHECKS] = asyncio.Lock()
+    app[BASIC_CHECKS] = {}
     app[FORCE_HTTPS] = force_https
     app[ALLOW] = parse_allow(None) if allow is None else allow
     app[PROXIES] = proxies

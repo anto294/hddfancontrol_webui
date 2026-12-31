@@ -36,6 +36,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **A new password, or a reset of the login, ends what waits too.** A request of another session
   that was in the queue behind it at that very moment, to make an access token or to turn the
   two-factor login on, went on after its session had ended.
+- **A program with the username and password can ask for several things at once.** Of the requests
+  that came together only the first was answered, and the others got 429 `too_many_attempts`, with
+  the right password. The access token never had this limit.
 - **A page left open shows what is there now.** Names given on another page, the bay map, and the
   drives and fan chips that came, went or changed place showed only once the page was loaded again,
   or hours later. A drive that had failed and vanished went on being **OK** in the **Drives** tab, and

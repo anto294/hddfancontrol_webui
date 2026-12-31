@@ -21,7 +21,7 @@ import aiohttp
 import pytest
 import yarl
 from aiohttp import web
-from aiohttp.test_utils import TestClient
+from aiohttp.test_utils import TestClient, make_mocked_request
 from multidict import CIMultiDict
 
 from hddfancontrol_webui import auth as auth_module
@@ -31,6 +31,7 @@ from hddfancontrol_webui.auth import PLAIN_COOKIE, AuthStore
 from hddfancontrol_webui.const import HEADER_CLIENT, HEADER_PROGRAM, HEADER_USER, LOGIN_CODE
 from hddfancontrol_webui.gateway import (
     AUTH,
+    BASIC_CHECKS,
     LOGINS,
     PASSWORD_CHECKS,
     SETUP,
@@ -670,6 +671,45 @@ async def test_basic_auth_and_metrics(make_gateway: GatewayMaker, monkeypatch: p
     for _ in range(2):
         assert (await gw.client.get("/api/status", headers={"Authorization": bad})).status == 401
     assert (await gw.client.get("/metrics", headers={"Authorization": good})).status == 429
+
+
+async def test_a_program_asks_for_several_things_at_once(make_gateway: GatewayMaker, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A client has one password check at a time: with the right one it was let in for the first request, and got 429 for the rest."""
+    gw = await make_gateway(CREDENTIALS)
+    app = gw.client.app
+    good, other = ("Basic " + base64.b64encode(f"anto{space}:a-long-password".encode()).decode() for space in ("", " "))
+    bad = "Basic " + base64.b64encode(b"anto:x").decode()
+    checks: list[str] = []
+    real = app[AUTH].check_basic
+    monkeypatch.setattr(app[AUTH], "check_basic", lambda header: checks.append(header) or real(header))
+    look, barrier = gateway_module._basic_right, asyncio.Barrier(1)
+
+    async def together(request: web.Request, header: str) -> bool | None:
+        await barrier.wait()  # until all of them have come
+        return await look(request, header)
+
+    monkeypatch.setattr(gateway_module, "_basic_right", together)
+
+    async def at_once(*headers: str) -> list[int]:
+        """The answers to requests that come at the same moment."""
+        nonlocal barrier
+        barrier = asyncio.Barrier(len(headers))
+        ask = [gw.client.get("/api/status", headers={"Authorization": header}) for header in headers]
+        return [answer.status for answer in await asyncio.gather(*ask)]
+
+    assert await at_once(good, good, good) == [200] * 3 and checks == [good]
+    assert await at_once(good) == [200] and checks == [good] * 2  # nothing is kept for later
+    # Three times the same guess is one: it is counted, and written in the log, once.
+    assert await at_once(bad, bad, bad) == [401] * 3 and checks[2:] == [bad]
+    assert [len(times) for times in app[LOGINS]._failures.values()] == [1]
+    assert len([line for line in gw.lines if "Wrong HTTP Basic credentials" in line]) == 1
+    # Two different ones are two checks, and a client has one at a time.
+    assert sorted(await at_once(good, other)) == [200, 429] and len(checks) == 4 and app[BASIC_CHECKS] == {}
+    # Whoever leaves while they are being checked does not end the check of the others.
+    first, second = (asyncio.create_task(look(make_mocked_request("GET", "/", app=app), good)) for _ in range(2))
+    await asyncio.sleep(0)
+    first.cancel()
+    assert await second is True and first.cancelled()
 
 
 async def test_change_credentials(make_gateway: GatewayMaker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

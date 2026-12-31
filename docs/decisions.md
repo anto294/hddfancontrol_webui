@@ -1174,6 +1174,17 @@ the same queue now: beside one that is being made, the file of the new one could
 count after a restart. Found by sending every pair of 30 requests about the login at once, the
 second at every step of the first. (2027-01-01)
 
+**Requests that come together with the same HTTP Basic credentials share one check.** An address
+has one password check at a time, against a burst of guesses, and its other requests got 429
+meanwhile. A program that asks for the status, the hardware and the SMART data at the same moment
+got only the first of them, every time, with the right password; and a page could not be loaded
+through a proxy that logs in, since its scripts are asked for together. The same credentials need
+one look only, whoever waits for it, and a wrong one counts once: three times the same guess is
+one guess. Other credentials are refused meanwhile, as before. Rejected: to remember those that
+were right. It would save the 50 ms of each check too, but keep in memory a quick hash of the
+password, from which it can be guessed. A program that asks often has the access token, which
+needs no such check. (2027-01-01)
+
 **The self-signed certificate lasts ten years** (`CERT_DAYS`). Why: with each new one every
 browser warns again. Apple wants 825 days at most, but its systems do not check that of a
 certificate that the user has trusted, and of any other they add it to the reasons of a warning
