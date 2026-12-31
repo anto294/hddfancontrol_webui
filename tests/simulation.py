@@ -344,7 +344,9 @@ class Host:
         """A drive comes back, and answers."""
         (self.dev / kernel).touch()
         self.away.discard(kernel)
-        self.mute.pop(kernel, None)
+        if kernel in self.mute:
+            until, hangs = self.mute[kernel]
+            self.mute[kernel] = (min(until, self.clock.now), hangs)
         self.drives_changed = self.clock.now
 
     def muted(self, hanging: bool = False) -> set[str]:
@@ -671,12 +673,14 @@ class Programs:
         self.day: date | None = None  # of the temperature log
         # Until when hddfancontrol writes nothing, and until when it does not even start.
         self.hangs_until = self.fails_until = 0.0
+        self.refused = 0.0  # when a program last could not be started, for no reason that lasts
 
     async def spawn(self, *argv: str, **_options: Any) -> Program:
         """Stand in for aio.start_program."""
         await asyncio.sleep(self.rng.choice((0, 0.01, 0.2)))
         self.host.start_thread(self.rng)  # one starts each program and waits for its end
         if self.rng.random() < 0.01:
+            self.refused = self.host.clock.now
             raise FileNotFoundError(2, "No such file or directory")
         self.running.append(Program(self, argv))
         return self.running[-1]
@@ -912,9 +916,11 @@ class Rules:
         return max([self.host.drives_changed, *(until for until, _hangs in self.host.mute.values() if until <= self.now)])
 
     def _asked_later(self) -> set[str]:
-        """The drives that answer again, and may still be left out: they are asked only so often."""
+        """The drives that answer again, and may still be left out: they are asked only so often, and in vain while nothing works."""
         long_ago = self.now - supervisor.ASK_AGAIN_MAX_S - 2 * PLACE_PERIOD - answers.ANSWER_LIMIT_S - 2 * STOP_TIMEOUT
-        return {kernel for kernel, (until, _hangs) in self.host.mute.items() if long_ago < until <= self.now}
+        vain = max(self.programs.fails_until, self.programs.hangs_until, self.programs.refused)
+        muted = {kernel: until for kernel, (until, _hangs) in self.host.mute.items() if until <= self.now}
+        return {kernel for kernel, until in muted.items() if long_ago < max(until, vain)}
 
     def _found_dead(self) -> float:
         """How long it takes at most until a drive that is dead is left out, or full speed for it, beyond an interval.
@@ -1060,7 +1066,7 @@ class Rules:
         if settings.drives and not wrong and self.quiet < self.now - 1200:
             dead = {BY_ID[kernel] for kernel in self._dead() | self._asked_later()}
             for output, pwm in self.ready.items():
-                if pwm is None or not pwm.drives or not dead.issuperset(pwm.drives):  # else see unguided
+                if pwm is None or not dead.issuperset(pwm.drives or settings.drives):  # else see unguided
                     full = _at_full(self.host.read(output))
                     yield f"{output} is still at full speed with every drive cool" if full else None
 
@@ -1105,6 +1111,8 @@ class Rules:
         reaction = 6 * settings.interval_s + PLACE_PERIOD + RESTART_DELAY_MAX + 2 * STOP_TIMEOUT + MARGIN_S
         reaction = max(reaction, self._found_dead() + settings.interval_s) if self.host.leave_out else reaction
         trouble = max(programs.fails_until, programs.hangs_until, self._unlogged(), self.host.threads_end, self.quiet)
+        if self.host.leave_out and dead:  # when they could not be asked whether they answer, they are asked later
+            trouble = max(trouble, max(programs.refused, programs.fails_until) + supervisor.ASK_AGAIN_S)
         if here and not self.core.busy and max(self._dead_since(), self.core.started, trouble) < self.now - reaction:
             last = {kernel for sample in programs.samples if sample.at > self.now - reaction for kernel in sample.drives}
             yield f"{sorted(here - last)} not measured, with {sorted(self._away())} gone" if here - last else None
