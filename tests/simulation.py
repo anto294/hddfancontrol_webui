@@ -45,7 +45,7 @@ import tempfile
 import traceback
 import types
 from collections import Counter, deque
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Coroutine, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
@@ -117,12 +117,13 @@ class Clock:
     def __init__(self) -> None:
         """Begin with the wall clock right."""
         self.now = 10_000.0
+        self.base = datetime(2026, 1, 1, tzinfo=UTC).timestamp()  # the time of day when now was 0
         self.skew = 0.0
         self.changed = 0.0  # when the skew last did
 
     def wall(self) -> float:
         """The time of day, in seconds since 1970."""
-        return datetime(2026, 1, 1, tzinfo=UTC).timestamp() + self.now + self.skew
+        return self.base + self.now + self.skew
 
 
 # ---------------------------
@@ -724,7 +725,7 @@ class Core:
                 self.warned.append(host.at(text.split()[1]))
 
         logs.add = add  # type: ignore[method-assign]
-        temp_log = TempLog(host.temp_log(), LOG_ROOM if host.log_in_memory else None)
+        self.temp_log = temp_log = TempLog(host.temp_log(), LOG_ROOM if host.log_in_memory else None)
         self.fans = fancontrol.FanController(
             fancontrol.PwmWriter(host.sys, host.config / PWM_STATE_FILE, host.boot_id),
             temp_log.latest,
@@ -796,6 +797,13 @@ class Core:
 
         fans.start_control, fans.start_manual, fans.stop = controlling, by_hand, stopping  # type: ignore[method-assign]
         self.sup._start_daemons, self.sup.apply, self.sup.reset = starting, applying, resetting  # type: ignore[method-assign]
+
+    def start_monitor(self) -> None:
+        """Start the monitor, once the fans are under control: here there is none."""
+
+    async def stop(self) -> None:
+        """Stop the rest, once the fans were given back."""
+        await self.sup.stop()
 
     @property
     def busy(self) -> bool:
@@ -915,9 +923,14 @@ class Rules:
         """When a drive last went, came back, fell silent or answered again."""
         return max([self.host.drives_changed, *(until for until, _hangs in self.host.mute.values() if until <= self.now)])
 
+    @property
+    def _asked_within(self) -> float:
+        """How long a drive that answers again may still be left out: they are asked only so often."""
+        return supervisor.ASK_AGAIN_MAX_S + 2 * PLACE_PERIOD + answers.ANSWER_LIMIT_S + 2 * STOP_TIMEOUT
+
     def _asked_later(self) -> set[str]:
         """The drives that answer again, and may still be left out: they are asked only so often, and in vain while nothing works."""
-        long_ago = self.now - supervisor.ASK_AGAIN_MAX_S - 2 * PLACE_PERIOD - answers.ANSWER_LIMIT_S - 2 * STOP_TIMEOUT
+        long_ago = self.now - self._asked_within
         vain = max(self.programs.fails_until, self.programs.hangs_until, self.programs.refused)
         muted = {kernel: until for kernel, (until, _hangs) in self.host.mute.items() if until <= self.now}
         return {kernel for kernel, until in muted.items() if long_ago < max(until, vain)}
@@ -1322,6 +1335,17 @@ class Life:
     """The life of a host: runs of the web UI one after the other, and in each one random events."""
 
     core: Core  # the run of now
+    # What can happen, each event as many times as it is likely, and how much longer than here the next one takes.
+    dice: Sequence[str] = _DICE
+    pace = 1.0
+    # What the web UI may answer to an event.
+    refusals: tuple[type[Exception], ...] = (
+        supervisor.Busy,
+        supervisor.SettingsBroken,
+        SettingsError,
+        OSError,
+        NoThread,
+    )
 
     def __init__(self, seed: int, root: Path, verbose: bool = False) -> None:
         """Make the host of this seed under root, and put its clock and programs in the place of the real ones."""
@@ -1367,10 +1391,9 @@ class Life:
 
     async def _run(self, end: float) -> str:
         """One run of the web UI, from its start to a stop, a SIGKILL or a power cut. Return which."""
-        self.core = core = Core(self.host, self.programs, self.story)
+        self.core = core = self._new_core()
         self.rules.begin(core)
-        around = (self._weather(), self._startup(), self._monitor(), self._watchdog())
-        self._around = [asyncio.create_task(task) for task in around]
+        self._around = [asyncio.create_task(task) for task in self._tasks()]
         looks, events = asyncio.create_task(self._looks()), asyncio.create_task(self._events(end))
         await asyncio.wait({looks, events}, return_when=asyncio.FIRST_COMPLETED)
         if looks.done():
@@ -1381,15 +1404,24 @@ class Life:
             await core.sup.release_fans()
             settings = core.sup.settings  # a save that hangs may still change them
             self.rules.stop(settings)  # nobody may wait for the rest
-            await core.sup.stop()
+            await core.stop()
             await asyncio.sleep(1)  # the program ends after its threads
             self.rules.stop(settings)
         return how
 
+    def _new_core(self) -> Core:
+        """The web UI of the next run."""
+        return Core(self.host, self.programs, self.story)
+
+    def _tasks(self) -> tuple[Coroutine[Any, Any, None], ...]:
+        """What goes on during a run, whatever happens."""
+        return self._weather(), self._startup(), self._monitor(), self._watchdog()
+
     async def _startup(self) -> None:
         """The start of the program, after a sensor scan of some seconds: the user can already do anything meanwhile."""
         await asyncio.sleep(self.rng.uniform(0, 60))
-        await main_module.startup({}, lambda: [], None, self.core.sup.start, lambda: None, self.core.sup.logs.add)
+        start = (self.core.sup.start, self.core.start_monitor)
+        await main_module.startup({}, lambda: [], None, *start, self.core.sup.logs.add)
 
     async def _weather(self) -> None:
         """The drives warm up and cool down."""
@@ -1428,8 +1460,9 @@ class Life:
             await asyncio.sleep(self.rng.uniform(0, 60))
             return "stop"
         while self.clock.now < end:
-            await asyncio.sleep(self.rng.choice((1, 3, 10, 30, 90, 180, 250, 400)) * self.rng.uniform(0.3, 1.5))
-            event = self.rng.choice(_DICE)
+            seconds = self.rng.choice((1, 3, 10, 30, 90, 180, 250, 400)) * self.rng.uniform(0.3, 1.5)
+            await asyncio.sleep(self.pace * seconds)
+            event = self.rng.choice(self.dice)
             self.rules.quiet = self.clock.now
             if event in ("stop", "kill", "reboot"):
                 return event
@@ -1447,7 +1480,7 @@ class Life:
         """Let an event happen. The web UI may refuse it, or fail for a reason made on purpose."""
         try:
             await getattr(self, event)(self.core)
-        except (supervisor.Busy, supervisor.SettingsBroken, SettingsError, OSError, NoThread) as err:
+        except self.refusals as err:
             self.story.tell(f"  refused: {event}, {err!r}")
         except Exception:
             self.rules.broken("error", f"{event} failed: {traceback.format_exc()}")
@@ -1795,7 +1828,7 @@ def _install(host: Host, programs: Programs, rng: random.Random, story: Story) -
             raise
         return func(*args, **kwargs)
 
-    def call(disk: storage.DiskThread, func: Callable[[], Any]) -> Any:
+    def call(disk: storage.DiskThread, func: Callable[[], Any], _patience: float | None = None) -> Any:
         until = host.log_hangs_until if disk._name == "temp-log" else host.disk_hangs_until
         if clock.now >= until:
             return func()
@@ -1955,91 +1988,91 @@ class Report:
 
 
 # ---------------------------
-#   live
+#   Simulation
 # ---------------------------
-def live(seed: int, hours: float = HOURS, broken: str | None = None, verbose: bool = False) -> Report:
-    """Live a life in a process of its own. With broken, a rule, the code is broken so that it cannot hold (BREAKS)."""
-    command = [sys.executable, "-m", "tests.simulation", str(seed), "--hours", str(hours), "--here"]
-    command += (["--broken", broken] if broken else []) + (["-v"] if verbose else [])
-    # The order of a set of names changes with every process, unless it is told not to.
-    environment = {**os.environ, "PYTHONHASHSEED": "0"}
-    with tempfile.TemporaryDirectory(prefix="simulation-") as folder:
-        report = Path(folder, "report.json")
-        done = subprocess.run(
-            [*command, "--report", str(report)],
-            cwd=REPO,
-            env=environment,
-            stdout=None if verbose else subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=600,
-            check=False,
-        )
-        if done.returncode != 0:
-            raise RuntimeError(f"The life of seed {seed} did not end: {done.stderr[-4000:]}")
-        return Report(**json.loads(report.read_text()))
+@dataclass(frozen=True)
+class Simulation:
+    """A kind of life, with its rules and a mistake for each of them: that of the fan control, or that of the alerts."""
+
+    module: str  # whose main() lives one: each has a process of its own
+    life: type[Life]
+    rules: Sequence[str]
+    breaks: Mapping[str, tuple[Any, str, Any]]
+
+    def live(self, seed: int, hours: float = HOURS, broken: str | None = None, verbose: bool = False) -> Report:
+        """Live a life in a process of its own. With broken, a rule, the code is broken so that it cannot hold (breaks)."""
+        command = [sys.executable, "-m", self.module, str(seed), "--hours", str(hours), "--here"]
+        command += (["--broken", broken] if broken else []) + (["-v"] if verbose else [])
+        # The order of a set of names changes with every process, unless it is told not to.
+        environment = {**os.environ, "PYTHONHASHSEED": "0"}
+        with tempfile.TemporaryDirectory(prefix="simulation-") as folder:
+            report = Path(folder, "report.json")
+            done = subprocess.run(
+                [*command, "--report", str(report)],
+                cwd=REPO,
+                env=environment,
+                stdout=None if verbose else subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=600,
+                check=False,
+            )
+            if done.returncode != 0:
+                raise RuntimeError(f"The life of seed {seed} did not end: {done.stderr[-4000:]}")
+            return Report(**json.loads(report.read_text()))
+
+    def live_all(self, lives: Iterable[tuple[int, float, str | None]]) -> Iterator[Report]:
+        """Live these (seed, hours, broken) at the same time, as many as there are processors, and give them in their order."""
+        with ThreadPoolExecutor(os.cpu_count()) as pool:
+            yield from pool.map(lambda life: self.live(*life), lives)
+
+    def _live_here(self, seed: int, hours: float, broken: str | None, verbose: bool, report: Path) -> None:
+        """Live a life in this process, which ends with it."""
+        root = report.parent / "host"
+        life = self.life(seed, root, verbose)
+        if broken is not None:
+            where, name, what = self.breaks[broken]
+            getattr(where, name)  # still there?
+            setattr(where, name, what)
+            life.rules.wanted = broken
+        try:
+            life.live(hours)
+        except Exception:  # said here: as Python closes, every task that was left would complain after it
+            print(life.story.last(), traceback.format_exc(), sep="\n", file=sys.stderr, flush=True)
+            os._exit(1)
+        rules = life.rules
+        found = Report(seed, hours, rules.violations, dict(rules.checked), life.story.digest())
+        report.write_text(json.dumps(asdict(found)))
+        sys.stdout.flush()
+        shutil.rmtree(root)
+        os._exit(0)  # not by the usual way, which would close the tasks of the runs that were killed (Life._bury)
+
+    def main(self, about: str) -> int:
+        """Live the lives of the command line; 1 when a rule did not hold."""
+        parser = argparse.ArgumentParser(prog=f"python -m {self.module}", description=about.partition("\n")[0])
+        parser.add_argument("seeds", nargs="?", default="1-20", help="a seed, or the first and the last: 1-20")
+        parser.add_argument("--hours", type=float, default=HOURS, help="how long each life is")
+        parser.add_argument("--broken", choices=self.rules, help="break the code so that this rule cannot hold")
+        parser.add_argument("-v", "--verbose", action="store_true", help="show everything that happens (one seed)")
+        parser.add_argument("--here", action="store_true", help=argparse.SUPPRESS)
+        parser.add_argument("--report", type=Path, help=argparse.SUPPRESS)
+        options = parser.parse_args()
+        first, _, last = options.seeds.partition("-")
+        seeds = range(int(first), int(last or first) + 1)
+        if options.here:
+            self._live_here(seeds[0], options.hours, options.broken, options.verbose, options.report)
+        if options.verbose:
+            reports: Iterable[Report] = [self.live(seeds[0], options.hours, options.broken, verbose=True)]
+        else:
+            reports = self.live_all((seed, options.hours, options.broken) for seed in seeds)
+        failed = False
+        for report in reports:
+            print(report, flush=True)
+            failed = failed or bool(report.violations)
+        return int(failed)
 
 
-# ---------------------------
-#   live_all
-# ---------------------------
-def live_all(lives: Iterable[tuple[int, float, str | None]]) -> Iterator[Report]:
-    """Live these (seed, hours, broken) at the same time, as many as there are processors, and give them in their order."""
-    with ThreadPoolExecutor(os.cpu_count()) as pool:
-        yield from pool.map(lambda life: live(*life), lives)
-
-
-# ---------------------------
-#   _live_here
-# ---------------------------
-def _live_here(seed: int, hours: float, broken: str | None, verbose: bool, report: Path) -> None:
-    """Live a life in this process, which ends with it."""
-    root = report.parent / "host"
-    life = Life(seed, root, verbose)
-    if broken is not None:
-        where, name, what = BREAKS[broken]
-        getattr(where, name)  # still there?
-        setattr(where, name, what)
-        life.rules.wanted = broken
-    try:
-        life.live(hours)
-    except Exception:  # said here: as Python closes, every task that was left would complain after it
-        print(life.story.last(), traceback.format_exc(), sep="\n", file=sys.stderr, flush=True)
-        os._exit(1)
-    rules = life.rules
-    report.write_text(json.dumps(asdict(Report(seed, hours, rules.violations, dict(rules.checked), life.story.digest()))))
-    sys.stdout.flush()
-    shutil.rmtree(root)
-    os._exit(0)  # not by the usual way, which would close the tasks of the runs that were killed (Life._bury)
-
-
-# ---------------------------
-#   main
-# ---------------------------
-def main() -> int:
-    """Live the lives of the command line; 1 when a rule did not hold."""
-    parser = argparse.ArgumentParser(prog="python -m tests.simulation", description=(__doc__ or "").partition("\n")[0])
-    parser.add_argument("seeds", nargs="?", default="1-20", help="a seed, or the first and the last: 1-20")
-    parser.add_argument("--hours", type=float, default=HOURS, help="how long each life is")
-    parser.add_argument("--broken", choices=RULES, help="break the code so that this rule cannot hold")
-    parser.add_argument("-v", "--verbose", action="store_true", help="show everything that happens (one seed)")
-    parser.add_argument("--here", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--report", type=Path, help=argparse.SUPPRESS)
-    options = parser.parse_args()
-    first, _, last = options.seeds.partition("-")
-    seeds = range(int(first), int(last or first) + 1)
-    if options.here:
-        _live_here(seeds[0], options.hours, options.broken, options.verbose, options.report)
-    if options.verbose:
-        reports: Iterable[Report] = [live(seeds[0], options.hours, options.broken, verbose=True)]
-    else:
-        reports = live_all((seed, options.hours, options.broken) for seed in seeds)
-    failed = False
-    for report in reports:
-        print(report, flush=True)
-        failed = failed or bool(report.violations)
-    return int(failed)
-
+FAN_CONTROL = Simulation("tests.simulation", Life, RULES, BREAKS)
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(FAN_CONTROL.main(__doc__ or ""))
