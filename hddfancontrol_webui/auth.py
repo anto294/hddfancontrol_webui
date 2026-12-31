@@ -32,6 +32,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from .const import since_boot
 from .storage import write_atomic
 
 AUTH_FILE = "auth.json"
@@ -226,7 +227,7 @@ class AuthStore:
 
     def new_session(self) -> str:
         """Open a session and return its token; past MAX_SESSIONS the oldest ones end."""
-        now = time.time()
+        now = since_boot()
         live = {t: s for t, s in self._sessions.items() if s[0] > now and now - s[1] < SESSION_IDLE}
         while len(live) >= MAX_SESSIONS:
             del live[min(live, key=lambda t: live[t][1])]
@@ -240,7 +241,7 @@ class AuthStore:
         if not token:
             return False
         session = self._sessions.get(token)
-        now = time.time()
+        now = since_boot()
         if session is None or session[0] <= now or now - session[1] >= SESSION_IDLE:
             self._sessions.pop(token, None)
             return False

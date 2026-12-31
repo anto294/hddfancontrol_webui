@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import Any
 
 from .aio import cancel_and_wait
-from .const import AHEAD_MAX_S
+from .const import AHEAD_MAX_S, since_boot
 from .cron import parse
 from .history import History
 from .notify import NotifyError, send
@@ -195,14 +195,6 @@ def parts(text: str) -> list[str]:
 def in_quiet_hours(settings: Settings, now: float) -> bool:
     """Whether the minute of now (a timestamp) matches the quiet hours expression, in local time."""
     return bool(settings.notify_quiet) and parse(settings.notify_quiet).matches(now)
-
-
-# ---------------------------
-#   since_boot
-# ---------------------------
-def since_boot() -> float:
-    """The seconds since the host started, those that it slept too: a clock that nobody sets. time.monotonic stops with the host."""
-    return time.clock_gettime(time.CLOCK_BOOTTIME)
 
 
 # ---------------------------

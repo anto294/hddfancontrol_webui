@@ -105,8 +105,11 @@ def test_sessions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     auth.end_session(token)
     assert not auth.session_valid(token)
     token = auth.new_session()
-    now = auth_module.time.time()
-    monkeypatch.setattr(auth_module.time, "time", lambda: now + auth_module.SESSION_LIFETIME + 1)
+    # A host without a battery starts years behind: once its clock is set right, whoever has just logged in still is.
+    monkeypatch.setattr(auth_module.time, "time", lambda: 4e9)
+    assert auth.session_valid(token)
+    now = auth_module.since_boot()
+    monkeypatch.setattr(auth_module, "since_boot", lambda: now + auth_module.SESSION_LIFETIME + 1)
     assert not auth.session_valid(token)
     auth.new_session()
     assert token not in auth._sessions
@@ -117,7 +120,7 @@ def test_sessions_end_when_idle_or_old(tmp_path: Path, monkeypatch: pytest.Monke
     from hddfancontrol_webui import auth as auth_module
 
     clock = {"now": 1_000_000.0}
-    monkeypatch.setattr(auth_module.time, "time", lambda: clock["now"])
+    monkeypatch.setattr(auth_module, "since_boot", lambda: clock["now"])
     auth = AuthStore(tmp_path, {"WEBUI_PASSWORD": "s3cret-pass"})
     token = auth.new_session()
     for _ in range(20):  # used every 10 hours: never idle, until its lifetime ends
