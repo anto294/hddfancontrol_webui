@@ -39,6 +39,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   processes; and a long self-test that began just as the web UI was stopped is not forgotten.
 - **A SMART reading that fails is tried again a minute later**, as the log said, and not at the
   next run of its schedule, which may be a week away.
+- **No urgent alert at a boot for what is only late:** a drive, or the chip of the fans, that
+  comes after the web UI has two minutes to do so. The log and the page say at once that it is not
+  there, as before.
 - **The label with the version of the Docker image is whole.** `docker inspect` showed `0.19` for
   0.19.0 and for 0.19.1 alike (`org.opencontainers.image.version`); from this release on it shows
   the full version, like the tag. The images already published keep the label they have. The

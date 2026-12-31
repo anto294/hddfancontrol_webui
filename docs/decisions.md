@@ -963,6 +963,15 @@ sample got that old before the next one, and the alert ended and began again eac
 it also has to be older than `FRESH_SAMPLE_INTERVALS` (3) intervals, as many as the fans go
 by it. (2026-12-26)
 
+**Nobody is called for what is only late at a start.** The first look comes a second after the
+start. At a boot some drives may still be on their way then (a controller with many of them, one
+after the other), or the module of a fan chip that a script loads: an urgent message said that
+they were gone, and the next one, a minute later, that they were back. Whoever gets those at
+every boot stops reading them. Now what is missing counts from `LATE_SECONDS` (2 min) after the
+start, two looks of the supervisor (`PLACE_PERIOD`). Why this is safe: the fans that need it run
+at full speed meanwhile, and the log and the page say at once what is not there. Only after a
+start: a drive that goes later is told at the next look. (2026-12-31)
+
 **A restart does not send again what was taken note of, unless it is urgent.** Why: the
 user already knows of a SMART warning or a worn fan, and an update of the image must not
 repeat it; but after a start the web UI cannot tell a drive that stayed hot from one that

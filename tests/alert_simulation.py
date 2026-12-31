@@ -60,6 +60,7 @@ from hddfancontrol_webui.monitor import (
     FAN_STALL_SECONDS,
     FAN_WRITE_SECONDS,
     HOT_HYSTERESIS,
+    LATE_SECONDS,
     SELFTEST_POLL,
     SMART_CHECK_PERIOD,
     Monitor,
@@ -519,6 +520,7 @@ class AlertRules(Rules):
                 right = KIND_DRIVE_MISSING
             told = self._active.get(f"missing:{device}", {}).get("kind")
             since = self.host.drives_changed + (self._asked_within if self.host.leave_out else 0)
+            since = max(since, self.core.monitoring + LATE_SECONDS)
             yield from self._agree(f"{kernel} gone", right, told, SLACK + (0 if right else PLACE_PERIOD), since)
 
     def told_status(self) -> Iterator[str | None]:
@@ -528,7 +530,8 @@ class AlertRules(Rules):
         safety = bool(fans["safety"] or fans["error"] or fans["auto"]["failsafe"])
         missing = {"fans_missing": bool(status["missing_pwms"]), "sensors_missing": bool(status["missing_hwmons"])}
         for key, right in {"safety": safety, **missing}.items():
-            yield from self._agree(key, right, key in self._active, SLACK)
+            since = self.core.monitoring + (0 if key == "safety" else LATE_SECONDS)
+            yield from self._agree(key, right, key in self._active, SLACK, since)
 
     def told_stalled(self) -> Iterator[str | None]:
         """A fan of the settings that turned, and stands still at a speed that makes it turn, has an alert; one that turns has none."""

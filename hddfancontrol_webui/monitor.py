@@ -33,7 +33,7 @@ from .alerts import (
     Condition,
     render,
 )
-from .const import AHEAD_MAX_S, RECORD_PERIOD
+from .const import AHEAD_MAX_S, PLACE_PERIOD, RECORD_PERIOD
 from .cron import parse
 from .fancontrol import NULL_HOLD_INTERVALS, DriveTemps, drive_ceiling
 from .hardware import Drive, Hardware
@@ -57,6 +57,9 @@ HOT_HYSTERESIS = 2.0
 # A drive that the fans follow and that has said 0 °C, and nothing else, for this long since the start has no sensor. Well
 # under NOTE_GRACE_S (alerts.py): after a restart the alert has to come back while the note taken on it still waits.
 ZERO_SECONDS = 120.0
+# Right after a start a drive or a chip that is not there may only be late, at the boot of a host with many drives or
+# with a module that a script loads. The supervisor looks for it every PLACE_PERIOD: who is there by then has no alert.
+LATE_SECONDS = 2 * PLACE_PERIOD
 # SMART counters that only grow: a higher value is a new problem.
 SMART_COUNTS = (
     "reallocated_sectors",
@@ -204,6 +207,8 @@ class Monitor:
         self._logged_key: tuple[Any, ...] | None = None
         self._logged_at = 0.0
         self._tasks: list[asyncio.Task[None]] = []
+        # When the loops started (monotonic).
+        self._started_at = -math.inf
         self._smart_lock = asyncio.Lock()
         # A reading asked by the page (refresh_smart_soon), which runs in the background.
         self._smart_task: asyncio.Task[None] | None = None
@@ -229,6 +234,7 @@ class Monitor:
 
     def start(self) -> None:
         """Start the background loops."""
+        self._started_at = time.monotonic()
         self._tasks = [
             asyncio.create_task(self._record_loop(), name="record"),
             asyncio.create_task(self._smart_loop(), name="smart"),
@@ -841,15 +847,16 @@ class Monitor:
             if path in chosen:
                 found[f"wear:{path}"] = (KIND_FAN_WEAR, {"fan": self._fan_name(path), "percent": f"{drop * 100:.0f}"})
 
+        late = now - self._started_at < LATE_SECONDS  # what is not there may still come: nobody is called for it yet
         # The chip of a chosen fan is gone (a kernel update can rename it): those fans are not controlled.
-        if status.get("missing_pwms"):
+        if status.get("missing_pwms") and not late:
             found["fans_missing"] = (
                 KIND_FANS_MISSING,
                 {"fans": ", ".join(self._fan_name(path) for path in status["missing_pwms"])},
             )
 
         # An extra sensor is not on the host: it is not measured, and with a range the fans run at full speed.
-        if status.get("missing_hwmons"):
+        if status.get("missing_hwmons") and not late:
             found["sensors_missing"] = (KIND_SENSORS_MISSING, {"sensors": ", ".join(status["missing_hwmons"])})
 
         fans = status.get("fans", {})
@@ -878,7 +885,7 @@ class Monitor:
             away = missing.union(drive for drive in status.get("missing_drives", ()) if drive in followed)
             goes_on = status.get("leave_out") and not away.issuperset(settings.drives)
             for device in devices:
-                if device in away:
+                if device in away and not late:
                     drive = by_id.get(device)
                     name = _model_name(drive) if drive else os.path.basename(device)
                     about = KIND_FAN_DRIVE_LEFT_OUT if goes_on else KIND_FAN_DRIVE_MISSING

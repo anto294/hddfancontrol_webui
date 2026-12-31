@@ -21,7 +21,7 @@ from hddfancontrol_webui import monitor as monitor_module
 from hddfancontrol_webui.alerts import Alerts
 from hddfancontrol_webui.hardware import Hardware
 from hddfancontrol_webui.history import History
-from hddfancontrol_webui.monitor import Monitor
+from hddfancontrol_webui.monitor import LATE_SECONDS, Monitor
 from hddfancontrol_webui.settings import Settings, from_dict
 from hddfancontrol_webui.templog import TempLog
 
@@ -974,6 +974,23 @@ async def test_what_has_run_is_known_without_a_thread_to_save_it(
     assert len(sent) == 1 and started == ["long"] and set(monitor._under_test) == {DRIVE}
     monitor.tidy()
     assert monitor._runs_unsaved == {} and monitor.history.get_meta(f"selftest_long_started_{DRIVE}") == str(time.time())
+    monitor.history.close()
+
+
+async def test_nobody_is_called_for_what_is_only_late_at_a_start(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """At a boot a drive, or the module of a chip, may come after the web UI: an urgent message said gone, and the next back."""
+    late, pwm, sensor = "/dev/disk/by-id/ata-LATE", "/sys/class/hwmon/hwmon2/pwm1", "/sys/class/hwmon/hwmon9/temp1_input"
+    settings = from_dict(
+        {"drives": [DRIVE, late], "monitor_drives": [late], "pwms": [{"path": pwm, "start": 200, "stop": 75}]}
+    )
+    status = {"mode": "running", "missing_pwms": [pwm], "missing_hwmons": [sensor], "missing_drives": [late]}
+    gone = {"fans_missing", "sensors_missing", f"missing:{late}"}
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, settings)
+    monitor.start()
+    began = monitor._started_at
+    await monitor.stop()
+    assert set(monitor.conditions(status, began + LATE_SECONDS - 1)) == set()
+    assert set(monitor.conditions(status, began + LATE_SECONDS)) == gone
     monitor.history.close()
 
 

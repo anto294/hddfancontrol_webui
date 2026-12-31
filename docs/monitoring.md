@@ -253,6 +253,11 @@ now fails is sent as failing, and shows even if the warning was taken note of.
 | `fan_unwritable` | The PWM file of a chosen fan could not be written for `FAN_WRITE_SECONDS` (120 s), with no write that worked: the driver refuses it. A chip that went away, or changed its hwmon number, fails too, but the supervisor looks for it within a minute (`recheck_fans`): the fan is then followed, or reported by `fans_missing`. The time is counted between failed writes (`unwritable` in the status of the fan controller), so one failed write never raises it |
 | `safety` | A safety rule of the fan controller holds the fans at full speed, or the control loop failed |
 
+Nothing is called missing in the first `LATE_SECONDS` (2 min) after a start (`drive_missing`,
+`fan_drive_missing`, `fan_drive_left_out`, `fans_missing`, `sensors_missing`): at a boot it may
+only be late, and the supervisor finds it at one of its looks
+([why](decisions.md#data)).
+
 **Taking note.** A user can take note of an alert (`Alerts.ack`). The note stores the
 alert's parameters without the ones that move all the time (temperature, percent),
 and SMART parameters carry the error counts: an alert taken note of shows again when it
