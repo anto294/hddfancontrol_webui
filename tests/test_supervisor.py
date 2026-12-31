@@ -5,11 +5,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import math
 import os
 import signal
 import threading
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -22,6 +23,7 @@ from conftest import HangThreads, ScriptMaker
 from hddfancontrol_webui import aio as aio_module
 from hddfancontrol_webui import answers
 from hddfancontrol_webui import supervisor as supervisor_module
+from hddfancontrol_webui.const import RESTART_RESET_AFTER
 from hddfancontrol_webui.fancontrol import FanController, PwmWriter
 from hddfancontrol_webui.hardware import Hardware
 from hddfancontrol_webui.labels import Labels
@@ -476,6 +478,58 @@ async def test_long_lines_and_kill(make_script: ScriptMaker, monkeypatch: pytest
     await wait_for(lambda: any(line["text"] == "after" for line in logs.since(0)))
     await asyncio.wait_for(daemon.stop(), 10)  # long before it would end by itself
     assert any("too long" in line["text"] for line in logs.since(0))
+
+
+async def test_the_pause_before_a_program_starts_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """It doubles while the program ends at once, or cannot start, and begins anew after one that had worked for a while."""
+    seen: list[tuple[str, int | None]] = []
+    worked: Iterator[float | None] = iter((0, None, RESTART_RESET_AFTER - 1, RESTART_RESET_AFTER, 0, None))
+
+    class Clock:
+        """That of the supervisor, which goes on only while a program works."""
+
+        now = 0.0
+
+        def monotonic(self) -> float:
+            return self.now
+
+    clock = Clock()
+
+    class Ends:
+        """A program that works for so long, and ends; or for good."""
+
+        pid, returncode, stdout = 4242, 0, None
+
+        def __init__(self, seconds: float) -> None:
+            self.seconds = seconds
+
+        async def wait(self) -> int:
+            if self.seconds == math.inf:
+                await asyncio.Event().wait()
+            clock.now += self.seconds
+            return 7
+
+    async def start(*argv: str, **options: Any) -> Ends:
+        if (seconds := next(worked, math.inf)) is None:
+            raise FileNotFoundError(2, "No such file or directory")
+        return Ends(seconds)
+
+    monkeypatch.setattr(supervisor_module, "time", clock)
+    monkeypatch.setattr(supervisor_module, "start_program", start)
+    monkeypatch.setattr(supervisor_module, "RESTART_DELAY_MIN", 0.01)
+    monkeypatch.setattr(supervisor_module, "RESTART_DELAY_MAX", 0.03)
+    logs = LogBuffer(echo=False)
+    daemon = Daemon("hd-idle", "hd-idle", logs, on_exit=lambda: seen.append((daemon.state, daemon.pid)))
+    daemon.start([])
+    await wait_for(lambda: daemon.restarts == 6 and daemon.state == "running" and daemon.pid == 4242)
+    pauses = [line["text"].split()[3] for line in logs.since(0) if line["text"].startswith("Starting again in ")]
+    assert pauses == ["0.01", "0.02", "0.03", "0.01", "0.02", "0.03"] and daemon.last_exit == 7
+    ended, failed = ("restarting", None), ("failed", None)
+    assert seen == [ended, failed, ended, ended, ended, failed]
+    await daemon.stop()
+    daemon.start([])
+    assert daemon.status()["restarts"] == 0 and daemon.status()["last_exit"] is None
+    await daemon.stop()
 
 
 async def test_a_program_stuck_in_the_kernel_is_not_waited_for(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1828,12 +1882,19 @@ async def test_the_log_says_what_the_drives_answered(
 ) -> None:
     """Whoever looks for the reason goes by it: one that could not be asked, for want of a process, did not answer."""
 
-    async def asked(*_: Any) -> tuple[set[str], set[str]]:
+    asked: list[list[str]] = []
+
+    async def ask(_binary: str, drives: list[str], _folder: Path) -> tuple[set[str], set[str]]:
+        asked.append(drives)
         return answer, silent
 
-    monkeypatch.setattr(supervisor_module.answers, "ask", asked)
-    await muted.supervisor._ask_drives(everyone=True)
-    assert f"Asked alone, {said}: none is left out" in muted.lines()[-1] and not muted.supervisor._silent
+    monkeypatch.setattr(supervisor_module.answers, "ask", ask)
+    supervisor = muted.supervisor
+    # What is no drive of its own, or is not there, cannot be asked, nor left out.
+    supervisor.settings = replace(supervisor.settings, drives=(*supervisor.settings.drives, "ata", "/dev/sdz"))
+    await supervisor._ask_drives(everyone=True)
+    assert asked == [[DRIVE, SECOND]]
+    assert f"Asked alone, {said}: none is left out" in muted.lines()[-1] and not supervisor._silent
 
 
 @pytest.mark.parametrize("manual", [False, True])
