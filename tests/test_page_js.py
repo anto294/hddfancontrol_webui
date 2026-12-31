@@ -42,11 +42,57 @@ def language_source(lang: str) -> str:
 
 
 def run_node(program: str) -> Any:
-    """What a program for node writes, read as JSON."""
+    """What a program for node writes, read as JSON. It goes to its input: with whole scripts it is too long for a command."""
     result = subprocess.run(
-        [NODE or "node", "-e", program], capture_output=True, text=True, timeout=30, check=True
+        [NODE or "node", "-"], input=program, capture_output=True, text=True, timeout=30, check=True
     )  # noqa: S603  # node and our own script
     return json.loads(result.stdout)
+
+
+# As much of a browser as the cards of the drives need: nodes that hold others, and texts.
+DOM = """
+class PageNode {
+  constructor() { Object.assign(this, { className: "", hidden: false, childNodes: [], dataset: {}, attributes: {}, listeners: {}, written: 0 }); }
+  get children() { return this.childNodes.filter((node) => node instanceof PageNode); }
+  get lastChild() { return this.childNodes[this.childNodes.length - 1]; }
+  get textContent() { return this.childNodes.map((node) => (node instanceof PageNode ? node.textContent : node)).join(""); }
+  set textContent(text) { this.childNodes = [String(text)]; this.written += 1; }
+  append(...nodes) { this.childNodes.push(...nodes); }
+  replaceChildren(...nodes) { this.childNodes = nodes; }
+  setAttribute(name, value) { (name.startsWith("data-") ? this.dataset : this.attributes)[name.replace("data-", "").replace(/-./g, (part) => part[1].toUpperCase())] = value; }
+  getAttribute(name) { return this.attributes[name]; }
+  addEventListener(type, listener) { this.listeners[type] = listener; }
+  scrollIntoView() {}
+  // ".fact" or "[data-device]", and nothing more.
+  querySelectorAll(what) {
+    const is = what[0] === "." ? (node) => node.className.split(" ").includes(what.slice(1)) : (node) => node.dataset[what.slice(6, -1)] !== undefined;
+    return this.children.flatMap((node) => [...(is(node) ? [node] : []), ...node.querySelectorAll(what)]);
+  }
+  querySelector(what) { return this.querySelectorAll(what)[0] || null; }
+}
+const byId = {};
+const document = {
+  documentElement: { dir: "" },
+  getElementById: (id) => (byId[id] ||= new PageNode()),
+  addEventListener: () => {},
+  createElement: () => new PageNode(),
+  createElementNS: () => new PageNode(),
+  querySelector: () => new PageNode(),
+  querySelectorAll: () => [],
+};
+const localStorage = { setItem: () => {} };
+"""
+
+
+def page_source() -> str:
+    """Every script that the page loads, in its order, for node; i18n.js aside, whose place language_source takes."""
+    names = re.findall(r'<script src="/static/([\w.]+)"', (STATIC / "index.html").read_text(encoding="utf-8"))
+    assert {"i18n.js", "app.js", "drives.js"} <= set(names)
+    return (
+        language_source("en")
+        + DOM
+        + "".join((STATIC / name).read_text(encoding="utf-8") for name in names if name != "i18n.js")
+    )
 
 
 # The blocks of the style sheet with the colours of each theme.
@@ -1165,6 +1211,142 @@ console.log(JSON.stringify(cards.map((data) => Object.values(cardState(data)))))
 """
     gone = ["error", "Not found"]
     assert run_node(program) == [["ok", "OK"], gone, gone, ["warning", "Warning"], ["error", "Not readable"]]
+
+
+# Nine drives at 21:45, with the SMART data of 18:00: what hddfancontrol has just measured is not what SMART said then. Two
+# are only monitored, and nothing else measures them; one is gone; one has a by-path name, which the page does not know; the
+# last has given no temperature to anybody.
+NINE_DRIVES = """
+const id = (name) => `/dev/disk/by-id/${name}`;
+const byPath = "/dev/disk/by-path/pci-0000:00:17.0-ata-3";
+const smart = {
+  [id("awake")]: { temperature: 55, attributes: [{ id: 194, name: "Temperature_Celsius", value: 97, worst: 85, thresh: 0, raw: "55" }] },
+  [id("cold")]: { temperature: 44 },
+  [id("in-standby")]: { temperature: 44 },
+  [id("no-smart-temperature")]: {},
+  [id("monitored")]: { temperature: 41 },
+  [id("monitored-in-standby")]: { temperature: 40, asleep: true },
+  [id("gone")]: { temperature: 39, missing: true },
+  [byPath]: { temperature: 38 },
+  [id("no-temperature")]: { status: "error" },
+};
+const TIME = 1798736400;
+for (const data of Object.values(smart)) Object.assign(data, { status: data.status || "ok", time: TIME });
+const here = Object.keys(smart).filter((device) => !smart[device].missing && device !== byPath);
+state.hardware = { hwmons: [], drives: here.map((device, index) => ({ name: `sd${"abcdefg"[index]}`, model: "X", ids: [device], rotational: true })) };
+state.settings = { drives: here.slice(0, 4), drive_temp_min: 35, drive_temp_max: 50, drive_limits: {} };
+const measured = (temps) => ({ latest: temps && { time: "2026-12-31T20:45:00+00:00", temps }, smart_refreshing: false, smart_readings: 1 });
+const now = { "sda X": 45, "sdb X": 0, "sdc X": null, "sdd X": 36, "coretemp.0/1": 37 };
+state.status = measured(now);
+const cardOf = (device) => $("smart-list").children.find((card) => card.children[0].children[0].attributes.title === device);
+// The temperature of a card and its colour; null when it has none, or does not show it.
+const said = (device) => {
+  const fact = cardOf(device).querySelectorAll(".fact").find((node) => !node.hidden && node.childNodes[0].textContent === "Temperature");
+  return fact ? [fact.lastChild.textContent, fact.className.replace("fact", "").trim()] : null;
+};
+const all = () => Object.fromEntries(Object.keys(smart).map((device) => [device.split("/").pop(), said(device)]));
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node")
+def test_the_card_of_a_drive_has_the_temperature_of_now() -> None:
+    """That of the overview. One of a SMART reading, hours old, is there only where nothing else is, and says so."""
+    program = page_source() + NINE_DRIVES
+    program += """
+renderSmart(smart);
+const out = [all()];
+state.bays = { rows: 1, cols: here.length, slots: here };
+renderBays();
+out.push($("bay-map").children.map((tile, index) => [tile.querySelector(".bay-temp").textContent, (said(here[index]) || ["—"])[0]]));
+state.status = measured(null);  // hddfancontrol has not measured yet, or does not run
+renderSmart(smart);
+out.push(all());
+process.stdout.write(JSON.stringify(out));
+"""
+    cards, bays, unmeasured = run_node(program)
+    asleep = ["asleep", "asleep"]
+    never_measured = {
+        "monitored": ["41.0 °C · SMART", ""],
+        "monitored-in-standby": asleep,
+        "gone": None,
+        "pci-0000:00:17.0-ata-3": ["38.0 °C · SMART", ""],
+        "no-temperature": None,
+    }
+    assert cards == {
+        "awake": ["45.0 °C", "warm"],  # 55 and red, in the SMART data
+        "cold": ["0.0 °C", "cool"],
+        "in-standby": asleep,
+        "no-smart-temperature": ["36.0 °C", "mild"],
+        **never_measured,
+    }
+    assert len(bays) == 7 and all(tile == card for tile, card in bays)
+    assert unmeasured == {
+        "awake": ["55.0 °C · SMART", ""],
+        "cold": ["44.0 °C · SMART", ""],
+        "in-standby": ["44.0 °C · SMART", ""],
+        "no-smart-temperature": None,
+        **never_measured,
+    }
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node")
+def test_the_temperatures_of_the_cards_follow_the_polls() -> None:
+    """In place, and only what changed: a card drawn anew would lose the focus and a text that is selected."""
+    program = page_source() + NINE_DRIVES
+    program += """
+for (const name of ["renderHeader", "renderBanners", "renderOverview", "renderFansState", "wizardOnStatus", "followScan", "followSettings", "loadSmart"]) {
+  globalThis[name] = () => {};
+}
+const within = (node) => [node, ...node.children.flatMap(within)];
+const nodes = () => within($("smart-list"));
+const written = () => nodes().reduce((count, node) => count + node.written, 0);
+const poll = async (temps) => {
+  const [before, count] = [nodes(), written()];
+  globalThis.api = async () => measured(temps);
+  await pollStatus();
+  const after = nodes();
+  return [all(), after.length === before.length && after.every((node, index) => node === before[index]), written() - count];
+};
+(async () => {
+  state.tab = "smart";
+  renderSmart(smart);
+  const later = { "sda X": 50, "sdb X": null, "sdc X": 41, "sdg X": 30 };  // the last one is measured now, too
+  const out = [await poll(now), await poll(later), await poll(later)];
+  state.tab = "fans";
+  out.push(await poll(now));
+  showTab("smart");  // what the page has, at once: the cards are asked for again, and that can take a while
+  out.push([all()]);
+  process.stdout.write(JSON.stringify(out));
+})();
+"""
+    first, second, again, hidden, shown = run_node(program)
+    assert (first[1], first[2]) == (True, 0)
+    assert {name: said for name, said in second[0].items() if said != first[0][name]} == {
+        "awake": ["50.0 °C", "hot"],
+        "cold": ["asleep", "asleep"],
+        "in-standby": ["41.0 °C", "mild"],
+        "no-smart-temperature": None,  # its line of the log has gone
+        "no-temperature": ["30.0 °C", "cool"],
+    }
+    assert second[1] is True and second[2] == 5 and again == [second[0], True, 0]
+    assert hidden == [second[0], True, 0] and shown == [first[0]]
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node")
+def test_the_attributes_of_a_drive_say_when_they_were_read() -> None:
+    """Among them there is a temperature, the one of that time."""
+    program = page_source() + NINE_DRIVES
+    program += """
+let opened;
+globalThis.openDetails = (title, body) => { opened = body; };
+globalThis.loadTrendOf = () => {};
+renderSmart(smart);
+cardOf(id("awake")).querySelector(".details-open").listeners.click();
+const at = opened.children.findIndex((node) => node.textContent === t("smart.attributes"));
+process.stdout.write(JSON.stringify([opened.children[at + 1].textContent, t("smart.updated", { time: fmtTime(TIME) }), opened.children[at + 2].textContent]));
+"""
+    when, expected, table = run_node(program)
+    assert when == expected and "Temperature_Celsius" in table
 
 
 @pytest.mark.skipif(NODE is None, reason="needs node")

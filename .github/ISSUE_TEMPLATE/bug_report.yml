@@ -70,5 +70,13 @@ body:
     id: logs
     attributes:
       label: Relevant log output
-      description: From the Logs tab, `docker logs`, or `journalctl -u hddfancontrol-webui`.
+      description: From the Logs tab, `docker logs`, or `journalctl -u hddfancontrol-webui`. Take out the serial numbers, at the end of the names of the drives, and the IP addresses.
       render: shell
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before sending
+      options:
+        - label: What I pasted has no serial number, MAC address, IP address or password.
+          required: true

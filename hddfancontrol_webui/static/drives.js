@@ -74,7 +74,12 @@ function smartCard(device, data) {
     facts.append(el("div", { class: `fact ${level}`.trim() }, el("span", { class: "muted small", text: label }), el("strong", { text: value }), ...extra));
   // Of a drive that is gone, neither how warm it is now nor how long it may last.
   const health = data.missing ? null : data.health;
-  if (present(data.temperature) && !data.missing) fact(t("smart.temperature"), fmtTemp(data.temperature), tempLevel(data.temperature, (state.hardware.drives.find((dr) => dr.ids.includes(device)) || {}).name));
+  // The temperature is the one of now, and the polls keep it so; all the rest is of the SMART reading.
+  if (!data.missing) {
+    const temperature = el("div", { "data-device": device }, el("span", { class: "muted small", text: t("smart.temperature") }), el("strong"));
+    drawTemp(temperature);
+    facts.append(temperature);
+  }
   if (present(data.temp_lifetime_max)) fact(t("smart.temp_lifetime_max_short"), fmtTemp(data.temp_lifetime_max), limit !== null && data.temp_lifetime_max > limit ? "warm" : "");
   if (present(data.power_on_hours)) fact(t("smart.power_on_hours"), t("smart.years", { years: fmtNumber(data.power_on_hours / 8766, 1) }));
   if (present(data.percentage_used)) fact(t("smart.percentage_used"), ltr(`${data.percentage_used} %`), data.percentage_used >= 90 ? "hot" : "");
@@ -158,7 +163,9 @@ function smartCard(device, data) {
       line.children[1].className = "code";
       attrs.append(line);
     }
-    details.append(el("h4", { text: t("smart.attributes") }), el("div", { class: "attrs-scroll" }, attrs));
+    // A temperature is among them, and it is not the one of the card.
+    const read = el("p", { class: "muted small", text: t("smart.updated", { time: fmtTime(data.time) }) });
+    details.append(el("h4", { text: t("smart.attributes") }), read, el("div", { class: "attrs-scroll" }, attrs));
   }
   if (health && health.attributes.length) {
     const risks = el("table", { class: "list attrs" }, headRow("ID", t("smart.attribute"), t("smart.raw"), t("health.ratio_head")));
@@ -250,6 +257,20 @@ function renderSmart(data) {
   // The rate and the life left are statistics, and no promise: said on the page itself, not only under Details.
   $("smart-estimate").hidden = !entries.some(([, info]) => !info.missing && info.health && info.health.life);
   if (!entries.length) list.append(el("p", { class: "muted", text: t("smart.none") }));
+}
+
+// The temperature in a card, as it is now; hidden while there is none.
+function drawTemp(fact) {
+  const { text, level } = tempNow(bayDrive(fact.dataset.device));
+  const className = `fact ${level}`.trim();
+  if (fact.className !== className) fact.className = className;
+  if (fact.hidden !== !text) fact.hidden = !text;
+  setText(fact.lastChild, text);
+}
+
+// At every poll, and in place: cards drawn anew would lose the focus and a text that is selected.
+function renderSmartTemps() {
+  for (const fact of $("smart-list").querySelectorAll("[data-device]")) drawTemp(fact);
 }
 
 // The band of a counter above 0 with no rate of its own (NVMe media errors): WARNING_BAND of health.py.
@@ -460,9 +481,10 @@ function bayDrive(id) {
   const entry = drive ? Object.entries(temps).find(([name]) => name.split(" ")[0] === drive.name) : undefined;
   let temp = entry ? entry[1] : undefined;
   let fromSmart = false;
-  // A drive that is only monitored is not in hddfancontrol's log: its last SMART temperature, if any.
-  if (drive && !entry) {
-    const smart = state.smartData ? [id, ...drive.ids].map((path) => state.smartData[path]).find(Boolean) : undefined;
+  // A drive that is only monitored is not in hddfancontrol's log, and one under a name that the page does not know (of
+  // /dev/disk/by-path) cannot be found in it: their last SMART temperature, if any.
+  if (!entry) {
+    const smart = state.smartData ? [id, ...(drive ? drive.ids : [])].map((path) => state.smartData[path]).find(Boolean) : undefined;
     if (smart && smart.asleep) temp = null;
     else if (smart && typeof smart.temperature === "number") {
       temp = smart.temperature;
@@ -470,6 +492,16 @@ function bayDrive(id) {
     }
   }
   return { drive, logName: entry ? entry[0] : drive ? drive.name : "", temp, fromSmart };
+}
+
+// How warm a drive is now (bayDrive), in words and with its colour: the same in the bays and in the cards. A SMART
+// temperature says that it is one, since it can be hours old, and has no colour: the limits are those of the drives that
+// drive the fans.
+function tempNow({ drive, temp, fromSmart }) {
+  if (temp === undefined) return { text: "", level: "" };
+  if (temp === null) return { text: t("state.asleep"), level: "asleep" };
+  if (fromSmart) return { text: `${fmtTemp(temp)} · SMART`, level: "" };
+  return { text: fmtTemp(temp), level: tempLevel(temp, drive.name) };
 }
 
 // How busy a drive was between the last two hardware snapshots: idle, low, mid
@@ -612,12 +644,13 @@ function renderBays() {
     if (!id) {
       return old.get(`${index}:|none`) || el("div", { class: "bay empty", "data-key": `${index}:`, "data-kind": "none", title: t("bays.empty", { number: index + 1 }) }, el("span", { class: "bay-number muted", text: String(index + 1) }), el("span", { class: "muted", text: "—" }));
     }
-    const { drive, logName, temp, fromSmart } = bayDrive(id);
+    const placed = bayDrive(id);
+    const { drive, logName, temp } = placed;
+    const now = tempNow(placed);
     const kind = driveKind(drive);
     const tile = old.get(`${index}:${id}|${kind}`) || bayTile(index, id, kind);
     const smart = state.smartData && state.smartData[id] ? state.smartData[id].status : "";
-    // A SMART temperature has no color: the limits are those of the drives that drive the fans.
-    const level = !drive ? "gone" : temp === null ? "asleep" : temp === undefined || fromSmart ? "" : tempLevel(temp, drive.name);
+    const level = drive ? now.level : "gone";
     const io = drive ? state.io.get(drive.name) : undefined;
     const activity = ioLevel(io);
     const troubled = smart === "failing" || smart === "warning";
@@ -637,7 +670,7 @@ function renderBays() {
     tile.title = io ? `${id}\n${t("bays.io", { busy: Math.round(io.busy * 100), read: fmtRate(io.read), write: fmtRate(io.write) })}` : id;
     setText(tile.querySelector(".bay-name"), drive ? driveTitle(logName).name : shortPath(id));
     setText(tile.querySelector(".bay-kernel"), drive ? drive.name : "");
-    setText(tile.querySelector(".bay-temp"), !drive ? t("bays.missing") : temp === null ? t("state.asleep") : temp === undefined ? "—" : fromSmart ? `${fmtTemp(temp)} · SMART` : fmtTemp(temp));
+    setText(tile.querySelector(".bay-temp"), drive ? now.text || "—" : t("bays.missing"));
     const art = tile.querySelector(".drive-art");
     if (art) {
       // The platters turn while the drive is awake: it has a temperature, or it works.
