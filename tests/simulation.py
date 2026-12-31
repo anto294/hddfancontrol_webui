@@ -22,7 +22,8 @@ stay as they are for good, since nothing cleans up after a SIGKILL (_bury).
 
 To add something that can happen, write a method of Life and name it in
 EVENTS. To add a rule, write a method of Rules, name it among the rules, and
-give it a mistake in BREAKS that it must notice.
+give it a mistake in BREAKS that it must notice. alert_simulation.py puts the
+monitor, the alerts and the history on the same host, with rules of their own.
 """
 
 from __future__ import annotations

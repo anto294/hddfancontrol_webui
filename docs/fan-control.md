@@ -384,6 +384,9 @@ A rule that does not hold is printed with what happened before it. Its seed give
 same life again, line by line and on any machine, and `-v` shows it whole (as root the
 lives are others: no file refuses a write).
 
+The monitor and the alerts live on the same host in a simulation of their own, where these
+rules are checked as well ([monitoring.md](monitoring.md#the-simulated-host)).
+
 ## The PWM test
 
 `hddfancontrol pwm-test` finds the start and stop values of each fan. The supervisor

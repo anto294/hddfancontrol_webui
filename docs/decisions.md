@@ -405,6 +405,19 @@ only in a VM. Rejected: real time, since half a day would last half a day; `hypo
 one more dependency, which looks for the shortest failure by running the case again and
 again, too slow for lives this long. (2026-12-25)
 
+**The alerts live on the simulated host too, in a simulation of their own.**
+`tests/alert_simulation.py` ([what it checks](monitoring.md#the-simulated-host)). Why: an alert
+that never comes is noticed by nobody, and it is the end of a longer chain than a fan: loops,
+threads, a database, a server, schedules by a clock that may be set. On its first day it found
+six defects that were in the releases and that no test had seen: a self-test was forgotten when
+its drive left the monitored ones for a while; each new alert put off the messages that waited
+for their server; an error of the alerts just at a stop kept the web UI from ending; a clock set
+after the start sent every alert again; settings saved while a summary was made lost it; a drive
+that works was taken for dead (`LEAVE_OUT_DEAD_DRIVES`). Why not one simulation for both: the
+monitor makes a life twice as slow, and what alerts are about lasts for hours, while a fan has to
+follow in seconds. They share the host, its events and the rules of the fan control, which are
+checked in both. (2026-12-31)
+
 **An output whose chip refuses its old mode gets full speed.** Why: `restore()` logged the
 error and left the output in manual mode at its last value, however low, with nobody to
 drive it. A chip can refuse: tried with two chips made by the kernel (`i2c-stub` in a

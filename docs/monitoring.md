@@ -340,6 +340,41 @@ until 0.14.3). `build.yml` starts the image with a `TZ` and reads the zone back 
 or `CEST`, which even shows its own name. The startup check `time_zone_unknown` names it in
 the log and in a banner.
 
+## The simulated host
+
+`tests/alert_simulation.py` puts the monitor, the alerts and the history on the simulated host
+of the fan control ([how it works](fan-control.md#the-simulated-host)), built as `__main__`
+does, with drives that answer SMART and a server for the messages. More happens there: drives
+count errors, fail, are replaced or answer something that the code does not expect, self-tests
+run, fans get stuck, an output takes no value any more, the server is down for a while,
+refuses the messages or takes them without a word, and somebody takes note of an alert. Some
+lives go over a change of the hour.
+
+The rules of the fan control hold there too. Those of the alerts (`ALERT_RULES`) are checked in
+the same way, from what the simulation knows of its host:
+
+- What is wrong has its alert within minutes, and what is over has none: a hot drive, one
+  that is gone, a fan that stands still or that cannot be written, what SMART says, full speed
+  for safety, a chip or a sensor that is missing.
+- The drives are read, tested and summed up at the runs of their schedules, once each, and a
+  drive under a self-test is not spun down.
+- Every message arrives: at once, after the quiet hours, or soon after the server is back. It
+  arrives once, or at most `UNSURE_TRIES` times when the answer is lost, and an alert that lasts
+  is told again.
+- What was taken note of stays so while its alert lasts, over every restart.
+- The temperatures get to the history, and no job of the monitor fails for a reason that the
+  simulation did not make.
+
+Fan wear and the drives that only say 0 °C are not in it.
+
+The tests live the same six half days at every run, and for each rule one more with a mistake
+put in the code (`BREAKS`). After a change to the alerts, the monitor or the history, look
+further with new seeds:
+
+```bash
+python -m tests.alert_simulation 1000-1200    # some minutes, on every processor
+```
+
 ## Hardware support request
 
 Support for hardware we do not own (a fan chip, a server whose fans belong to its BMC)
