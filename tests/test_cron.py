@@ -113,6 +113,9 @@ def test_next_and_previous() -> None:
     assert cron.next(at(15, 3)) == at(22, 3)
     assert parse("30 9 * * *").next(at(17, 9, 30)) == at(18, 9, 30)
     assert parse("0 0 29 2 *").next(now) == at(29, 0, month=2, year=2028)
+    often = parse("15,45 8-10 * * *")  # of several in a day, the nearest one
+    assert often.previous(at(17, 9, 30)) == at(17, 9, 15) and often.next(at(17, 9, 30)) == at(17, 9, 45)
+    assert often.previous(at(17, 8)) == at(16, 10, 45) and often.next(at(17, 10, 45)) == at(18, 8, 15)
 
 
 def test_day_of_month_or_weekday() -> None:

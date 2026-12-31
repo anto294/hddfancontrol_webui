@@ -57,8 +57,9 @@ class PageNode {
   get lastChild() { return this.childNodes[this.childNodes.length - 1]; }
   get textContent() { return this.childNodes.map((node) => (node instanceof PageNode ? node.textContent : node)).join(""); }
   set textContent(text) { this.childNodes = [String(text)]; this.written += 1; }
-  append(...nodes) { this.childNodes.push(...nodes); }
-  replaceChildren(...nodes) { this.childNodes = nodes; }
+  append(...nodes) { this.childNodes.push(...nodes); this.adopt(nodes); }
+  replaceChildren(...nodes) { this.childNodes = nodes; this.adopt(nodes); }
+  adopt(nodes) { for (const node of nodes) if (node instanceof PageNode) node.parentElement = this; }
   setAttribute(name, value) { (name.startsWith("data-") ? this.dataset : this.attributes)[name.replace("data-", "").replace(/-./g, (part) => part[1].toUpperCase())] = value; }
   getAttribute(name) { return this.attributes[name]; }
   addEventListener(type, listener) { this.listeners[type] = listener; }
@@ -482,6 +483,31 @@ def test_the_overview_leaves_its_lines_where_they_are() -> None:
         "control-services",
         "control-host",
     ]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_a_temperature_that_nobody_measures_any_more_is_in_no_tile() -> None:
+    """The list of the overview has the time of its temperatures; the tiles over it have not."""
+    program = page_source() + """
+const tiles = {};
+globalThis.setStat = (id, value) => { tiles[id] = value; };
+globalThis.putNodes = (box, nodes) => box.replaceChildren(...nodes);
+for (const name of ["trendMark", "bar", "renderBays", "icon"]) globalThis[name] = () => new PageNode();
+$("fan-summary").querySelectorAll = () => [];
+state.settings = { drive_temp_min: 35, drive_temp_max: 50, pwms: [], drives: [], monitor_drives: [], drive_limits: {} };
+const daemon = { state: "running", restarts: 0, args: [], last_exit: null };
+const seen = [false, true].map((stale) => {
+  state.status = {
+    mode: "running", control_mode: "curve", missing_pwms: [], daemons: { hddfancontrol: daemon, "hd-idle": daemon },
+    fans: { mode: "curve", auto: { speed: null, speeds: {} } },
+    latest: { time: "2026-12-31T20:45:00+00:00", temps: { "sda X": 41, "sdb X": null }, sensors: [], stale },
+  };
+  renderOverview();
+  return [tiles["stat-hottest"], tiles["stat-drives"], $("drive-temps").children.length, $("latest-time").textContent !== ""];
+});
+process.stdout.write(JSON.stringify(seen));
+"""
+    assert run_node(program) == [["41.0 °C", "1 / 2", 2, True], ["–", "–", 2, True]]
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
@@ -1062,6 +1088,105 @@ process.stdout.write(JSON.stringify(seen));
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_what_could_not_be_loaded_is_asked_for_again() -> None:
+    """A map of the bays that could not be read was an empty one for the page, and a save put that in its place.
+
+    And SMART data that did not come after a reading waited for the next one, hours later.
+    """
+    page = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert '<details id="bay-edit" hidden>' in page  # until the map is there
+    program = page_source() + """
+const map = { rows: 1, cols: 2, slots: ["/dev/disk/by-id/ata-A", ""] };
+const fails = new Set(["/api/bays", "/api/smart"]); let asked = [];
+globalThis.api = async (method, path) => {
+  asked.push(path);
+  if (fails.has(path)) throw Object.assign(new Error("history_unavailable"), { data: { error: "history_unavailable" } });
+  return { "/api/bays": map, "/api/smart": {}, "/api/drives/archived": {} }[path] || state.hardware;
+};
+const banners = [];
+globalThis.alertBanner = (text, key) => banners.push(key);
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+const status = async (readings) => {
+  asked = [];
+  state.status = { smart_refreshing: false, smart_readings: readings, latest: null };
+  renderSmartState();
+  await settle();
+  return asked.filter((path) => path === "/api/smart").length;
+};
+(async () => {
+  $("bay-edit").hidden = true;
+  state.tab = "fans";
+  await loadBays();
+  const out = [state.bays, $("bay-edit").hidden];
+  await pollHardware();  // it cannot be had yet
+  await settle();
+  fails.delete("/api/bays");
+  await pollHardware();
+  await settle();
+  out.push(state.bays, $("bay-edit").hidden, $("bay-cols").value);
+  asked = [];
+  await pollHardware();
+  out.push(asked);
+  // The SMART data for the bays did not come: at each status, until they are there; without a word while no tab shows them.
+  out.push([await status(4), await status(4)], banners.length);
+  state.tab = "smart";
+  await status(4);
+  out.push([...banners]);
+  fails.clear();
+  out.push([await status(4), await status(4), await status(5), await status(5)]);
+  process.stdout.write(JSON.stringify(out));
+})();
+"""
+    before, hidden, bays, still_hidden, cols, asked, failing, silent, told, loads = run_node(program)
+    assert (before, hidden) == (None, True)
+    assert (bays["slots"], still_hidden, cols) == (["/dev/disk/by-id/ata-A", ""], False, 2)
+    assert asked == ["/api/hardware"]  # the map is asked for no more
+    assert (failing, silent, told) == ([1, 1], 0, ["smart"])
+    assert loads == [1, 0, 1, 0]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_a_drive_is_archived_once_whatever_is_tapped() -> None:
+    """The answer waits for settings that are being saved: a second tap would be told that there is no such drive."""
+    program = page_source() + """
+const asked = [], banners = [];
+let end;
+globalThis.api = (method, path) => {
+  if (method === "GET") return Promise.resolve({ settings: {}, revision: 1 });
+  asked.push(path);
+  return new Promise((resolve, reject) => { end = { resolve, reject }; });
+};
+globalThis.loadSettings = globalThis.loadBays = globalThis.loadSmart = async () => {};
+globalThis.renderSettings = () => {};
+globalThis.alertBanner = (text) => banners.push(text);
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+const press = (button) => { if (!button.disabled) button.listeners.click({ target: button }); };
+const buttonsOf = (box) => [box, ...box.children].flatMap((node) => (node.className === "actions" ? node.children : node === box ? [] : buttonsOf(node)));
+(async () => {
+  const out = [];
+  const gone = { status: "ok", missing: true, archived: 1 };
+  state.settings = { drives: [], monitor_drives: ["/dev/a"] };
+  for (const box of [smartCard("/dev/a", gone), archivedRow("/dev/b", gone)]) {
+    const [keep, remove] = buttonsOf(box);
+    press(keep); press(keep); press(remove); press(remove);
+    out.push([keep.disabled, remove.disabled]);
+    end.reject(Object.assign(new Error("busy"), { data: { error: "busy" } }));
+    await settle();
+    out.push([keep.disabled, remove.disabled]);
+    press(remove); press(remove); press(remove);  // one tap to say it, one to confirm it
+    out.push([keep.disabled, remove.disabled]);
+    end.resolve({});
+    await settle();
+  }
+  process.stdout.write(JSON.stringify([asked, out, banners.length]));
+})();
+"""
+    asked, out, banners = run_node(program)
+    assert asked == [f"/api/drives/{action}" for action in ("archive", "delete", "restore", "delete")]
+    assert out == [[True, True], [False, False], [True, True]] * 2 and banners == 2
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
 @pytest.mark.parametrize(
     ("lang", "windows"),
     [
@@ -1316,10 +1441,13 @@ const poll = async (temps) => {
   out.push(await poll(now));
   showTab("smart");  // what the page has, at once: the cards are asked for again, and that can take a while
   out.push([all()]);
+  state.status = { ...measured(now), latest: { ...measured(now).latest, stale: true } };  // nobody measures any more
+  renderSmartTemps();
+  out.push([all()]);
   process.stdout.write(JSON.stringify(out));
 })();
 """
-    first, second, again, hidden, shown = run_node(program)
+    first, second, again, hidden, shown, old = run_node(program)
     assert (first[1], first[2]) == (True, 0)
     assert {name: said for name, said in second[0].items() if said != first[0][name]} == {
         "awake": ["50.0 °C", "hot"],
@@ -1330,6 +1458,9 @@ const poll = async (temps) => {
     }
     assert second[1] is True and second[2] == 5 and again == [second[0], True, 0]
     assert hidden == [second[0], True, 0] and shown == [first[0]]
+    # What SMART said last, with its mark and no colour, or nothing.
+    assert old[0]["awake"] == ["55.0 °C · SMART", ""] and old[0]["no-smart-temperature"] is None
+    assert all(said is None or said[0] == "asleep" or said[0].endswith(" · SMART") for said in old[0].values())
 
 
 @pytest.mark.skipif(NODE is None, reason="needs node")

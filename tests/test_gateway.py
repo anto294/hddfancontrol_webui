@@ -372,6 +372,30 @@ async def test_setup_code_attempts_are_limited(make_gateway: GatewayMaker, monke
     assert (await gw.client.post("/api/setup", json=body, headers=FETCH)).status == 429
 
 
+async def test_a_wrong_code_before_the_setup_does_not_count_after_it(
+    make_gateway: GatewayMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whoever got it wrong once and then right begins with the usual number of tries."""
+    client = (await make_gateway()).client
+    monkeypatch.setattr(client.app[LOGINS], "_max", 2)
+    assert (await client.post("/api/setup", json={**GOOD, "code": "x"}, headers=FETCH)).status == 401
+    assert (await client.post("/api/setup", json={**GOOD, "code": client.app[SETUP].code}, headers=FETCH)).status == 200
+    client.session.cookie_jar.clear()
+    assert (await client.post("/api/login", json={**GOOD, "password": "nope"}, headers=FETCH)).status == 401
+    assert (await client.post("/api/login", json=GOOD, headers=FETCH)).status == 200
+
+
+async def test_wrong_codes_to_reset_the_login_count_as_wrong_logins(
+    make_gateway: GatewayMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Else it would be a place to try for ever without being noticed."""
+    client = (await make_gateway(CREDENTIALS)).client
+    monkeypatch.setattr(client.app[LOGINS], "_max", 2)
+    for _ in range(2):
+        assert (await client.put("/api/reset", json={"code": "0000"}, headers=FETCH)).status == 401
+    assert (await client.post("/api/login", json=GOOD, headers=FETCH)).status == 429
+
+
 async def test_login_flow_and_forwarding(make_gateway: GatewayMaker) -> None:
     """Pages and the API need a login; then requests reach the core with who sent them, and nothing a client forged."""
     gw = await make_gateway(CREDENTIALS)
@@ -465,8 +489,9 @@ async def test_every_wrong_guess_waits(make_gateway: GatewayMaker, monkeypatch: 
         await login.client.get("/metrics", headers={"Authorization": basic}),
         await setup.client.post("/api/setup", json={**wrong, "code": "0000"}, headers=FETCH),
         await stored.client.put("/api/auth", json={**GOOD, "current": "not-the-password"}, headers=FETCH),
+        await stored.client.put("/api/reset", json={**wrong, "code": "0000"}, headers=FETCH),
     ]
-    assert [answer.status for answer in answers] == [401, 401, 401, 400] and waited.count(1234.5) == 4
+    assert [answer.status for answer in answers] == [401, 401, 401, 400, 401] and waited.count(1234.5) == 5
 
 
 async def test_headers(make_gateway: GatewayMaker) -> None:
@@ -638,6 +663,8 @@ async def test_basic_auth_and_metrics(make_gateway: GatewayMaker, monkeypatch: p
     assert (await gw.client.get("/metrics")).status == 401
     assert (await gw.client.get("/metrics", headers={"Authorization": good})).status == 200
     monkeypatch.setattr(gw.client.app[LOGINS], "_max", 2)
+    for header, status in ((bad, 401), (good, 200), (bad, 401), (good, 200)):  # a right one resets the count
+        assert (await gw.client.get("/api/status", headers={"Authorization": header})).status == status
     for _ in range(2):
         assert (await gw.client.get("/api/status", headers={"Authorization": bad})).status == 401
     assert (await gw.client.get("/metrics", headers={"Authorization": good})).status == 429
@@ -910,6 +937,7 @@ async def test_a_login_that_nobody_can_pass_is_reset(
     assert await said(client.put("/api/reset", json=body, headers=FETCH), 401) == "wrong_reset_code"  # nobody asked yet
     for _ in range(3):  # whoever asks again gets no other code, and no other line in the log
         assert await said(client.post("/api/reset", headers=FETCH)) == {"ok": True}
+    stolen = auth.new_session()
     asked = [line for line in gateway.lines if line.startswith("LOGIN RESET")]
     found = LOGIN_CODE.search(asked[0])
     assert len(asked) == 1 and found is not None and "127.0.0.1" in asked[0]
@@ -921,8 +949,10 @@ async def test_a_login_that_nobody_can_pass_is_reset(
             == "password_too_short"
         )
     assert await said(client.put("/api/reset", json={**body, "code": 1}, headers=FETCH), 400) == "invalid_document"
+    assert auth.session_valid(stolen)  # nothing has changed so far
     state = await said(client.put("/api/reset", json={**body, "code": f" {code.upper()} "}, headers=FETCH))
     assert state["two_factor"]["enabled"] is False
+    assert not auth.session_valid(stolen)  # whoever had the login is out
     if from_env:
         assert (await client.get("/api/status")).status == 401  # the login is asked for, with the old password
         await said(client.post("/api/login", json=GOOD, headers=FETCH))

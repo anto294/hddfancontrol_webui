@@ -111,6 +111,11 @@ Its last words in the log name the drive as a rule (`Unable to get drive "/dev/s
 name`), and so does the alert `smart_error` after the next SMART reading, if it is monitored.
 Tried with 2.1.2 and a drive of `scsi_debug` set offline.
 
+Or it hangs with the drive, in the kernel, where no signal reaches it. Whoever stops it (a save
+without that drive, **Restart**) waits `STOP_TIMEOUT` (15 s), kills it and goes on after
+`KILL_WAIT_S` (5 s) more, with a line in the log (`aio.killed`): it runs no code of its own any
+more, and dies when its I/O returns ([why](decisions.md#fan-control)).
+
 **With `LEAVE_OUT_DEAD_DRIVES=true`** (off by default, [why](decisions.md#fan-control)) the fans
 go on without a drive that is gone, and one that is there and does not answer is left out in the
 same way. A fan that follows none of the drives that are left stays at full speed
@@ -359,13 +364,16 @@ automatic mode and keeps 7 bits of the others (`DriverFile`). Random events foll
 another: drives that warm up, fall asleep, are not read, go and come back, or stay without an
 answer (with `LEAVE_OUT_DEAD_DRIVES` in half of the lives), chips that go,
 come back and change hwmon number, outputs that refuse a value or a mode or that another
-program takes back, hddfancontrol that ends or hangs, a clock set to another time, a host
-that sleeps for hours, a `/config` that is full or whose disk does not answer (with the
+program takes back, hddfancontrol that ends or hangs with a drive (half of the times in the
+kernel, where not even SIGKILL ends it before the drive answers), a clock set to another time,
+a host that sleeps for hours, a `/config` that is full or whose disk does not answer (with the
 temperature log there in half of the lives, and in memory in the others), a
 `settings.json` that cannot be read, threads that cannot be started, an error in the
 control loop, an event loop that stands still, settings saved, also from a page opened
 before a chip moved, sliders, PWM tests, some without an end and some cancelled as they
-begin, SMART self-tests, backups, stops, kills and reboots.
+begin, SMART self-tests, backups, stops, kills and reboots. Half of those that end a run come in
+the middle of something else, at any turn of the event loop (`SimulatedLoop.turns`): the places
+where a stop can come in are the awaits, and at a random time hardly anything is under way.
 
 Every 5 seconds of that clock (`LOOK_PERIOD`) the rules are checked on the files of the
 fans, from what the simulation knows of its host and not from what the code believes:
@@ -373,7 +381,8 @@ those of the table, those of the PWM test, and some that are not about safety. T
 do not stay at full speed once all is well, manual control ends with the page, a slider
 moves its fan, a save is for the fans that the page showed, the log says that a fan was
 taken back only when it was, and that no temperature comes only when none does, hd-idle
-has the right drives, and an extra sensor is read from its own chip.
+has the right drives, an extra sensor is read from its own chip, and no change keeps the
+others waiting for more than `BUSY_MAX_S` (180 s), unless `/config` does not answer.
 
 The tests live the same eight half days at every run, and for each rule one more with a
 mistake put in the code (`BREAKS`), which the rule must notice. After a change to the fan

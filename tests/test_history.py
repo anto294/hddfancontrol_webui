@@ -185,6 +185,7 @@ def test_samples_wait_in_memory_until_they_are_written_together(tmp_path: Path) 
     path = tmp_path / "history.db"
     history = History(path)
     pwm = "/sys/class/hwmon/hwmon2/pwm1"
+    assert history._db.execute("PRAGMA synchronous").fetchone() == (1,)  # NORMAL: a write does not wait for the disk
     with contextlib.closing(sqlite3.connect(path)) as other:
 
         def stored() -> int:
@@ -385,31 +386,46 @@ def samples_of(history: History) -> dict[tuple[str, str], int]:
     return {(kind, name): count for kind, name, count in history._db.execute(query)}
 
 
-@pytest.mark.parametrize("seed", range(12))
-def test_a_damaged_page_costs_only_what_it_held(tmp_path: Path, seed: int, caplog: pytest.LogCaptureFixture) -> None:
-    """With one the charts and the purge failed for good. What can be read goes on in a new database, and all works again."""
-    path, chance = tmp_path / "history.db", random.Random(seed)
-    before = a_history(path)
-    page = chance.randrange(2, path.stat().st_size // 4096)  # not the first two: without them it is no database at all
-    with path.open("r+b") as file:
-        file.seek(page * 4096)
-        file.write(chance.randbytes(4096) if seed % 2 else bytes(4096))
-    history, now = History(path), int(time.time())
-    for _ in range(2):  # whatever comes upon it first; then the next look of the monitor
-        history.record(now, [("temp", "/dev/disk/by-id/wwn-0", 50.0)])
-        history.flush()
-        assert len(history.query(24 * 4, now=now)["series"]) >= 1 and len(history.smart()) >= 1 and history.notes()
-        history.purge(30, now=now)
-    after = samples_of(history)
-    # A page holds up to a day of a series here: that of another table costs no sample, one between the pages a little more.
-    lost = {name: count - after.get(name, 0) for name, count in before.items() if count - after.get(name, 0) > 1}
-    assert len(lost) <= 1 and sum(lost.values()) <= 600, lost
-    assert history.behind is False and history.get_meta("aside") is None
-    charts = {series["name"]: series["points"] for series in history.query(1, now=now)["series"]}
-    assert charts["/dev/disk/by-id/wwn-0"][-1][1] == 50.0
-    asides = [file.name for file in tmp_path.iterdir() if ".corrupt-" in file.name]
-    assert len(asides) == caplog.text.count("set aside as") <= 1  # none when nothing had to read that page
-    history.close()
+def test_a_damaged_page_costs_only_what_it_held(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """With one the charts and the purge failed for good. What can be read goes on in a new database, and all works again.
+
+    Every page is damaged in turn, but the first, without which there is no
+    database at all: what each of them holds depends on the version of SQLite.
+    """
+    whole, chance, now = tmp_path / "whole.db", random.Random(1), int(time.time())
+    before = a_history(whole)
+    with contextlib.closing(sqlite3.connect(whole)) as db:
+        root = {name: page for name, page in db.execute("SELECT name, rootpage FROM sqlite_master")}
+    for page in range(2, whole.stat().st_size // 4096 + 1):
+        folder = tmp_path / str(page)
+        folder.mkdir()
+        shutil.copy(whole, folder / "history.db")
+        with (folder / "history.db").open("r+b") as file:
+            file.seek((page - 1) * 4096)
+            file.write(chance.randbytes(4096) if page % 2 else bytes(4096))
+        caplog.clear()
+        history = History(folder / "history.db")
+        for _ in range(2):  # whatever comes upon it first, which may be the one that reads; then the next look of the monitor
+            history.record(now, [("temp", "/dev/disk/by-id/wwn-0", 50.0)])
+            history.flush()
+            history.query(24 * 4, now=now)
+            smart, notes = len(history.smart()), len(history.notes())
+            history.purge(30, now=now)
+        after = samples_of(history)
+        lost = {name: count - after.get(name, 0) for name, count in before.items() if count - after.get(name, 0) > 1}
+        if page == root["samples"]:  # the top of their tree: SQLite finds no other way to them
+            assert set(lost) == set(before)
+        else:  # a page holds up to a day of a series here, or the end of one and the beginning of the next
+            assert len(lost) <= 2 and sum(lost.values()) <= 600, (page, lost)
+        # The next reading brings the SMART data again; an alert taken note of shows once more.
+        assert smart == (0 if page == root["smart"] else 8) and notes == (0 if page == root["alert_notes"] else 8), page
+        history._take_over_at = -math.inf  # an hour later
+        assert history.behind is False and history.get_meta("aside") is None
+        charts = {series["name"]: series["points"] for series in history.query(1, now=now)["series"]}
+        assert charts["/dev/disk/by-id/wwn-0"][-1][1] == 50.0
+        asides = [file.name for file in folder.iterdir() if ".corrupt-" in file.name]
+        assert len(asides) == caplog.text.count("set aside as") <= 1  # none when nothing had to read that page
+        history.close()
 
 
 def test_a_few_changed_bytes_do_no_harm(tmp_path: Path) -> None:
@@ -448,8 +464,9 @@ def test_a_damaged_database_is_mended_once_a_day(tmp_path: Path, monkeypatch: py
         error.sqlite_errorcode = sqlite3.SQLITE_CORRUPT
         raise error
 
-    usage = shutil.disk_usage(tmp_path)
+    usage, copies = shutil.disk_usage(tmp_path), iter(range(100))
     monkeypatch.setattr(history, "_up_to_date", damaged)
+    monkeypatch.setattr(history_module.time, "strftime", lambda _: f"copy{next(copies)}")
     with monkeypatch.context() as patch:
         patch.setattr(history_module.shutil, "disk_usage", lambda _: usage._replace(free=1000))
         with pytest.raises(sqlite3.DatabaseError, match="malformed"):
@@ -461,11 +478,14 @@ def test_a_damaged_database_is_mended_once_a_day(tmp_path: Path, monkeypatch: py
             history.stats(0)
     assert len(list(tmp_path.glob("*.corrupt-*"))) == 1 and history.behind
     history._mended_at -= MEND_PAUSE_S
-    monkeypatch.setattr(history_module.time, "strftime", lambda _: "tomorrow")
     with pytest.raises(sqlite3.DatabaseError, match="malformed"):
         history.stats(0)
     assert len(list(tmp_path.glob("*.corrupt-*"))) == 2
-    history.close()  # the stop never begins such a work
+    history._mended_at -= MEND_PAUSE_S
+    monkeypatch.setattr(history, "_write_waiting", damaged)
+    with pytest.raises(sqlite3.DatabaseError, match="malformed"):
+        history.close()  # the stop never begins such a work
+    assert len(list(tmp_path.glob("*.corrupt-*"))) == 2
 
 
 @pytest.mark.parametrize(
@@ -490,6 +510,68 @@ def test_only_what_says_that_the_file_is_damaged_is_mended(tmp_path: Path, code:
     error.sqlite_errorcode = code
     assert history._disk.call(lambda: history._mend(error)) is mended
     assert bool(list(tmp_path.glob("*.corrupt-*"))) is mended and history.notes() == {"a": "b"}
+    history.close()
+
+
+def set_aside(history: History) -> bool:
+    """Have the database taken for a damaged one; whether that was done."""
+    error = sqlite3.DatabaseError("database disk image is malformed")
+    error.sqlite_errorcode = sqlite3.SQLITE_CORRUPT
+    return history._disk.call(lambda: history._mend(error))
+
+
+def test_samples_that_cannot_be_taken_over_now(tmp_path: Path) -> None:
+    """What was under way is undone: left open, nothing could be written any more. An hour later it is tried again."""
+    before, now = a_history(tmp_path / "history.db"), int(time.time())
+    history = History(tmp_path / "history.db")
+    assert set_aside(history)
+    for table in ("smart", "samples"):  # an error that SQLite leaves to whoever began the transaction
+        history._db.execute(f"CREATE TRIGGER t BEFORE INSERT ON {table} BEGIN SELECT RAISE(ABORT, 'not now'); END")
+        with pytest.raises(sqlite3.IntegrityError, match="not now"):
+            history.flush()
+        assert not history._db.in_transaction and not history.behind and samples_of(history) == {}
+        history._db.execute("DROP TRIGGER t")
+        history._take_over_at = -math.inf
+    pages = history._db.execute("PRAGMA page_count").fetchone()[0]
+    history._db.execute(f"PRAGMA max_page_count={pages + 8}")
+    with pytest.raises(sqlite3.OperationalError, match="full"):
+        history.flush()
+    assert not history._db.in_transaction and not history.behind and sum(samples_of(history).values()) < 5000
+    history._db.execute("PRAGMA max_page_count=1000000")
+    history.record(now + 1, [("temp", "new", 50.0)])
+    history.flush()
+    assert samples_of(history)["temp", "new"] == 1
+    history._take_over_at = -math.inf
+    history.flush()
+    assert samples_of(history) == {**before, ("temp", "new"): 1} and history.get_meta("aside") is None
+    history.close()
+
+
+def test_what_could_not_be_taken_over_at_once_comes_later(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The notes and the SMART data, when the disk refuses them just then; the file, when it cannot be renamed, stays in use."""
+    a_history(tmp_path / "history.db", days=1)
+    history, take, tries = History(tmp_path / "history.db"), History._take_small_tables, []
+
+    def refused(*_: Any) -> None:
+        raise OSError(30, "Read-only file system")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", refused)
+        with pytest.raises(sqlite3.OperationalError, match="Read-only"):
+            set_aside(history)
+    assert len(history.notes()) == 8 and not history.behind
+
+    def once(*args: Any) -> None:
+        tries.append(args)
+        if len(tries) == 1:
+            raise sqlite3.OperationalError("database or disk is full")
+        take(*args)
+
+    monkeypatch.setattr(History, "_take_small_tables", once)
+    history._mended_at = -math.inf
+    assert set_aside(history) and history.notes() == {} and history.behind
+    history.flush()
+    assert len(history.notes()) == len(history.smart()) == 8 and not history.behind
     history.close()
 
 

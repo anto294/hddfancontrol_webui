@@ -34,6 +34,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- **Settings can be saved again while a drive does not answer.** hddfancontrol may hang in the kernel
+  with a dying drive, where nothing ends it, not even a kill. A save or **Restart** then waited for as
+  long as the drive was silent, minutes or for good, and so the drive could not be taken out of the
+  settings either. Now the web UI goes on after 20 seconds, and measures the other drives.
 - **A notification that could not be sent arrives soon after its server is back.** Every new alert
   put the next try off, and made the pause before it longer: after a few of them, a server that had
   been away for some minutes could get all the messages half an hour later, the urgent ones too.
@@ -42,12 +46,33 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **The web UI always stops when it is told to.** An error of the alerts at that very moment kept it
   waiting until Docker killed it. The fans had their own control back by then.
 - **Setting the clock** no longer sends every active alert again at once, as one that had lasted for
-  years: a host without a battery for its clock sets it some seconds after the start. And a
-  message that waited while the host slept now says when it was written.
+  years, nor ends a login: a host without a battery for its clock sets it some seconds after the
+  start. And a message that waited while the host slept now says when it was written.
 - **Settings saved just as a summary is made** no longer lose it, with an error in the log.
 - **With `LEAVE_OUT_DEAD_DRIVES=true`, a drive that works is not taken for dead** when
   hddfancontrol, which could not start for another reason, can again just while the drives are
   asked one by one. It was not measured for ten minutes then, and you got an alert for it.
+- **The bay map is safe from a page that could not read it.** When the web UI did not answer for a
+  moment just as its page was opened, the map looked empty, and saved from there it was. And the
+  data of a SMART reading that did not reach the page are asked for again.
+- **Names and bays that could not be read at the start are not lost.** With a `labels.json` or
+  `bays.json` that is damaged, or that the disk did not give, the web UI starts without them, and
+  the first change wrote over the file. Now it is kept under another name, or read again.
+- **No old temperature passes for that of now.** With hddfancontrol hanging or not running, the last
+  ones stayed in the Drives tab, in the bays, in the tiles of the overview, in the log and in
+  `/metrics`. Now they are not there, or say when they were measured.
+- **Archiving, restoring or deleting a drive while settings are being saved** no longer brings the
+  list of monitored drives back to the one of before. Nor does it lose the drive: one archived in
+  those seconds was gone from the page, and an hour later its SMART data were deleted.
+- **No drive keeps the others from their SMART self-tests.** An answer of one that the web UI does
+  not expect cost the others theirs, and a drive in the middle of a test could be spun down.
+- **No summary is sent twice, and no self-test starts twice,** in a container at its limit of
+  processes; and a long self-test that began just as the web UI was stopped is not forgotten.
+- **A SMART reading that fails is tried again a minute later**, as the log said, and not at the
+  next run of its schedule, which may be a week away.
+- **No urgent alert at a boot for what is only late:** a drive, or the chip of the fans, that
+  comes after the web UI has two minutes to do so. The log and the page say at once that it is not
+  there, as before.
 - **The label with the version of the Docker image is whole.** `docker inspect` showed `0.19` for
   0.19.0 and for 0.19.1 alike (`org.opencontainers.image.version`); from this release on it shows
   the full version, like the tag. The images already published keep the label they have. The

@@ -12,7 +12,8 @@ import re
 import sqlite3
 import threading
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -33,11 +34,12 @@ from hddfancontrol_webui.labels import Labels
 from hddfancontrol_webui.monitor import Monitor
 from hddfancontrol_webui.notify import NotifyError
 from hddfancontrol_webui.sensors import DetectedChip, SensorReport
-from hddfancontrol_webui.settings import NOTIFY_MASK, Hwmon, SettingsStore
+from hddfancontrol_webui.settings import NOTIFY_MASK, Hwmon, SettingsError, SettingsStore
 from hddfancontrol_webui.supervisor import Busy, LogBuffer, SettingsBroken, Supervisor
 from hddfancontrol_webui.templog import TempLog
 from hddfancontrol_webui.updates import RELEASE_PAGE, UpdateCheck
 from hddfancontrol_webui.web import (
+    CHANGES,
     HARDWARE,
     LABELS,
     MONITOR,
@@ -175,7 +177,7 @@ async def test_status_tells_the_sensors_from_the_drives(make_client: ClientMaker
     """The extra sensors of the settings are named in the sample, so that the page draws no CPU as a drive."""
     client = await make_client(env={"HWMONS": "/sys/class/hwmon/hwmon0/temp1_input"})
     measures = [("sda X", 41.0), ("sdb Y", None), ("coretemp.0/1", 60.0)]
-    line = {"time_utc": "2026-11-16T10:01:00Z", "measures": [{"device": d, "temp_celcius": t} for d, t in measures]}
+    line = {"time_utc": datetime.now(UTC).isoformat(), "measures": [{"device": d, "temp_celcius": t} for d, t in measures]}
     client.server.app[TEMP_LOG].path.write_text(json.dumps(line) + "\n")
     latest = (await (await client.get("/api/status")).json())["latest"]
     assert latest["temps"] == dict(measures) and latest["sensors"] == [["coretemp.0/1", 60.0]]
@@ -193,7 +195,7 @@ async def test_status_leaves_a_missing_sensor_out(make_client: ClientMaker) -> N
     kept = (await (await client.get("/api/settings")).json())["settings"]["hwmons"]
     assert [(h["path"], h["chip"]) for h in kept] == [(ghost, None), (there, "/sys/devices/platform/nct6775.656")]
     measures = [("sda X", 41.0), ("sdb Y", 39.0), ("nct6775.656/1", 41.5)]
-    line = {"time_utc": "2026-11-16T10:01:00Z", "measures": [{"device": d, "temp_celcius": t} for d, t in measures]}
+    line = {"time_utc": datetime.now(UTC).isoformat(), "measures": [{"device": d, "temp_celcius": t} for d, t in measures]}
     client.server.app[TEMP_LOG].path.write_text(json.dumps(line) + "\n")
     status = await (await client.get("/api/status")).json()
     assert status["missing_hwmons"] == [ghost]
@@ -323,7 +325,7 @@ async def test_a_restart_between_two_reads_makes_no_sensor_a_drive(
     app = client.server.app
     sensors = [Hwmon("/sys/class/hwmon/hwmon2/temp1_input"), Hwmon("/sys/class/hwmon/hwmon2/temp2_input")]
     measures = [("sda X", 41.0), ("nct6775.656/1", 38.0), ("coretemp.0/1", 88.0)]
-    line = {"time_utc": "2026-11-16T10:01:00Z", "measures": [{"device": d, "temp_celcius": t} for d, t in measures]}
+    line = {"time_utc": datetime.now(UTC).isoformat(), "measures": [{"device": d, "temp_celcius": t} for d, t in measures]}
     app[TEMP_LOG].path.write_text(json.dumps(line) + "\n")
     app[SUPERVISOR]._started_with = tuple(sensors)
     latest = app[TEMP_LOG].latest
@@ -802,8 +804,8 @@ async def test_metrics(make_client: ClientMaker, fake_sys: Path) -> None:
     monitor.history.save_smart(gone, {"status": "ok"})  # what it said last, before it went
     monitor.alerts = Alerts(monitor._settings, lambda _: None)
     monitor.alerts.active = {key: {"kind": "drive_hot", "params": {}, "since": 0} for key in ("hot:a", "hot:b")}
-    line = {"time_utc": "2026-11-16T10:01:00Z", "measures": [{"device": "sda", "temp_celcius": 41.5}]}
-    line["measures"].append({"device": "sdz Old", "temp_celcius": None})  # type: ignore[attr-defined]  # the list above
+    measures = [{"device": "sda", "temp_celcius": 41.5}, {"device": "sdz Old", "temp_celcius": None}]
+    line = {"time_utc": datetime.now(UTC).isoformat(), "measures": measures}
     client.app[TEMP_LOG].path.write_text(json.dumps(line) + "\n")
     response = await client.get("/metrics")
     assert response.status == 200 and response.content_type == "text/plain"
@@ -833,6 +835,15 @@ async def test_metrics(make_client: ClientMaker, fake_sys: Path) -> None:
     for kind in ("HELP", "TYPE"):  # each has its own, once
         about = [line.split(" ")[2] for line in lines if line.startswith(f"# {kind} ")]
         assert set(about) == named and len(about) == len(named)
+    assert (await (await client.get("/api/status")).json())["latest"]["stale"] is False
+    # hddfancontrol hangs, or does not run: these are not the temperatures of now, and no line has their time.
+    line["time_utc"] = (datetime.now(UTC) - timedelta(minutes=10)).isoformat()
+    client.app[TEMP_LOG].path.write_text(json.dumps(line) + "\n")
+    later = (await (await client.get("/metrics")).text()).splitlines()
+    left_out = ("hddfancontrol_drive_temperature_celsius{", "hddfancontrol_drive_asleep{")
+    assert [text for text in later if text.startswith(left_out)] == []
+    assert [text for text in lines if not text.startswith(left_out)] == later
+    assert (await (await client.get("/api/status")).json())["latest"]["stale"] is True
 
 
 @pytest.mark.parametrize("why", ["failsafe", "safety", "error"])
@@ -1184,15 +1195,17 @@ async def test_bmc_configuration(make_client: ClientMaker, tmp_path: Path, monke
     assert response.status == 500
 
 
-async def test_support(make_client: ClientMaker) -> None:
+async def test_support(make_client: ClientMaker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The support request: the system, the host report, the hardware log lines with addresses masked."""
     client = await make_client()
     logs = client.server.app[SUPERVISOR].logs
     logs.add("sensors", "Loaded nct6775")
     logs.add("gateway", "Login of admin (from 192.168.1.20)")
     logs.add("webui", "Listening on 10.0.0.5 and fe80::1")
-    data = await (await client.get("/api/support")).json()
-    assert data["system"].startswith(("Docker image", "bare metal")) and "kernel" in data["system"]
+    for mark, runs_in in ((tmp_path / "none", "bare metal"), (tmp_path, "Docker image")):  # /.dockerenv is there, or not
+        monkeypatch.setattr(web_module, "CONTAINER_MARKS", (tmp_path / "none", mark))
+        data = await (await client.get("/api/support")).json()
+        assert data["system"] == f"{runs_in} {VERSION}, kernel {os.uname().release}"
     # The chips of the scan first, where a link that is too long is not cut, then the report of the form.
     assert data["host"] == f"== sensors-detect\nnot run\n{client.app[HARDWARE].report()}"
     chips = [
@@ -1431,7 +1444,7 @@ async def test_drive_changes_never_overwrite_broken_settings(make_client: Client
     assert supervisor.store.path.read_text() == broken
     assert gone in history.smart()
     with pytest.raises(SettingsBroken):
-        await supervisor.set_monitor_drives((DRIVE,))
+        await supervisor.set_monitor_drives(lambda _: (DRIVE,))
     assert supervisor.store.path.read_text() == broken
 
 
@@ -1462,6 +1475,97 @@ async def test_an_archived_drive_monitored_again_from_the_settings(make_client: 
     assert supervisor.settings.monitor_drives == (DRIVE, gone)
 
 
+async def test_a_drive_archived_while_settings_are_saved_stays_archived(
+    make_client: ClientMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The save, which had the drive among the monitored ones, took its mark off: it was gone from the page, and then its data."""
+    gone = "/dev/disk/by-id/ata-GONE_1"
+    client = await make_client()
+    document = {"monitor_drives": [DRIVE, gone]}
+    assert (await client.put("/api/settings", json=document, headers=FETCH)).status == 200
+    supervisor, monitor = client.app[SUPERVISOR], client.app[MONITOR]
+    monitor.history.save_smart(gone, {"status": "ok", "model": "M"})
+    stopping, stopped, restart = asyncio.Event(), asyncio.Event(), supervisor._restart
+
+    async def slow() -> None:
+        stopping.set()
+        await stopped.wait()  # the programs take up to 20 s to stop
+        await restart()
+
+    monkeypatch.setattr(supervisor, "_restart", slow)
+    save = asyncio.create_task(client.put("/api/settings", json=document, headers=FETCH))
+    await stopping.wait()
+    archive = asyncio.create_task(client.post("/api/drives/archive", json={"device": gone}, headers=FETCH))
+    await asyncio.sleep(0.1)
+    stopped.set()
+    assert [(await save).status, (await archive).status] == [200, 200]
+    assert supervisor.settings.monitor_drives == (DRIVE,) and list(monitor.history.archived()) == [gone]
+    await asyncio.to_thread(monitor.tidy)
+    assert gone in monitor.history.smart()
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("PUT", "/api/settings", {"monitor_drives": [DRIVE]}),
+        ("DELETE", "/api/settings", None),
+        ("POST", "/api/backup", {}),
+        ("POST", "/api/drives/archive", {"device": "/dev/disk/by-id/ata-GONE_1"}),
+        ("POST", "/api/drives/restore", {"device": "/dev/disk/by-id/ata-GONE_1"}),
+        ("POST", "/api/drives/delete", {"device": "/dev/disk/by-id/ata-GONE_1"}),
+    ],
+)
+async def test_changes_of_the_settings_and_of_the_drives_wait_for_each_other(
+    make_client: ClientMaker, method: str, path: str, body: Any
+) -> None:
+    """Each looks first at what the one before left; the page can do anything else meanwhile."""
+    client = await make_client()
+    async with client.app[CHANGES]:
+        change = asyncio.create_task(client.request(method, path, json=body, headers=FETCH))
+        await asyncio.sleep(0.1)
+        assert not change.done()
+        assert (await client.put("/api/labels", json={"key": DRIVE, "label": "A"}, headers=FETCH)).status == 200
+        assert (await client.get("/api/status")).status == 200 and not change.done()
+    assert (await change).status in (200, 400, 404) and not client.app[CHANGES].locked()
+
+
+async def test_every_change_waits_for_the_others_or_need_not(make_client: ClientMaker) -> None:
+    """A new request goes in one of these lists: it waits (_one_at_a_time) when it is about the settings or about a drive."""
+    client = await make_client()
+    changes = [route for route in client.server.app.router.routes() if route.method not in ("GET", "HEAD")]
+    waits = {f"{route.method} {route.resource.canonical}" for route in changes if hasattr(route.handler, "__wrapped__")}
+    assert waits == {
+        *("PUT /api/settings", "DELETE /api/settings", "POST /api/backup"),
+        *("POST /api/drives/archive", "POST /api/drives/restore", "POST /api/drives/delete"),
+    }
+    # Each of these changes one thing, or one that the lock of the supervisor covers.
+    assert {f"{route.method} {route.resource.canonical}" for route in changes} - waits == {
+        *("PUT /api/labels", "PUT /api/bays", "PUT /api/alerts/ack", "POST /api/notify/test"),
+        *("POST /api/smart", "POST /api/sensors/scan", "POST /api/restart"),
+        *("PUT /api/manual", "PUT /api/manual/pwm", "POST /api/pwm-test", "DELETE /api/pwm-test"),
+        "PUT /api/bmc",
+    }
+
+
+async def test_nobody_waits_for_a_client_that_is_slow_to_send(make_client: ClientMaker) -> None:
+    """Its turn comes once all of its document is there."""
+    client = await make_client()
+    sent = asyncio.Event()
+
+    async def slow() -> AsyncIterator[bytes]:
+        yield b'{"interval_s": 33'
+        await sent.wait()
+        yield b"}"
+
+    save = asyncio.create_task(client.put("/api/settings", data=slow(), headers={**FETCH, "Content-Type": "application/json"}))
+    await asyncio.sleep(0.1)
+    async with asyncio.timeout(5):
+        assert (await client.put("/api/settings", json={"interval_s": 22}, headers=FETCH)).status == 200
+    assert not save.done() and client.app[SUPERVISOR].settings.interval_s == 22
+    sent.set()
+    assert (await save).status == 200 and client.app[SUPERVISOR].settings.interval_s == 33
+
+
 async def test_an_archive_that_cannot_be_saved_leaves_no_mark(
     make_client: ClientMaker, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1486,13 +1590,18 @@ async def test_a_drive_is_not_archived_during_a_pwm_test(make_client: ClientMake
     gone = "/dev/disk/by-id/ata-GONE_1"
     client = await make_client()
     assert (await client.put("/api/settings", json={"monitor_drives": [DRIVE, gone]}, headers=FETCH)).status == 200
+    refused: dict[str, tuple[int, Exception]] = {
+        "busy": (409, Busy()),
+        "invalid_settings": (400, SettingsError([{"field": "monitor_drives.1", "code": "invalid_dev_path", "params": {}}])),
+    }
+    for error, (status, reason) in refused.items():
 
-    async def busy(drives: tuple[str, ...]) -> None:
-        raise Busy
+        async def refuses(_change: Any, reason: Exception = reason) -> None:
+            raise reason
 
-    monkeypatch.setattr(client.app[SUPERVISOR], "set_monitor_drives", busy)
-    response = await client.post("/api/drives/archive", json={"device": gone}, headers=FETCH)
-    assert response.status == 409 and (await response.json())["error"] == "busy"
+        monkeypatch.setattr(client.app[SUPERVISOR], "set_monitor_drives", refuses)
+        response = await client.post("/api/drives/archive", json={"device": gone}, headers=FETCH)
+        assert response.status == status and (await response.json())["error"] == error
     assert client.app[MONITOR].history.archived() == {}
 
 

@@ -50,6 +50,19 @@ def test_a_broken_file_starts_without_a_map(tmp_path: Path, content: bytes) -> N
     assert Bays(tmp_path).get()["slots"] == []
 
 
+def test_a_map_that_cannot_be_read_is_kept(tmp_path: Path) -> None:
+    """The page shows none then, and the one that is made there took its place for good."""
+    file = tmp_path / "bays.json"
+    file.write_text("{nope")
+    bays = Bays(tmp_path)
+    assert bays.clear({A}) is False and file.read_text() == "{nope"
+    for drive in (A, B):
+        bays.set({"rows": 1, "cols": 1, "slots": [drive]})
+    aside = [path for path in tmp_path.iterdir() if path != file]
+    assert [path.read_text() for path in aside] == ["{nope"] and aside[0].name.startswith("bays.json.unreadable-")
+    assert Bays(tmp_path).get()["slots"] == [B]
+
+
 def test_clear(tmp_path: Path) -> None:
     """clear empties the bays of these drives, keeps the map, and writes nothing when none is there."""
     bays = Bays(tmp_path)

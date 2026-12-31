@@ -5,11 +5,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import math
 import os
 import signal
 import threading
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -19,8 +20,10 @@ from typing import Any
 import pytest
 from conftest import HangThreads, ScriptMaker
 
+from hddfancontrol_webui import aio as aio_module
 from hddfancontrol_webui import answers
 from hddfancontrol_webui import supervisor as supervisor_module
+from hddfancontrol_webui.const import RESTART_RESET_AFTER
 from hddfancontrol_webui.fancontrol import FanController, PwmWriter
 from hddfancontrol_webui.hardware import Hardware
 from hddfancontrol_webui.labels import Labels
@@ -215,7 +218,7 @@ async def test_hd_idle_puts_a_sas_drive_in_standby(
 
 
 async def test_hd_idle_leaves_a_drive_under_test_alone(
-    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """While a self-test runs on a drive, hd-idle runs without it, whatever its name; nothing else is restarted."""
     sda, same = "/dev/disk/by-id/ata-ST4000VN006-3CW104_ZW627CWW", "/dev/disk/by-id/wwn-0x5000c500e0000001"
@@ -262,6 +265,21 @@ async def test_hd_idle_leaves_a_drive_under_test_alone(
     idle, said = supervisor.hdidle.pid, len(lines())
     await supervisor.keep_awake([same])
     assert supervisor.hdidle.pid == idle and len(lines()) == said
+    # When the drives cannot be told just then, the monitor says it again a minute later: it is not taken for done.
+    arguments = supervisor._hdidle_args
+
+    async def refused() -> None:
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as patch, pytest.raises(RuntimeError, match="new thread"):
+        patch.setattr(supervisor, "_hdidle_args", refused)
+        await supervisor.keep_awake([other])
+    assert supervisor._hdidle_args == arguments and supervisor.hdidle.pid == idle
+    await supervisor.keep_awake([other])
+    assert not supervisor.hdidle.active  # the other one is never spun down
+    await supervisor.keep_awake([])
+    await wait_for(lambda: supervisor.hdidle.pid)
+    idle = supervisor.hdidle.pid
     # Once the web UI is stopping, hd-idle is not started again.
     await supervisor.release_fans()
     await supervisor.keep_awake([other])
@@ -323,10 +341,16 @@ async def test_pwm_test(setup: tuple[Supervisor, Path]) -> None:
     await supervisor.start()
     await supervisor.start_pwm_test([PWM1, "/sys/class/hwmon/hwmon2/pwm2"])
     assert supervisor.mode == "pwm_test"
-    with pytest.raises(Busy):
-        await supervisor.restart()
-    with pytest.raises(Busy):
-        await supervisor.start_pwm_test([PWM1])
+    changes: list[Callable[[], Awaitable[Any]]] = [
+        supervisor.restart,
+        supervisor.reset,
+        lambda: supervisor.apply(supervisor.settings),
+        lambda: supervisor.set_manual(True),
+        lambda: supervisor.start_pwm_test([PWM1]),
+    ]
+    for change in changes:  # each of them starts the programs again
+        with pytest.raises(Busy):
+            await change()
     await wait_for(lambda: not supervisor.test.running)
     results = supervisor.status()["pwm_test"]["results"]
     assert results[PWM1] == {"status": "done", "start": 180, "stop": 62}
@@ -454,6 +478,94 @@ async def test_long_lines_and_kill(make_script: ScriptMaker, monkeypatch: pytest
     await wait_for(lambda: any(line["text"] == "after" for line in logs.since(0)))
     await asyncio.wait_for(daemon.stop(), 10)  # long before it would end by itself
     assert any("too long" in line["text"] for line in logs.since(0))
+
+
+async def test_the_pause_before_a_program_starts_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """It doubles while the program ends at once, or cannot start, and begins anew after one that had worked for a while."""
+    seen: list[tuple[str, int | None]] = []
+    worked: Iterator[float | None] = iter((0, None, RESTART_RESET_AFTER - 1, RESTART_RESET_AFTER, 0, None))
+
+    class Clock:
+        """That of the supervisor, which goes on only while a program works."""
+
+        now = 0.0
+
+        def monotonic(self) -> float:
+            return self.now
+
+    clock = Clock()
+
+    class Ends:
+        """A program that works for so long, and ends; or for good."""
+
+        pid, returncode, stdout = 4242, 0, None
+
+        def __init__(self, seconds: float) -> None:
+            self.seconds = seconds
+
+        async def wait(self) -> int:
+            if self.seconds == math.inf:
+                await asyncio.Event().wait()
+            clock.now += self.seconds
+            return 7
+
+    async def start(*argv: str, **options: Any) -> Ends:
+        if (seconds := next(worked, math.inf)) is None:
+            raise FileNotFoundError(2, "No such file or directory")
+        return Ends(seconds)
+
+    monkeypatch.setattr(supervisor_module, "time", clock)
+    monkeypatch.setattr(supervisor_module, "start_program", start)
+    monkeypatch.setattr(supervisor_module, "RESTART_DELAY_MIN", 0.01)
+    monkeypatch.setattr(supervisor_module, "RESTART_DELAY_MAX", 0.03)
+    logs = LogBuffer(echo=False)
+    daemon = Daemon("hd-idle", "hd-idle", logs, on_exit=lambda: seen.append((daemon.state, daemon.pid)))
+    daemon.start([])
+    await wait_for(lambda: daemon.restarts == 6 and daemon.state == "running" and daemon.pid == 4242)
+    pauses = [line["text"].split()[3] for line in logs.since(0) if line["text"].startswith("Starting again in ")]
+    assert pauses == ["0.01", "0.02", "0.03", "0.01", "0.02", "0.03"] and daemon.last_exit == 7
+    ended, failed = ("restarting", None), ("failed", None)
+    assert seen == [ended, failed, ended, ended, ended, failed]
+    await daemon.stop()
+    daemon.start([])
+    assert daemon.status()["restarts"] == 0 and daemon.status()["last_exit"] is None
+    await daemon.stop()
+
+
+async def test_a_program_stuck_in_the_kernel_is_not_waited_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With a drive that does not answer not even SIGKILL ends it: a save or a restart that stopped it never ended."""
+    signals: list[str] = []
+
+    class Stuck:
+        """What the daemon uses of a process that waits for its I/O."""
+
+        pid, returncode = 4242, None
+
+        def __init__(self) -> None:
+            self.stdout = asyncio.StreamReader()
+            self.kill, self.terminate = lambda: signals.append("KILL"), lambda: signals.append("TERM")
+
+        async def wait(self) -> int:
+            await asyncio.Event().wait()
+            return 0
+
+    async def start(*argv: str, **options: Any) -> Stuck:
+        return Stuck()
+
+    monkeypatch.setattr(supervisor_module, "start_program", start)
+    monkeypatch.setattr(supervisor_module, "STOP_TIMEOUT", 0.05)
+    monkeypatch.setattr(aio_module, "KILL_WAIT_S", 0.05)
+    logs = LogBuffer(echo=False)
+    daemon = Daemon("hddfancontrol", "hddfancontrol", logs)
+    daemon.start(["--drives", "/dev/sda"])
+    await wait_for(lambda: daemon.pid == 4242)
+    async with asyncio.timeout(5):
+        await daemon.stop()
+    assert signals == ["TERM", "KILL"] and not daemon.active and daemon.pid is None
+    assert "it was killed and does not end" in logs.since(0)[-1]["text"]
+    daemon.start(["--drives", "/dev/sdb"])  # and the next one starts beside it
+    await wait_for(lambda: daemon.pid == 4242)
+    await daemon.stop()
 
 
 def test_settings_error_in_status(tmp_path: Path, fake_sys: Path) -> None:
@@ -1756,6 +1868,35 @@ async def test_none_is_left_out_when_it_is_not_about_one(muted: Mute, monkeypatc
     await wait_for(lambda: muted.asked() == 2 * runs)
 
 
+@pytest.mark.parametrize(
+    ("answer", "silent", "said"),
+    [
+        ({DRIVE, SECOND}, set(), "every drive answers"),
+        ({DRIVE}, set(), "every drive that could be asked answers"),
+        (set(), {DRIVE}, "no drive answers"),
+        (set(), set(), "no drive could be asked"),
+    ],
+)
+async def test_the_log_says_what_the_drives_answered(
+    muted: Mute, monkeypatch: pytest.MonkeyPatch, answer: set[str], silent: set[str], said: str
+) -> None:
+    """Whoever looks for the reason goes by it: one that could not be asked, for want of a process, did not answer."""
+
+    asked: list[list[str]] = []
+
+    async def ask(_binary: str, drives: list[str], _folder: Path) -> tuple[set[str], set[str]]:
+        asked.append(drives)
+        return answer, silent
+
+    monkeypatch.setattr(supervisor_module.answers, "ask", ask)
+    supervisor = muted.supervisor
+    # What is no drive of its own, or is not there, cannot be asked, nor left out.
+    supervisor.settings = replace(supervisor.settings, drives=(*supervisor.settings.drives, "ata", "/dev/sdz"))
+    await supervisor._ask_drives(everyone=True)
+    assert asked == [[DRIVE, SECOND]]
+    assert f"Asked alone, {said}: none is left out" in muted.lines()[-1] and not supervisor._silent
+
+
 @pytest.mark.parametrize("manual", [False, True])
 async def test_a_drive_that_makes_hddfancontrol_hang(muted: Mute, monkeypatch: pytest.MonkeyPatch, manual: bool) -> None:
     """It does not end, and measures nothing at several looks in a row: the drives are asked, in manual control too."""
@@ -2330,7 +2471,7 @@ async def test_the_revision_counts_the_changes_of_the_settings(setup: tuple[Supe
     await supervisor.apply(supervisor.settings)
     assert supervisor.revision == first
     await supervisor.apply(replace(supervisor.settings, interval_s=2))
-    await supervisor.set_monitor_drives(("/dev/sdb",))
+    await supervisor.set_monitor_drives(lambda _: ("/dev/sdb",))
     assert supervisor.revision == first + 2
     await supervisor.reset()
     assert supervisor.status()["settings_revision"] == first + 3
@@ -2602,7 +2743,7 @@ async def test_monitored_drives_change_without_a_restart(setup: tuple[Supervisor
     await supervisor.start()
     await wait_for(lambda: "--fan-cmd /bin/true" in read(calls))
     runs = read(calls).count("--fan-cmd")
-    await supervisor.set_monitor_drives(("/dev/sdb",))
+    await supervisor.set_monitor_drives(lambda _: ("/dev/sdb",))
     assert supervisor.settings.monitor_drives == ("/dev/sdb",)
     assert supervisor.store.load()[0].monitor_drives == ("/dev/sdb",)
     await asyncio.sleep(0.2)
@@ -2610,7 +2751,25 @@ async def test_monitored_drives_change_without_a_restart(setup: tuple[Supervisor
     await supervisor.release_fans()
     assert supervisor.logs.since(0)[-1]["text"] == "Stopping: the fans are given back"
     with pytest.raises(Busy):
-        await supervisor.set_monitor_drives(())
+        await supervisor.set_monitor_drives(lambda _: ())
+    await supervisor.stop()
+
+
+async def test_a_drive_is_taken_off_the_list_in_force_when_its_turn_comes(setup: tuple[Supervisor, Path]) -> None:
+    """Archived while new settings were being saved, a drive brought back the list of before, without those just added."""
+    supervisor, _ = setup
+    await supervisor.apply(replace(supervisor.settings, monitor_drives=("/dev/sda", "/dev/sdb")))
+    added = replace(supervisor.settings, monitor_drives=("/dev/sda", "/dev/sdb", "/dev/sdc"))
+    saving = asyncio.create_task(supervisor.apply(added))
+    await asyncio.sleep(0)
+    assert supervisor._lock.locked() and supervisor.settings.monitor_drives == ("/dev/sda", "/dev/sdb")
+    await supervisor.set_monitor_drives(lambda drives: tuple(d for d in drives if d != "/dev/sdb"))
+    await saving
+    assert supervisor.settings.monitor_drives == ("/dev/sda", "/dev/sdc")
+    saved = supervisor.store.path.read_text()
+    with pytest.raises(SettingsError):  # the next start could not read it
+        await supervisor.set_monitor_drives(lambda _: ("/etc/passwd",))
+    assert supervisor.store.path.read_text() == saved
     await supervisor.stop()
 
 

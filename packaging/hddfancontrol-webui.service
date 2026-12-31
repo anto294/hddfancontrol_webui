@@ -19,7 +19,7 @@ StateDirectory=hddfancontrol-webui
 # 0711: the gateway's user may reach its own folder (web/), nothing else.
 StateDirectoryMode=0711
 # SIGTERM goes to the web UI, which gives the fans back first, then stops
-# the gateway and the daemons (up to 15 s each).
+# the gateway and the daemons (up to 20 s each).
 KillMode=mixed
 TimeoutStopSec=60
 Restart=on-failure

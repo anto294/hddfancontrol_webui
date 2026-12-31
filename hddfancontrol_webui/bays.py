@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .settings import is_dev_path
-from .storage import write_atomic
+from .storage import set_aside, write_atomic
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -76,12 +76,15 @@ class Bays:
         self.path = config_dir / BAYS_FILE
         self._lock = threading.Lock()
         self._map: dict[str, Any] = {"rows": 0, "cols": 0, "slots": []}
+        # Whether there is a file that could not be read: the next map does not simply take its place (set).
+        self._unread = False
         try:
             self._map = check_bays(json.loads(self.path.read_text(encoding="utf-8")))
         except FileNotFoundError:
             return
         except Exception as err:  # unreadable, not UTF-8, nested too deep: never a failed start
             _LOGGER.error("Cannot read %s, starting without a bay map: %r", self.path, err)
+            self._unread = True
 
     def get(self) -> dict[str, Any]:
         """The bay map. Never waits for a change that is being written: it puts another map in place when it is done."""
@@ -92,6 +95,9 @@ class Bays:
         """Check and store a new bay map. Blocking."""
         checked = check_bays(data)
         with self._lock:
+            if self._unread:  # whoever made this map saw none
+                _LOGGER.warning("%s could not be read: it is kept as %s", self.path, set_aside(self.path))
+                self._unread = False
             write_atomic(self.path, json.dumps(checked, indent=2) + "\n")
             self._map = checked
             return dict(checked, slots=list(checked["slots"]))

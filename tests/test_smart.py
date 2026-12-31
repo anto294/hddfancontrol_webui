@@ -104,6 +104,24 @@ def test_a_drive_fails_when_it_says_so_or_smartctl_does(passed: bool | None, cod
     assert summarize({**ATA, "smart_status": {} if passed is None else {"passed": passed}}, code)["status"] == "failing"
 
 
+@pytest.mark.parametrize("code", [0, 1, 2, 4, 64, 7])
+def test_what_the_drive_said_counts_whatever_else_failed(code: int) -> None:
+    """Some drives refuse one of the commands: the bits of the exit status say so, and all the rest is there all the same."""
+    assert summarize(ATA, code)["status"] == "warning" and summarize(ATA, code)["reallocated_sectors"] == 0
+    # A drive without a verdict of its own, as behind some USB enclosures, is no error either: nothing says that it failed.
+    unjudged = {key: value for key, value in ATA.items() if key != "smart_status"}
+    assert summarize(unjudged, code)["status"] == ("error" if code & 3 else "warning")
+
+
+def test_two_attributes_that_fail_are_one_warning() -> None:
+    """The page names each of them in the table; the reason is said once."""
+    table = [
+        {"id": number, "name": f"A{number}", "when_failed": "now", "raw": {"value": 0, "string": "0"}} for number in (1, 3)
+    ]
+    summary = summarize({"smart_status": {"passed": True}, "ata_smart_attributes": {"table": table}}, 0)
+    assert summary["warnings"] == ["attribute_failed"] and [a["failed_now"] for a in summary["attributes"]] == [True, True]
+
+
 def test_failing_drive() -> None:
     """A failed SMART status or a failed attribute means failing."""
     data = json.loads(json.dumps(ATA))

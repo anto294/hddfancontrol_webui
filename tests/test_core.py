@@ -93,7 +93,7 @@ core.Hardware = functools.partial(hardware.Hardware, base / "dev", base / "sys")
 core.PwmWriter = functools.partial(core.PwmWriter, base / "sys")
 hardware._IS_DRIVE_NODE = stat.S_ISREG
 core.Supervisor = functools.partial(supervisor.Supervisor, place_period=0.2)
-monitor.RECORD_PERIOD = monitor.SMART_CHECK_PERIOD = 0.2
+monitor.RECORD_PERIOD = monitor.SMART_CHECK_PERIOD = monitor.LATE_SECONDS = 0.2
 core.CONFIG_RETRY_S = supervisor.RESTART_DELAY_MIN = 0.2
 if (base / "no_memory").exists():
     core.memory_dir = lambda prefix: None

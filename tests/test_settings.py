@@ -63,7 +63,8 @@ def test_defaults_are_those_of_hddfancontrol() -> None:
     assert settings.restore_fan_settings is True
     assert "--restore-fan-settings" in hddfancontrol_args(settings, None)
     assert "--restore-fan-settings" not in hddfancontrol_args(from_dict({"restore_fan_settings": False}), None)
-    assert not settings.complete
+    assert not settings.complete and not from_dict({"drives": [DRIVE]}).complete
+    assert not from_dict({"pwms": [{"path": PWM, "start": 200, "stop": 75}]}).complete
 
 
 def test_upstream_environment() -> None:
@@ -75,15 +76,14 @@ def test_upstream_environment() -> None:
     assert settings.interval_s == 10
     assert settings.restore_fan_settings is True
     assert settings.complete
-    args = hddfancontrol_args(settings, Path("/config/templog/temps.jsonl"))
-    assert args[:4] == ["-v", "TRACE", "daemon", "--drives"]
-    assert args[args.index("--pwm") + 1] == f"{PWM}:200:75"
-    assert args[args.index("--drive-temp-range") + 1 : args.index("--drive-temp-range") + 3] == ["40", "60"]
-    assert args[args.index("--interval") + 1] == "10s"
-    assert args[args.index("--hwmons") + 1].endswith("temp1_input:60:85")
-    assert "--restore-fan-settings" in args
-    # One old log only: with more, hddfancontrol renames them at each change of day and stops when a number is missing.
-    assert args[-4:] == ["--temp-log", "/config/templog/temps.jsonl", "--temp-log-max-files", "1"]
+    assert hddfancontrol_args(settings, Path("/config/templog/temps.jsonl")) == [
+        *("-v", "TRACE", "daemon", "--drives", DRIVE, DRIVE2),
+        *("--pwm", f"{PWM}:200:75", "/sys/class/hwmon/hwmon3/pwm4:200:75"),
+        *("--drive-temp-range", "40", "60", "--min-fan-speed-prct", "0", "--interval", "10s", "--average", "1"),
+        *("--hwmons", "/sys/devices/platform/coretemp.0/hwmon/hwmon2/temp1_input:60:85", "--restore-fan-settings"),
+        # One old log only: with more, hddfancontrol renames them at each change of day and stops when a number is missing.
+        *("--temp-log", "/config/templog/temps.jsonl", "--temp-log-max-files", "1"),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -280,12 +280,12 @@ def test_a_sas_drive_goes_in_standby() -> None:
 def test_measure_only_args() -> None:
     """In auto mode hddfancontrol gets a command that does nothing instead of the PWM files."""
     settings = from_dict({"drives": [DRIVE], "pwms": [{"path": PWM, "start": 200, "stop": 75}], "hwmons": [{"path": TEMP_A}]})
-    args = hddfancontrol_args(settings, None, measure_only=True)
-    assert "--pwm" not in args
-    assert args[args.index("--fan-cmd") + 1] == "/bin/true"
-    # Without a range it would look for a temp1_crit, which many chips have not, and end.
-    assert args[args.index("--hwmons") + 1] == f"{TEMP_A}:0:120"
-    assert "--temp-log" not in args
+    assert hddfancontrol_args(settings, None, measure_only=True) == [
+        *("-v", "INFO", "daemon", "--drives", DRIVE, "--fan-cmd", "/bin/true", "--drive-temp-range", "30", "50"),
+        *("--min-fan-speed-prct", "20", "--interval", "20s", "--average", "1"),
+        # Without a range it would look for a temp1_crit, which many chips have not, and end.
+        *("--hwmons", f"{TEMP_A}:0:120", "--restore-fan-settings"),
+    ]
 
 
 def test_new_environment_variables() -> None:
@@ -335,6 +335,8 @@ def test_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     store.path.write_text(json.dumps({"interval_s": 0}))
     settings, source = store.load()
     assert source == SOURCE_ENV and store.error is not None
+    store.save(from_dict({"interval_s": 43}))  # the page's way out of it: nothing is refused any more
+    assert store.error is None and store.load()[1] == SOURCE_FILE
 
     with monkeypatch.context() as patch:  # a disk that fails: not even whether the file is there can be told
 
@@ -375,7 +377,7 @@ def test_notifications() -> None:
     settings = from_dict({"notify_url": " https://ntfy.sh/x ", "notify_format": "gotify", "notify_language": "it"})
     assert (settings.notify_url, settings.notify_format, settings.notify_language) == ("https://ntfy.sh/x", "gotify", "it")
     assert from_dict({"notify_url": ""}).notify_url == ""
-    for bad in ("ftp://x", "https://", "javascript:alert(1)", 5, "https://x/" + "a" * 600):
+    for bad in ("ftp://x", "https://", "javascript:alert(1)", 5, "https://x/" + "a" * 600, "http://[::1", "http://a]b/"):
         with pytest.raises(SettingsError) as err:
             from_dict({"notify_url": bad})
         assert err.value.problems[0]["code"] == "invalid_url"

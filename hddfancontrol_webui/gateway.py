@@ -162,7 +162,7 @@ GATEWAY_API = ("/api/login", "/api/logout", "/api/setup", "/api/reset", "/api/au
 # How long the code that resets the login is worth something.
 RESET_S = 900.0
 # How long the core may be silent. The slowest requests are a save or a restart, which wait for the
-# daemons to stop (STOP_TIMEOUT), and a notification test.
+# daemons to stop (STOP_TIMEOUT, KILL_WAIT_S), and a notification test.
 CORE_TIMEOUT_S = 120.0
 # The pieces in which forward passes on an answer without a length.
 PIECE_BYTES = 64 * 1024

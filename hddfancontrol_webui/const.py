@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from collections.abc import Mapping
 from importlib import metadata
 from pathlib import Path
@@ -21,6 +22,14 @@ def env_flag(env: Mapping[str, str], name: str, default: bool = False) -> bool:
     if not value:
         return default
     return value in TRUE_WORDS
+
+
+# ---------------------------
+#   since_boot
+# ---------------------------
+def since_boot() -> float:
+    """The seconds since the host started, those that it slept too: a clock that nobody sets. time.monotonic stops with the host."""
+    return time.clock_gettime(time.CLOCK_BOOTTIME)
 
 
 # ---------------------------

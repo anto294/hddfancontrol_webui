@@ -60,8 +60,10 @@ The footer shows the running version and, when `status.update` names a newer rel
   what hddfancontrol measured last, with its colour, or that the drive is asleep. Without a
   measure (a drive that is only monitored, hddfancontrol that does not run, a name that the page
   does not know, as those of `/dev/disk/by-path`) it is that of the last SMART reading, with
-  `· SMART` next to it and no colour. The cards are drawn when the SMART data comes; at the
-  polls only their temperatures change, in place.
+  `· SMART` next to it and no colour. So it is when the last measure is too old for the fans too
+  (`latest.stale` in the status): the overview still lists it, with its time, but not in its
+  tiles. The cards are drawn when the SMART data comes; at the polls only their temperatures
+  change, in place.
 - **What was asked for is in sight.** The alerts are above every tab, and some of them fill a
   phone. After a tap on a tab, and at each step of the guided setup, `showTop` scrolls to its
   beginning, unless that is in the upper half of the screen already. When the page opens,
@@ -233,6 +235,11 @@ which goes 5 °C under it.
 
 Names (`labels.json`), the bay map (`bays.json`) and the BMC configuration (`bmc.json`)
 are saved on their own endpoints and never restart fan control.
+
+What could not be loaded is not empty, nor loaded: the page asks for it again. The settings and
+the names at the next status (`followSettings`), and so the SMART data (`smartReadings` is -1
+then); the bay map with the next snapshot of the hardware (`baysFailed`), and its editor stays
+hidden until it is there, since a save would put an empty map in the place of the real one.
 
 A tile of the bay map (up to 12 in a row) holds the drawing of its drive and the text beside
 it, or under it where it is too narrow for both: the text wraps by itself (`.bay-text`,

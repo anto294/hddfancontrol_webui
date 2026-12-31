@@ -60,6 +60,7 @@ from hddfancontrol_webui.monitor import (
     FAN_STALL_SECONDS,
     FAN_WRITE_SECONDS,
     HOT_HYSTERESIS,
+    LATE_SECONDS,
     SELFTEST_POLL,
     SMART_CHECK_PERIOD,
     Monitor,
@@ -273,6 +274,8 @@ class World:
         self.host.start_thread(self._rng)
         await asyncio.sleep(0.3)
         kernel, now = KERNEL[device], self.host.clock.now
+        if now < self.odd_until[kernel]:
+            raise ValueError(ODD)
         if kernel in self.host.asleep and self._answers(kernel):
             return {"status": "standby"}  # tried again a minute later
         self.starts.append(Start(now, device, kind))
@@ -408,7 +411,8 @@ class AlertRules(Rules):
         self._waiting: dict[int, Asked] = {}  # the messages that did not arrive yet, by their place among those asked for
         self._stuck = self.now  # when the oldest one was asked for that waited for the server as it last did not work
         self._asked = 0  # how many of those asked for were looked at
-        self._read = {device: reading for device, reading in self._read.items() if reading.kept}
+        # A reading that came after the last look at the run before may have been saved or not: nothing is known then.
+        self._read = {device: old for device, old in self._read.items() if old.kept and not self._newer(device, old)}
 
     def look(self) -> None:
         """Check every rule now."""
@@ -452,14 +456,19 @@ class AlertRules(Rules):
             if (expression := getattr(self.sup.settings, name)) and parse(expression).matches(stamp):
                 self._runs.append(Run(name, stamp, self.now))
 
+    def _newer(self, device: str, noted: Reading | None) -> bool:
+        """Whether a drive said something after what is noted; one that sleeps says nothing new, but that it answers."""
+        at, status = self.world.readings[device]
+        if status == "standby" and (noted is None or noted.status != "error"):
+            return False
+        return noted is None or noted.at < at
+
     def _note_readings(self) -> None:
-        """Note what the monitored drives said of themselves; one that sleeps says nothing new, but that it answers."""
+        """Note what the monitored drives said of themselves."""
         monitored = self.sup.settings.monitor_drives
         unsaved = max(self.host.config_full_until, self.host.disk_hangs_until)
         for device, (at, status) in self.world.readings.items():
-            before = self._read.get(device)
-            says = status != "standby" or (before is not None and before.status == "error")
-            if says and self.now - at <= LOOK_PERIOD and (before is None or before.at < at):
+            if self.now - at <= LOOK_PERIOD and self._newer(device, self._read.get(device)):
                 self._read[device] = Reading(at, status, unsaved < at)
                 if at < self.host.threads_fail_until:
                     del self._read[device]  # it may be lost, without a thread to keep it
@@ -517,6 +526,7 @@ class AlertRules(Rules):
                 right = KIND_DRIVE_MISSING
             told = self._active.get(f"missing:{device}", {}).get("kind")
             since = self.host.drives_changed + (self._asked_within if self.host.leave_out else 0)
+            since = max(since, self.core.monitoring + LATE_SECONDS)
             yield from self._agree(f"{kernel} gone", right, told, SLACK + (0 if right else PLACE_PERIOD), since)
 
     def told_status(self) -> Iterator[str | None]:
@@ -526,7 +536,8 @@ class AlertRules(Rules):
         safety = bool(fans["safety"] or fans["error"] or fans["auto"]["failsafe"])
         missing = {"fans_missing": bool(status["missing_pwms"]), "sensors_missing": bool(status["missing_hwmons"])}
         for key, right in {"safety": safety, **missing}.items():
-            yield from self._agree(key, right, key in self._active, SLACK)
+            since = self.core.monitoring + (0 if key == "safety" else LATE_SECONDS)
+            yield from self._agree(key, right, key in self._active, SLACK, since)
 
     def told_stalled(self) -> Iterator[str | None]:
         """A fan of the settings that turned, and stands still at a speed that makes it turn, has an alert; one that turns has none."""
@@ -605,8 +616,9 @@ class AlertRules(Rules):
     def selftest_on_time(self) -> Iterator[str | None]:
         """Each monitored drive that is awake begins its self-tests at their runs, the long one before the short one."""
         starts = self.world.starts
+        silent = self.host.asleep | self.host.away | self.host.muted()
         for kernel in DRIVES:
-            self._lasted(f"{kernel} answers", kernel not in self.host.asleep | self.host.away | self.host.muted())
+            self._lasted(f"{kernel} answers", kernel not in silent and self.world.odd_until[kernel] <= self.now)
         for name in ("selftest_long", "selftest_short"):
             kind = name.removeprefix("selftest_")
             for run in self._past(name):

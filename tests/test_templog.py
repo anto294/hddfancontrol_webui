@@ -66,7 +66,7 @@ def test_split_sample_counts_the_measures() -> None:
     assert drive is not None and split_sample(drive, 1)[0] == {"sda X": 40.0}
 
 
-def test_latest_follows_the_file(tmp_path: Path) -> None:
+def test_latest_follows_the_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The last complete line wins; a half-written line is skipped."""
     path = tmp_path / "temps.jsonl"
     log = TempLog(path)
@@ -79,8 +79,13 @@ def test_latest_follows_the_file(tmp_path: Path) -> None:
     with path.open("a") as handle:
         handle.write('{"time_utc": "2026-02-13T12:00:4')
     os.utime(path, ns=(1, 2))
-    latest = log.latest()
-    assert latest is not None and latest["temps"] == {"sda": 41.0}
+    reads, read = [], log._read_last
+    monkeypatch.setattr(log, "_read_last", lambda *args: reads.append(args) or read(*args))
+    for _ in range(3):
+        latest = log.latest()
+        assert latest is not None and latest["temps"] == {"sda": 41.0}
+    assert len(reads) == 1  # only when it changed
+    assert len(path.read_text().splitlines()) == 3  # a log on a disk is never emptied
 
 
 def test_rotation_keeps_the_last_sample(tmp_path: Path) -> None:
@@ -204,7 +209,8 @@ def test_a_log_in_memory_is_emptied(tmp_path: Path, monkeypatch: pytest.MonkeyPa
             again = log.latest()
             assert again == latest  # emptied meanwhile or not
             sizes.append(path.stat().st_size)
-    assert seen == [float(number) for number in range(200)] and max(sizes) < 1000 and sizes.count(0) > 10
+    assert seen == [float(number) for number in range(200)] and max(sizes) < 1000
+    assert 10 < sizes.count(0) < 30  # not at every sample: each time could cost the line that is being written
 
     def truncate(*_args: Any) -> None:
         raise OSError("read only")

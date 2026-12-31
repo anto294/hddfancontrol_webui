@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import sqlite3
+import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -20,7 +21,7 @@ from hddfancontrol_webui import monitor as monitor_module
 from hddfancontrol_webui.alerts import Alerts
 from hddfancontrol_webui.hardware import Hardware
 from hddfancontrol_webui.history import History
-from hddfancontrol_webui.monitor import Monitor
+from hddfancontrol_webui.monitor import LATE_SECONDS, Monitor
 from hddfancontrol_webui.settings import Settings, from_dict
 from hddfancontrol_webui.templog import TempLog
 
@@ -34,7 +35,7 @@ def make_monitor(tmp_path: Path, fake_sys: Path, fake_dev: Path, settings: Setti
     log.write_text(
         json.dumps(
             {
-                "time_utc": RECENT,
+                "time_utc": (datetime.now(UTC) - timedelta(minutes=1)).isoformat(),
                 "measures": [{"device": "sda", "temp_celcius": 40.0}, {"device": "sdb", "temp_celcius": None}],
             }
         )
@@ -294,11 +295,26 @@ def test_temperature_summary(tmp_path: Path, fake_sys: Path, fake_dev: Path, mon
     monitor._fans[path] = (60.0, 812)
     faster = monitor.summary()
     assert faster is not None and faster[0] != summary[0]
+    monitor._fans[path] = (50.2, 812)
+    with monkeypatch.context() as patch:  # nor does it take more than another temperature, or a drive that falls asleep
+        for temps in ({"sda": 41.0, "sdb": None}, {"sda": None, "sdb": None}):
+            sample = {"time": datetime.now(UTC).isoformat(), "temps": temps}
+            patch.setattr(monitor.temp_log, "latest", lambda sample=sample: sample)
+            other_line = monitor.summary()
+            assert other_line is not None and other_line[0] != summary[0]
+    monitor._fans[path] = (60.0, 812)
     with monkeypatch.context() as patch:
         temps = {"sda A": 40.0, "sdb B": 44.0, "sdc C": 31.0}
-        patch.setattr(monitor.temp_log, "latest", lambda: {"time": "2026-11-16T10:00:00Z", "temps": temps})
+        sample = {"time": datetime.now(UTC).isoformat(), "temps": temps}
+        patch.setattr(monitor.temp_log, "latest", lambda: sample)
         warm = monitor.summary()
         assert warm is not None and "sdc 31°C (hottest sdb 44°C)" in warm[1]
+        # hddfancontrol hangs: the line said the same temperatures for as long, as if they were those of now.
+        since = datetime.now() - timedelta(seconds=monitor_module.FRESH_SAMPLE_SECONDS + 5)
+        sample["time"] = since.astimezone().isoformat()
+        old = monitor.summary()
+        assert old is not None and old[0] != warm[0]
+        assert old[1].startswith(f"controlled: not measured since {since:%d/%m %H:%M} | fans: ")
     monitor._fans[path] = (50.2, 812)
     # One that is gone keeps its last data, but it is not at that temperature now.
     link.unlink()
@@ -878,6 +894,162 @@ async def test_selftests_follow_their_schedule(tmp_path: Path, fake_sys: Path, f
     monitor.history.close()
 
 
+async def test_one_drive_never_keeps_the_others_from_their_self_tests(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """An error at the first drive ended the round: for hours the others had no test, and nobody followed those under way."""
+    other = "/dev/disk/by-id/nvme-Samsung_980_S64"
+    calls: list[str] = []
+    lines: list[str] = []
+    odd = {DRIVE}
+
+    async def selftest(device: str, kind: str) -> dict[str, Any]:
+        calls.append(device)
+        if device in odd:
+            raise ValueError("an answer that nobody expects")
+        return {"status": "started"}
+
+    settings = from_dict({"drives": [DRIVE], "monitor_drives": [DRIVE, other], "selftest_short": "0 3 * * *"})
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, settings)
+    monitor._selftest, monitor._log = selftest, lines.append
+    now = time.mktime((2026, 11, 18, 3, 0, 0, 0, 0, -1))
+    assert await monitor.run_selftests(now) == [(other, "short")]
+    assert await monitor.run_selftests(now + 60) == [] and calls == [DRIVE, other, DRIVE]
+    assert sum("ERROR" in line for line in lines) == 1
+    odd.clear()
+    assert await monitor.run_selftests(now + 120) == [(DRIVE, "short")]  # it was tried again every minute
+    monitor.history.close()
+
+
+async def test_a_long_self_test_that_begins_at_a_stop_is_known_to_the_next_run(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path
+) -> None:
+    """Its times were saved one after the other: a stop in between left a test that nobody knew of, and the drive was spun down."""
+    loop, saving, go_on = asyncio.get_running_loop(), asyncio.Event(), threading.Event()
+
+    async def selftest(device: str, kind: str) -> dict[str, Any]:
+        return {"status": "started"}
+
+    settings = from_dict({"drives": [DRIVE], "monitor_drives": [DRIVE], "selftest_long": "0 3 * * *"})
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, settings)
+    monitor._selftest, save = selftest, monitor.history.set_meta
+
+    def slowly(key: str, value: str) -> None:
+        loop.call_soon_threadsafe(saving.set)
+        go_on.wait(10)
+        save(key, value)
+
+    monitor.history.set_meta = slowly  # type: ignore[method-assign]
+    now = time.mktime((2026, 11, 18, 3, 0, 0, 0, 0, -1))
+    task = asyncio.create_task(monitor.run_selftests(now))
+    await saving.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    go_on.set()
+    for key in (f"selftest_long_{DRIVE}", f"selftest_long_started_{DRIVE}"):
+        for _ in range(200):
+            if monitor.history.get_meta(key) is not None:
+                break
+            await asyncio.sleep(0.01)
+        assert monitor.history.get_meta(key) == str(now)
+    monitor.history.close()
+
+
+async def test_what_has_run_is_known_without_a_thread_to_save_it(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The summary went out again at the next look, and the drive of a test just begun was spun down."""
+    sent: list[str] = []
+    started: list[str] = []
+    to_thread, threads = asyncio.to_thread, {"left": True}
+
+    async def selftest(device: str, kind: str) -> dict[str, Any]:
+        started.append(kind)
+        return {"status": "started"}
+
+    async def a_thread(func: Any, *args: Any) -> Any:
+        if not threads["left"] and func.__name__.startswith("_save"):
+            raise RuntimeError("can't start new thread")
+        return await to_thread(func, *args)
+
+    schedules = {"selftest_long": "0 3 * * *", "notify_summary": "0 3 * * *", "notify_url": "https://x.example/"}
+    settings = from_dict({"drives": [DRIVE], "monitor_drives": [DRIVE], **schedules})
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, settings)
+    monitor._selftest = selftest
+    monitor.alerts = Alerts(lambda: settings, lambda _: None)
+    monitor.alerts.send_summary = sent.append  # type: ignore[method-assign]
+    monitor.history.set_meta("summary_last", "0 3 * * *|0")
+    now = time.mktime((2026, 11, 18, 3, 1, 0, 0, 0, -1))
+    monkeypatch.setattr(time, "time", lambda: now)
+    monkeypatch.setattr(monitor_module.asyncio, "to_thread", a_thread)
+    threads["left"] = False
+    for job in (monitor._send_summary, monitor.run_selftests):
+        with pytest.raises(RuntimeError, match="new thread"):
+            await job()
+        await job()
+    assert len(sent) == 1 and started == ["long"] and set(monitor._under_test) == {DRIVE}
+    monitor.tidy()
+    assert monitor._runs_unsaved == {} and monitor.history.get_meta(f"selftest_long_started_{DRIVE}") == str(time.time())
+    monitor.history.close()
+
+
+async def test_nobody_is_called_for_what_is_only_late_at_a_start(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """At a boot a drive, or the module of a chip, may come after the web UI: an urgent message said gone, and the next back."""
+    late, pwm, sensor = "/dev/disk/by-id/ata-LATE", "/sys/class/hwmon/hwmon2/pwm1", "/sys/class/hwmon/hwmon9/temp1_input"
+    settings = from_dict(
+        {"drives": [DRIVE, late], "monitor_drives": [late], "pwms": [{"path": pwm, "start": 200, "stop": 75}]}
+    )
+    status = {"mode": "running", "missing_pwms": [pwm], "missing_hwmons": [sensor], "missing_drives": [late]}
+    gone = {"fans_missing", "sensors_missing", f"missing:{late}"}
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, settings)
+    monitor.start()
+    began = monitor._started_at
+    await monitor.stop()
+    assert set(monitor.conditions(status, began + LATE_SECONDS - 1)) == set()
+    assert set(monitor.conditions(status, began + LATE_SECONDS)) == gone
+    monitor.history.close()
+
+
+async def test_a_smart_reading_that_fails_is_tried_again_in_a_minute(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With a weekly schedule one moment without a thread cost a week, while the log said that it was tried again."""
+    failing, looks, done = {"gone": True}, {"left": 5}, []
+
+    async def reader(device: str) -> dict[str, Any]:
+        done.append(looks["left"])
+        return {"status": "ok"}
+
+    async def next_look(_: float) -> None:
+        looks["left"] -= 1
+        failing["gone"] = looks["left"] == 4
+        if not looks["left"]:
+            raise asyncio.CancelledError
+
+    settings = from_dict({"drives": [DRIVE], "monitor_drives": [DRIVE], "smart_schedule": "0 0 1 1 *"})
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, settings, reader)
+    gone = monitor.gone
+
+    def fails(devices: Any) -> set[str]:
+        if failing["gone"]:
+            raise RuntimeError("can't start new thread")
+        return gone(devices)
+
+    monitor.gone = fails  # type: ignore[method-assign]
+    monkeypatch.setattr(monitor_module.asyncio, "sleep", next_look)
+    with pytest.raises(asyncio.CancelledError):
+        await monitor._smart_loop()
+    assert done == [3]  # at the second look, and then not before its next run
+    # One that is new, too.
+    monitor.history.forget_smart(set())
+    monitor._smart_known, failing["gone"] = None, True
+    with pytest.raises(RuntimeError):
+        await monitor.read_new_drives()
+    failing["gone"] = False
+    await monitor.read_new_drives()
+    assert len(done) == 2
+    monitor.history.close()
+
+
 async def test_what_has_run_does_not_run_again_on_a_full_disk(
     tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1137,6 +1309,86 @@ def test_fan_wear(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     monitor.wear = worn
     found = monitor.conditions({})
     assert found[f"wear:{pwm}"] == ("fan_wear", {"fan": "nct6798 pwm1", "percent": "17"})
+    monitor.history.close()
+
+
+def test_fan_wear_needs_enough_to_compare(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """Some minutes at a speed, a fan that hardly turns, or a path whose chip is another one now say nothing of wear."""
+    pwm, day, start = "/sys/class/hwmon/hwmon2/pwm1", 86400, 1_000_000
+    chosen = {"path": pwm, "start": 200, "stop": 75}
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, from_dict({"drives": [DRIVE], "pwms": [chosen]}))
+
+    def record(first: int, samples: int, percent: float, rpm: float) -> None:
+        for n in range(samples):
+            monitor.history.record(first + 60 * n, [("pwm", pwm, percent), ("rpm", pwm, rpm)])
+        monitor.history.flush()
+
+    enough = monitor_module.WEAR_MIN_SAMPLES
+    record(start, enough, 50.0, 1200.0)
+    record(start + day, enough, 20.0, monitor_module.WEAR_MIN_RPM - 1)
+    record(start + 30 * day, enough - 1, 50.0, 600.0)
+    record(start + 31 * day, enough, 20.0, 100.0)
+    assert monitor.fan_wear(start + 32 * day) == {}
+    record(start + 32 * day, 1, 50.0, 600.0)
+    assert monitor.fan_wear(start + 33 * day) == {pwm: pytest.approx(0.5)}  # one sample more
+    monitor._settings = lambda: from_dict({"drives": [DRIVE], "pwms": [{**chosen, "chip": "/sys/devices/platform/it87.2624"}]})
+    assert monitor.fan_wear(start + 33 * day) == {}
+    monitor.history.close()
+
+
+async def test_the_hourly_and_the_daily_job_have_their_time(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The loop comes by every 30 seconds: each time they read or write the whole history."""
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, Settings())
+    clock, ran = {"now": 500_000.0}, {"look": 0, "summary": 0, "wear": 0, "tidy": 0}
+
+    def job(name: str) -> Any:
+        async def coroutine() -> None:
+            ran[name] += 1
+
+        def function() -> dict[str, float]:
+            ran[name] += 1
+            return {}
+
+        return coroutine if name in ("look", "summary") else function
+
+    async def next_look(seconds: float) -> None:
+        clock["now"] += seconds
+        if clock["now"] >= 500_000 + 49 * 3600:
+            raise asyncio.CancelledError
+
+    async def at_once(func: Any, *args: Any) -> Any:
+        return func(*args)
+
+    monitor._record_step, monitor._send_summary = job("look"), job("summary")  # type: ignore[method-assign]
+    monitor.fan_wear, monitor.tidy = job("wear"), job("tidy")  # type: ignore[method-assign]
+    monkeypatch.setattr(monitor_module, "time", SimpleNamespace(monotonic=lambda: clock["now"]))
+    monkeypatch.setattr(monitor_module.asyncio, "sleep", next_look)
+    monkeypatch.setattr(monitor_module.asyncio, "to_thread", at_once)
+    with pytest.raises(asyncio.CancelledError):
+        await monitor._record_loop()
+    assert ran == {"look": 49 * 120, "summary": 49 * 120, "wear": 3, "tidy": 49}
+    monitor.history.close()
+
+
+def test_the_messages_name_a_drive_as_the_user_does(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """By any of its stable names, in the alerts and in the summary; one that is gone by what is left of it."""
+    wwn, gone = "/dev/disk/by-id/wwn-0x5000c500e0000001", "/dev/disk/by-id/wwn-0xGONE"
+    limits = {"drive_temp_min": 30, "target_temp": 35, "drive_temp_max": 40}
+    settings = from_dict({"drives": [DRIVE], "monitor_drives": [DRIVE], "notify_summary": "0 9 * * *", **limits})
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, settings)
+    monitor.history.save_smart(DRIVE, {"status": "failing"})
+    now = int(time.time())
+    monitor.history.record(now, [("temp", wwn, 40.0), ("temp", gone, 41.0), ("temp", "sdq OLD-MODEL", 42.0)])
+    for named, name in (({}, "ST4000VN006 (sda)"), ({wwn: "Parity"}, "Parity"), ({DRIVE: "Films"}, "Films")):
+        monitor._labels = lambda named=named: named  # type: ignore[misc]
+        found = monitor.conditions({})
+        assert found[f"smart:{DRIVE}"][1]["drive"] == name
+        assert found[f"hot:{wwn}"][1]["drive"] == (name if named else "sda")  # without a name, as the log has it
+        text = monitor.build_summary(now + 60)
+        assert f"\n{name}: highest 40 °C" in text
+        assert "\nwwn-0xGONE: highest 41 °C" in text and "\nOLD-MODEL: highest 42 °C" in text
     monitor.history.close()
 
 

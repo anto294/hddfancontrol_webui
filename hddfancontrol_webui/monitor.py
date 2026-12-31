@@ -33,7 +33,7 @@ from .alerts import (
     Condition,
     render,
 )
-from .const import AHEAD_MAX_S, RECORD_PERIOD
+from .const import AHEAD_MAX_S, PLACE_PERIOD, RECORD_PERIOD
 from .cron import parse
 from .fancontrol import NULL_HOLD_INTERVALS, DriveTemps, drive_ceiling
 from .hardware import Drive, Hardware
@@ -57,6 +57,9 @@ HOT_HYSTERESIS = 2.0
 # A drive that the fans follow and that has said 0 °C, and nothing else, for this long since the start has no sensor. Well
 # under NOTE_GRACE_S (alerts.py): after a restart the alert has to come back while the note taken on it still waits.
 ZERO_SECONDS = 120.0
+# Right after a start a drive or a chip that is not there may only be late, at the boot of a host with many drives or
+# with a module that a script loads. The supervisor looks for it every PLACE_PERIOD: who is there by then has no alert.
+LATE_SECONDS = 2 * PLACE_PERIOD
 # SMART counters that only grow: a higher value is a new problem.
 SMART_COUNTS = (
     "reallocated_sectors",
@@ -204,6 +207,8 @@ class Monitor:
         self._logged_key: tuple[Any, ...] | None = None
         self._logged_at = 0.0
         self._tasks: list[asyncio.Task[None]] = []
+        # When the loops started (monotonic).
+        self._started_at = -math.inf
         self._smart_lock = asyncio.Lock()
         # A reading asked by the page (refresh_smart_soon), which runs in the background.
         self._smart_task: asyncio.Task[None] | None = None
@@ -229,6 +234,7 @@ class Monitor:
 
     def start(self) -> None:
         """Start the background loops."""
+        self._started_at = time.monotonic()
         self._tasks = [
             asyncio.create_task(self._record_loop(), name="record"),
             asyncio.create_task(self._smart_loop(), name="smart"),
@@ -304,7 +310,10 @@ class Monitor:
         key: list[Any] = []
         count = self._sensors()  # before the sample
         latest = self.temp_log.latest()
-        if latest is not None and settings.drives:
+        if latest is not None and settings.drives and self._age(latest) >= self._fresh(settings):
+            key.append(latest["time"])
+            parts.append(f"controlled: not measured since {datetime.fromisoformat(latest['time']).astimezone():%d/%m %H:%M}")
+        elif latest is not None and settings.drives:
             by_name, measured = split_sample(latest, count)
             drives = [(name.split()[0], temp) for name, temp in by_name.items()]
             key += [(name, None if temp is None else round(temp)) for name, temp in drives]
@@ -344,6 +353,20 @@ class Monitor:
         if not parts:
             return None
         return tuple(key), " | ".join(parts)
+
+    @staticmethod
+    def _age(latest: dict[str, Any]) -> float:
+        """How old a sample is, in seconds, by its own time."""
+        return time.time() - datetime.fromisoformat(latest["time"]).timestamp()
+
+    @staticmethod
+    def _fresh(settings: Settings) -> float:
+        """Until what age, in seconds, a sample says something of now.
+
+        With an interval of 10 minutes or more every sample gets older than
+        FRESH_SAMPLE_SECONDS before the next one.
+        """
+        return max(FRESH_SAMPLE_SECONDS, FRESH_SAMPLE_INTERVALS * settings.interval_s)
 
     def _log_summary(self, summary: tuple[tuple[Any, ...], str] | None) -> None:
         """Log the line when it changed, or when the last one is TEMPS_HEARTBEAT old."""
@@ -420,8 +443,7 @@ class Monitor:
         """
         settings = self._settings()
         self.remember_ids()
-        for key, value in list(self._runs_unsaved.items()):  # the disk may have room again
-            self._save_run(key, value)
+        self._save_runs(dict(self._runs_unsaved))  # the disk may have room again
         if not self._settings_ok():
             if not self._tidy_held and self._log is not None:
                 self._log(
@@ -588,6 +610,20 @@ class Monitor:
             self._runs_unsaved.pop(key, None)
             self._worked("saving the times of the summary and the self-tests")
 
+    async def _note_runs(self, runs: dict[str, str]) -> None:
+        """Keep when these ran, by their keys of meta: in memory at once, whatever becomes of the thread, and then on the disk.
+
+        All in one call: a stop between two would leave a long self-test
+        that the next run knows nothing of, and its drive would be spun down.
+        """
+        self._runs_unsaved.update(runs)
+        await asyncio.to_thread(self._save_runs, runs)
+
+    def _save_runs(self, runs: dict[str, str]) -> None:
+        """_save_run for each of these. Blocking: SQLite."""
+        for key, value in runs.items():
+            self._save_run(key, value)
+
     def summary_due(self, now: float | None = None, settings: Settings | None = None) -> float | None:
         """The time of the summary to send now, or None, with these settings (None: those in force). Blocking: SQLite.
 
@@ -662,7 +698,7 @@ class Monitor:
             return
         text = await asyncio.to_thread(self.build_summary, due, settings)
         self.alerts.send_summary(text)
-        await asyncio.to_thread(self._save_run, SUMMARY_KEY, f"{settings.notify_summary}|{due}")
+        await self._note_runs({SUMMARY_KEY: f"{settings.notify_summary}|{due}"})
 
     def _drive_name(self, ids: list[str], fallback: str) -> str:
         """The name given to a drive, by any of its stable names, or fallback."""
@@ -763,9 +799,8 @@ class Monitor:
 
         count = self._sensors()  # before the sample
         latest = self.temp_log.latest()
-        age = None if latest is None else time.time() - datetime.fromisoformat(latest["time"]).timestamp()
-        # With an interval of 10 minutes or more every sample gets older than FRESH_SAMPLE_SECONDS before the next one.
-        fresh = max(FRESH_SAMPLE_SECONDS, FRESH_SAMPLE_INTERVALS * settings.interval_s)
+        age = None if latest is None else self._age(latest)
+        fresh = self._fresh(settings)
         readings: dict[str, float | None] | None = None
         if latest is not None and age is not None and age < fresh and settings.drives:
             readings = split_sample(latest, count)[0]
@@ -828,15 +863,16 @@ class Monitor:
             if path in chosen:
                 found[f"wear:{path}"] = (KIND_FAN_WEAR, {"fan": self._fan_name(path), "percent": f"{drop * 100:.0f}"})
 
+        late = now - self._started_at < LATE_SECONDS  # what is not there may still come: nobody is called for it yet
         # The chip of a chosen fan is gone (a kernel update can rename it): those fans are not controlled.
-        if status.get("missing_pwms"):
+        if status.get("missing_pwms") and not late:
             found["fans_missing"] = (
                 KIND_FANS_MISSING,
                 {"fans": ", ".join(self._fan_name(path) for path in status["missing_pwms"])},
             )
 
         # An extra sensor is not on the host: it is not measured, and with a range the fans run at full speed.
-        if status.get("missing_hwmons"):
+        if status.get("missing_hwmons") and not late:
             found["sensors_missing"] = (KIND_SENSORS_MISSING, {"sensors": ", ".join(status["missing_hwmons"])})
 
         fans = status.get("fans", {})
@@ -865,7 +901,7 @@ class Monitor:
             away = missing.union(drive for drive in status.get("missing_drives", ()) if drive in followed)
             goes_on = status.get("leave_out") and not away.issuperset(settings.drives)
             for device in devices:
-                if device in away:
+                if device in away and not late:
                     drive = by_id.get(device)
                     name = _model_name(drive) if drive else os.path.basename(device)
                     about = KIND_FAN_DRIVE_LEFT_OUT if goes_on else KIND_FAN_DRIVE_MISSING
@@ -1002,9 +1038,9 @@ class Monitor:
         known = await asyncio.to_thread(self.smart)
         new = [device for device in monitored if device not in known and device not in self._introduced]
         if new:
-            self._introduced.update(new)
             async with self._smart_lock:
                 await self._read_drives(new, time.time())
+            self._introduced.update(new)
 
     def gone(self, devices: Iterable[str]) -> set[str]:
         """Those of these drives that are not on the host. None without any drive listed: /dev is not readable then. Blocking."""
@@ -1092,16 +1128,22 @@ class Monitor:
                 long_last = await asyncio.to_thread(self._last_run, f"selftest_long_started_{device}")
                 if long_last is not None and -AHEAD_MAX_S <= now - float(long_last) < LONG_TEST_GUARD:
                     continue
-                result = await self._selftest(device, kind)
+                name = os.path.basename(device)
+                job = f"starting the SMART {kind} self-test on {name}"
+                try:
+                    result = await self._selftest(device, kind)
+                    self._worked(job)
+                except Exception as err:  # one drive never keeps the others from theirs
+                    self._failed(job, err)
+                    continue
                 if result.get("status") == STATUS_STANDBY:
                     continue
-                await asyncio.to_thread(self._save_run, key, str(now))
-                name = os.path.basename(device)
+                runs = {key: str(now)}
                 if result.get("status") == "started":
                     started.append((device, kind))
                     self._under_test[device] = (now, now)
                     if kind == "long":
-                        await asyncio.to_thread(self._save_run, f"selftest_long_started_{device}", str(now))
+                        runs[f"selftest_long_started_{device}"] = str(now)
                     if self._log is not None:
                         self._log(f"SMART {kind} self-test started on {name}")
                 elif self._log is not None:
@@ -1109,6 +1151,7 @@ class Monitor:
                     self._log(
                         f"WARNING: cannot start the SMART {kind} self-test on {name}: {'; '.join(result.get('messages', []))}"
                     )
+                await self._note_runs(runs)
         if started:
             await self._tell_tests(now)
         return started
@@ -1148,6 +1191,6 @@ class Monitor:
             try:
                 await self.refresh_smart()
                 self._worked("SMART refresh")
-            except Exception as err:  # the loop must outlive any error
+                last = now
+            except Exception as err:  # the loop must outlive any error; the next run may be a week away: again in a minute
                 self._failed("SMART refresh", err)
-            last = now

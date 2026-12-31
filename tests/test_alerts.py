@@ -87,11 +87,12 @@ async def test_send_formats(receiver: tuple[TestServer, list[dict[str, Any]]]) -
         await send("http://127.0.0.1:1/", "ntfy", "x", True)
 
 
-async def test_send_never_follows_a_redirect(receiver: tuple[TestServer, list[dict[str, Any]]]) -> None:
+@pytest.mark.parametrize("fmt", ["ntfy", "gotify", "json"])
+async def test_send_never_follows_a_redirect(receiver: tuple[TestServer, list[dict[str, Any]]], fmt: str) -> None:
     """A redirect is a failure: the message is not sent on to wherever the server points."""
     server, received = receiver
     with pytest.raises(NotifyError, match="HTTP 307"):
-        await send(str(server.make_url("/redirect")), "json", "x", True)
+        await send(str(server.make_url("/redirect")), fmt, "x", True)
     assert [r["path"] for r in received] == ["/redirect"]
 
 
@@ -1111,6 +1112,7 @@ async def test_notes_on_alerts(tmp_path: Path) -> None:
     assert all(a["acknowledged"] for a in alerts.status())  # a new temperature is the same alert
     alerts.unack("smart:a")
     assert {a["key"]: a["acknowledged"] for a in alerts.status()} == {"smart:a": False, "hot:sda": True}
+    assert set(store.notes()) == {"hot:sda"}  # or it would be noted again after a restart
     assert alerts.ack("smart:a")
 
     awake = {"now": 1000.0}
@@ -1391,7 +1393,7 @@ async def test_a_clock_that_is_set_reminds_of_nothing() -> None:
 def test_the_clock_of_the_alerts_goes_on_while_the_host_sleeps() -> None:
     """time.monotonic stops then: a message that waited over a night would be sent as one of a minute before."""
     assert alerts_module.since_boot() >= time.monotonic() - 1
-    assert Alerts(lambda: Settings(), lambda _: None)._uptime is alerts_module.since_boot
+    assert Alerts(Settings, lambda _: None)._uptime is alerts_module.since_boot
 
 
 async def test_a_reminder_that_is_not_urgent_waits_for_the_morning() -> None:

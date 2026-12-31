@@ -73,6 +73,12 @@ def test_stored_credentials(tmp_path: Path) -> None:
     # The keyboard of a phone adds a space to a word that it completes; one in the password is part of it.
     assert auth.check("anto ", "first-password") and auth.check_basic(basic(" anto", "first-password"))
     assert not auth.check("an to", "first-password") and not auth.check("anto", "first-password ")
+    longest = "x" * auth_module.MAX_FIELD_LENGTH
+    for name, password in ((longest, longest), ("anto", "x" * auth_module.MIN_PASSWORD_LENGTH)):
+        assert AuthStore.check_new(name, password) == name  # as long, and as short, as they may be
+    for password in (longest + "x", "x" * (auth_module.MIN_PASSWORD_LENGTH - 1)):
+        with pytest.raises(AuthError, match="password_too_short"):
+            AuthStore.check_new("anto", password)
 
     reloaded = AuthStore(tmp_path, {})
     assert reloaded.source == "file" and reloaded.check("anto", "first-password")
@@ -105,8 +111,11 @@ def test_sessions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     auth.end_session(token)
     assert not auth.session_valid(token)
     token = auth.new_session()
-    now = auth_module.time.time()
-    monkeypatch.setattr(auth_module.time, "time", lambda: now + auth_module.SESSION_LIFETIME + 1)
+    # A host without a battery starts years behind: once its clock is set right, whoever has just logged in still is.
+    monkeypatch.setattr(auth_module.time, "time", lambda: 4e9)
+    assert auth.session_valid(token)
+    now = auth_module.since_boot()
+    monkeypatch.setattr(auth_module, "since_boot", lambda: now + auth_module.SESSION_LIFETIME + 1)
     assert not auth.session_valid(token)
     auth.new_session()
     assert token not in auth._sessions
@@ -117,7 +126,7 @@ def test_sessions_end_when_idle_or_old(tmp_path: Path, monkeypatch: pytest.Monke
     from hddfancontrol_webui import auth as auth_module
 
     clock = {"now": 1_000_000.0}
-    monkeypatch.setattr(auth_module.time, "time", lambda: clock["now"])
+    monkeypatch.setattr(auth_module, "since_boot", lambda: clock["now"])
     auth = AuthStore(tmp_path, {"WEBUI_PASSWORD": "s3cret-pass"})
     token = auth.new_session()
     for _ in range(20):  # used every 10 hours: never idle, until its lifetime ends

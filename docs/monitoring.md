@@ -59,9 +59,11 @@ sense in a page, or the disk cannot read it, which is what ZFS and Btrfs say of 
 wrong checksum) has the database mended (`_mend`). The file is set aside as above, a new one
 goes on at once with the small tables, among them the notes on the alerts, and the next `flush`
 brings the samples, as far as they can be read (`_take_over`): past a damaged page it goes on a
-little later, then twice as far each time. A damaged page costs a few hours of one series. The
-samples of a year take a minute or so, more on a slow disk, during which the page says that the
-history cannot be read; a stop in the middle is made up for by the next run (`ASIDE_KEY` in
+little later, then twice as far each time. A damaged page costs a few hours of one series, or of
+the two that it holds; one of the few pages that only lead to others costs the weeks that it
+leads to, and the top one of these every sample ([how many](decisions.md#data)).
+The samples of a year take a minute or so, more on a slow disk, during which the page says that
+the history cannot be read; a stop in the middle is made up for by the next run (`ASIDE_KEY` in
 `meta`). Not more than once a day (`MEND_PAUSE_S`), since each time leaves a copy, and not
 without room for one: then the history stays as it is, with the error in the log.
 
@@ -79,18 +81,25 @@ small `meta` table (last summary sent, fan wear baselines, fans seen turning, se
 A `[temps]` line goes to the log when the temperatures change, and at least every
 `TEMPS_HEARTBEAT` (10 min). The drives that are only monitored are in it with the
 temperature of their last SMART reading, `?` without one, or `gone` when they are not on
-the host any more. hddfancontrol says the same at every measure, a line for each
+the host any more. When the sample of the others is too old (`FRESH_SAMPLE_SECONDS`, 10 min) it
+says since when they are not measured. hddfancontrol says the same at every measure, a line for each
 extra sensor and one for the speed of its fan, which is only a command that does nothing
 (`FAN_CMD_NOOP`): those stay out of the log (`_EVERY_MEASURE` of `supervisor.py`;
 [why](decisions.md#page)).
 
-`GET /metrics` gives the same values in the Prometheus text format, behind the login.
+`GET /metrics` gives the same values in the Prometheus text format, behind the login. The page
+says when the temperatures were measured, and these lines cannot: a sample that the fans do not
+trust any more (`FanController.blind`) is left out, or a dashboard would go on drawing it as the
+temperature of now.
 
 ## SMART
 
 `smart.py` runs `smartctl --json=o -a -l scttemp -n standby` on each monitored drive
 (`monitor_drives`, which can differ from the drives that drive the fans) at the runs
 of `smart_schedule` (every 6 hours by default), and on demand from the **Drives** tab.
+One drive that fails keeps none of the others from being read. A reading that fails as a
+whole (no thread for it, in a container at its limit) is tried again after a minute: its
+next run may be a week away.
 
 On demand, `POST /api/smart` answers 202 at once and the reading goes on in the
 background (`Monitor.refresh_smart_soon`; a reading under way is not started twice).
@@ -176,12 +185,13 @@ drives, not a forecast, and the Drives tab says so above the cards (`health.esti
 **Self-tests.** Every minute the SMART loop starts the short or long tests that are due
 (`selftest_short`, `selftest_long`, cron), with `smartctl -n standby -i -t short|long`
 (without `-i` smartctl does not look whether a SAS drive is ready first), and keeps the
-times in `meta` so a restart does not run them twice. A time that cannot be saved (a
-full disk) is kept in memory, or the test would start again as soon as it was over, and
-`tidy` tries to save it every hour (`_save_run`). A due test is tried for
-`SELFTEST_GRACE` (3 h): a sleeping drive is tried again every minute, and a web UI
-started late still runs it. No test starts on a drive whose long test began less than a
-day ago (`LONG_TEST_GUARD`), since it would abort it.
+times in `meta` so a restart does not run them twice. They are kept in memory first
+(`_note_runs`): one that cannot be saved (a full disk, no thread for it) stays there, or the
+test would start again as soon as it was over, and `tidy` tries to save it every hour
+(`_save_run`). A due test is tried for `SELFTEST_GRACE` (3 h): a sleeping drive, or one with
+an answer that nobody expects, is tried again every minute while the others get their test,
+and a web UI started late still runs it. No test starts on a drive whose long test began
+less than a day ago (`LONG_TEST_GUARD`), since it would abort it.
 
 A drive under test is not spun down: hd-idle sees no I/O of the test, and would stop the
 drive after its idle time and so interrupt it. The monitor knows the drives under test
@@ -217,10 +227,12 @@ without any drive listed, `/dev` is not readable and says nothing). The card off
 A drive that drives the fans (under any of its names) is refused (`drive_controlled`):
 it leaves fan control in the settings first. A drive still on the host is refused too
 (`drive_present`), and so is any drive while `/dev` lists none (`dev_unreadable`: `/dev`
-is not readable, and every drive would look gone). Changing `monitor_drives` this way saves the settings and restarts
-nothing (`Supervisor.set_monitor_drives`): only the monitor reads it. While
-`settings.json` is broken it is refused (409 `settings_broken`): the settings in force
-are then the environment's, and saving them would overwrite the file.
+is not readable, and every drive would look gone). Changing `monitor_drives` this way saves the
+settings and restarts nothing (`Supervisor.set_monitor_drives`): only the monitor reads it. These
+requests and those that save, import or reset the settings wait for each other (`_one_at_a_time`
+of `web.py`, [why](decisions.md#data)): each begins with what the one before left. While
+`settings.json` is broken it is refused (409 `settings_broken`): the settings in force are then
+the environment's, and saving them would overwrite the file.
 
 The history keeps a drive under one of its by-id names (`wwn-` first), maybe not the one
 of the settings, and once the drive is gone `/dev` no longer says which they were: the
@@ -248,6 +260,11 @@ now fails is sent as failing, and shows even if the warning was taken note of.
 | `sensors_missing` | An extra temperature sensor of the settings is not on the host, or gives no temperature that can be read (`missing_hwmons`): it is not measured, and while it has a range the fans run at full speed. Not urgent: nothing is left without cooling |
 | `fan_unwritable` | The PWM file of a chosen fan could not be written for `FAN_WRITE_SECONDS` (120 s), with no write that worked: the driver refuses it. A chip that went away, or changed its hwmon number, fails too, but the supervisor looks for it within a minute (`recheck_fans`): the fan is then followed, or reported by `fans_missing`. The time is counted between failed writes (`unwritable` in the status of the fan controller), so one failed write never raises it |
 | `safety` | A safety rule of the fan controller holds the fans at full speed, or the control loop failed |
+
+Nothing is called missing in the first `LATE_SECONDS` (2 min) after a start (`drive_missing`,
+`fan_drive_missing`, `fan_drive_left_out`, `fans_missing`, `sensors_missing`): at a boot it may
+only be late, and the supervisor finds it at one of its looks
+([why](decisions.md#data)).
 
 **Taking note.** A user can take note of an alert (`Alerts.ack`). The note stores the
 alert's parameters without the ones that move all the time (temperature, percent),
@@ -375,6 +392,14 @@ further with new seeds:
 ```bash
 python -m tests.alert_simulation 1000-1200    # some minutes, on every processor
 ```
+
+`tests/stop_simulation.py` stops the same web UI over and over, each time one turn of the event
+loop later (`TURNS`), counted from the moment when a look of the monitor and a round of its SMART
+loop begin. From the stop on all goes well, or no thread can be started, or the disk of `/config`
+does not answer. Why: a stop comes in at an await, every step of the monitor has one, and at a
+random time hardly any is under way. A loop that went on after its stop
+([decisions.md](decisions.md#fan-control)) showed there in one life of some thousand; here it does
+in every one.
 
 ## Hardware support request
 

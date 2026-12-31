@@ -82,7 +82,8 @@ async def test_beta_sees_its_release(aiohttp_server: Any) -> None:
 )
 async def test_bad_answers_are_failures(aiohttp_server: Any, answer: tuple[int, Any]) -> None:
     """An answer without a well-formed tag is a failed check: logged once, what was found is kept."""
-    url, _ = await serve(aiohttp_server, [(200, {"tag_name": "v0.13.0"}), answer, answer, (200, {"tag_name": "v0.14.0"})])
+    good, newer = (200, {"tag_name": "v0.13.0"}), (200, {"tag_name": "v0.14.0"})
+    url, _ = await serve(aiohttp_server, [good, answer, answer, newer, answer])
     log: list[str] = []
     check = UpdateCheck("0.12.0", log.append, url=url)
     await check.check()
@@ -92,6 +93,26 @@ async def test_bad_answers_are_failures(aiohttp_server: Any, answer: tuple[int, 
     assert len(log) == 1 and log[0].startswith("WARNING: cannot check for a newer release")
     await check.check()
     assert check.available is not None and check.available["version"] == "0.14.0"
+    await check.check()
+    assert len(log) == 2  # another failure, after one that worked
+
+
+async def test_a_redirect_is_a_failure(aiohttp_server: Any) -> None:
+    """What another address says is no release of ours."""
+    asked: list[str] = []
+
+    async def answer(request: web.Request) -> web.StreamResponse:
+        asked.append(request.path)
+        if request.path == "/latest":
+            raise web.HTTPFound("/elsewhere")
+        return web.json_response({"tag_name": "v9.0.0"})
+
+    app = web.Application()
+    app.router.add_get("/{name}", answer)
+    log: list[str] = []
+    check = UpdateCheck("0.12.0", log.append, url=str((await aiohttp_server(app)).make_url("/latest")))
+    await check.check()
+    assert check.available is None and asked == ["/latest"] and len(log) == 1
 
 
 async def test_unreachable_server_is_a_failure() -> None:

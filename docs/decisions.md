@@ -418,6 +418,13 @@ monitor makes a life twice as slow, and what alerts are about lasts for hours, w
 follow in seconds. They share the host, its events and the rules of the fan control, which are
 checked in both. (2026-12-31)
 
+**A stop is tried at every turn of the event loop.** (`tests/stop_simulation.py`.) Why: the stop
+that did not end showed in one life of some thousand. It needs a stop while a thread works, and
+none to be had just then. Half of the runs of the random lives now end in the middle of something,
+and still 180 of them did not notice that mistake when it was put back. Here every run ends one
+turn later than the one before, so that nothing is left to chance: the mistake shows in every life
+without threads. (2026-12-31)
+
 **An output whose chip refuses its old mode gets full speed.** Why: `restore()` logged the
 error and left the output in manual mode at its last value, however low, with nobody to
 drive it. A chip can refuse: tried with two chips made by the kernel (`i2c-stub` in a
@@ -499,6 +506,19 @@ And one with which the program ended counts as dead only if it ends again once t
 answered. Each one was asked twice, and when hddfancontrol, broken for another reason, began to
 work again between the second time of one drive and that of the next, the first was left out for
 ten minutes, though nothing was wrong with it. Found by the simulation of the alerts. (2026-12-31)
+
+**A program that not even SIGKILL ends is left behind.** One that waits in the kernel for a drive
+that does not answer dies only when its I/O returns: after the kernel gives up, which takes
+minutes, or never. The stop of hddfancontrol waited for that with the lock of the supervisor, so
+whoever wanted to take the dead drive out of the settings could not: the save never came to its
+end, and every later one waited behind it. (The fans were at full speed, and a stop of the web UI
+gave them back: neither waits for the lock.) Why it is safe to go on: a process that was killed
+runs no code of its own any more, so it writes no sample and no fan, whenever it wakes up. A write
+to the log that was under way may still end, and its time says that it is old. Tried on a VM with a
+drive of `scsi_debug` that times out: with the old code the save was still waiting after 50 s, now
+the other drives are measured after 20. Found by letting two things happen at once at every step
+of each other in the simulated host, which now has such programs, and the rule `free`: no change
+keeps the others waiting for more than some minutes. (2026-12-31)
 
 **The look of every minute checks where the chips are, not only what failed.** Why: a chip that
 changed number was found when a write to one of its fans failed. In manual control the next
@@ -769,14 +789,16 @@ the trial, the file opened, and then every chart that reached that page failed, 
 purge with it, for good: the answer was to delete the file by hand, with all of the history. Now
 it is set aside and what can be read goes on in a new one. In 630 trials with damage at random
 places one page cost 0.3 % of the samples as a rule and 4 % at most, and everything worked
-again; of a file that was cut short little is left, unless only its end is missing. Rejected:
-`VACUUM` and `REINDEX`, which stop at the first page that they cannot read; the `.recover` of
-the program `sqlite3`, which finds a little more but is not in Python, and would be one more
-program to carry; `PRAGMA integrity_check` at each start, which reads the whole file, 600 MB for
-a year. The new file takes the notes on the alerts at once, or those that were hidden would come
-back at that start, and the samples later, because the fans must not wait for them. SQLite does
-not see a few bytes that changed within a page: what cannot be a sample is left out, and a drive
-whose SMART data makes no sense is read again. (2026-12-27)
+again; of a file that was cut short little is left, unless only its end is missing. A page that
+only leads to others costs more: in a month of 12 series, 17 of 6,800 pages cost two to four
+weeks of one series or of two, and one costs every sample. Rejected: `VACUUM` and `REINDEX`,
+which stop at the first page that they cannot read; the `.recover` of the program `sqlite3`,
+which finds what such a page led to as well, but is not in Python, and would be one more program
+to carry; `PRAGMA integrity_check` at each start, which reads the whole file, 600 MB for a year.
+The new file takes the notes on the alerts at once, or those that were hidden would come back at
+that start, and the samples later, because the fans must not wait for them. SQLite does not see
+a few bytes that changed within a page: what cannot be a sample is left out, and a drive whose
+SMART data makes no sense is read again. (2026-12-27)
 
 **A SMART reading counts also when it cannot be saved.** It is kept in memory until the
 next one. Why: the alerts and the page went by `history.db` alone. With a full `/config`
@@ -939,6 +961,21 @@ SMART trend of a drive deleted in the meantime cannot come back. (2026-11-22)
 with one drive more or less would replace the user's file, which only needed a fix.
 Settings → Save (or Reset) is the way out, and it shows what will be saved. (2026-11-22)
 
+**The requests that change the settings, or what becomes of a drive, wait for each other.** To
+save, import or reset the settings and to archive, restore or delete a drive are each some
+steps in several places: the settings, the marks of the archived drives, the names, the bays.
+The lock of the supervisor covers the settings alone. A drive archived while settings were
+being saved, which takes seconds, got its mark, and then the save, which had just put a list
+with that drive in force, took the mark off (what is monitored is not archived). It was neither
+monitored nor archived then: gone from the page, with an answer that all was well, and
+`forget_smart` deleted its data at the next hour. Now one lock covers each of these requests
+whole (`_one_at_a_time` of `web.py`). A second tap would then come to a drive that is archived
+already, and be told that there is no such drive: the page keeps the buttons of a drive off
+until the answer. Rejected: a look at the end that puts things right, since each pair of
+requests needs another one. Found by sending every pair of requests to the simulated host, the
+second at every step of the first: what is left must be what one after the other leaves. In 14
+pairs out of 484 it was not. (2026-12-31)
+
 **After a start, the notes on alerts wait for their alert.** A note ends with its alert,
 but the first look after a start comes before the first temperatures and the fan wear
 check: it took those alerts for over, deleted their notes, and the alerts the user had
@@ -962,6 +999,15 @@ safety alert covers that case. (2026-12-17) With an interval of more than ten mi
 sample got that old before the next one, and the alert ended and began again each time. Now
 it also has to be older than `FRESH_SAMPLE_INTERVALS` (3) intervals, as many as the fans go
 by it. (2026-12-26)
+
+**Nobody is called for what is only late at a start.** The first look comes a second after the
+start. At a boot some drives may still be on their way then (a controller with many of them, one
+after the other), or the module of a fan chip that a script loads: an urgent message said that
+they were gone, and the next one, a minute later, that they were back. Whoever gets those at
+every boot stops reading them. Now what is missing counts from `LATE_SECONDS` (2 min) after the
+start, two looks of the supervisor (`PLACE_PERIOD`). Why this is safe: the fans that need it run
+at full speed meanwhile, and the log and the page say at once what is not there. Only after a
+start: a drive that goes later is told at the next look. (2026-12-31)
 
 **A restart does not send again what was taken note of, unless it is urgent.** Why: the
 user already knows of a SMART warning or a worn fan, and an update of the image must not
@@ -1211,7 +1257,8 @@ overview and the bays say, and follows the polls; where a SMART reading is all t
 a drive that is only monitored, it says that too. Rejected: the time of an old reading in red,
 proposed in the issue, because data a few hours old is normal and red would look like a fault;
 more frequent readings, one more command to every drive for a number that the page already has.
-(2026-12-31)
+For the same reason a measure too old for the fans to trust says nothing of now either, where its
+time cannot be told: in the cards, in the bays, in the tiles, in `/metrics`. (2026-12-31)
 
 **What hddfancontrol repeats at every measure stays out of the log.** With an interval of 20
 seconds it was a line every time, "Fan /bin/true speed set to 33.3%", and one more for each

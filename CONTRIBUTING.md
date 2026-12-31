@@ -26,7 +26,7 @@ docker build -t hddfancontrol_webui:dev .
 
 - **black** with line length 127, **mypy** strict.
 - **Tests** run against a fake `/sys` and `/dev` and fake programs (`tests/conftest.py`); they never touch real fans or drives. Coverage must stay at 95 % or more.
-- **The fan control** is also tried on a simulated host, half a day of its life in a few seconds ([how](docs/fan-control.md#the-simulated-host)). After a change to it, look further than the tests do, with seeds of your own: `python -m tests.simulation 1000-1200` takes some minutes. After a change to the alerts, the monitor or the history, do the same with `python -m tests.alert_simulation` ([what it checks](docs/monitoring.md#the-simulated-host)).
+- **The fan control** is also tried on a simulated host, half a day of its life in a few seconds ([how](docs/fan-control.md#the-simulated-host)). After a change to it, look further than the tests do, with seeds of your own: `python -m tests.simulation 1000-1200` takes some minutes. After a change to the alerts, the monitor or the history, do the same with `python -m tests.alert_simulation` ([what it checks](docs/monitoring.md#the-simulated-host)), and with `python -m tests.stop_simulation 1-12 --hours 5`, which stops the web UI at every turn of a minute.
 - **Translations:** every text of the web UI is a key in each file of `hddfancontrol_webui/static/i18n/`; `tests/test_translations.py` fails when one is missing.
 
 ## Try the web UI without touching the fans

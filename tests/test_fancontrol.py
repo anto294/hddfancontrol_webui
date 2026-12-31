@@ -378,6 +378,12 @@ async def test_auto_mode_failsafe(fake_sys: Path, fast: None, monkeypatch: pytes
     await asyncio.sleep(0.1)
     assert not fans.auto.failsafe
     assert any("full speed" in line for line in lines) and any("resumes" in line for line in lines)
+    auto = fans.status()["auto"]
+    assert auto["hottest"] == 30.0 and max(auto["speeds"].values()) < 1.0
+    current["value"] = None  # for a moment: it is no failure yet, but the page must not show the numbers of before
+    await asyncio.sleep(0.1)
+    speeds = dict.fromkeys(auto["speeds"], 1.0)
+    assert fans.status()["auto"] == {"hottest": None, "speed": 1.0, "failsafe": False, "speeds": speeds}
     await fans.stop()
 
 
@@ -413,6 +419,8 @@ async def test_manual_control(fake_sys: Path, fast: None) -> None:
     assert fans.status()["safety"] is True
     await fans.stop()
     assert read(fake_sys, "pwm1_enable") == "5"
+    status = fans.status()  # nothing of it is left for the control that comes next, nor for the alerts
+    assert (status["safety"], status["safety_reason"], status["values"]) == (False, None, {})
 
 
 async def test_manual_control_without_recent_temperatures(fake_sys: Path, fast: None, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -619,7 +627,7 @@ async def test_manual_control_survives_an_error(fake_sys: Path, fast: None) -> N
     fans.set_manual(PWM2, 10)
     assert read(fake_sys, "pwm2") == "255"
     await fans.stop()
-    assert fans.error is None
+    assert fans.error is None and not fans.safety and fans.safety_reason is None
 
 
 async def test_manual_values_never_land_after_stop(fake_sys: Path, fast: None) -> None:

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import functools
 import io
 import logging
 import os
@@ -96,6 +97,8 @@ AUDIT: web.AppKey[AuditLog] = web.AppKey("audit")
 LOAD_MODULES: web.AppKey[bool] = web.AppKey("load_modules", bool)
 # EXPERIMENTAL: the BMC of a server (bmc.Bmc), or None without one (BMC=false, tests).
 BMC: web.AppKey[Bmc | None] = web.AppKey("bmc")
+# Who changes the settings, or what becomes of a drive, has it (_one_at_a_time).
+CHANGES: web.AppKey[asyncio.Lock] = web.AppKey("changes", asyncio.Lock)
 
 # The same change sent again within this many seconds (a slider, a script)
 # is counted instead of logged again.
@@ -244,7 +247,9 @@ async def get_status(request: web.Request) -> web.Response:
     latest = app[TEMP_LOG].latest()
     if latest is not None:
         _, measured = split_sample(latest, count)
-        latest = {"time": latest["time"], "temps": latest["temps"], "sensors": measured}
+        # Too old to trust, as for the fans: it says nothing of now.
+        stale = app[SUPERVISOR].fans.blind(app[SUPERVISOR].settings)
+        latest = {"time": latest["time"], "temps": latest["temps"], "sensors": measured, "stale": stale}
     data.update(
         version=VERSION,
         sensors=report.to_dict(),
@@ -452,6 +457,28 @@ async def get_archived(request: web.Request) -> web.Response:
 
 
 # ---------------------------
+#   _one_at_a_time
+# ---------------------------
+def _one_at_a_time(handler: Handler) -> Handler:
+    """A handler that changes the settings, or what becomes of a drive: it begins once the one before it has ended.
+
+    Each of them looks, then changes several places one after the other:
+    the settings, the marks of the archived drives, the names, the bays. A
+    drive archived in the seconds that settings took to be saved lost its
+    mark at the end of that: neither monitored nor archived, it was gone
+    from the page, and an hour later its SMART data were deleted.
+    """
+
+    @functools.wraps(handler)
+    async def run(request: web.Request) -> web.StreamResponse:
+        await request.read()  # before its turn: nobody waits for a client that is slow to send
+        async with request.app[CHANGES]:
+            return await handler(request)
+
+    return run
+
+
+# ---------------------------
 #   _drive_change
 # ---------------------------
 async def _drive_change(request: web.Request) -> tuple[str, set[str]] | web.Response:
@@ -504,6 +531,8 @@ async def _drive_answer(request: web.Request, change: Callable[[], Awaitable[Non
         return _json_error(409, "busy")
     except SettingsBroken:
         return _json_error(409, "settings_broken")
+    except SettingsError as err:  # a list that the next start could not read
+        return _json_error(400, "invalid_settings", err.problems)
     except (OSError, sqlite3.Error) as err:  # /config, or history.db (forget_drive, the archive marks)
         _LOGGER.error("Cannot change the monitored drives: %s", err)
         return _json_error(500, "save_failed")
@@ -513,6 +542,7 @@ async def _drive_answer(request: web.Request, change: Callable[[], Awaitable[Non
 # ---------------------------
 #   post_drive_archive
 # ---------------------------
+@_one_at_a_time
 async def post_drive_archive(request: web.Request) -> web.Response:
     """Archive a monitored drive that is gone: no longer read nor alerted on, its SMART data and history kept."""
     found = await _drive_change(request)
@@ -530,7 +560,7 @@ async def post_drive_archive(request: web.Request) -> web.Response:
         # Marked first: the hourly tidy keeps the SMART data of an archived drive.
         await asyncio.to_thread(app[HISTORY].archive, device)
         try:
-            await supervisor.set_monitor_drives(tuple(d for d in supervisor.settings.monitor_drives if d != device))
+            await supervisor.set_monitor_drives(lambda drives: tuple(d for d in drives if d != device))
         except Exception:
             # Still monitored: a mark left would make it monitored and archived at once.
             await asyncio.to_thread(app[HISTORY].unarchive, device)
@@ -542,6 +572,7 @@ async def post_drive_archive(request: web.Request) -> web.Response:
 # ---------------------------
 #   post_drive_restore
 # ---------------------------
+@_one_at_a_time
 async def post_drive_restore(request: web.Request) -> web.Response:
     """Monitor an archived drive again, here or not; its data were kept."""
     found = await _drive_change(request)
@@ -552,20 +583,15 @@ async def post_drive_restore(request: web.Request) -> web.Response:
     supervisor = app[SUPERVISOR]
     if device not in await asyncio.to_thread(app[HISTORY].archived):
         return _json_error(404, "unknown_drive")
-    current = supervisor.settings
-    if device in current.monitor_drives:
+    if device in supervisor.settings.monitor_drives:
         # Monitored already (settings saved before the mark was taken off with them): only the mark goes.
         async def unmark() -> None:
             await asyncio.to_thread(app[HISTORY].unarchive, device)
 
         return await _drive_answer(request, unmark)
-    try:
-        checked = from_dict({**current.to_dict(), "monitor_drives": [*current.monitor_drives, device]})
-    except SettingsError as err:
-        return _json_error(400, "invalid_settings", err.problems)
 
     async def change() -> None:
-        await supervisor.set_monitor_drives(checked.monitor_drives)
+        await supervisor.set_monitor_drives(lambda drives: drives if device in drives else (*drives, device))
         await asyncio.to_thread(app[HISTORY].unarchive, device)
 
     return await _drive_answer(request, change)
@@ -574,6 +600,7 @@ async def post_drive_restore(request: web.Request) -> web.Response:
 # ---------------------------
 #   post_drive_delete
 # ---------------------------
+@_one_at_a_time
 async def post_drive_delete(request: web.Request) -> web.Response:
     """Delete an archived drive, or a monitored one that is gone, with all it left: SMART data, history, label, bay.
 
@@ -593,7 +620,7 @@ async def post_drive_delete(request: web.Request) -> web.Response:
 
     async def change() -> None:
         if monitored:
-            await supervisor.set_monitor_drives(tuple(d for d in supervisor.settings.monitor_drives if d != device))
+            await supervisor.set_monitor_drives(lambda drives: tuple(d for d in drives if d != device))
         gone = await asyncio.to_thread(app[MONITOR].forget_drive, device)
         await asyncio.to_thread(app[LABELS].remove, gone | names)
         await asyncio.to_thread(app[BAYS].clear, gone | names)
@@ -803,6 +830,7 @@ async def get_settings(request: web.Request) -> web.Response:
 # ---------------------------
 #   put_settings
 # ---------------------------
+@_one_at_a_time
 async def put_settings(request: web.Request) -> web.Response:
     """Check, save and apply new settings.
 
@@ -854,6 +882,7 @@ async def get_backup(request: web.Request) -> web.Response:
 # ---------------------------
 #   post_backup
 # ---------------------------
+@_one_at_a_time
 async def post_backup(request: web.Request) -> web.Response:
     """Check a backup, whole, then apply it: the settings, with each fan and sensor where its chip is now, and the names.
 
@@ -908,6 +937,7 @@ async def _unarchive_monitored(app: web.Application) -> None:
 # ---------------------------
 #   delete_settings
 # ---------------------------
+@_one_at_a_time
 async def delete_settings(request: web.Request) -> web.Response:
     """Delete the saved settings and use the environment again."""
     supervisor = request.app[SUPERVISOR]
@@ -1143,7 +1173,8 @@ async def get_metrics(request: web.Request) -> web.Response:
     by_name = {drive.name: drive for drive in drives}
     temps: list[tuple[dict[str, Any], float]] = []
     asleep: list[tuple[dict[str, Any], float]] = []
-    if latest:
+    # Without its time, a temperature that nobody measures any more would be drawn on and on as that of now.
+    if latest and not supervisor.fans.blind(supervisor.settings):
         for name, value in split_sample(latest, count)[0].items():
             kernel = name.split()[0]
             drive = by_name.get(kernel)
@@ -1269,6 +1300,7 @@ def create_app(
     app[BAYS] = bays or Bays(labels.path.parent)
     app[SENSOR_SCAN] = sensor_scan or default_scan
     app[LOAD_MODULES] = load_modules
+    app[CHANGES] = asyncio.Lock()
     # checks: what the startup checks found (checks.py), filled by the lifecycle of __main__.
     app[STATE] = {"sensors": SensorReport(), "checks": []}
     router = app.router

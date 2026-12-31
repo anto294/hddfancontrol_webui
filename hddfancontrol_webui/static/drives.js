@@ -122,8 +122,8 @@ function smartCard(device, data) {
         el(
           "div",
           { class: "actions" },
-          el("button", { type: "button", class: "secondary", text: t("action.archive"), onclick: () => changeDrive("archive", device) }),
-          confirmButton(t("action.delete_drive"), t("action.delete_confirm"), () => changeDrive("delete", device)),
+          el("button", { type: "button", class: "secondary", text: t("action.archive"), onclick: (event) => changeDrive("archive", device, event.target) }),
+          confirmButton(t("action.delete_drive"), t("action.delete_confirm"), (button) => changeDrive("delete", device, button)),
         ),
       );
     }
@@ -373,7 +373,9 @@ async function loadSmart() {
     renderSmart(smart);
     renderArchived(archived);
   } catch (error) {
-    if (error.data !== undefined) alertBanner(errorText(error), "smart"); // without any answer, pollStatus says so
+    state.smartReadings = -1; // renderSmartState asks again at the next status
+    // Without any answer, pollStatus says so.
+    if (error.data !== undefined && state.tab === "smart") alertBanner(errorText(error), "smart");
   }
 }
 
@@ -404,13 +406,16 @@ function confirmButton(text, confirmText, action) {
       return;
     }
     disarm();
-    action();
+    action(button);
   });
   return button;
 }
 
-// action is archive, restore or delete; the answer is the archived drives.
-async function changeDrive(action, device) {
+// action is archive, restore or delete; the answer is the archived drives. It comes after the end of a save that is under
+// way: until then the buttons of the drive are off, or a second tap would be told that there is no such drive.
+async function changeDrive(action, device, button) {
+  const buttons = [...button.parentElement.children];
+  for (const one of buttons) one.disabled = true;
   try {
     await api("POST", `/api/drives/${action}`, { device });
     // The monitored drives changed: the settings form must not save the old list back.
@@ -421,6 +426,8 @@ async function changeDrive(action, device) {
     await loadSmart();
   } catch (error) {
     alertBanner(errorText(error));
+  } finally {
+    for (const one of buttons) one.disabled = false;
   }
 }
 
@@ -435,8 +442,8 @@ function archivedRow(device, data) {
     el(
       "div",
       { class: "actions" },
-      el("button", { type: "button", class: "secondary", text: t("action.restore_drive"), onclick: () => changeDrive("restore", device) }),
-      confirmButton(t("action.delete_drive"), t("action.delete_confirm"), () => changeDrive("delete", device)),
+      el("button", { type: "button", class: "secondary", text: t("action.restore_drive"), onclick: (event) => changeDrive("restore", device, event.target) }),
+      confirmButton(t("action.delete_drive"), t("action.delete_confirm"), (button) => changeDrive("delete", device, button)),
     ),
   );
 }
@@ -477,7 +484,9 @@ function renderSmartState() {
 // The drive of the host behind a stable name, and its temperature entry.
 function bayDrive(id) {
   const drive = state.hardware.drives.find((d) => d.ids.includes(id) || `/dev/${d.name}` === id);
-  const temps = state.status && state.status.latest ? state.status.latest.temps : {};
+  // One that is too old says nothing of now: here there is no room for its time, as the overview has.
+  const latest = state.status && state.status.latest;
+  const temps = latest && !latest.stale ? latest.temps : {};
   const entry = drive ? Object.entries(temps).find(([name]) => name.split(" ")[0] === drive.name) : undefined;
   let temp = entry ? entry[1] : undefined;
   let fromSmart = false;
@@ -799,24 +808,31 @@ async function saveBays() {
   }
 }
 
+// The map that the server keeps. One that cannot be read now is not an empty one, which a save would put in its place:
+// its editor is hidden until it is there, and pollHardware asks again.
 async function loadBays() {
   try {
     state.bays = await api("GET", "/api/bays");
   } catch {
-    state.bays = { rows: 0, cols: 0, slots: [] };
+    state.baysFailed = true;
+    return;
   }
+  $("bay-edit").hidden = false;
   // The last SMART data the server keeps (nothing is read from the drives):
   // the bays show the temperature of drives that are only monitored, and SMART problems.
   if (state.bays.slots.some(Boolean) && !state.smartData) {
     try {
       state.smartData = await api("GET", "/api/smart");
     } catch {
-      // The bays show without it.
+      state.smartReadings = -1; // the bays show without it, until renderSmartState has it
     }
   }
   $("bay-rows").value = state.bays.rows || "";
   $("bay-cols").value = state.bays.cols || "";
   renderBays();
+  // An editor that is open (a drive was deleted) still has the map of before, and would save it.
+  $("bay-editor").replaceChildren();
+  if ($("bay-edit").open) renderBayEditor();
 }
 
 document.addEventListener("DOMContentLoaded", () => {

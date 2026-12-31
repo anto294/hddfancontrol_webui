@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from . import answers
-from .aio import Program, cancel_and_wait, start_program
+from .aio import Program, cancel_and_wait, killed, start_program
 from .const import (
     FAN_CMD_NOOP,
     HDDFANCONTROL_BIN,
@@ -58,6 +58,7 @@ from .settings import (
     Settings,
     SettingsError,
     SettingsStore,
+    from_dict,
     hddfancontrol_args,
     hdidle_args,
     is_chip_path,
@@ -188,17 +189,17 @@ class LogBuffer:
 # ---------------------------
 #   _terminate
 # ---------------------------
-async def _terminate(proc: Program) -> None:
-    """Ask a process to stop, and kill it if it does not in time."""
+async def _terminate(proc: Program) -> bool:
+    """Ask a process to stop, and kill it if it does not in time; return whether it has ended (killed says why it may not)."""
     if proc.returncode is not None:
-        return
+        return True
     proc.terminate()
     try:
         async with asyncio.timeout(STOP_TIMEOUT):
             await proc.wait()
     except TimeoutError:
-        proc.kill()
-        await proc.wait()
+        return await killed(proc)
+    return True
 
 
 # ---------------------------
@@ -318,7 +319,8 @@ class Daemon:
                     self.last_exit = await proc.wait()
                 finally:
                     # Cancelled by stop(): the program must not outlive it.
-                    await asyncio.shield(_terminate(proc))
+                    if not await asyncio.shield(_terminate(proc)):
+                        log("WARNING: it was killed and does not end: it waits for a drive or a disk that does not answer")
                     self.pid = None
                 log(f"Exited with code {self.last_exit}")
                 self.state = STATE_RESTARTING
@@ -823,7 +825,10 @@ class Supervisor:
                 self._ends = 0
                 if not silent or not answer:
                     self._ask_all_at = now + ASK_AGAIN_S
-                    why = "every drive answers" if answer else "no drive answers"
+                    if answer:  # one that could not be asked, for want of a process, is in neither
+                        why = "every drive answers" if answer.issuperset(here) else "every drive that could be asked answers"
+                    else:
+                        why = "no drive answers" if silent else "no drive could be asked"
                     self._log(f"Asked alone, {why}: none is left out. Look at the last words of hddfancontrol")
                     silent = set()
             self._silent = (before - answer) | silent
@@ -1241,9 +1246,9 @@ class Supervisor:
     async def release_fans(self) -> None:
         """Give the fans back at once, before anything else stops: the first thing done at SIGTERM.
 
-        The daemons and the gateway may take up to STOP_TIMEOUT each to
-        stop, and Docker kills the container after its stop grace period:
-        the fans must not wait for them. hddfancontrol only measures
+        The daemons and the gateway may take STOP_TIMEOUT and KILL_WAIT_S
+        each to stop, and Docker kills the container after its stop grace
+        period: the fans must not wait for them. hddfancontrol only measures
         (--fan-cmd /bin/true), so nothing else writes them meanwhile. A PWM
         test is cancelled first (its outputs given back), and manual control
         ends; restore_fan_settings is respected as at any final stop. The
@@ -1347,13 +1352,15 @@ class Supervisor:
             await self._restart()
             return settings
 
-    async def set_monitor_drives(self, drives: tuple[str, ...]) -> None:
+    async def set_monitor_drives(self, change: Callable[[tuple[str, ...]], tuple[str, ...]]) -> None:
         """Save a new list of monitored drives, restarting nothing (a drive archived, restored or deleted).
 
+        change(drives) makes it from the one in force when its turn comes:
+        settings that are being saved just now may have another. Raises
+        SettingsError for a list that from_dict refuses.
         Only the monitor reads monitor_drives (SMART, self-tests, the missing
         drive alert): hddfancontrol and the fans never see it, so they run on.
-        The drives were checked by the caller (from_dict, or a drive taken off
-        the list). Refused once the web UI is stopping, and while
+        Refused once the web UI is stopping, and while
         settings.json is broken (SettingsBroken): the settings in force are
         then the environment's, and saving them would overwrite the file the
         user can still fix.
@@ -1363,7 +1370,8 @@ class Supervisor:
                 raise Busy("The web UI is stopping")
             if self.store.error is not None:
                 raise SettingsBroken("The saved settings cannot be used")
-            settings = replace(self.settings, monitor_drives=drives)
+            drives = list(change(self.settings.monitor_drives))
+            settings = from_dict({**self.settings.to_dict(), "monitor_drives": drives})
             await asyncio.to_thread(self.store.save, settings)
             self.settings, self.source = settings, SOURCE_FILE
 
