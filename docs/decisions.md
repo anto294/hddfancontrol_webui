@@ -418,6 +418,13 @@ monitor makes a life twice as slow, and what alerts are about lasts for hours, w
 follow in seconds. They share the host, its events and the rules of the fan control, which are
 checked in both. (2026-12-31)
 
+**A stop is tried at every turn of the event loop.** (`tests/stop_simulation.py`.) Why: the stop
+that did not end showed in one life of some thousand. It needs a stop while a thread works, and
+none to be had just then. Half of the runs of the random lives now end in the middle of something,
+and still 180 of them did not notice that mistake when it was put back. Here every run ends one
+turn later than the one before, so that nothing is left to chance: the mistake shows in every life
+without threads. (2026-12-31)
+
 **An output whose chip refuses its old mode gets full speed.** Why: `restore()` logged the
 error and left the output in manual mode at its last value, however low, with nobody to
 drive it. A chip can refuse: tried with two chips made by the kernel (`i2c-stub` in a

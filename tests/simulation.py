@@ -159,11 +159,26 @@ class SimulatedLoop(asyncio.SelectorEventLoop):
     def __init__(self, clock: Clock) -> None:
         """Run on this clock."""
         self._steady = clock
+        self._turns = 0
+        self._reached: tuple[int, asyncio.Future[None]] | None = None
         super().__init__(SkippingSelector(clock))
 
     def time(self) -> float:
         """The steady clock of the host."""
         return self._steady.now
+
+    def _run_once(self) -> None:
+        """One turn: whatever is ready goes on up to its next wait."""
+        super()._run_once()  # type: ignore[misc]  # not in the stubs: the only place that every turn comes through
+        self._turns += 1
+        if self._reached is not None and self._turns >= self._reached[0]:
+            self._reached[1].set_result(None)
+            self._reached = None
+
+    async def turns(self, count: int) -> None:
+        """Wait for as many turns, however much time that is: between two of them anything may come in."""
+        self._reached = (self._turns + count, self.create_future())
+        await self._reached[1]
 
 
 # ---------------------------
@@ -1328,6 +1343,8 @@ EVENTS = {
     ),
 }
 _DICE = [event for often, events in EVENTS.items() for event in events for _ in range(often)]
+# Those that end a run.
+ENDS = ("stop", "kill", "reboot")
 # Where a drive that works is heading: just over a maximum of _settings or a ceiling, where a small mistake shows, or more.
 WARM = (43.0, 46.0, 51.0, 56.0, 66.0, 72.0)
 # A PWM test writes by path, as hddfancontrol does: a chip that moves meanwhile is out of the hands of the web UI.
@@ -1475,7 +1492,9 @@ class Life:
             await asyncio.sleep(self.pace * seconds)
             event = self.rng.choice(self.dice)
             self.rules.quiet = self.clock.now
-            if event in ("stop", "kill", "reboot"):
+            if event in ENDS:
+                if self.rng.random() < 0.5:
+                    await self._begin_something()
                 return event
             if self.core.sup.test.running and event in MOVES_CHIPS:
                 continue
@@ -1486,6 +1505,17 @@ class Life:
                 if self.clock.now < self.host.disk_hangs_until:
                     break  # whoever sees it hang does something else meanwhile
         return "stop"
+
+    async def _begin_something(self) -> None:
+        """Another event begins, and the run ends in the middle of it, at any turn of the event loop."""
+        event = self.rng.choice([event for event in self.dice if event not in ENDS])
+        if self.core.sup.test.running and event in MOVES_CHIPS:
+            return
+        self.story.tell(f"* {event}, cut short")
+        self._cut_short = asyncio.create_task(self._do(event))  # kept: the loop alone would hold it weakly
+        loop = asyncio.get_running_loop()
+        assert isinstance(loop, SimulatedLoop)
+        await loop.turns(self.rng.randint(1, 120))
 
     async def _do(self, event: str) -> None:
         """Let an event happen. The web UI may refuse it, or fail for a reason made on purpose."""

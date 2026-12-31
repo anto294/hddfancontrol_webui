@@ -390,6 +390,14 @@ further with new seeds:
 python -m tests.alert_simulation 1000-1200    # some minutes, on every processor
 ```
 
+`tests/stop_simulation.py` stops the same web UI over and over, each time one turn of the event
+loop later (`TURNS`), counted from the moment when a look of the monitor and a round of its SMART
+loop begin. From the stop on all goes well, or no thread can be started, or the disk of `/config`
+does not answer. Why: a stop comes in at an await, every step of the monitor has one, and at a
+random time hardly any is under way. A loop that went on after its stop
+([decisions.md](decisions.md#fan-control)) showed there in one life of some thousand; here it does
+in every one.
+
 ## Hardware support request
 
 Support for hardware we do not own (a fan chip, a server whose fans belong to its BMC)

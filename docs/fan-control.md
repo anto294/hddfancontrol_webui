@@ -365,7 +365,9 @@ temperature log there in half of the lives, and in memory in the others), a
 `settings.json` that cannot be read, threads that cannot be started, an error in the
 control loop, an event loop that stands still, settings saved, also from a page opened
 before a chip moved, sliders, PWM tests, some without an end and some cancelled as they
-begin, SMART self-tests, backups, stops, kills and reboots.
+begin, SMART self-tests, backups, stops, kills and reboots. Half of those that end a run come in
+the middle of something else, at any turn of the event loop (`SimulatedLoop.turns`): the places
+where a stop can come in are the awaits, and at a random time hardly anything is under way.
 
 Every 5 seconds of that clock (`LOOK_PERIOD`) the rules are checked on the files of the
 fans, from what the simulation knows of its host and not from what the code believes:
