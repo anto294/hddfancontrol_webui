@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
+from hddfancontrol_webui import health as health_module
 from hddfancontrol_webui.health import (
+    _AFR_TABLE,
     AGE_AFR_CAP,
+    BAND_LIMITS,
     FLEET_AFR,
     GROWING_RATIO,
     RISK_HIGH,
@@ -51,12 +56,23 @@ def test_failure_rate(key: str, count: int, afr: float | None) -> None:
     assert failure_rate(key, count) == afr
 
 
+def test_every_count_has_the_rate_of_its_bucket() -> None:
+    """From the first count of each bucket to the last, which two may share: that of the lower one, as Scrutiny."""
+    for key, table in _AFR_TABLE.items():
+        ends = [low for low, _, _ in table] + [high for _, high, _ in table]
+        for count in (*ends, *(end + 1 for end in ends)):
+            holds = [rate for low, high, rate in table if low <= count <= high]
+            assert failure_rate(key, count) == (holds[0] if holds else max(rate for _, _, rate in table)), (key, count)
+        assert failure_rate(key, table[0][0]) == table[0][2] and failure_rate(key, table[1][0]) in (table[0][2], table[1][2])
+
+
 def test_attribute_status() -> None:
     """A critical counter fails at 10 %; another warns at 10 % and fails at 20 %."""
     assert attribute_status("pending_sectors", 0.0255) == "ok"
     assert attribute_status("pending_sectors", 0.10) == "failed"
-    assert attribute_status("crc_errors", 0.15) == "warning"
-    assert attribute_status("crc_errors", 0.2088) == "failed"
+    assert attribute_status("crc_errors", 0.10) == attribute_status("crc_errors", 0.15) == "warning"
+    assert attribute_status("crc_errors", 0.20) == attribute_status("crc_errors", 0.2088) == "failed"
+    assert attribute_status("crc_errors", 0.0407) == "ok"
 
 
 def test_growing() -> None:
@@ -85,6 +101,8 @@ def test_relative_risk_and_band() -> None:
     assert relative_risk("crc_errors", 1) == 1.0
     assert relative_risk("power_on_hours", 5) is None
     assert band(FLEET_AFR) == 0 and band(FLEET_AFR * 2) == 1 and band(FLEET_AFR * 9) == 4 and band(0.9) == 6
+    for number, limit in enumerate(BAND_LIMITS):
+        assert band(FLEET_AFR * limit * 0.999) == number and band(FLEET_AFR * limit * 1.001) == number + 1
 
 
 def test_survival() -> None:
@@ -95,6 +113,20 @@ def test_survival() -> None:
     assert survival(1, 10.0, 1) < young
     assert survival(9, 1.0, 1) < young
     assert survival(1, 1.0, 0) == 1.0
+
+
+@pytest.mark.parametrize(
+    ("age", "ratio", "years"), [(0, 1.0, 5), (6, 1.0, 5), (7.5, 3.0, 3), (9, 8.0, 5), (12, 40.0, 1), (2, 1.0, 0.12)]
+)
+def test_survival_goes_by_the_age_that_the_drive_will_have(age: float, ratio: float, years: float) -> None:
+    """The rate of a drive goes on rising with the years to come: the same sum, made here a day at a time."""
+    days = round(years * 365)
+    works = 1.0
+    for day in range(days):
+        rate = min(0.95, age_afr(age + (day + 0.5) * years / days) * ratio)
+        works *= (1 - rate) ** (years / days)
+    assert survival(age, ratio, years) == pytest.approx(works, abs=2e-4)
+    assert math.isclose(survival(age, ratio, years), survival(age, ratio, years, step=0.01), abs_tol=5e-4)
 
 
 def test_healthy_hard_drive() -> None:
@@ -135,6 +167,15 @@ def test_growing_counter_counts_more() -> None:
     assert rising["band"] == band(FLEET_AFR * GROWING_RATIO)
 
 
+def test_the_word_for_each_band(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Green in the first three bands, a warning in the next two, and then a danger: what the page says beside the colour."""
+    said = []
+    for number in range(7):
+        monkeypatch.setattr(health_module, "band", lambda _afr, number=number: number)
+        said.append((assess(HDD, {}, NOW) or {})["risk"])
+    assert said == [RISK_LOW] * 3 + [RISK_MEDIUM] * 2 + [RISK_HIGH] * 2
+
+
 def test_failing_drive() -> None:
     """SMART's own verdict: the last band and "replace soon"."""
     failing = assess({**HDD, "status": "failing"}, {}, NOW)
@@ -153,6 +194,9 @@ def test_nvme_life_from_wear() -> None:
     assert (assess(nvme, trend, NOW) or {})["life"]["years"] == [9.0, 9.0]
     trend = {"percentage_used": [[NOW - 73 * DAY, 6], [NOW, 10]]}  # 20 % a year lately
     assert (assess(nvme, trend, NOW) or {})["life"]["years"] == [4.5, 9.0]
+    for days, before in ((29, 6), (73, 10), (73, 12), (400, 0)):  # too short, no wear, less than before, too long ago
+        trend = {"percentage_used": [[NOW - days * DAY, before], [NOW, 10]]}
+        assert (assess(nvme, trend, NOW) or {})["life"]["years"] == [9.0, 9.0], days
     assert (assess({**nvme, "percentage_used": 0}, {}, NOW) or {})["life"] is None
     assert (assess({**nvme, "percentage_used": 100}, {}, NOW) or {})["life"]["years"] == [0.0, 0.0]
     warned = assess({**nvme, "warnings": ["media_errors"]}, {}, NOW)
