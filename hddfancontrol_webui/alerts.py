@@ -331,7 +331,7 @@ class Alerts:
                 self.active[key]["params"] = params
                 continue
             # New, or of another kind now: a SMART warning that became a failure is told as one.
-            self.active[key] = {"kind": kind, "params": params, "since": now, "sent": now}
+            self.active[key] = {"kind": kind, "params": params, "since": now}
             self._told[key] = (self._uptime(), self._uptime())
             self.raised.append((now, kind))
             self._log("ALERT: " + render("en", f"alert.{kind}", params))
@@ -394,7 +394,6 @@ class Alerts:
             # A reminder of something not urgent waits for the end of the quiet hours.
             if alert["kind"] not in URGENT_KINDS and in_quiet_hours(settings, now):
                 continue
-            alert["sent"] = now
             self._told[key] = (began, up)
             text = render(settings.notify_language, f"alert.{alert['kind']}", alert["params"])
             hours = f"{(up - began) / 3600:.0f}"
