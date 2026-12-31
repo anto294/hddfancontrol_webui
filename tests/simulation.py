@@ -1746,7 +1746,8 @@ class Life:
 
     async def monitored(self, core: Core) -> None:
         """A drive is archived or restored: saved without a restart."""
-        await core.sup.set_monitor_drives(tuple(self.rng.sample(sorted(BY_ID.values()), 2)))
+        drives = tuple(self.rng.sample(sorted(BY_ID.values()), 2))
+        await core.sup.set_monitor_drives(lambda _before: drives)
 
     async def selftest(self, core: Core) -> None:
         """Drives begin a SMART self-test, or end it."""

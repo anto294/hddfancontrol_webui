@@ -32,7 +32,7 @@ from hddfancontrol_webui.labels import Labels
 from hddfancontrol_webui.monitor import Monitor
 from hddfancontrol_webui.notify import NotifyError
 from hddfancontrol_webui.sensors import DetectedChip, SensorReport
-from hddfancontrol_webui.settings import NOTIFY_MASK, Hwmon, SettingsStore
+from hddfancontrol_webui.settings import NOTIFY_MASK, Hwmon, SettingsError, SettingsStore
 from hddfancontrol_webui.supervisor import Busy, LogBuffer, SettingsBroken, Supervisor
 from hddfancontrol_webui.templog import TempLog
 from hddfancontrol_webui.updates import RELEASE_PAGE, UpdateCheck
@@ -1376,7 +1376,7 @@ async def test_drive_changes_never_overwrite_broken_settings(make_client: Client
     assert supervisor.store.path.read_text() == broken
     assert gone in history.smart()
     with pytest.raises(SettingsBroken):
-        await supervisor.set_monitor_drives((DRIVE,))
+        await supervisor.set_monitor_drives(lambda _: (DRIVE,))
     assert supervisor.store.path.read_text() == broken
 
 
@@ -1431,13 +1431,18 @@ async def test_a_drive_is_not_archived_during_a_pwm_test(make_client: ClientMake
     gone = "/dev/disk/by-id/ata-GONE_1"
     client = await make_client()
     assert (await client.put("/api/settings", json={"monitor_drives": [DRIVE, gone]}, headers=FETCH)).status == 200
+    refused: dict[str, tuple[int, Exception]] = {
+        "busy": (409, Busy()),
+        "invalid_settings": (400, SettingsError([{"field": "monitor_drives.1", "code": "invalid_dev_path", "params": {}}])),
+    }
+    for error, (status, reason) in refused.items():
 
-    async def busy(drives: tuple[str, ...]) -> None:
-        raise Busy
+        async def refuses(_change: Any, reason: Exception = reason) -> None:
+            raise reason
 
-    monkeypatch.setattr(client.app[SUPERVISOR], "set_monitor_drives", busy)
-    response = await client.post("/api/drives/archive", json={"device": gone}, headers=FETCH)
-    assert response.status == 409 and (await response.json())["error"] == "busy"
+        monkeypatch.setattr(client.app[SUPERVISOR], "set_monitor_drives", refuses)
+        response = await client.post("/api/drives/archive", json={"device": gone}, headers=FETCH)
+        assert response.status == status and (await response.json())["error"] == error
     assert client.app[MONITOR].history.archived() == {}
 
 

@@ -498,6 +498,8 @@ async def _drive_answer(request: web.Request, change: Callable[[], Awaitable[Non
         return _json_error(409, "busy")
     except SettingsBroken:
         return _json_error(409, "settings_broken")
+    except SettingsError as err:  # a list that the next start could not read
+        return _json_error(400, "invalid_settings", err.problems)
     except (OSError, sqlite3.Error) as err:  # /config, or history.db (forget_drive, the archive marks)
         _LOGGER.error("Cannot change the monitored drives: %s", err)
         return _json_error(500, "save_failed")
@@ -524,7 +526,7 @@ async def post_drive_archive(request: web.Request) -> web.Response:
         # Marked first: the hourly tidy keeps the SMART data of an archived drive.
         await asyncio.to_thread(app[HISTORY].archive, device)
         try:
-            await supervisor.set_monitor_drives(tuple(d for d in supervisor.settings.monitor_drives if d != device))
+            await supervisor.set_monitor_drives(lambda drives: tuple(d for d in drives if d != device))
         except Exception:
             # Still monitored: a mark left would make it monitored and archived at once.
             await asyncio.to_thread(app[HISTORY].unarchive, device)
@@ -546,20 +548,15 @@ async def post_drive_restore(request: web.Request) -> web.Response:
     supervisor = app[SUPERVISOR]
     if device not in await asyncio.to_thread(app[HISTORY].archived):
         return _json_error(404, "unknown_drive")
-    current = supervisor.settings
-    if device in current.monitor_drives:
+    if device in supervisor.settings.monitor_drives:
         # Monitored already (settings saved before the mark was taken off with them): only the mark goes.
         async def unmark() -> None:
             await asyncio.to_thread(app[HISTORY].unarchive, device)
 
         return await _drive_answer(request, unmark)
-    try:
-        checked = from_dict({**current.to_dict(), "monitor_drives": [*current.monitor_drives, device]})
-    except SettingsError as err:
-        return _json_error(400, "invalid_settings", err.problems)
 
     async def change() -> None:
-        await supervisor.set_monitor_drives(checked.monitor_drives)
+        await supervisor.set_monitor_drives(lambda drives: drives if device in drives else (*drives, device))
         await asyncio.to_thread(app[HISTORY].unarchive, device)
 
     return await _drive_answer(request, change)
@@ -587,7 +584,7 @@ async def post_drive_delete(request: web.Request) -> web.Response:
 
     async def change() -> None:
         if monitored:
-            await supervisor.set_monitor_drives(tuple(d for d in supervisor.settings.monitor_drives if d != device))
+            await supervisor.set_monitor_drives(lambda drives: tuple(d for d in drives if d != device))
         gone = await asyncio.to_thread(app[MONITOR].forget_drive, device)
         await asyncio.to_thread(app[LABELS].remove, gone | names)
         await asyncio.to_thread(app[BAYS].clear, gone | names)

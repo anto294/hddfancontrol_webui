@@ -58,6 +58,7 @@ from .settings import (
     Settings,
     SettingsError,
     SettingsStore,
+    from_dict,
     hddfancontrol_args,
     hdidle_args,
     is_chip_path,
@@ -1347,13 +1348,15 @@ class Supervisor:
             await self._restart()
             return settings
 
-    async def set_monitor_drives(self, drives: tuple[str, ...]) -> None:
+    async def set_monitor_drives(self, change: Callable[[tuple[str, ...]], tuple[str, ...]]) -> None:
         """Save a new list of monitored drives, restarting nothing (a drive archived, restored or deleted).
 
+        change(drives) makes it from the one in force when its turn comes:
+        settings that are being saved just now may have another. Raises
+        SettingsError for a list that from_dict refuses.
         Only the monitor reads monitor_drives (SMART, self-tests, the missing
         drive alert): hddfancontrol and the fans never see it, so they run on.
-        The drives were checked by the caller (from_dict, or a drive taken off
-        the list). Refused once the web UI is stopping, and while
+        Refused once the web UI is stopping, and while
         settings.json is broken (SettingsBroken): the settings in force are
         then the environment's, and saving them would overwrite the file the
         user can still fix.
@@ -1363,7 +1366,8 @@ class Supervisor:
                 raise Busy("The web UI is stopping")
             if self.store.error is not None:
                 raise SettingsBroken("The saved settings cannot be used")
-            settings = replace(self.settings, monitor_drives=drives)
+            drives = list(change(self.settings.monitor_drives))
+            settings = from_dict({**self.settings.to_dict(), "monitor_drives": drives})
             await asyncio.to_thread(self.store.save, settings)
             self.settings, self.source = settings, SOURCE_FILE
 

@@ -2330,7 +2330,7 @@ async def test_the_revision_counts_the_changes_of_the_settings(setup: tuple[Supe
     await supervisor.apply(supervisor.settings)
     assert supervisor.revision == first
     await supervisor.apply(replace(supervisor.settings, interval_s=2))
-    await supervisor.set_monitor_drives(("/dev/sdb",))
+    await supervisor.set_monitor_drives(lambda _: ("/dev/sdb",))
     assert supervisor.revision == first + 2
     await supervisor.reset()
     assert supervisor.status()["settings_revision"] == first + 3
@@ -2602,7 +2602,7 @@ async def test_monitored_drives_change_without_a_restart(setup: tuple[Supervisor
     await supervisor.start()
     await wait_for(lambda: "--fan-cmd /bin/true" in read(calls))
     runs = read(calls).count("--fan-cmd")
-    await supervisor.set_monitor_drives(("/dev/sdb",))
+    await supervisor.set_monitor_drives(lambda _: ("/dev/sdb",))
     assert supervisor.settings.monitor_drives == ("/dev/sdb",)
     assert supervisor.store.load()[0].monitor_drives == ("/dev/sdb",)
     await asyncio.sleep(0.2)
@@ -2610,7 +2610,25 @@ async def test_monitored_drives_change_without_a_restart(setup: tuple[Supervisor
     await supervisor.release_fans()
     assert supervisor.logs.since(0)[-1]["text"] == "Stopping: the fans are given back"
     with pytest.raises(Busy):
-        await supervisor.set_monitor_drives(())
+        await supervisor.set_monitor_drives(lambda _: ())
+    await supervisor.stop()
+
+
+async def test_a_drive_is_taken_off_the_list_in_force_when_its_turn_comes(setup: tuple[Supervisor, Path]) -> None:
+    """Archived while new settings were being saved, a drive brought back the list of before, without those just added."""
+    supervisor, _ = setup
+    await supervisor.apply(replace(supervisor.settings, monitor_drives=("/dev/sda", "/dev/sdb")))
+    added = replace(supervisor.settings, monitor_drives=("/dev/sda", "/dev/sdb", "/dev/sdc"))
+    saving = asyncio.create_task(supervisor.apply(added))
+    await asyncio.sleep(0)
+    assert supervisor._lock.locked() and supervisor.settings.monitor_drives == ("/dev/sda", "/dev/sdb")
+    await supervisor.set_monitor_drives(lambda drives: tuple(d for d in drives if d != "/dev/sdb"))
+    await saving
+    assert supervisor.settings.monitor_drives == ("/dev/sda", "/dev/sdc")
+    saved = supervisor.store.path.read_text()
+    with pytest.raises(SettingsError):  # the next start could not read it
+        await supervisor.set_monitor_drives(lambda _: ("/etc/passwd",))
+    assert supervisor.store.path.read_text() == saved
     await supervisor.stop()
 
 
