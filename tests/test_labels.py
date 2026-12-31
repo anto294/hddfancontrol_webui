@@ -26,6 +26,42 @@ def test_set_and_remove(tmp_path: Path) -> None:
     assert json.loads((tmp_path / "labels.json").read_text()) == {DRIVE: "Disco parità"}
 
 
+@pytest.mark.parametrize("broken", ['{"/sys/class/hwmon/hwmon2/pwm1": "Fro', "[1, 2]"])
+def test_a_file_that_cannot_be_read_is_not_written_over(tmp_path: Path, broken: str) -> None:
+    """The web UI starts without the names, and the first one given took the place of all the others."""
+    file = tmp_path / "labels.json"
+    file.write_text(broken)
+    labels = Labels(tmp_path)
+    assert labels.all() == {} and file.read_text() == broken
+    labels.remove({PWM})
+    labels.move({PWM: PWM.replace("2", "3")})
+    with pytest.raises(LabelError):
+        labels.set("/etc/passwd", "x")
+    assert file.read_text() == broken  # nothing was to be written
+    assert labels.set(DRIVE, "Parity") == {DRIVE: "Parity"}
+    labels.set(PWM, "Front")
+    aside = [path for path in tmp_path.iterdir() if path != file]
+    assert [path.read_text() for path in aside] == [broken] and aside[0].name.startswith("labels.json.unreadable-")
+    assert Labels(tmp_path).all() == {DRIVE: "Parity", PWM: "Front"}
+
+
+def test_names_that_can_be_read_later_are_all_there_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A disk that did not give the file just at the start: the next change adds to what is in it."""
+    Labels(tmp_path).update({DRIVE: "Parity", PWM: "Front"})
+    read, fails = Path.read_text, iter([True])
+
+    def failing(path: Path, *args: str, **options: str) -> str:
+        if next(fails, False):
+            raise OSError(5, "Input/output error")
+        return read(path, *args, **options)
+
+    monkeypatch.setattr(Path, "read_text", failing)
+    labels = Labels(tmp_path)
+    assert labels.all() == {}
+    assert labels.set(PWM, "Back") == {DRIVE: "Parity", PWM: "Back"}
+    assert Labels(tmp_path).all() == {DRIVE: "Parity", PWM: "Back"} and len(list(tmp_path.iterdir())) == 1
+
+
 def test_several_at_once_or_none(tmp_path: Path) -> None:
     """update() stores every label or, when one is refused, none; check() only looks."""
     labels = Labels(tmp_path)

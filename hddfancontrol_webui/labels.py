@@ -8,6 +8,7 @@ change at the next boot; a fan by its PWM file.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import threading
@@ -17,7 +18,7 @@ from collections.abc import Set as AbstractSet
 from pathlib import Path
 
 from .settings import is_dev_path, is_sys_path
-from .storage import write_atomic
+from .storage import set_aside, write_atomic
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -49,15 +50,37 @@ class Labels:
         self.path = config_dir / LABELS_FILE
         self._lock = threading.Lock()
         self._labels: dict[str, str] = {}
+        # Whether there is a file that could not be read: no change may simply write over it (_save).
+        self._unread = False
+        try:
+            self._labels = self._read()
+        except Exception as err:  # unreadable, not UTF-8, nested too deep: never a failed start
+            _LOGGER.error("Cannot read %s, starting without labels: %r", self.path, err)
+            self._unread = True
+
+    def _read(self) -> dict[str, str]:
+        """The labels of the file; none without one. Raises whatever keeps it from being read. Blocking."""
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            return
-        except Exception as err:  # unreadable, not UTF-8, nested too deep: never a failed start
-            _LOGGER.error("Cannot read %s, starting without labels: %r", self.path, err)
-            return
-        if isinstance(data, dict):
-            self._labels = {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)}
+            return {}
+        if not isinstance(data, dict):
+            raise ValueError("no names in it")
+        return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)}
+
+    def _ready(self) -> None:
+        """Before a change: the labels that the start could not read, if they can be read now. The lock is held. Blocking."""
+        if self._unread:
+            with contextlib.suppress(Exception):  # still not: _save sets the file aside
+                self._labels, self._unread = self._read(), False
+
+    def _save(self, labels: dict[str, str]) -> None:
+        """Write the labels, then put them in place; a file that cannot be read is kept under another name. The lock is held."""
+        if self._unread:
+            _LOGGER.warning("%s could not be read: it is kept as %s", self.path, set_aside(self.path))
+            self._unread = False
+        write_atomic(self.path, json.dumps(labels, indent=2, ensure_ascii=False) + "\n")
+        self._labels = labels
 
     def all(self) -> dict[str, str]:
         """Return every label. Never waits for a change that is being written: it puts another dict in place when it is done."""
@@ -70,21 +93,18 @@ class Labels:
         the other would overwrite the second with the first.
         """
         with self._lock:
+            self._ready()
             moved = {new: self._labels[old] for old, new in moves.items() if old in self._labels and old != new}
             if not moved:
                 return
-            labels = {path: label for path, label in self._labels.items() if path not in moves} | moved
-            write_atomic(self.path, json.dumps(labels, indent=2, ensure_ascii=False) + "\n")
-            self._labels = labels
+            self._save({path: label for path, label in self._labels.items() if path not in moves} | moved)
 
     def remove(self, keys: AbstractSet[str]) -> None:
         """Remove the labels of these keys (a drive deleted with its names). Blocking."""
         with self._lock:
-            if not keys & self._labels.keys():
-                return
-            labels = {key: label for key, label in self._labels.items() if key not in keys}
-            write_atomic(self.path, json.dumps(labels, indent=2, ensure_ascii=False) + "\n")
-            self._labels = labels
+            self._ready()
+            if keys & self._labels.keys():
+                self._save({key: label for key, label in self._labels.items() if key not in keys})
 
     def set(self, key: str, label: str) -> dict[str, str]:
         """Set the label of a drive or a fan; an empty label removes it. Return every label."""
@@ -93,10 +113,9 @@ class Labels:
     def update(self, changes: Mapping[str, str]) -> dict[str, str]:
         """Set these labels at once, or none when one of them cannot be stored; an empty one is removed. Return every label."""
         with self._lock:
-            labels = self._changed(changes)
-            write_atomic(self.path, json.dumps(labels, indent=2, ensure_ascii=False) + "\n")
-            self._labels = labels
-            return dict(labels)
+            self._ready()
+            self._save(self._changed(changes))
+            return dict(self._labels)
 
     def check(self, changes: Mapping[str, str]) -> None:
         """Raise LabelError when update() would refuse these labels; nothing is stored."""

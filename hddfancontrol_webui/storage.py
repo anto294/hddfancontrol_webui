@@ -17,6 +17,7 @@ import queue
 import stat
 import tempfile
 import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import Future
 from pathlib import Path
@@ -60,6 +61,21 @@ def write_atomic(path: Path, text: str) -> None:
             os.fsync(folder)
         finally:
             os.close(folder)
+
+
+# ---------------------------
+#   set_aside
+# ---------------------------
+def set_aside(path: Path) -> str:
+    """Give a file that could not be read another name, before a new one takes its place; return that name. Raises OSError.
+
+    Somebody may still save what is in it: a mistake of whoever edited it,
+    or a disk that did not give it just then.
+    """
+    aside = path.with_name(f"{path.name}.unreadable-{time.strftime('%Y%m%d-%H%M%S')}")
+    with contextlib.suppress(FileNotFoundError):  # gone since: there is nothing to keep
+        os.replace(path, aside)
+    return aside.name
 
 
 # ---------------------------

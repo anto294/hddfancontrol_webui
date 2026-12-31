@@ -36,6 +36,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **The bay map is safe from a page that could not read it.** When the web UI did not answer for a
   moment just as its page was opened, the map looked empty, and saved from there it was. And the
   data of a SMART reading that did not reach the page are asked for again.
+- **Names and bays that could not be read at the start are not lost.** With a `labels.json` or
+  `bays.json` that is damaged, or that the disk did not give, the web UI starts without them, and
+  the first change wrote over the file. Now it is kept under another name, or read again.
 - **Archiving, restoring or deleting a drive while settings are being saved** no longer brings the
   list of monitored drives back to the one of before.
 - **No drive keeps the others from their SMART self-tests.** An answer of one that the web UI does

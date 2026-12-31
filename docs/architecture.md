@@ -96,7 +96,7 @@ cut never leaves an empty file. The core runs with umask 077.
 | Path | Owner | What |
 | --- | --- | --- |
 | `settings.json` | core | The settings; wins over the environment |
-| `labels.json`, `bays.json` | core | Names of drives and fans, the bay map |
+| `labels.json`, `bays.json` | core | Names of drives and fans, the bay map. One that cannot be read at the start is kept as `….unreadable-<time>` when a change needs a new one (`set_aside`) |
 | `pwm-state.json` | core | The original mode of each PWM output and its chip, with the boot id |
 | `history.db` | core | SQLite (WAL): samples, SMART summaries, alert notes, `meta` |
 | `templog/` | hddfancontrol | Its temperature log, only on a host that has no place in memory for it ([Measuring](fan-control.md#measuring)) |
