@@ -977,6 +977,47 @@ async def test_what_has_run_is_known_without_a_thread_to_save_it(
     monitor.history.close()
 
 
+async def test_a_smart_reading_that_fails_is_tried_again_in_a_minute(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With a weekly schedule one moment without a thread cost a week, while the log said that it was tried again."""
+    failing, looks, done = {"gone": True}, {"left": 5}, []
+
+    async def reader(device: str) -> dict[str, Any]:
+        done.append(looks["left"])
+        return {"status": "ok"}
+
+    async def next_look(_: float) -> None:
+        looks["left"] -= 1
+        failing["gone"] = looks["left"] == 4
+        if not looks["left"]:
+            raise asyncio.CancelledError
+
+    settings = from_dict({"drives": [DRIVE], "monitor_drives": [DRIVE], "smart_schedule": "0 0 1 1 *"})
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, settings, reader)
+    gone = monitor.gone
+
+    def fails(devices: Any) -> set[str]:
+        if failing["gone"]:
+            raise RuntimeError("can't start new thread")
+        return gone(devices)
+
+    monitor.gone = fails  # type: ignore[method-assign]
+    monkeypatch.setattr(monitor_module.asyncio, "sleep", next_look)
+    with pytest.raises(asyncio.CancelledError):
+        await monitor._smart_loop()
+    assert done == [3]  # at the second look, and then not before its next run
+    # One that is new, too.
+    monitor.history.forget_smart(set())
+    monitor._smart_known, failing["gone"] = None, True
+    with pytest.raises(RuntimeError):
+        await monitor.read_new_drives()
+    failing["gone"] = False
+    await monitor.read_new_drives()
+    assert len(done) == 2
+    monitor.history.close()
+
+
 async def test_what_has_run_does_not_run_again_on_a_full_disk(
     tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

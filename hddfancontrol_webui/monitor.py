@@ -1015,9 +1015,9 @@ class Monitor:
         known = await asyncio.to_thread(self.smart)
         new = [device for device in monitored if device not in known and device not in self._introduced]
         if new:
-            self._introduced.update(new)
             async with self._smart_lock:
                 await self._read_drives(new, time.time())
+            self._introduced.update(new)
 
     def gone(self, devices: Iterable[str]) -> set[str]:
         """Those of these drives that are not on the host. None without any drive listed: /dev is not readable then. Blocking."""
@@ -1168,6 +1168,6 @@ class Monitor:
             try:
                 await self.refresh_smart()
                 self._worked("SMART refresh")
-            except Exception as err:  # the loop must outlive any error
+                last = now
+            except Exception as err:  # the loop must outlive any error; the next run may be a week away: again in a minute
                 self._failed("SMART refresh", err)
-            last = now

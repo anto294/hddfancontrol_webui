@@ -91,6 +91,9 @@ extra sensor and one for the speed of its fan, which is only a command that does
 `smart.py` runs `smartctl --json=o -a -l scttemp -n standby` on each monitored drive
 (`monitor_drives`, which can differ from the drives that drive the fans) at the runs
 of `smart_schedule` (every 6 hours by default), and on demand from the **Drives** tab.
+One drive that fails keeps none of the others from being read. A reading that fails as a
+whole (no thread for it, in a container at its limit) is tried again after a minute: its
+next run may be a week away.
 
 On demand, `POST /api/smart` answers 202 at once and the reading goes on in the
 background (`Monitor.refresh_smart_soon`; a reading under way is not started twice).
