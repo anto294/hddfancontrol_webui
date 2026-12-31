@@ -411,7 +411,8 @@ class AlertRules(Rules):
         self._waiting: dict[int, Asked] = {}  # the messages that did not arrive yet, by their place among those asked for
         self._stuck = self.now  # when the oldest one was asked for that waited for the server as it last did not work
         self._asked = 0  # how many of those asked for were looked at
-        self._read = {device: reading for device, reading in self._read.items() if reading.kept}
+        # A reading that came after the last look at the run before may have been saved or not: nothing is known then.
+        self._read = {device: old for device, old in self._read.items() if old.kept and not self._newer(device, old)}
 
     def look(self) -> None:
         """Check every rule now."""
@@ -455,14 +456,19 @@ class AlertRules(Rules):
             if (expression := getattr(self.sup.settings, name)) and parse(expression).matches(stamp):
                 self._runs.append(Run(name, stamp, self.now))
 
+    def _newer(self, device: str, noted: Reading | None) -> bool:
+        """Whether a drive said something after what is noted; one that sleeps says nothing new, but that it answers."""
+        at, status = self.world.readings[device]
+        if status == "standby" and (noted is None or noted.status != "error"):
+            return False
+        return noted is None or noted.at < at
+
     def _note_readings(self) -> None:
-        """Note what the monitored drives said of themselves; one that sleeps says nothing new, but that it answers."""
+        """Note what the monitored drives said of themselves."""
         monitored = self.sup.settings.monitor_drives
         unsaved = max(self.host.config_full_until, self.host.disk_hangs_until)
         for device, (at, status) in self.world.readings.items():
-            before = self._read.get(device)
-            says = status != "standby" or (before is not None and before.status == "error")
-            if says and self.now - at <= LOOK_PERIOD and (before is None or before.at < at):
+            if self.now - at <= LOOK_PERIOD and self._newer(device, self._read.get(device)):
                 self._read[device] = Reading(at, status, unsaved < at)
                 if at < self.host.threads_fail_until:
                     del self._read[device]  # it may be lost, without a thread to keep it
