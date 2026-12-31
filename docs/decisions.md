@@ -1164,6 +1164,16 @@ the login page after the right password, without a word, for as long as that coo
 name over HTTPS has the prefix `__Host-`: no other host of the same domain can set it.
 (2026-12-26)
 
+**The session is looked at again when the turn of a request comes.** The checks and the changes
+of the login run one at a time, and each request showed its session before it joined the queue.
+One that waited behind a new password, or behind a reset of the login, had its session ended by
+that and went on all the same: a token could be made, or the two-factor login turned on, just
+after the owner had thrown everybody out. It took some milliseconds of bad luck and, for the
+token, the password too, but "every session ends" is a promise. The access token is deleted in
+the same queue now: beside one that is being made, the file of the new one could stay, and
+count after a restart. Found by sending every pair of 30 requests about the login at once, the
+second at every step of the first. (2027-01-01)
+
 **The self-signed certificate lasts ten years** (`CERT_DAYS`). Why: with each new one every
 browser warns again. Apple wants 825 days at most, but its systems do not check that of a
 certificate that the user has trusted, and of any other they add it to the reasons of a warning

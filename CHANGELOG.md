@@ -33,6 +33,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **Setting the clock** no longer sends every active alert again at once, as one that had lasted for
   years, nor ends a login: a host without a battery for its clock sets it some seconds after the
   start. And a message that waited while the host slept now says when it was written.
+- **A new password, or a reset of the login, ends what waits too.** A request of another session
+  that was in the queue behind it at that very moment, to make an access token or to turn the
+  two-factor login on, went on after its session had ended.
 - **Settings saved just as a summary is made** no longer lose it, with an error in the log.
 - **With `LEAVE_OUT_DEAD_DRIVES=true`, a drive that works is not taken for dead** when
   hddfancontrol, which could not start for another reason, can again just while the drives are

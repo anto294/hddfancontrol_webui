@@ -176,7 +176,10 @@ never be removed: an installation must not go back to "open for setup".
 
 Every change of the login (`_proven`) needs a session, the current password and, with the
 two-factor login on, a code: a session may be stolen, or left open on somebody's desk. No
-program can make one, with a password or with the token (`_session_only`).
+program can make one, with a password or with the token (`_session_only`). The changes come one
+at a time (`PASSWORD_CHECKS`), and the session has to be open still when the turn of each comes
+(`_still_open`, [why](decisions.md#security)): what waits behind a new password, which ends every
+session, is refused.
 
 ### The two-factor login
 

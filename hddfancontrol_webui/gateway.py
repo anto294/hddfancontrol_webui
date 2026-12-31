@@ -496,6 +496,8 @@ LISTENING: web.AppKey[str] = web.AppKey("listening", str)
 # On a request that a trusted proxy passed on: the address of its client, and that of the proxy.
 CLIENT: web.RequestKey[str] = web.RequestKey("client", str)
 PROXY: web.RequestKey[str] = web.RequestKey("proxy", str)
+# Whether the request is worth something only while its session is open (_session_only).
+NEEDS_SESSION: web.RequestKey[bool] = web.RequestKey("needs_session", bool)
 # What a proxy adds to the requests that it passes on. X-Forwarded-For is the one with the address of the client.
 PROXY_HEADERS = ("X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host", "X-Real-IP", "Forwarded")
 
@@ -722,7 +724,8 @@ async def _password_work(request: web.Request, address: str, func: Callable[...,
     A client has at most one check waiting or running: a burst of parallel
     guesses would otherwise all pass the limit before the first failure is
     counted. The limit is checked again once it is this check's turn.
-    Raises TooManyAttempts for both.
+    Raises TooManyAttempts for both, and web.HTTPException when the session
+    that the request needs has ended meanwhile (_still_open).
     """
     logins = request.app[LOGINS]
     if not logins.begin(address):
@@ -736,6 +739,7 @@ async def _password_work(request: web.Request, address: str, func: Callable[...,
         async with request.app[PASSWORD_CHECKS]:
             if logins.blocked(address):
                 raise TooManyAttempts()
+            _still_open(request)
             return await asyncio.to_thread(func, *args)
     finally:
         logins.end(address)
@@ -1387,11 +1391,25 @@ def _session_only(handler: Handler) -> Handler:
     """A handler for a session alone: no program with a password or a token changes how people log in."""
 
     async def checked(request: web.Request) -> web.StreamResponse:
-        if not _logged_in(request):
-            return json_error(401, "unauthorized")
+        request[NEEDS_SESSION] = True
+        _still_open(request)
         return await handler(request)
 
     return checked
+
+
+# ---------------------------
+#   _still_open
+# ---------------------------
+def _still_open(request: web.Request) -> None:
+    """Raise the 401 of a request that needs a session (_session_only) and has none, or none any more.
+
+    A change of the password and a reset of the login end every session. One
+    whose request was waiting for its turn just then, behind that very
+    change, could still have a token made, or the two-factor login turned on.
+    """
+    if request.get(NEEDS_SESSION) and not _logged_in(request):
+        raise _refusal(401, "unauthorized")
 
 
 # ---------------------------
@@ -1478,9 +1496,11 @@ async def post_token(request: web.Request) -> web.Response:
 #   delete_token
 # ---------------------------
 async def delete_token(request: web.Request) -> web.Response:
-    """Drop the access token."""
+    """Drop the access token. Not while one is being made (post_token): the new file could stay, and count after a restart."""
     try:
-        await asyncio.to_thread(request.app[TOKEN].remove)
+        async with request.app[PASSWORD_CHECKS]:
+            _still_open(request)
+            await asyncio.to_thread(request.app[TOKEN].remove)
     except OSError as err:
         _LOGGER.error("Cannot delete the access token: %s", err)
         return json_error(500, "save_failed")

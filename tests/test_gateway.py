@@ -27,13 +27,15 @@ from multidict import CIMultiDict
 from hddfancontrol_webui import auth as auth_module
 from hddfancontrol_webui import gateway as gateway_module
 from hddfancontrol_webui import twofactor
-from hddfancontrol_webui.auth import AuthStore
+from hddfancontrol_webui.auth import PLAIN_COOKIE, AuthStore
 from hddfancontrol_webui.const import HEADER_CLIENT, HEADER_PROGRAM, HEADER_USER, LOGIN_CODE
 from hddfancontrol_webui.gateway import (
     AUTH,
     LOGINS,
     PASSWORD_CHECKS,
     SETUP,
+    TOKEN,
+    TWO_FACTOR,
     LoginLimiter,
     ResetCode,
     allowed,
@@ -1054,6 +1056,39 @@ async def test_a_new_first_setup_forgets_the_second_step(make_gateway: GatewayMa
     assert state["two_factor"]["enabled"] is False
     client.session.cookie_jar.clear()
     await said(client.post("/api/login", json=GOOD, headers=FETCH))
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("PUT", "/api/auth", {"username": "thief", "password": "another-password", "current": GOOD["password"]}),
+        ("POST", "/api/auth/token", {"current": GOOD["password"]}),
+        ("DELETE", "/api/auth/token", None),
+        ("POST", "/api/auth/two-factor", {"current": GOOD["password"]}),
+        ("PUT", "/api/auth/two-factor", {"code": ""}),  # that of the app
+    ],
+)
+async def test_what_waits_behind_the_end_of_its_session_changes_nothing(
+    make_gateway: GatewayMaker, phone: Phone, method: str, path: str, body: dict[str, str] | None
+) -> None:
+    """A new password or a reset ends every session: a request that was waiting for its turn just then went on all the same."""
+    client = (await make_gateway()).client
+    assert client.app is not None
+    auth, second, token = client.app[AUTH], client.app[TWO_FACTOR], client.app[TOKEN]
+    auth.set_credentials(GOOD["username"], GOOD["password"], "")
+    given, phone.secret = token.make(), second.begin()
+    if body and "code" in body:
+        body = {"code": phone.code()}
+    session = {"Cookie": f"{PLAIN_COOKIE}={auth.new_session()}", **FETCH}
+    async with client.app[PASSWORD_CHECKS]:
+        change = asyncio.create_task(client.request(method, path, json=body, headers=session))
+        await asyncio.sleep(0.1)
+        assert not change.done()  # not even to delete the token while another one may be made
+        auth.end_all_sessions()
+    assert await said(change, 401) == "unauthorized"
+    assert auth.check(**GOOD) and token.check(f"Bearer {given}") and not second.enabled
+    session["Cookie"] = f"{PLAIN_COOKIE}={auth.new_session()}"
+    assert (await client.request(method, path, json=body, headers=session)).status == 200  # with an open one all is well
 
 
 async def test_wrong_current_password_counts_as_a_wrong_login(
