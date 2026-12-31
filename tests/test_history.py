@@ -385,31 +385,45 @@ def samples_of(history: History) -> dict[tuple[str, str], int]:
     return {(kind, name): count for kind, name, count in history._db.execute(query)}
 
 
-@pytest.mark.parametrize("seed", range(12))
-def test_a_damaged_page_costs_only_what_it_held(tmp_path: Path, seed: int, caplog: pytest.LogCaptureFixture) -> None:
-    """With one the charts and the purge failed for good. What can be read goes on in a new database, and all works again."""
-    path, chance = tmp_path / "history.db", random.Random(seed)
-    before = a_history(path)
-    page = chance.randrange(2, path.stat().st_size // 4096)  # not the first two: without them it is no database at all
-    with path.open("r+b") as file:
-        file.seek(page * 4096)
-        file.write(chance.randbytes(4096) if seed % 2 else bytes(4096))
-    history, now = History(path), int(time.time())
-    for _ in range(2):  # whatever comes upon it first; then the next look of the monitor
-        history.record(now, [("temp", "/dev/disk/by-id/wwn-0", 50.0)])
-        history.flush()
-        assert len(history.query(24 * 4, now=now)["series"]) >= 1 and len(history.smart()) >= 1 and history.notes()
-        history.purge(30, now=now)
-    after = samples_of(history)
-    # A page holds up to a day of a series here: that of another table costs no sample, one between the pages a little more.
-    lost = {name: count - after.get(name, 0) for name, count in before.items() if count - after.get(name, 0) > 1}
-    assert len(lost) <= 1 and sum(lost.values()) <= 600, lost
-    assert history.behind is False and history.get_meta("aside") is None
-    charts = {series["name"]: series["points"] for series in history.query(1, now=now)["series"]}
-    assert charts["/dev/disk/by-id/wwn-0"][-1][1] == 50.0
-    asides = [file.name for file in tmp_path.iterdir() if ".corrupt-" in file.name]
-    assert len(asides) == caplog.text.count("set aside as") <= 1  # none when nothing had to read that page
-    history.close()
+def test_a_damaged_page_costs_only_what_it_held(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """With one the charts and the purge failed for good. What can be read goes on in a new database, and all works again.
+
+    Every page is damaged in turn, but the first, without which there is no
+    database at all: what each of them holds depends on the version of SQLite.
+    """
+    whole, chance, now = tmp_path / "whole.db", random.Random(1), int(time.time())
+    before = a_history(whole)
+    with contextlib.closing(sqlite3.connect(whole)) as db:
+        root = {name: page for name, page in db.execute("SELECT name, rootpage FROM sqlite_master")}
+    for page in range(2, whole.stat().st_size // 4096 + 1):
+        folder = tmp_path / str(page)
+        folder.mkdir()
+        shutil.copy(whole, folder / "history.db")
+        with (folder / "history.db").open("r+b") as file:
+            file.seek((page - 1) * 4096)
+            file.write(chance.randbytes(4096) if page % 2 else bytes(4096))
+        caplog.clear()
+        history = History(folder / "history.db")
+        for _ in range(2):  # whatever comes upon it first, which may be the one that reads; then the next look of the monitor
+            history.record(now, [("temp", "/dev/disk/by-id/wwn-0", 50.0)])
+            history.flush()
+            history.query(24 * 4, now=now)
+            smart, notes = len(history.smart()), len(history.notes())
+            history.purge(30, now=now)
+        after = samples_of(history)
+        lost = {name: count - after.get(name, 0) for name, count in before.items() if count - after.get(name, 0) > 1}
+        if page == root["samples"]:  # the top of their tree: SQLite finds no other way to them
+            assert set(lost) == set(before)
+        else:  # a page holds up to a day of a series here, or the end of one and the beginning of the next
+            assert len(lost) <= 2 and sum(lost.values()) <= 600, (page, lost)
+        # The next reading brings the SMART data again; an alert taken note of shows once more.
+        assert smart == (0 if page == root["smart"] else 8) and notes == (0 if page == root["alert_notes"] else 8), page
+        assert history.behind is False and history.get_meta("aside") is None
+        charts = {series["name"]: series["points"] for series in history.query(1, now=now)["series"]}
+        assert charts["/dev/disk/by-id/wwn-0"][-1][1] == 50.0
+        asides = [file.name for file in folder.iterdir() if ".corrupt-" in file.name]
+        assert len(asides) == caplog.text.count("set aside as") <= 1  # none when nothing had to read that page
+        history.close()
 
 
 def test_a_few_changed_bytes_do_no_harm(tmp_path: Path) -> None:

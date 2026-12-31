@@ -789,14 +789,16 @@ the trial, the file opened, and then every chart that reached that page failed, 
 purge with it, for good: the answer was to delete the file by hand, with all of the history. Now
 it is set aside and what can be read goes on in a new one. In 630 trials with damage at random
 places one page cost 0.3 % of the samples as a rule and 4 % at most, and everything worked
-again; of a file that was cut short little is left, unless only its end is missing. Rejected:
-`VACUUM` and `REINDEX`, which stop at the first page that they cannot read; the `.recover` of
-the program `sqlite3`, which finds a little more but is not in Python, and would be one more
-program to carry; `PRAGMA integrity_check` at each start, which reads the whole file, 600 MB for
-a year. The new file takes the notes on the alerts at once, or those that were hidden would come
-back at that start, and the samples later, because the fans must not wait for them. SQLite does
-not see a few bytes that changed within a page: what cannot be a sample is left out, and a drive
-whose SMART data makes no sense is read again. (2026-12-27)
+again; of a file that was cut short little is left, unless only its end is missing. A page that
+only leads to others costs more: in a month of 12 series, 17 of 6,800 pages cost two to four
+weeks of one series or of two, and one costs every sample. Rejected: `VACUUM` and `REINDEX`,
+which stop at the first page that they cannot read; the `.recover` of the program `sqlite3`,
+which finds what such a page led to as well, but is not in Python, and would be one more program
+to carry; `PRAGMA integrity_check` at each start, which reads the whole file, 600 MB for a year.
+The new file takes the notes on the alerts at once, or those that were hidden would come back at
+that start, and the samples later, because the fans must not wait for them. SQLite does not see
+a few bytes that changed within a page: what cannot be a sample is left out, and a drive whose
+SMART data makes no sense is read again. (2026-12-27)
 
 **A SMART reading counts also when it cannot be saved.** It is kept in memory until the
 next one. Why: the alerts and the page went by `history.db` alone. With a full `/config`

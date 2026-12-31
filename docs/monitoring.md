@@ -59,9 +59,11 @@ sense in a page, or the disk cannot read it, which is what ZFS and Btrfs say of 
 wrong checksum) has the database mended (`_mend`). The file is set aside as above, a new one
 goes on at once with the small tables, among them the notes on the alerts, and the next `flush`
 brings the samples, as far as they can be read (`_take_over`): past a damaged page it goes on a
-little later, then twice as far each time. A damaged page costs a few hours of one series. The
-samples of a year take a minute or so, more on a slow disk, during which the page says that the
-history cannot be read; a stop in the middle is made up for by the next run (`ASIDE_KEY` in
+little later, then twice as far each time. A damaged page costs a few hours of one series, or of
+the two that it holds; one of the few pages that only lead to others costs the weeks that it
+leads to, and the top one of these every sample ([how many](decisions.md#data)).
+The samples of a year take a minute or so, more on a slow disk, during which the page says that
+the history cannot be read; a stop in the middle is made up for by the next run (`ASIDE_KEY` in
 `meta`). Not more than once a day (`MEND_PAUSE_S`), since each time leaves a copy, and not
 without room for one: then the history stays as it is, with the error in the log.
 
