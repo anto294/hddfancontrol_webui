@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import errno
+import itertools
+import random
 import shutil
 import socket
 import ssl
@@ -419,6 +421,60 @@ async def test_every_request_must_come_in_time(monkeypatch: pytest.MonkeyPatch) 
     writer.close()
     await listener.close()
     await server.shutdown()
+
+
+def test_requests_are_told_apart_wherever_they_are_cut() -> None:
+    """The time that a client has begins and ends with each request, however the network cuts them."""
+    chance = random.Random(1)
+
+    def request() -> bytes:
+        body = chance.randbytes(chance.choice((0, 1, 3, 40)))
+        kind = chance.choice(("no body", "its length", "chunks"))
+        if kind == "no body":
+            return b"GET / HTTP/1.1\r\nHost: x\r\n\r\n"
+        if kind == "its length":
+            return b"POST / HTTP/1.1\r\nContent-Length: %d\r\n\r\n" % len(body) + body
+        chunks = b""
+        while body:
+            size = chance.randint(1, len(body))
+            chunks += b"%x%b\r\n%b\r\n" % (size, chance.choice((b"", b";ext=1", b" ")), body[:size])
+            body = body[size:]
+        trailers = chance.choice((b"", b"A: b\r\n", b"A: b\r\nC: d\r\n"))
+        return b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n" + chunks + b"0\r\n" + trailers + b"\r\n"
+
+    for _ in range(500):
+        requests = [request() for _ in range(chance.randint(1, 4))]
+        ends = set(itertools.accumulate(map(len, requests)))
+        stream, watch, given, events = b"".join(requests), tls._RequestWatch(), 0, []
+        while given < len(stream):
+            size = chance.choice((1, 2, 3, 7, 50, 1000))
+            events += watch.feed(stream[given : given + size])
+            given = min(given + size, len(stream))
+            assert watch.busy is (given not in ends) and not watch.off, (stream, given)
+        assert events == [True, False] * len(requests)
+
+
+async def test_nothing_is_left_of_a_listener_that_was_closed() -> None:
+    """Neither the port, which the next start needs, nor a connection that has said nothing yet."""
+    listener = DualListener(web.Server(lambda request: web.Response()), "127.0.0.1", 0, None)
+    await listener.start()
+    port = listener.port
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    for _ in range(500):
+        if listener.open_connections():
+            break
+        await asyncio.sleep(0.01)
+    assert listener.open_connections() == 1
+    await listener.close()
+    with contextlib.suppress(ConnectionResetError):
+        assert await asyncio.wait_for(reader.read(), 5) == b""
+    writer.close()
+    assert listener.open_connections() == 0 and not listener._pending
+    with pytest.raises(ConnectionRefusedError):
+        await asyncio.open_connection("127.0.0.1", port)
+    again = DualListener(web.Server(lambda request: web.Response()), "127.0.0.1", port, None)
+    await again.start()
+    await again.close()
 
 
 def test_request_watch_framing() -> None:

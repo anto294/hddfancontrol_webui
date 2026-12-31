@@ -94,11 +94,12 @@ def test_what_was_dropped_is_told(monkeypatch: pytest.MonkeyPatch) -> None:
     while echo._queue.full():
         time.sleep(0.001)
     echo.put(lambda: "next")
+    echo.put(lambda: "after")
     writer = echo._writer
     assert writer is not None and writer.daemon  # one that hangs does not keep the process from ending
     echo.close()
-    assert stderr.getvalue() == "next (5 earlier lines were not echoed: stderr was too slow)\n"
-    assert stderr.flushed == 1 and not writer.is_alive()
+    assert stderr.getvalue() == "next (5 earlier lines were not echoed: stderr was too slow)\nafter\n"  # told once
+    assert stderr.flushed == 2 and not writer.is_alive()
 
 
 def test_no_thread_to_write_with(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

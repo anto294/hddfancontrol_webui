@@ -40,6 +40,18 @@ def test_drives_in_the_order_of_the_kernel(tmp_path: Path) -> None:
     assert [drive.name for drive in Hardware(tmp_path / "dev", tmp_path / "sys").drives()] == names
 
 
+def test_the_name_with_the_model_comes_first(tmp_path: Path) -> None:
+    """It is the one that the page shows and that the settings keep, whatever the alphabet says of it."""
+    by_id = tmp_path / "dev/disk/by-id"
+    by_id.mkdir(parents=True)
+    (tmp_path / "dev/nvme0n1").touch()
+    names = ["nvme-eui.0025385b", "nvme-nvme.144d-53", "nvme-samsung_980_S64", "nvme-samsung_980_S64_1"]
+    for name in names:
+        (by_id / name).symlink_to("../../nvme0n1")
+    drive = Hardware(tmp_path / "dev", tmp_path / "sys").drives()[0]
+    assert [path.rsplit("/", 1)[-1] for path in drive.ids] == [*names[2:], *names[:2]]
+
+
 def test_hwmons(fake_sys: Path, fake_dev: Path) -> None:
     """PWM outputs with their fan speed, temperatures in °C, natural order."""
     hardware = Hardware(fake_dev, fake_sys)
@@ -255,6 +267,17 @@ def test_cpu(fake_sys: Path, fake_dev: Path, tmp_path: Path) -> None:
     assert (bad.total, bad.load) == (None, [])
 
 
+def test_a_host_with_a_processor_chip(fake_sys: Path, fake_dev: Path) -> None:
+    """Its temperature is that of the package, from the chips read just now or from those that the caller has."""
+    package = fake_sys / "class/hwmon/hwmon6"
+    package.mkdir()
+    for name, text in {"name": "coretemp", "temp1_input": "52000", "temp1_label": "Package id 0"}.items():
+        (package / name).write_text(text + "\n")
+    hardware = Hardware(fake_dev, fake_sys)
+    for cpu in (hardware.cpu(), hardware.cpu(hardware.hwmons())):
+        assert (cpu.temp, cpu.temp_path) == (52.0, "/sys/class/hwmon/hwmon6/temp1_input")
+
+
 def test_cpu_temperature() -> None:
     """The package input of each processor chip, the hottest of them; Tdie before Tctl."""
 
@@ -293,8 +316,16 @@ def test_report(fake_sys: Path, fake_dev: Path, tmp_path: Path) -> None:
     proc = tmp_path / "proc"
     proc.mkdir()
     (proc / "modules").write_text("nct6775 45056 0 - Live 0x0\nzfs 6000000 1 - Live 0x0\nipmi_si 90000 0 - Live 0x0\n")
+    (fake_sys / "class/hwmon/hwmon5").write_text("a chip whose files cannot be listed\n")
     report = Hardware(fake_dev, fake_sys, proc).report()
     assert "SECRET" not in report
+    chips = [
+        "hwmon2 nct6798: fan1_input pwm1 pwm2 temp1_input temp2_input",
+        "hwmon5 : ",
+        "hwmon10 acpitz: temp1_input",
+    ]
+    assert "\n".join(["== hwmon", *chips, "== modules"]) in report
+    assert "== drives\nnvme0n1 nvme Samsung 980\nsda - ST4000VN006\n== bmc" in report
     assert "sys_vendor: Dell Inc.\nproduct_name: PowerEdge R730xd\nboard_vendor: \n" in report
     assert "== modules\nnct6775 ipmi_si\n" in report
     assert "pwm1" in report and "== drives\n" in report and report.endswith("== bmc\nno /dev/ipmi0")
@@ -336,6 +367,10 @@ def test_read_rules(tmp_path: Path) -> None:
     assert _read(tmp_path) is None
     sample.write_text(" -42 \n")
     assert _read_int(sample) == -42
+    handles = len(os.listdir("/proc/self/fd"))
+    for _ in range(100):  # the monitor reads some hundreds every minute
+        _read(sample)
+    assert len(os.listdir("/proc/self/fd")) == handles
     sample.write_text("n/a\n")
     assert _read_int(sample) is None
     sample.write_text("")
