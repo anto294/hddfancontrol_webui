@@ -124,6 +124,7 @@ class Clock:
         self.base = datetime(2026, 1, 1, tzinfo=UTC).timestamp()  # the time of day when now was 0
         self.skew = 0.0
         self.changed = 0.0  # when the skew last did
+        self.slept = 0.0  # how long the host has slept, in all: the steady clock stands still then
 
     def wall(self) -> float:
         """The time of day, in seconds since 1970."""
@@ -1600,7 +1601,9 @@ class Life:
 
     async def suspend(self, _core: Core) -> None:
         """The host sleeps: no program notices, but the clock on the wall goes on, and the BIOS sets the chips up again."""
-        self.clock.skew += self.rng.choice((600, 3600, 8 * 3600))
+        asleep = self.rng.choice((600, 3600, 8 * 3600))
+        self.clock.skew += asleep
+        self.clock.slept += asleep
         self.clock.changed = self.clock.now
         self.host.asleep.clear()  # the drives spin up with it
         for output in OWN:

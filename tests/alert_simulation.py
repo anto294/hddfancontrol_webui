@@ -322,6 +322,7 @@ class AlertCore(Core):
             world.send,
             self.history,
             clock.wall,
+            lambda: clock.now + clock.slept,
             lambda: clock.now,
         )
         self.monitor = Monitor(

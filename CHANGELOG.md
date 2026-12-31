@@ -26,6 +26,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   web UI forgot the test then, and the drive could be spun down in the middle of it, which ends it.
 - **The web UI always stops when it is told to.** An error of the alerts at that very moment kept it
   waiting until Docker killed it. The fans had their own control back by then.
+- **Setting the clock** no longer sends every active alert again at once, as one that had lasted for
+  years: a host without a battery for its clock sets it some seconds after the start. And a
+  message that waited while the host slept now says when it was written.
 - **Settings saved just as a summary is made** no longer lose it, with an error in the log.
 - **The label with the version of the Docker image is whole.** `docker inspect` showed `0.19` for
   0.19.0 and for 0.19.1 alike (`org.opencontainers.image.version`); from this release on it shows

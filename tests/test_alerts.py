@@ -10,6 +10,7 @@ import socket
 import sqlite3
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1112,13 +1113,13 @@ async def test_notes_on_alerts(tmp_path: Path) -> None:
     assert {a["key"]: a["acknowledged"] for a in alerts.status()} == {"smart:a": False, "hot:sda": True}
     assert alerts.ack("smart:a")
 
-    uptime = {"now": 1000.0}
-    again = Alerts(lambda: settings, lambda _: None, store=store, uptime=lambda: uptime["now"])
+    awake = {"now": 1000.0}
+    again = Alerts(lambda: settings, lambda _: None, store=store, awake=lambda: awake["now"])
     assert set(again.acks) == {"smart:a", "hot:sda"}
     worse = {**smart, "counts": {"crc_errors": 6}}
     await again.update({"smart:a": ("smart_warning", worse)})
     assert again.status()[0]["acknowledged"] is False  # one more CRC error: shown again
-    uptime["now"] += NOTE_GRACE_S
+    awake["now"] += NOTE_GRACE_S
     await again.update({"smart:a": ("smart_warning", worse)})
     assert "hot:sda" not in again.acks and "hot:sda" not in store.notes()  # the hot alert ended while it was off
     again.unack("smart:a")
@@ -1141,15 +1142,22 @@ async def test_a_restart_keeps_the_notes(tmp_path: Path) -> None:
     await first.update({**wear, **hot})
     assert first.ack("wear:p") and first.ack("hot:sda")
 
-    uptime = {"now": 0.0}
-    again = Alerts(lambda: settings, lambda _: None, store=store, uptime=lambda: uptime["now"])
+    awake, slept = {"now": 0.0}, 8 * 3600.0  # the host goes to sleep right after the start: nobody looks meanwhile
+    clocks: dict[str, Callable[[], float]] = {
+        "uptime": lambda: awake["now"] + (slept if awake["now"] else 0),
+        "awake": lambda: awake["now"],
+    }
+    again = Alerts(lambda: settings, lambda _: None, store=store, **clocks)
     await again.update({})
     assert set(store.notes()) == {"wear:p", "hot:sda"}  # a second restart right away keeps them too
-    uptime["now"] = 30.0
+    awake["now"] = 10.0
+    await again.update({})
+    assert set(store.notes()) == {"wear:p", "hot:sda"}
+    awake["now"] = 30.0
     await again.update({**wear, **hot})
     assert all(a["acknowledged"] for a in again.status())
     # Once back, the note ends with its alert as always, also before the end of the wait.
-    uptime["now"] = 60.0
+    awake["now"] = 60.0
     await again.update(wear)
     assert set(again.acks) == set(store.notes()) == {"wear:p"}
     await again.update({**wear, **hot})
@@ -1177,14 +1185,14 @@ async def test_notes_are_read_as_soon_as_they_can_be(tmp_path: Path) -> None:
 
     aside = path.rename(tmp_path / "aside")
     path.mkdir()
-    store, uptime = History(path), {"now": 0.0}
-    again = Alerts(lambda: settings, lambda _: None, store=store, clock=lambda: 2000.0, uptime=lambda: uptime["now"])
+    store, awake = History(path), {"now": 0.0}
+    again = Alerts(lambda: settings, lambda _: None, store=store, clock=lambda: 2000.0, awake=lambda: awake["now"])
     await again.update({**wear, **worse})
     assert [alert["acknowledged"] for alert in again.status()] == [False, False]
     again.acks["smart:a"] = again.signature("smart:a", *worse["smart:a"])  # noted, though it could not be saved
     path.rmdir()
     aside.rename(path)
-    uptime["now"] = 5000.0
+    awake["now"] = 5000.0
     await again.update({**wear, **worse})
     assert [alert["acknowledged"] for alert in again.status()] == [True, True]
     assert set(again.acks) == {"wear:p", "smart:a", "gone"}
@@ -1193,7 +1201,7 @@ async def test_notes_are_read_as_soon_as_they_can_be(tmp_path: Path) -> None:
         (2000.0, "smart_warning"),
     ]
     assert json.loads(store.get_meta(RAISED_KEY) or "") == [[ts, kind] for ts, kind in again.raised]
-    uptime["now"] += NOTE_GRACE_S
+    awake["now"] += NOTE_GRACE_S
     await again.update({**wear, **worse})
     assert set(again.acks) == set(store.notes()) == {"wear:p", "smart:a"}
     store.close()
@@ -1326,7 +1334,7 @@ async def test_reminders_and_quiet_hours() -> None:
         sent.append((text, urgent))
 
     settings = Settings(notify_url="https://x.example/", notify_repeat_h=2, notify_quiet="* 22-23,0-6 * * *")
-    alerts = Alerts(lambda: settings, lambda _: None, sender, clock=lambda: clock["now"])
+    alerts = Alerts(lambda: settings, lambda _: None, sender, clock=lambda: clock["now"], uptime=lambda: clock["now"])
     hot = {"hot:sda": ("drive_hot", {"drive": "sda", "temp": "51", "max": "50"})}
     stalled = {"stalled:p": ("fan_stalled", {"fan": "Back", "percent": "60"})}
     await alerts.update({**hot, **stalled})
@@ -1355,6 +1363,37 @@ async def test_reminders_and_quiet_hours() -> None:
     await alerts.stop()
 
 
+async def test_a_clock_that_is_set_reminds_of_nothing() -> None:
+    """A host without a battery for its clock starts years behind: set right, it told every alert again, on for 55556 hours."""
+    sent: list[str] = []
+    clock = {"now": 1_600_000_000.0, "up": 40.0}
+
+    async def sender(url: str, fmt: str, text: str, urgent: bool) -> None:
+        sent.append(text)
+
+    settings = Settings(notify_url="https://x.example/", notify_repeat_h=1)
+    alerts = Alerts(lambda: settings, lambda _: None, sender, clock=lambda: clock["now"], uptime=lambda: clock["up"])
+    hot = {"hot:sda": ("drive_hot", {"drive": "sda", "temp": "51", "max": "50"})}
+
+    async def look(set_by: float, later: float) -> int:
+        clock["now"] += set_by + later
+        clock["up"] += later
+        await alerts.update(hot)
+        await alerts.flush()
+        return len(sent)
+
+    assert await look(0, 0) == 1 and await look(2e8, 30) == 1 and await look(-3600, 3500) == 1
+    assert await look(0, 70) == 2 and sent[1].startswith("Still going on after 1 h: sda")
+    assert await look(0, 3600) == 3 and sent[2].startswith("Still going on after 2 h: sda")
+    await alerts.stop()
+
+
+def test_the_clock_of_the_alerts_goes_on_while_the_host_sleeps() -> None:
+    """time.monotonic stops then: a message that waited over a night would be sent as one of a minute before."""
+    assert alerts_module.since_boot() >= time.monotonic() - 1
+    assert Alerts(lambda: Settings(), lambda _: None)._uptime is alerts_module.since_boot
+
+
 async def test_a_reminder_that_is_not_urgent_waits_for_the_morning() -> None:
     """In the quiet hours only what is urgent is said again. What was held is no urgent message, and neither is a summary."""
     sent: list[tuple[str, bool]] = []
@@ -1364,7 +1403,7 @@ async def test_a_reminder_that_is_not_urgent_waits_for_the_morning() -> None:
         sent.append((text, urgent))
 
     settings = Settings(notify_url="https://x.example/", notify_repeat_h=2, notify_quiet="* 22-23,0-6 * * *")
-    alerts = Alerts(lambda: settings, lambda _: None, sender, clock=lambda: clock["now"])
+    alerts = Alerts(lambda: settings, lambda _: None, sender, clock=lambda: clock["now"], uptime=lambda: clock["now"])
     hot = {"hot:sda": ("drive_hot", {"drive": "sda", "temp": "51", "max": "50"})}
     slower = {"wear:p": ("fan_wear", {"fan": "Back", "percent": "20"})}
 

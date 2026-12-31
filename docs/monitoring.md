@@ -256,9 +256,9 @@ gets worse. The name of a drive known by its by-id path is left out too: it can 
 kernel name (`sda`), which can change at every boot. The hot alert is kept under the
 by-id path for the same reason, so a note never passes to another drive that took the
 letter. A note ends with its alert. After a restart the notes wait `NOTE_GRACE_S`
-(600 s) for their alert to come back, because the first look does not know yet of a hot
-drive (there is no sample) or of fan wear (checked just after); an alert that does not
-come back in that time is over, and so is its note.
+(600 s, but for those that the host sleeps) for their alert to come back, because the
+first look does not know yet of a hot drive (there is no sample) or of fan wear (checked
+just after); an alert that does not come back in that time is over, and so is its note.
 
 ## Notifications
 
@@ -303,7 +303,8 @@ networks (`10/8`, `192.168/16`, `fc00::/7`…) stay allowed.
   otherwise. The messages held in a night, or a summary of many drives, can be longer, above
   all in the languages whose letters take two or three bytes.
 - **Reminders:** an alert that is still active is sent again every `notify_repeat_h` hours, unless
-  someone took note of it.
+  someone took note of it. The hours, like the age of a message, are those of a clock that nobody
+  sets and that goes on while the host sleeps (`since_boot`).
 - **Restart:** the alerts that are on are sent again at a start, because the list of
   alerts is not kept, only the notes are. One taken note of, and no worse, is sent again
   only when its kind is urgent (the kinds below).

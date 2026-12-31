@@ -198,6 +198,14 @@ def in_quiet_hours(settings: Settings, now: float) -> bool:
 
 
 # ---------------------------
+#   since_boot
+# ---------------------------
+def since_boot() -> float:
+    """The seconds since the host started, those that it slept too: a clock that nobody sets. time.monotonic stops with the host."""
+    return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
+# ---------------------------
 #   Alerts
 # ---------------------------
 class Alerts:
@@ -210,12 +218,15 @@ class Alerts:
         sender: Sender = send,
         store: History | None = None,
         clock: Callable[[], float] = time.time,
-        uptime: Callable[[], float] = time.monotonic,
+        uptime: Callable[[], float] = since_boot,
+        awake: Callable[[], float] = time.monotonic,
     ) -> None:
         """Read the address and language from settings(), log with log, send with sender.
 
         With store, the notes taken survive a restart in its database.
-        uptime times NOTE_GRACE_S: the clock can jump just after a boot.
+        uptime times the reminders and the age of a message: clock can jump,
+        as just after a boot. awake times NOTE_GRACE_S: it stands still
+        while the host sleeps, when no alert can come back.
         The texts are read now: an alert is raised on the event loop, which
         controls the fans, maybe because the disk that holds them, with the
         image of the container, does not answer any more.
@@ -228,12 +239,15 @@ class Alerts:
         self._send = sender
         self._store = store
         self.active: dict[str, dict[str, Any]] = {}
+        # When each of them started, and when it was last sent, on the clock of uptime.
+        self._told: dict[str, tuple[float, float]] = {}
         # key -> signature of the alert when it was taken note of.
         self.acks: dict[str, str] = {}
         # The notes of the run before whose alert did not come back yet: kept until NOTE_GRACE_S after they were read.
         self._waiting: set[str] = set()
         self._uptime = uptime
-        self._recalled = uptime()
+        self._awake = awake
+        self._recalled = awake()
         self._queue: asyncio.Queue[Message] = asyncio.Queue(QUEUE_SIZE)
         self._worker: asyncio.Task[None] | None = None
         # Set when a message that could not be delivered may work now: another one came, or the address changed.
@@ -287,7 +301,7 @@ class Alerts:
     def _recall(self, notes: dict[str, str], raised: list[tuple[float, str]]) -> None:
         """Count what _saved read, at the start or as soon as the store can be read; what this run knows better stays."""
         self._unread = False
-        self._recalled = self._uptime()
+        self._recalled = self._awake()
         self._waiting |= notes.keys() - self.acks.keys()
         for key, signature in notes.items():
             self.acks.setdefault(key, signature)
@@ -326,6 +340,7 @@ class Alerts:
                 continue
             # New, or of another kind now: a SMART warning that became a failure is told as one.
             self.active[key] = {"kind": kind, "params": params, "since": now, "sent": now}
+            self._told[key] = (self._uptime(), self._uptime())
             self.raised.append((now, kind))
             self._log("ALERT: " + render("en", f"alert.{kind}", params))
             # Its note is from the run before: the user knows. What is urgent goes out all the same: the
@@ -335,7 +350,7 @@ class Alerts:
         # A note lasts while the alert does: the next time it starts, it shows again.
         # One of the run before waits for its alert first: a restart does not end it.
         self._waiting -= conditions.keys()
-        if self._uptime() - self._recalled >= NOTE_GRACE_S:
+        if self._awake() - self._recalled >= NOTE_GRACE_S:
             self._waiting.clear()
         dropped = [k for k in self.acks if k not in conditions and k not in self._waiting]
         for key in dropped:
@@ -344,6 +359,7 @@ class Alerts:
             await self._keep(partial(self._store.delete_notes, dropped))
         for key in [k for k in self.active if k not in conditions]:
             alert = self.active.pop(key)
+            self._told.pop(key, None)
             self._log("Over: " + render("en", f"alert.{alert['kind']}", alert["params"]))
             text = render(settings.notify_language, f"alert.{alert['kind']}", alert["params"])
             self._notify(settings, alert["kind"], render(settings.notify_language, "alert.over", {"text": text}), urgent=False)
@@ -376,17 +392,20 @@ class Alerts:
         """
         if settings.notify_repeat_h <= 0 or self._undelivered:
             return
+        up = self._uptime()  # not now: once a wrong clock was set right, everything would have lasted for years
         for key, alert in self.active.items():
             if self.acks.get(key) == self.signature(key, alert["kind"], alert["params"]):
                 continue
-            if now - alert["sent"] < settings.notify_repeat_h * 3600:
+            began, told = self._told[key]
+            if up - told < settings.notify_repeat_h * 3600:
                 continue
             # A reminder of something not urgent waits for the end of the quiet hours.
             if alert["kind"] not in URGENT_KINDS and in_quiet_hours(settings, now):
                 continue
             alert["sent"] = now
+            self._told[key] = (began, up)
             text = render(settings.notify_language, f"alert.{alert['kind']}", alert["params"])
-            hours = f"{(now - alert['since']) / 3600:.0f}"
+            hours = f"{(up - began) / 3600:.0f}"
             self._notify(
                 settings,
                 alert["kind"],
