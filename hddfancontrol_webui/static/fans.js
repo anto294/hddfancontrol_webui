@@ -11,12 +11,12 @@ function renderFansState() {
   const status = state.status;
   if (!status) return;
   const button = $("manual-toggle");
-  button.textContent = status.manual ? t("action.leave_manual") : t("action.enter_manual");
+  setText(button, status.manual ? t("action.leave_manual") : t("action.enter_manual"));
   button.className = status.manual ? "danger" : "";
   button.disabled = status.pwm_test.running || status.read_only;
   $("manual-safety").hidden = !status.fans.safety;
   const reason = status.fans.safety_reason;
-  $("manual-safety").textContent = reason === "stale" ? t("fans.safety_stale") : reason === "error" ? t("fans.safety_error") : t("fans.safety");
+  setText($("manual-safety"), reason === "stale" ? t("fans.safety_stale") : reason === "error" ? t("fans.safety_error") : t("fans.safety"));
   for (const line of document.querySelectorAll("#fan-list .fan-line")) {
     line.querySelector("input[type=range]").disabled = !status.manual || status.fans.safety;
     showSlider(line);
@@ -128,18 +128,18 @@ function renderFans() {
       const range = line.querySelector("input[type=range]");
       if (!state.dragging.has(pwm.path) && document.activeElement !== range && pwm.value !== null) {
         range.value = pwm.value;
-        line.querySelector(".pct").textContent = fmtPct(pwm.value);
+        setText(line.querySelector(".pct"), fmtPct(pwm.value));
       }
       range.disabled = !manual || (state.status && state.status.fans.safety);
       line.querySelector(".bar").replaceWith(bar(pwm.value === null ? 0 : pwm.value / 255, "fan"));
       showSlider(line);
-      line.querySelector(".rpm").textContent = fmtRpm(pwm.rpm);
+      setText(line.querySelector(".rpm"), fmtRpm(pwm.rpm));
       // Another page may have changed its name, or the chip of another fan have taken this number. What is typed stays.
       const name = line.querySelector(".label-input");
       const label = state.labels[pwm.path] || "";
       if (name.defaultValue !== label && name !== document.activeElement) name.defaultValue = name.value = label;
       const badge = line.querySelector(".badge");
-      badge.textContent = configured.has(pwm.path) ? t("fans.configured") : "";
+      setText(badge, configured.has(pwm.path) ? t("fans.configured") : "");
       badge.hidden = !configured.has(pwm.path);
       (fanInUse(pwm, configured) ? main : rest).push({ pwm, line });
     }
@@ -149,7 +149,7 @@ function renderFans() {
     placeLines(group.querySelector(".fan-rest"), rest.map((item) => item.line));
     const others = group.querySelector(".fan-others");
     others.hidden = rest.length === 0;
-    others.querySelector("summary").textContent = t("fans.others", { count: rest.length });
+    setText(others.querySelector("summary"), t("fans.others", { count: rest.length }));
   }
   if (!list.children.length) list.replaceChildren(el("p", { class: "muted", text: t("banner.no_pwm") }));
 }
@@ -188,17 +188,17 @@ function renderPwmTest() {
   $("pwmtest-start").disabled = test.running || state.status.read_only;
   $("pwmtest-cancel").disabled = !test.running;
   $("pwmtest-results-card").hidden = !test.paths.length; // no test since the start
-  const table = $("pwmtest-results");
-  table.replaceChildren(headRow(t("fans.output"), t("pwmtest.status"), t("settings.start"), t("settings.stop")));
+  const rows = [headRow(t("fans.output"), t("pwmtest.status"), t("settings.start"), t("settings.stop"))];
   for (const path of test.paths) {
     const result = test.results[path] || { status: "pending" };
     const status = t(`pwmtest.${result.status}`) + (result.error ? ` (${result.error})` : "") + (test.current === path ? " …" : "");
-    table.append(row(pwmLabel(path), status, String(result.start ?? "–"), String(result.stop ?? "–")));
+    rows.push(row(pwmLabel(path), status, String(result.start ?? "–"), String(result.stop ?? "–")));
   }
+  putNodes($("pwmtest-results"), rows);
   $("pwmtest-use").disabled = !Object.values(test.results).some((r) => r.status === "done");
   const stopped = $("pwmtest-stopped");
   stopped.hidden = !test.stopped_by;
-  stopped.textContent = test.stopped_by ? t(`pwmtest.stopped_${test.stopped_by}`) : "";
+  setText(stopped, test.stopped_by ? t(`pwmtest.stopped_${test.stopped_by}`) : "");
 }
 
 async function startPwmTest() {

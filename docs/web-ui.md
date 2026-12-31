@@ -70,10 +70,10 @@ The footer shows the running version and, when `status.update` names a newer rel
   the alerts come first.
 - **What did not change is not drawn again.** `renderBanners` works the banners out anew at
   every poll, every 3 seconds, and `putNodes` changes only those that differ; the overview
-  and the list of the PWM test do the same with their lines, and `setText` with a text. An
-  alert put there anew would be read out by a screen reader each time, its button would lose
-  the focus of the keyboard, its text could not be copied, and the icon of a fan would begin
-  to turn again.
+  and the PWM test do the same with their lines, and `setText` with every text that a poll
+  writes. An alert put there anew would be read out by a screen reader each time, its button
+  would lose the focus of the keyboard, its text could not be copied, and the icon of a fan
+  would begin to turn again.
 - **An error has a place of its own.** The banners are those of the status: anything else
   among them is gone at the next poll, right after many actions too. The error of an
   action goes above them, in `#errors` (`alertBanner`), and stays for 20 seconds

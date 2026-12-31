@@ -69,6 +69,8 @@ class PageNode {
     this.parentElement = null;
   }
   contains(node) { return node === this || this.children.some((child) => child.contains(node)); }
+  get said() { return [this.tagName, this.className, this.attributes, this.dataset, this.childNodes.map((node) => node.said ?? node)]; }
+  isEqualNode(node) { return JSON.stringify(this.said) === JSON.stringify(node.said); }
   static key(name) { return name.slice(5).replace(/-./g, (part) => part[1].toUpperCase()); }
   setAttribute(name, value) {
     if (name.startsWith("data-")) this.dataset[PageNode.key(name)] = value;
@@ -1328,6 +1330,46 @@ const come = async (data) => {
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_a_poll_writes_only_what_changed() -> None:
+    """The version, the speed of a fan or the results of a PWM test, written again every few seconds, could not be copied."""
+    program = page_source() + """
+globalThis.renderBays = () => {};
+for (const name of ["hottest", "drives", "fans"]) $(`stat-${name}`).append(el("span", { class: "stat-value" }));
+const within = (node) => [node, ...node.children.flatMap(within)];
+const pwm = { path: "/sys/class/hwmon/hwmon2/pwm1", value: 100, rpm: 900 };
+state.hardware = { drives: [], hwmons: [{ hwmon: "hwmon2", name: "nct6798", temps: [], pwms: [pwm] }] };
+state.settings = { drive_temp_min: 35, drive_temp_max: 50, pwms: [{ path: pwm.path }], drives: [], monitor_drives: [], drive_limits: {} };
+const test = { running: false, paths: [pwm.path], results: { [pwm.path]: { status: "done", start: 90, stop: 70 } }, current: null, stopped_by: "" };
+state.status = {
+  version: "0.20.0", update: { version: "0.21.0", url: "" }, mode: "running", control_mode: "curve", manual: false, read_only: false, pwm_test: test,
+  daemons: {}, fans: { mode: "curve", auto: { speed: null, speeds: {} }, safety: false, safety_reason: "" },
+  latest: { time: "2026-12-31T20:45:00+00:00", temps: { "sda X": 41 }, sensors: [], stale: false },
+};
+const poll = () => {
+  renderHeader();
+  renderOverview();
+  renderFans();
+  renderFansState();
+  renderPwmTest();
+  const nodes = Object.values(byId).flatMap(within).filter((node) => !node.className.startsWith("bar") && node.tagName !== "RECT");
+  return [nodes, nodes.reduce((count, node) => count + node.written, 0)];
+};
+const texts = ["mode", "version", "update-link", "latest-time", "pwmtest-results"].map((id) => { poll(); return $(id).textContent; });
+const [nodes, written] = poll();
+const [again, now] = poll();
+const same = nodes.length === again.length && again.every((node, index) => node === nodes[index]);
+pwm.rpm = 910;
+state.status.version = "edge-1";
+process.stdout.write(JSON.stringify([texts, same, now - written, poll()[1] - now]));
+"""
+    texts, same, again, changed = run_node(program)
+    en = json.loads((STATIC / "i18n" / "en.json").read_text(encoding="utf-8"))
+    assert texts[:3] == [en["mode.running"], "v0.20.0", en["footer.update"].replace("{version}", "v0.21.0")]
+    assert "2026" in texts[3] and "90" in texts[4]
+    assert (same, again) == (True, 0) and changed == 3  # the version, and the speed on two tabs
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_the_editor_of_the_bays_follows_the_map() -> None:
     """Left open, it had the map of before another page changed it, and would save that. What was changed in it stays."""
     program = page_source() + """
@@ -1741,7 +1783,8 @@ process.stdout.write(JSON.stringify(out));
 @pytest.mark.skipif(NODE is None, reason="needs node")
 def test_a_slider_is_there_only_while_it_can_be_moved() -> None:
     """In manual control, and not while the web UI has the fans at full speed for safety; otherwise a bar shows the speed."""
-    program = function_source("fans.js", "renderFansState") + function_source("fans.js", "showSlider") + """
+    names = (("app.js", "setText"), ("fans.js", "renderFansState"), ("fans.js", "showSlider"))
+    program = "".join(function_source(script, name) for script, name in names) + """
 const range = { disabled: false, hidden: false };
 const bar = { toggleAttribute: (name, on) => { bar[name] = on; } };
 const line = { querySelector: (selector) => (selector === ".bar" ? bar : range) };
@@ -1775,9 +1818,10 @@ process.stdout.write(JSON.stringify(out));
 @pytest.mark.skipif(NODE is None, reason="needs node")
 def test_the_results_of_a_pwm_test_show_once_there_are_some() -> None:
     """Before the first test there is no empty table, with a button that does nothing."""
-    program = function_source("fans.js", "renderPwmTest") + """
+    program = function_source("app.js", "setText") + function_source("fans.js", "renderPwmTest") + """
 const nodes = {};
-globalThis.$ = (id) => (nodes[id] ||= { replaceChildren: () => {}, append: () => {} });
+globalThis.$ = (id) => (nodes[id] ||= {});
+globalThis.putNodes = () => {};
 globalThis.t = globalThis.pwmLabel = (text) => text;
 globalThis.headRow = globalThis.row = () => ({});
 const none = { running: false, paths: [], results: {}, current: null, stopped_by: "" };

@@ -564,7 +564,7 @@ function renderOverview() {
   const values = [];
   let asleep = 0;
   if (status.latest) {
-    $("latest-time").textContent = t("overview.measured", { time: fmtTime(status.latest.time) });
+    setText($("latest-time"), t("overview.measured", { time: fmtTime(status.latest.time) }));
     const low = state.settings ? state.settings.drive_temp_min : 30;
     const high = state.settings ? state.settings.drive_temp_max : 50;
     // The bar runs from 10 degrees under the minimum to 5 over the maximum.
@@ -584,7 +584,7 @@ function renderOverview() {
     }
     (status.latest.sensors || []).forEach(([name, value], index) => temps.push(sensorLine(index, name, value)));
   } else {
-    $("latest-time").textContent = t("overview.no_temps");
+    setText($("latest-time"), t("overview.no_temps"));
   }
   putNodes($("drive-temps"), temps);
   // The tiles have no time: a sample that is too old says nothing in them.
@@ -707,16 +707,17 @@ function renderHeader() {
   const status = state.status;
   if (!status) return;
   const pill = $("mode");
-  pill.textContent = pill.title = t(`mode.${status.mode}`);  // cut on a narrow page
+  setText(pill, t(`mode.${status.mode}`));
+  pill.title = t(`mode.${status.mode}`);  // cut on a narrow page
   pill.dataset.mode = status.mode;
   // Releases are numbers (0.3.0); "dev" and "edge-<commit>" are shown as they are.
-  $("version").textContent = /^\d/.test(status.version) ? `v${status.version}` : status.version;
+  setText($("version"), /^\d/.test(status.version) ? `v${status.version}` : status.version);
   // A newer release (updates.py): its link is built by the server from the tag.
   const update = status.update;
   $("update").hidden = !update;
   if (update) {
     const link = $("update-link");
-    link.textContent = t("footer.update", { version: `v${update.version}` });
+    setText(link, t("footer.update", { version: `v${update.version}` }));
     link.href = update.url;
   }
 }
