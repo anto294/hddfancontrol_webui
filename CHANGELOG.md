@@ -19,6 +19,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- **A notification that could not be sent arrives soon after its server is back.** Every new alert
+  put the next try off, and made the pause before it longer: after a few of them, a server that had
+  been away for some minutes could get all the messages half an hour later, the urgent ones too.
 - **A long self-test goes on when its drive is taken out of the monitored ones and put back.** The
   web UI forgot the test then, and the drive could be spun down in the middle of it, which ends it.
 - **The label with the version of the Docker image is whole.** `docker inspect` showed `0.19` for

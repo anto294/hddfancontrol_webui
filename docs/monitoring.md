@@ -288,7 +288,8 @@ networks (`10/8`, `192.168/16`, `fc00::/7`…) stay allowed.
   what Cloudflare says when the server behind it is not there: `_LATER`), is tried again
   after `RETRY_S` (15 s), then after twice as long each time up to `RETRY_MAX_S` (30 min),
   until it is `GIVE_UP_S` (a day) old. The others wait behind it, in order. The next
-  message, or a change of the address, ends the pause; each try takes the address in force.
+  message, or a change of the address, is a reason to try at once, and puts off none of
+  those tries; each one takes the address in force.
   One that is delivered more than `LATE_S` (5 min) after it was written begins with that day
   and time; one that is not urgent waits for the end of the quiet hours if they have begun
   meanwhile. No reminders are sent meanwhile: those of a day would arrive together.

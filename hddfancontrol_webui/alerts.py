@@ -457,6 +457,7 @@ class Alerts:
         hours have begun meanwhile, one that is not for them waits for their end.
         """
         wait, failed, unsure = RETRY_S, False, 0
+        due: float | None = None  # when it is tried again, on the clock of the loop
         while (settings := self._settings()).notify_url:  # taken away meanwhile: nobody wants it any more
             age = self._uptime() - written
             when = f"[{time.strftime('%d/%m %H:%M', time.localtime(self._clock() - age))}] " if age >= LATE_S else ""
@@ -478,10 +479,13 @@ class Alerts:
                     self._log("The notification that could not be sent was delivered")
                 return
             failed = self._undelivered = True
-            with suppress(TimeoutError):
-                async with asyncio.timeout(wait):
-                    await self._nudge.wait()
-            wait = min(2 * wait, RETRY_MAX_S)
+            if due is None:
+                due = asyncio.get_running_loop().time() + wait
+            try:
+                async with asyncio.timeout_at(due):
+                    await self._nudge.wait()  # a try at once, which neither puts off the next one nor makes the pauses longer
+            except TimeoutError:
+                wait, due = min(2 * wait, RETRY_MAX_S), None
 
     async def flush(self) -> None:
         """Wait until every queued message was sent or failed."""

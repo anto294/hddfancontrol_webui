@@ -39,6 +39,7 @@ from hddfancontrol_webui.monitor import FAN_STALL_SECONDS, FAN_WRITE_SECONDS, SP
 from hddfancontrol_webui.notify import NotifyError, send
 from hddfancontrol_webui.settings import NOTIFY_LANGUAGES, Settings, from_dict
 
+from .simulation import Clock, SimulatedLoop
 from .test_monitor import DRIVE, RECENT, make_monitor
 
 PWM1 = "/sys/class/hwmon/hwmon2/pwm1"
@@ -271,6 +272,30 @@ async def test_a_message_that_cannot_be_delivered_now_is_tried_again(monkeypatch
         "The notification that could not be sent was delivered",
     ]
     await alerts.stop()
+
+
+def test_the_next_message_is_tried_at_once_and_puts_off_no_other_try() -> None:
+    """Each one began the pause again, twice as long: a server that was back in some minutes got them all half an hour later."""
+    clock = Clock()
+    begin, tries = clock.now, []
+
+    async def sender(url: str, fmt: str, text: str, urgent: bool) -> None:
+        tries.append(round(clock.now - begin))
+        raise NotifyError("cannot connect", again=True)
+
+    async def some_minutes() -> None:
+        alerts = Alerts(lambda: Settings(notify_url="https://x.example/"), lambda _: None, sender, uptime=lambda: clock.now)
+        for at in (0, 10, 20, 100, 104):
+            await asyncio.sleep(begin + at - clock.now)
+            await alerts.update({f"hot:{at}": ("drive_hot", {"drive": "sda", "temp": "51", "max": "50"})})
+        await asyncio.sleep(begin + 300 - clock.now)
+        await alerts.stop()
+
+    loop = SimulatedLoop(clock)
+    loop.run_until_complete(some_minutes())
+    loop.close()
+    # 15 s after the first try, then after 30, 60 and 120 more, and with each message.
+    assert tries == [0, 10, 15, 20, 45, 100, 104, 105, 225]
 
 
 async def test_a_message_is_given_up_in_the_end(monkeypatch: pytest.MonkeyPatch) -> None:
