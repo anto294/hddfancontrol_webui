@@ -211,6 +211,8 @@ class Monitor:
         self.smart_readings = 0
         # The monitored drives that had no SMART data, read out of turn since the start (read_new_drives).
         self._introduced: set[str] = set()
+        # The monitored drives whose last long self-test was looked up, as it may still be under way (_recall_selftests).
+        self._recalled: set[str] = set()
         # Fans turning slower than their baseline: {path: drop}, checked daily.
         self.wear: dict[str, float] = {}
         self._wear_at = -WEAR_PERIOD
@@ -1009,10 +1011,19 @@ class Monitor:
             await self._keep_awake(frozenset(d for d, (since, _) in self._under_test.items() if now - since < SELFTEST_MAX))
 
     async def _recall_selftests(self, now: float | None = None) -> None:
-        """After a start of the web UI, a long self-test of the run before may still be under way: follow_selftests looks."""
+        """A drive that is monitored only now may be in the middle of a long self-test: follow_selftests looks.
+
+        All of them are after a start of the web UI. So is one that was taken
+        out of the settings and is back: nobody has followed its test since.
+        """
         now = time.time() if now is None else now
-        for device in self._settings().monitor_drives:
+        monitored = self._settings().monitor_drives
+        self._recalled.intersection_update(monitored)
+        for device in monitored:
+            if device in self._recalled:
+                continue
             began = await asyncio.to_thread(self._last_run, f"selftest_long_started_{device}")
+            self._recalled.add(device)
             if began is not None and 0 <= now - float(began) < LONG_TEST_GUARD:
                 self._under_test.setdefault(device, (float(began), 0.0))
 
@@ -1030,6 +1041,7 @@ class Monitor:
         for device, (since, looked) in list(self._under_test.items()):
             if device not in monitored:
                 del self._under_test[device]  # not ours to read any more
+                self._recalled.discard(device)  # it may be back before the next round
             elif now - since < SELFTEST_MAX and not 0 <= now - looked < SELFTEST_POLL:
                 due.append(device)
         if due:
@@ -1094,13 +1106,10 @@ class Monitor:
         A drive added in between does not wait for that (read_new_drives).
         """
         last: float | None = None
-        recalled = False
         while True:
             await asyncio.sleep(SMART_CHECK_PERIOD)
             try:
-                if not recalled:
-                    await self._recall_selftests()
-                    recalled = True
+                await self._recall_selftests()
                 await self.run_selftests()
                 await self.follow_selftests()
                 self._worked("SMART self-test")

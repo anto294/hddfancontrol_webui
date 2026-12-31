@@ -677,6 +677,7 @@ async def test_a_self_test_outlives_a_restart_of_the_web_ui(
     monitor.history.set_meta(f"selftest_long_started_{DRIVE}", str(time.time() - 2 * 86400))
     await monitor._recall_selftests()
     assert monitor._under_test == {}  # two days ago: over by now, or seen by the next reading
+    monitor._recalled.clear()
     monitor.history.set_meta(f"selftest_long_started_{DRIVE}", str(time.time() - 3600))
     monkeypatch.setattr(monitor_module, "SMART_CHECK_PERIOD", 0.01)
     task = asyncio.create_task(monitor._smart_loop())
@@ -688,6 +689,53 @@ async def test_a_self_test_outlives_a_restart_of_the_web_ui(
     with pytest.raises(asyncio.CancelledError):
         await task
     assert told[0] == {DRIVE}
+    monitor.history.close()
+
+
+async def test_a_self_test_outlives_a_drive_that_is_not_monitored_for_a_while(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Taken out of the settings and put back during a long test, the drive was spun down until the next SMART reading."""
+    monitored = from_dict({"drives": [DRIVE], "monitor_drives": [DRIVE], "smart_schedule": ""})
+    left_out = from_dict({"drives": [DRIVE], "monitor_drives": [], "smart_schedule": ""})
+    reads: list[str] = []
+    told: list[set[str]] = []
+
+    async def reader(device: str) -> dict[str, Any]:
+        reads.append(device)
+        return {"status": "ok", "testing": True}
+
+    async def keep_awake(drives: frozenset[str]) -> None:
+        told.append(set(drives))
+
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, monitored, reader)
+    monitor._keep_awake = keep_awake
+    monitor.history.set_meta(f"selftest_long_started_{DRIVE}", str(time.time() - 3600))
+    monkeypatch.setattr(monitor_module, "SMART_CHECK_PERIOD", 0.01)
+    task = asyncio.create_task(monitor._smart_loop())
+    for settings, awake in ((monitored, {DRIVE}), (left_out, set()), (monitored, {DRIVE})):
+        monitor._settings = lambda settings=settings: settings
+        for _ in range(200):
+            if told and told[-1] == awake:
+                break
+            await asyncio.sleep(0.02)
+        assert told[-1] == awake
+    rounds = len(told)
+    for _ in range(200):
+        if len(told) >= rounds + 5:
+            break
+        await asyncio.sleep(0.02)
+    # Each time it says whether the test still goes on, and then it is not asked at every round.
+    assert len(told) >= rounds + 5 and reads == [DRIVE] * 2
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    monitor._settings = lambda: left_out  # taken out in the middle of a round
+    await monitor.follow_selftests()
+    monitor._settings = lambda: monitored  # and back before the next one
+    await monitor._recall_selftests()
+    await monitor.follow_selftests()
+    assert told[-2:] == [set(), {DRIVE}]
     monitor.history.close()
 
 
