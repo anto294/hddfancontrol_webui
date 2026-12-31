@@ -310,6 +310,10 @@ def test_given_tls_never_reads_what_the_gateway_can_change(
     # Not the gateway's: still no link to a file that is not PEM, no FIFO, nothing huge, nothing binary; never a half copy.
     key = tmp_path / "k.pem"
     key.write_text(KEY)
+    # A sound pair is no better in its hands: it could be a link to root's by the time that root reads it.
+    assert given_tls(config, gateway, str(key), str(key)) == (str(key), str(key))
+    assert not (config / "web-tls").exists()
+    assert given_tls(config, root_owned, str(key), str(key))[0] == str(config / "web-tls" / "cert.pem")
     fifo = tmp_path / "fifo"
     os.mkfifo(fifo)
     huge = tmp_path / "huge"

@@ -87,11 +87,12 @@ async def test_send_formats(receiver: tuple[TestServer, list[dict[str, Any]]]) -
         await send("http://127.0.0.1:1/", "ntfy", "x", True)
 
 
-async def test_send_never_follows_a_redirect(receiver: tuple[TestServer, list[dict[str, Any]]]) -> None:
+@pytest.mark.parametrize("fmt", ["ntfy", "gotify", "json"])
+async def test_send_never_follows_a_redirect(receiver: tuple[TestServer, list[dict[str, Any]]], fmt: str) -> None:
     """A redirect is a failure: the message is not sent on to wherever the server points."""
     server, received = receiver
     with pytest.raises(NotifyError, match="HTTP 307"):
-        await send(str(server.make_url("/redirect")), "json", "x", True)
+        await send(str(server.make_url("/redirect")), fmt, "x", True)
     assert [r["path"] for r in received] == ["/redirect"]
 
 

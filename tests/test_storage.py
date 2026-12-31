@@ -119,6 +119,8 @@ def test_the_kernel_says_what_is_in_memory(tmp_path: Path, monkeypatch: pytest.M
     for kind, expected in (("tmpfs", True), ("ext4", False), ("overlay", False)):
         mounted(kind)
         assert storage._in_memory(str(tmp_path)) is expected, kind
+    monkeypatch.setattr(storage.Path, "read_text", lambda _self, **_options: "\n".join(others))
+    assert not storage._in_memory(str(tmp_path))  # Btrfs: the table has another number for it than its files
     mounted("tmpfs")
     space = os.statvfs(tmp_path)
     for blocks, free, expected in ((4096, 4096, True), (4096, 100, False), (0, 0, True)):  # without a limit it has no blocks

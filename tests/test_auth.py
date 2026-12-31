@@ -73,6 +73,12 @@ def test_stored_credentials(tmp_path: Path) -> None:
     # The keyboard of a phone adds a space to a word that it completes; one in the password is part of it.
     assert auth.check("anto ", "first-password") and auth.check_basic(basic(" anto", "first-password"))
     assert not auth.check("an to", "first-password") and not auth.check("anto", "first-password ")
+    longest = "x" * auth_module.MAX_FIELD_LENGTH
+    for name, password in ((longest, longest), ("anto", "x" * auth_module.MIN_PASSWORD_LENGTH)):
+        assert AuthStore.check_new(name, password) == name  # as long, and as short, as they may be
+    for password in (longest + "x", "x" * (auth_module.MIN_PASSWORD_LENGTH - 1)):
+        with pytest.raises(AuthError, match="password_too_short"):
+            AuthStore.check_new("anto", password)
 
     reloaded = AuthStore(tmp_path, {})
     assert reloaded.source == "file" and reloaded.check("anto", "first-password")

@@ -84,6 +84,8 @@ def test_turning_it_on_needs_a_code_of_the_app(tmp_path: Path, clock: Clock) -> 
     with pytest.raises(AuthError, match="wrong_code"):
         second.confirm(wrong)
     codes = second.confirm(f" {shown(secret, clock)[:3]} {shown(secret, clock)[3:]} ")  # as some apps show it
+    with pytest.raises(AuthError, match="two_factor_expired"):  # once: again would change the recovery codes just shown
+        second.confirm(shown(secret, clock))
     assert second.enabled and second.status() == {"enabled": True, "since": int(clock.now), "recovery": RECOVERY_CODES}
     assert len(set(codes)) == RECOVERY_CODES and all(len(code) == 11 and code[5] == "-" for code in codes)
     kept = json.loads(second.path.read_text())
@@ -229,7 +231,8 @@ def test_a_disk_that_does_not_answer_keeps_nobody_out(
 
 
 @pytest.mark.parametrize(
-    "text", ["", "{", "[]", "{}", '{"secret": "", "used": 0, "created": 0, "salt": "", "recovery": []}', "folder", "secret"]
+    "text",
+    ["", "{", "[]", "{}", '{"secret": "", "used": 0, "created": 0, "salt": "", "recovery": []}', "folder", "secret", "salt"],
 )
 def test_a_file_that_cannot_be_read_lets_nobody_in(
     tmp_path: Path, clock: Clock, text: str, caplog: pytest.LogCaptureFixture
@@ -240,6 +243,8 @@ def test_a_file_that_cannot_be_read_lets_nobody_in(
         path.mkdir()
     elif text == "secret":
         path.write_text(json.dumps({"secret": "not base32!", "used": 0, "created": 0, "salt": "", "recovery": []}))
+    elif text == "salt":
+        path.write_text(json.dumps({"secret": "A" * 32, "used": 0, "created": 0, "salt": "not hex", "recovery": []}))
     else:
         path.write_text(text)
     second = TwoFactor(tmp_path)
