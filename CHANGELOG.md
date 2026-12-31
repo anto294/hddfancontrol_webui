@@ -7,6 +7,16 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- **The address of the browser behind a reverse proxy.** Every browser behind one has the address
+  of the proxy for the web UI: the log cannot tell who logged in, and ten wrong passwords of
+  anybody stop the logins of everybody. Write the address of the proxy in the new variable
+  `WEBUI_TRUSTED_PROXIES`, and the web UI takes that of the browser from it, in the log and for the
+  limit on wrong passwords. `WEBUI_ALLOW` then holds for the browsers too: one that comes from the
+  Internet through the proxy is refused, unless you let its network in. Nobody else is believed,
+  and without the variable nothing changes. The README has the line that nginx needs.
+
 ### Fixed
 
 - **The label with the version of the Docker image is whole.** `docker inspect` showed `0.19` for

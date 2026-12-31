@@ -22,6 +22,7 @@ import pytest
 import yarl
 from aiohttp import web
 from aiohttp.test_utils import TestClient
+from multidict import CIMultiDict
 
 from hddfancontrol_webui import auth as auth_module
 from hddfancontrol_webui import gateway as gateway_module
@@ -36,10 +37,12 @@ from hddfancontrol_webui.gateway import (
     LoginLimiter,
     ResetCode,
     allowed,
+    client_of,
     create_gateway,
     host_allowed,
     parse_allow,
     parse_hosts,
+    parse_proxies,
 )
 from hddfancontrol_webui.twofactor import app_code
 
@@ -112,6 +115,7 @@ async def make_gateway(aiohttp_client: Any, tmp_path: Path) -> AsyncIterator[Gat
         allow: str | None = None,
         core: bool = True,
         hosts: tuple[str, ...] | None = (),
+        proxies: str = "",
     ) -> Gateway:
         socket_path = tmp_path / f"core{len(runners)}.sock"
         if core:
@@ -131,6 +135,7 @@ async def make_gateway(aiohttp_client: Any, tmp_path: Path) -> AsyncIterator[Gat
             force_https=force_https,
             allow=parse_allow(allow),
             hosts=hosts,
+            proxies=parse_proxies(proxies),
         )
         client: Client = await aiohttp_client(app)
         return Gateway(client, seen, lines, go_on)
@@ -168,6 +173,9 @@ def test_parse_allow_and_allowed() -> None:
     more = parse_allow("private, 2a02:1210::/64")
     assert allowed("192.168.1.10", more) and allowed("2a02:1210::5", more) and not allowed("8.8.8.8", more)
     assert set(default) <= set(more)
+    # As the log writes it with WEBUI_HOST=::.
+    copied = parse_allow("::ffff:203.0.113.9")
+    assert allowed("::ffff:203.0.113.9", copied) and allowed("203.0.113.9", copied) and not allowed("203.0.113.8", copied)
     with pytest.raises(ValueError):
         parse_allow("192.168.1.0/33")
 
@@ -186,6 +194,132 @@ async def test_network_filter(make_gateway: GatewayMaker, monkeypatch: pytest.Mo
     assert sum("not in WEBUI_ALLOW" in line for line in gw.lines) == 1
     monkeypatch.setattr(gateway_module, "allowed", real)
     assert (await gw.client.get("/login")).status == 200
+
+
+def test_parse_proxies() -> None:
+    """Addresses and networks by commas or spaces, none by default; a name, a word and every address raise."""
+    assert parse_proxies(None) == () == parse_proxies(" ")
+    found = parse_proxies("172.18.0.5, 10.9.0.0/24 fd00::5 ::ffff:192.168.1.10")
+    assert [str(network) for network in found] == ["172.18.0.5/32", "10.9.0.0/24", "fd00::5/128", "192.168.1.10/32"]
+    for bad in ("nginx", "private", "all", "172.18.0.0/33", "0.0.0.0/0", "172.18.0.5 ::/0", "::ffff:0:0/96"):
+        with pytest.raises(ValueError):
+            parse_proxies(bad)
+
+
+@pytest.mark.parametrize(
+    ("peer", "forwarded", "client"),
+    [
+        ("172.18.0.5", ["192.168.1.7"], "192.168.1.7"),
+        # What the client wrote stands before what the proxy added, in the same header or in one of its own.
+        ("172.18.0.5", ["10.0.0.1, 127.0.0.1, 192.168.1.7"], "192.168.1.7"),
+        ("172.18.0.5", ["10.0.0.1", "192.168.1.7"], "192.168.1.7"),
+        ("172.18.0.5", ["172.18.0.5, 192.168.1.7"], "192.168.1.7"),
+        # Two trusted proxies in a row.
+        ("172.18.0.5", ["192.168.1.7, 10.9.0.2"], "192.168.1.7"),
+        ("172.18.0.5", ["10.0.0.1, 192.168.1.7", "10.9.0.2"], "192.168.1.7"),
+        # Nothing but trusted proxies: a browser on the machine of one of them.
+        ("172.18.0.5", ["10.9.0.3, 10.9.0.2"], "10.9.0.3"),
+        ("172.18.0.5", ["172.18.0.5"], "172.18.0.5"),
+        # The ways to write an address.
+        ("::ffff:172.18.0.5", ["::ffff:192.168.1.7"], "192.168.1.7"),
+        ("172.18.0.5", ["192.168.1.7:51000"], "192.168.1.7"),
+        ("172.18.0.5", ["2001:DB8::7"], "2001:db8::7"),
+        ("172.18.0.5", ["[2001:db8::7]:51000"], "2001:db8::7"),
+        ("172.18.0.5", ["fe80::1%eth0"], "fe80::1"),
+        # A proxy that says nothing, or no address: what stands before it is not believed either.
+        ("172.18.0.5", [], None),
+        ("172.18.0.5", [""], None),
+        ("172.18.0.5", ["192.168.1.7, unknown"], None),
+        ("172.18.0.5", ["192.168.1.7,"], None),
+        ("172.18.0.5", ["192.168.1.7, unknown, 10.9.0.2"], "10.9.0.2"),
+        # Nobody else is believed.
+        ("172.18.0.6", ["192.168.1.7"], None),
+        ("192.168.1.7", ["172.18.0.5"], None),
+        ("", ["192.168.1.7"], None),
+    ],
+)
+def test_client_of(peer: str, forwarded: list[str], client: str | None) -> None:
+    """X-Forwarded-For counts from its end, up to the first address that is no trusted proxy, and only when one sent it."""
+    assert client_of(peer, forwarded, parse_proxies("172.18.0.5 10.9.0.0/24")) == client
+    assert client_of(peer, forwarded, ()) is None
+
+
+async def _logins(gw: Gateway, forwarded: str, password: str = "wrong") -> int:
+    """The status of a login with this X-Forwarded-For."""
+    body = {"username": "anto", "password": password}
+    return (await gw.client.post("/api/login", json=body, headers={**FETCH, "X-Forwarded-For": forwarded})).status
+
+
+async def test_a_trusted_proxy_says_who_the_client_is(make_gateway: GatewayMaker, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The limit on wrong passwords, the log and the audit of the core go by the address of the browser, not by the proxy's."""
+    monkeypatch.setattr(gateway_module, "LOGIN_SLOW_BASE", 0)
+    gw = await make_gateway(CREDENTIALS, proxies="127.0.0.1")
+    for n in range(10):  # another forged address each time, before that of the proxy
+        assert await _logins(gw, f"10.6.6.{n}, 192.168.1.7") == 401
+    assert await _logins(gw, "10.6.6.99, 192.168.1.7", GOOD["password"]) == 429
+    assert await _logins(gw, "192.168.1.8", GOOD["password"]) == 200
+    assert sum(line == "Wrong login for 'anto' (from 192.168.1.7)" for line in gw.lines) == 10
+    assert gw.lines[-1] == "Login of anto (from 192.168.1.8)"
+    assert (await gw.client.get("/api/status", headers={"X-Forwarded-For": "192.168.1.8"})).status == 200
+    assert gw.seen[-1]["headers"][HEADER_CLIENT] == "192.168.1.8"
+    # HAProxy adds a line of its own after that of the client.
+    two = CIMultiDict([("X-Forwarded-For", "10.6.6.6"), ("X-Forwarded-For", "192.168.1.9")])
+    assert (await gw.client.get("/api/status", headers=two)).status == 200
+    assert gw.seen[-1]["headers"][HEADER_CLIENT] == "192.168.1.9"
+    assert (await gw.client.get("/api/status")).status == 200  # a program on the machine of the proxy
+    assert gw.seen[-1]["headers"][HEADER_CLIENT] == "127.0.0.1"
+    assert not any("WARNING" in line for line in gw.lines)
+
+
+async def test_made_up_addresses_behind_a_proxy_wait(make_gateway: GatewayMaker, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A new address for each wrong password, as some proxies allow, makes the logins through that proxy slower, not the others."""
+    gw = await make_gateway(CREDENTIALS, proxies="127.0.0.1")
+    monkeypatch.setattr(gw.client.app[LOGINS], "_max", 2)
+    monkeypatch.setattr(gateway_module, "LOGIN_SLOW_BASE", 0.3)
+    loop = asyncio.get_running_loop()
+    for n in range(2):
+        assert await _logins(gw, f"192.168.1.{n}") == 401
+    started = loop.time()
+    assert await _logins(gw, "192.168.1.9", GOOD["password"]) == 200  # slowed, not refused
+    assert loop.time() - started >= 0.3
+    monkeypatch.setattr(gateway_module, "LOGIN_SLOW_BASE", 30.0)
+    started = loop.time()
+    assert (await gw.client.post("/api/login", json=GOOD, headers=FETCH)).status == 200  # from the machine of the proxy itself
+    assert loop.time() - started < 20  # at once, but for a busy machine
+
+
+@pytest.mark.parametrize("proxies", ["", "172.18.0.5"])
+async def test_nobody_else_says_who_the_client_is(make_gateway: GatewayMaker, proxies: str) -> None:
+    """X-Forwarded-For of an address that is no trusted proxy changes nothing: neither the limit, nor the log."""
+    gw = await make_gateway(CREDENTIALS, proxies=proxies)
+    for n in range(10):
+        assert await _logins(gw, f"192.168.1.{n}") == 401
+    assert await _logins(gw, "192.168.1.99", GOOD["password"]) == 429
+    assert set(gw.lines) == {"Wrong login for 'anto' (from 127.0.0.1)"}
+
+
+async def test_webui_allow_holds_behind_a_trusted_proxy(make_gateway: GatewayMaker) -> None:
+    """A browser that WEBUI_ALLOW does not let in gets a bare 403 through the proxy too, logged once with both addresses."""
+    gw = await make_gateway(CREDENTIALS, allow="192.168.1.0/24", proxies="127.0.0.1")
+    for path in ("/login", "/login", "/healthz", "/static/style.css"):
+        refused = await gw.client.get(path, headers={"X-Forwarded-For": "192.168.1.5, 203.0.113.9"})
+        assert refused.status == 403 and await refused.text() == "Forbidden"
+    assert gw.lines == ["Refused 203.0.113.9, through the proxy 127.0.0.1: not in WEBUI_ALLOW"]
+    assert (await gw.client.get("/login", headers={"X-Forwarded-For": "192.168.1.5"})).status == 200
+
+
+async def test_a_proxy_that_does_not_name_its_clients_is_in_the_log(make_gateway: GatewayMaker) -> None:
+    """Its requests count as its own, with one warning; a request without a sign of a proxy, or from its own machine, gives none."""
+    gw = await make_gateway(CREDENTIALS, proxies="127.0.0.1")
+    for quiet in ({}, {"X-Forwarded-For": "127.0.0.1", "X-Forwarded-Proto": "https"}):
+        assert (await gw.client.get("/login", headers=quiet)).status == 200
+    assert gw.lines == []
+    for headers in ({"X-Forwarded-Proto": "https"}, {"X-Forwarded-For": "unknown"}, {"X-Real-IP": "192.168.1.7"}):
+        assert (await gw.client.get("/login", headers=headers)).status == 200
+    assert gw.lines == [
+        "WARNING: the proxy 127.0.0.1 does not say whose requests it passes on: they count as its own. "
+        "Let it write the address of the browser in X-Forwarded-For"
+    ]
 
 
 def test_refused_hint() -> None:
@@ -1050,6 +1184,19 @@ def test_login_limiter_refuses_an_address_and_only_slows_its_64() -> None:
     assert LoginLimiter.client("not an address") == "not an address"
 
 
+def test_login_limiter_slows_down_who_comes_through_one_proxy() -> None:
+    """A new address for each try, which a proxy that passes on any X-Forwarded-For allows, only waits longer; nobody is refused."""
+    limiter = LoginLimiter(max_failures=2, window=10)
+    for n in range(4):
+        assert limiter.delay(f"192.168.1.{n}", "172.18.0.5") == (0 if n < 2 else gateway_module.LOGIN_SLOW_BASE)
+        limiter.failed(f"192.168.1.{n}", "172.18.0.5")
+    assert limiter.delay("192.168.1.9", "172.18.0.5") == 2 * gateway_module.LOGIN_SLOW_BASE
+    assert limiter.delay("fd00::9", "172.18.0.5") == 2 * gateway_module.LOGIN_SLOW_BASE
+    assert not limiter.blocked("192.168.1.9") and not limiter.blocked("192.168.1.3")
+    # Neither directly, nor through another proxy.
+    assert limiter.delay("192.168.1.9") == 0 == limiter.delay("192.168.1.9", "172.18.0.6")
+
+
 def test_login_limiter_counts_an_ipv4_mapped_address_as_ipv4() -> None:
     """::ffff:a.b.c.d (a dual-stack socket) is the IPv4 client a.b.c.d, not a /64 shared by every IPv4 host."""
     assert LoginLimiter.client("::ffff:192.168.1.10") == "192.168.1.10"
@@ -1256,6 +1403,19 @@ def test_build_reads_webui_hosts(tmp_path: Path) -> None:
     assert app[gateway_module.HOSTS] == () and any("WEBUI_HOSTS is not valid" in line for line in lines)
 
 
+def test_build_reads_webui_trusted_proxies(tmp_path: Path) -> None:
+    """build takes WEBUI_TRUSTED_PROXIES and says it in the log; a bad value is logged and no proxy is trusted."""
+    env = {"HFC_CORE_SOCKET": str(tmp_path / "s"), "HFC_WEB_DIR": str(tmp_path), "ENABLE_TLS": "false", **CREDENTIALS}
+    lines: list[str] = []
+    app, _, _, _ = gateway_module.build({**env, "WEBUI_TRUSTED_PROXIES": "172.18.0.5"}, lines.append)
+    assert app[gateway_module.PROXIES] == parse_proxies("172.18.0.5") and "Trusted proxies: 172.18.0.5/32" in lines
+    for text in ("", "nginx", "172.18.0.5 0.0.0.0/0"):
+        lines.clear()
+        app, _, _, _ = gateway_module.build({**env, "WEBUI_TRUSTED_PROXIES": text}, lines.append)
+        assert app[gateway_module.PROXIES] == () and not any("Trusted proxies" in line for line in lines)
+        assert any("WEBUI_TRUSTED_PROXIES is not valid" in line for line in lines) is bool(text)
+
+
 async def test_force_https(make_gateway: GatewayMaker) -> None:
     """With force_https, plain HTTP gets the page that moves the browser to HTTPS, or 403 for the API; not /healthz."""
     gw = await make_gateway(CREDENTIALS, force_https=True)
@@ -1415,6 +1575,51 @@ async def test_serve_refuses_strangers_before_reading(
     assert sum("Refused 127.0.0.1" in line for line in lines) == 1
     os.kill(os.getpid(), signal.SIGTERM)
     await asyncio.wait_for(task, 10)
+
+
+async def test_serve_lets_in_a_trusted_proxy_for_its_clients(
+    tmp_path: Path, unused_tcp_port: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A proxy that WEBUI_ALLOW does not name may connect, and only the requests of clients that it names are served.
+
+    The access log has the address of the client, also after a request with a body.
+    """
+    real = gateway_module.allowed
+    monkeypatch.setattr(
+        gateway_module, "allowed", lambda address, networks: address != "127.0.0.1" and real(address, networks)
+    )
+    caplog.set_level(logging.INFO, logger="aiohttp.access")
+    lines: list[str] = []
+    env = {
+        "HFC_CORE_SOCKET": str(tmp_path / "s"),
+        "HFC_WEB_DIR": str(tmp_path),
+        "WEBUI_TRUSTED_PROXIES": "127.0.0.1",
+        "ENABLE_TLS": "false",
+        **CREDENTIALS,
+    }
+    app, _, _, context = gateway_module.build(env, lines.append)
+    task = asyncio.create_task(gateway_module._serve(app, "127.0.0.1", unused_tcp_port, context, True))
+    for _ in range(500):
+        if any("listening on port" in line for line in lines):
+            break
+        await asyncio.sleep(0.01)
+    url, named = f"http://127.0.0.1:{unused_tcp_port}", {"X-Forwarded-For": "192.168.1.7"}
+    async with aiohttp.ClientSession() as session:
+        async with session.post(f"{url}/api/login", json=GOOD, headers={**FETCH, **named}) as response:
+            assert response.status == 200
+        for headers, status in ((named, 200), ({}, 403), ({"X-Forwarded-For": "203.0.113.9"}, 403)):
+            async with session.get(f"{url}/login", headers=headers) as response:
+                assert response.status == status
+    os.kill(os.getpid(), signal.SIGTERM)
+    await asyncio.wait_for(task, 10)
+    assert "Login of anto (from 192.168.1.7)" in lines
+    assert [line for line in lines if line.startswith("Refused")] == [
+        "Refused 127.0.0.1: not in WEBUI_ALLOW",
+        "Refused 203.0.113.9, through the proxy 127.0.0.1: not in WEBUI_ALLOW",
+    ]
+    written = [record.getMessage() for record in caplog.records if record.name == "aiohttp.access"]
+    assert [line.split(" ", 1)[0] for line in written] == ["192.168.1.7", "192.168.1.7", "127.0.0.1", "203.0.113.9"]
+    assert '"POST /api/login HTTP/1.1" 200' in written[0]
 
 
 async def test_requests_that_are_no_http_leave_one_line(

@@ -38,6 +38,9 @@ services:
       # The host names the browser may use besides IP addresses and names of the
       # LAN (.local, .lan, …): the domain of a reverse proxy, for example.
       # - WEBUI_HOSTS=nas.example.com
+      # The address of your reverse proxy, as the log shows it at a login: the
+      # web UI then takes from it the address of each browser.
+      # - WEBUI_TRUSTED_PROXIES=172.18.0.5
       # Everything else can be set in the web UI, or here, for example:
       # - DRIVES=/dev/disk/by-id/ata-ST4000VN006-3CW104_ZW627CWW
       # - MONITOR_DRIVES=/dev/disk/by-id/ata-ST4000VN006-3CW104_ZW627CWW
