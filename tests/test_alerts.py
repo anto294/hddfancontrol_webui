@@ -1391,7 +1391,7 @@ async def test_a_clock_that_is_set_reminds_of_nothing() -> None:
 def test_the_clock_of_the_alerts_goes_on_while_the_host_sleeps() -> None:
     """time.monotonic stops then: a message that waited over a night would be sent as one of a minute before."""
     assert alerts_module.since_boot() >= time.monotonic() - 1
-    assert Alerts(lambda: Settings(), lambda _: None)._uptime is alerts_module.since_boot
+    assert Alerts(Settings, lambda _: None)._uptime is alerts_module.since_boot
 
 
 async def test_a_reminder_that_is_not_urgent_waits_for_the_morning() -> None:
