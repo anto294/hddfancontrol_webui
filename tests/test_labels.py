@@ -60,6 +60,14 @@ def test_names_that_can_be_read_later_are_all_there_again(tmp_path: Path, monkey
     assert labels.all() == {}
     assert labels.set(PWM, "Back") == {DRIVE: "Parity", PWM: "Back"}
     assert Labels(tmp_path).all() == {DRIVE: "Parity", PWM: "Back"} and len(list(tmp_path.iterdir())) == 1
+    fails = iter([True])
+    labels = Labels(tmp_path)
+    labels.move({PWM: PWM.replace("2", "3")})
+    assert labels.all() == {DRIVE: "Parity", PWM.replace("2", "3"): "Back"}
+    fails = iter([True])
+    labels = Labels(tmp_path)
+    labels.remove({DRIVE})
+    assert Labels(tmp_path).all() == labels.all() == {PWM.replace("2", "3"): "Back"}
 
 
 def test_several_at_once_or_none(tmp_path: Path) -> None:

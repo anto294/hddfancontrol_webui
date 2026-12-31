@@ -295,6 +295,14 @@ def test_temperature_summary(tmp_path: Path, fake_sys: Path, fake_dev: Path, mon
     monitor._fans[path] = (60.0, 812)
     faster = monitor.summary()
     assert faster is not None and faster[0] != summary[0]
+    monitor._fans[path] = (50.2, 812)
+    with monkeypatch.context() as patch:  # nor does it take more than another temperature, or a drive that falls asleep
+        for temps in ({"sda": 41.0, "sdb": None}, {"sda": None, "sdb": None}):
+            sample = {"time": datetime.now(UTC).isoformat(), "temps": temps}
+            patch.setattr(monitor.temp_log, "latest", lambda sample=sample: sample)
+            other_line = monitor.summary()
+            assert other_line is not None and other_line[0] != summary[0]
+    monitor._fans[path] = (60.0, 812)
     with monkeypatch.context() as patch:
         temps = {"sda A": 40.0, "sdb B": 44.0, "sdc C": 31.0}
         sample = {"time": datetime.now(UTC).isoformat(), "temps": temps}
@@ -1301,6 +1309,86 @@ def test_fan_wear(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     monitor.wear = worn
     found = monitor.conditions({})
     assert found[f"wear:{pwm}"] == ("fan_wear", {"fan": "nct6798 pwm1", "percent": "17"})
+    monitor.history.close()
+
+
+def test_fan_wear_needs_enough_to_compare(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """Some minutes at a speed, a fan that hardly turns, or a path whose chip is another one now say nothing of wear."""
+    pwm, day, start = "/sys/class/hwmon/hwmon2/pwm1", 86400, 1_000_000
+    chosen = {"path": pwm, "start": 200, "stop": 75}
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, from_dict({"drives": [DRIVE], "pwms": [chosen]}))
+
+    def record(first: int, samples: int, percent: float, rpm: float) -> None:
+        for n in range(samples):
+            monitor.history.record(first + 60 * n, [("pwm", pwm, percent), ("rpm", pwm, rpm)])
+        monitor.history.flush()
+
+    enough = monitor_module.WEAR_MIN_SAMPLES
+    record(start, enough, 50.0, 1200.0)
+    record(start + day, enough, 20.0, monitor_module.WEAR_MIN_RPM - 1)
+    record(start + 30 * day, enough - 1, 50.0, 600.0)
+    record(start + 31 * day, enough, 20.0, 100.0)
+    assert monitor.fan_wear(start + 32 * day) == {}
+    record(start + 32 * day, 1, 50.0, 600.0)
+    assert monitor.fan_wear(start + 33 * day) == {pwm: pytest.approx(0.5)}  # one sample more
+    monitor._settings = lambda: from_dict({"drives": [DRIVE], "pwms": [{**chosen, "chip": "/sys/devices/platform/it87.2624"}]})
+    assert monitor.fan_wear(start + 33 * day) == {}
+    monitor.history.close()
+
+
+async def test_the_hourly_and_the_daily_job_have_their_time(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The loop comes by every 30 seconds: each time they read or write the whole history."""
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, Settings())
+    clock, ran = {"now": 500_000.0}, {"look": 0, "summary": 0, "wear": 0, "tidy": 0}
+
+    def job(name: str) -> Any:
+        async def coroutine() -> None:
+            ran[name] += 1
+
+        def function() -> dict[str, float]:
+            ran[name] += 1
+            return {}
+
+        return coroutine if name in ("look", "summary") else function
+
+    async def next_look(seconds: float) -> None:
+        clock["now"] += seconds
+        if clock["now"] >= 500_000 + 49 * 3600:
+            raise asyncio.CancelledError
+
+    async def at_once(func: Any, *args: Any) -> Any:
+        return func(*args)
+
+    monitor._record_step, monitor._send_summary = job("look"), job("summary")  # type: ignore[method-assign]
+    monitor.fan_wear, monitor.tidy = job("wear"), job("tidy")  # type: ignore[method-assign]
+    monkeypatch.setattr(monitor_module, "time", SimpleNamespace(monotonic=lambda: clock["now"]))
+    monkeypatch.setattr(monitor_module.asyncio, "sleep", next_look)
+    monkeypatch.setattr(monitor_module.asyncio, "to_thread", at_once)
+    with pytest.raises(asyncio.CancelledError):
+        await monitor._record_loop()
+    assert ran == {"look": 49 * 120, "summary": 49 * 120, "wear": 3, "tidy": 49}
+    monitor.history.close()
+
+
+def test_the_messages_name_a_drive_as_the_user_does(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """By any of its stable names, in the alerts and in the summary; one that is gone by what is left of it."""
+    wwn, gone = "/dev/disk/by-id/wwn-0x5000c500e0000001", "/dev/disk/by-id/wwn-0xGONE"
+    limits = {"drive_temp_min": 30, "target_temp": 35, "drive_temp_max": 40}
+    settings = from_dict({"drives": [DRIVE], "monitor_drives": [DRIVE], "notify_summary": "0 9 * * *", **limits})
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, settings)
+    monitor.history.save_smart(DRIVE, {"status": "failing"})
+    now = int(time.time())
+    monitor.history.record(now, [("temp", wwn, 40.0), ("temp", gone, 41.0), ("temp", "sdq OLD-MODEL", 42.0)])
+    for named, name in (({}, "ST4000VN006 (sda)"), ({wwn: "Parity"}, "Parity"), ({DRIVE: "Films"}, "Films")):
+        monitor._labels = lambda named=named: named  # type: ignore[misc]
+        found = monitor.conditions({})
+        assert found[f"smart:{DRIVE}"][1]["drive"] == name
+        assert found[f"hot:{wwn}"][1]["drive"] == (name if named else "sda")  # without a name, as the log has it
+        text = monitor.build_summary(now + 60)
+        assert f"\n{name}: highest 40 °C" in text
+        assert "\nwwn-0xGONE: highest 41 °C" in text and "\nOLD-MODEL: highest 42 °C" in text
     monitor.history.close()
 
 

@@ -1111,6 +1111,7 @@ async def test_notes_on_alerts(tmp_path: Path) -> None:
     assert all(a["acknowledged"] for a in alerts.status())  # a new temperature is the same alert
     alerts.unack("smart:a")
     assert {a["key"]: a["acknowledged"] for a in alerts.status()} == {"smart:a": False, "hot:sda": True}
+    assert set(store.notes()) == {"hot:sda"}  # or it would be noted again after a restart
     assert alerts.ack("smart:a")
 
     awake = {"now": 1000.0}
