@@ -87,6 +87,32 @@ async def test_one_that_ended_for_another_reason(tmp_path: Path, make_script: Sc
     assert await answers.ask(make_script("hddfancontrol", f"{once}\n{FAKE}"), ["/dev/sda"], tmp_path) == ({"/dev/sda"}, set())
 
 
+@pytest.mark.parametrize(("at_once", "broken"), [(1, 3), (8, 4)])
+async def test_a_failure_that_ends_while_they_are_asked(
+    tmp_path: Path, make_script: ScriptMaker, drives: Path, monkeypatch: pytest.MonkeyPatch, at_once: int, broken: int
+) -> None:
+    """hddfancontrol worked again between one drive and the next: the first, which works too, was taken for dead."""
+    monkeypatch.setattr(answers, "AT_ONCE", at_once)
+    for name, how in {"sda": "works", "sdb": "works", "sdc": "no answer"}.items():
+        (drives / name).write_text(how)
+    ends = f"""
+import itertools
+for number in itertools.count():  # each program takes the next one, and the first {broken} end whatever the drive is
+    try:
+        open(os.environ["FAKE_DRIVES"] + f"/program{{number}}", "x")
+        break
+    except FileExistsError:
+        pass
+if number < {broken}:
+    sys.exit("Error: cannot allocate memory")
+"""
+    binary = make_script("hddfancontrol", ends + FAKE)
+    assert await answers.ask(binary, ["/dev/sda", "/dev/sdb", "/dev/sdc"], tmp_path) == (
+        {"/dev/sda", "/dev/sdb"},
+        {"/dev/sdc"},
+    )
+
+
 async def test_not_too_many_at_once(
     tmp_path: Path, make_script: ScriptMaker, drives: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

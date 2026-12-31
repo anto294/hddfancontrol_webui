@@ -495,6 +495,10 @@ to probe for drive state`); `smartctl`, which may read a drive that hddfancontro
 other way round; a change to hddfancontrol that makes it go on, since its log has the same null
 for a drive that sleeps and for one that is dead, and the fans would slow down for either. None
 is left out unless another drive answers: otherwise the cause is not a drive. (2026-12-27)
+And one with which the program ended counts as dead only if it ends again once the others have
+answered. Each one was asked twice, and when hddfancontrol, broken for another reason, began to
+work again between the second time of one drive and that of the next, the first was left out for
+ten minutes, though nothing was wrong with it. Found by the simulation of the alerts. (2026-12-31)
 
 **The look of every minute checks where the chips are, not only what failed.** Why: a chip that
 changed number was found when a write to one of its fans failed. In manual control the next

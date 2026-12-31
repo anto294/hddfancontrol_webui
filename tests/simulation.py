@@ -603,7 +603,7 @@ class Program:
     @property
     def _asks(self) -> bool:
         """Whether it was started with one drive to see if that answers (answers.py): its log is one of its own."""
-        return Path(self._option("--temp-log")[0]).name != TEMP_LOG_FILE
+        return "/answers-" in self._option("--temp-log")[0]
 
     def _write_sample(self) -> None:
         """Add a line to the temperature log, first the drives and then the extra sensors, as the real one does.
@@ -944,7 +944,8 @@ class Rules:
         """How long it takes at most until a drive that is dead is left out, or full speed for it, beyond an interval.
 
         A look at what is there. One that is there and silent: five probes,
-        a pause, two looks, and all of them are asked twice.
+        a pause, two looks, and all of them are asked, for twice as long as
+        one may take.
         """
         reaction = PLACE_PERIOD + 2 * STOP_TIMEOUT + MARGIN_S
         if self.host.leave_out:
