@@ -7,6 +7,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-31
+
 ### Fixed
 
 - **The Drives tab shows the temperature that a drive has now**, the same as the overview. It
@@ -1662,7 +1664,8 @@ First release.
   `RESTORE_FAN_SETTINGS` is on by default: when hddfancontrol stops, the fans
   get their previous settings back instead of running at full speed.
 
-[Unreleased]: https://github.com/anto294/hddfancontrol_webui/compare/v0.19.0...main
+[Unreleased]: https://github.com/anto294/hddfancontrol_webui/compare/v0.19.1...main
+[0.19.1]: https://github.com/anto294/hddfancontrol_webui/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/anto294/hddfancontrol_webui/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/anto294/hddfancontrol_webui/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/anto294/hddfancontrol_webui/compare/v0.16.0...v0.17.0
