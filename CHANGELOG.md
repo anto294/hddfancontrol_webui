@@ -33,6 +33,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **With `LEAVE_OUT_DEAD_DRIVES=true`, a drive that works is not taken for dead** when
   hddfancontrol, which could not start for another reason, can again just while the drives are
   asked one by one. It was not measured for ten minutes then, and you got an alert for it.
+- **No drive keeps the others from their SMART self-tests.** An answer of one that the web UI does
+  not expect cost the others theirs, and a drive in the middle of a test could be spun down.
 - **The label with the version of the Docker image is whole.** `docker inspect` showed `0.19` for
   0.19.0 and for 0.19.1 alike (`org.opencontainers.image.version`); from this release on it shows
   the full version, like the tag. The images already published keep the label they have. The

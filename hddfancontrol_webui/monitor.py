@@ -1092,11 +1092,17 @@ class Monitor:
                 long_last = await asyncio.to_thread(self._last_run, f"selftest_long_started_{device}")
                 if long_last is not None and -AHEAD_MAX_S <= now - float(long_last) < LONG_TEST_GUARD:
                     continue
-                result = await self._selftest(device, kind)
+                name = os.path.basename(device)
+                job = f"starting the SMART {kind} self-test on {name}"
+                try:
+                    result = await self._selftest(device, kind)
+                    self._worked(job)
+                except Exception as err:  # one drive never keeps the others from theirs
+                    self._failed(job, err)
+                    continue
                 if result.get("status") == STATUS_STANDBY:
                     continue
                 await asyncio.to_thread(self._save_run, key, str(now))
-                name = os.path.basename(device)
                 if result.get("status") == "started":
                     started.append((device, kind))
                     self._under_test[device] = (now, now)

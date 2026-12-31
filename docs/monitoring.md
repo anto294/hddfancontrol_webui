@@ -179,9 +179,10 @@ drives, not a forecast, and the Drives tab says so above the cards (`health.esti
 times in `meta` so a restart does not run them twice. A time that cannot be saved (a
 full disk) is kept in memory, or the test would start again as soon as it was over, and
 `tidy` tries to save it every hour (`_save_run`). A due test is tried for
-`SELFTEST_GRACE` (3 h): a sleeping drive is tried again every minute, and a web UI
-started late still runs it. No test starts on a drive whose long test began less than a
-day ago (`LONG_TEST_GUARD`), since it would abort it.
+`SELFTEST_GRACE` (3 h): a sleeping drive, or one with an answer that nobody expects, is
+tried again every minute while the others get their test, and a web UI started late still
+runs it. No test starts on a drive whose long test began less than a day ago
+(`LONG_TEST_GUARD`), since it would abort it.
 
 A drive under test is not spun down: hd-idle sees no I/O of the test, and would stop the
 drive after its idle time and so interrupt it. The monitor knows the drives under test

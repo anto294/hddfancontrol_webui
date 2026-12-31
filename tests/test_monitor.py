@@ -878,6 +878,31 @@ async def test_selftests_follow_their_schedule(tmp_path: Path, fake_sys: Path, f
     monitor.history.close()
 
 
+async def test_one_drive_never_keeps_the_others_from_their_self_tests(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """An error at the first drive ended the round: for hours the others had no test, and nobody followed those under way."""
+    other = "/dev/disk/by-id/nvme-Samsung_980_S64"
+    calls: list[str] = []
+    lines: list[str] = []
+    odd = {DRIVE}
+
+    async def selftest(device: str, kind: str) -> dict[str, Any]:
+        calls.append(device)
+        if device in odd:
+            raise ValueError("an answer that nobody expects")
+        return {"status": "started"}
+
+    settings = from_dict({"drives": [DRIVE], "monitor_drives": [DRIVE, other], "selftest_short": "0 3 * * *"})
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, settings)
+    monitor._selftest, monitor._log = selftest, lines.append
+    now = time.mktime((2026, 11, 18, 3, 0, 0, 0, 0, -1))
+    assert await monitor.run_selftests(now) == [(other, "short")]
+    assert await monitor.run_selftests(now + 60) == [] and calls == [DRIVE, other, DRIVE]
+    assert sum("ERROR" in line for line in lines) == 1
+    odd.clear()
+    assert await monitor.run_selftests(now + 120) == [(DRIVE, "short")]  # it was tried again every minute
+    monitor.history.close()
+
+
 async def test_what_has_run_does_not_run_again_on_a_full_disk(
     tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

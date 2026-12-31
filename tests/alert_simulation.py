@@ -273,6 +273,8 @@ class World:
         self.host.start_thread(self._rng)
         await asyncio.sleep(0.3)
         kernel, now = KERNEL[device], self.host.clock.now
+        if now < self.odd_until[kernel]:
+            raise ValueError(ODD)
         if kernel in self.host.asleep and self._answers(kernel):
             return {"status": "standby"}  # tried again a minute later
         self.starts.append(Start(now, device, kind))
@@ -605,8 +607,9 @@ class AlertRules(Rules):
     def selftest_on_time(self) -> Iterator[str | None]:
         """Each monitored drive that is awake begins its self-tests at their runs, the long one before the short one."""
         starts = self.world.starts
+        silent = self.host.asleep | self.host.away | self.host.muted()
         for kernel in DRIVES:
-            self._lasted(f"{kernel} answers", kernel not in self.host.asleep | self.host.away | self.host.muted())
+            self._lasted(f"{kernel} answers", kernel not in silent and self.world.odd_until[kernel] <= self.now)
         for name in ("selftest_long", "selftest_short"):
             kind = name.removeprefix("selftest_")
             for run in self._past(name):
