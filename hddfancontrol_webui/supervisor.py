@@ -126,13 +126,6 @@ class SettingsBroken(RuntimeError):
 
 
 # ---------------------------
-#   NotSelected
-# ---------------------------
-class NotSelected(ValueError):
-    """The PWM output is not one of the fans chosen in the settings."""
-
-
-# ---------------------------
 #   LogBuffer
 # ---------------------------
 class LogBuffer:
