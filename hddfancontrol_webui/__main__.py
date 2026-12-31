@@ -411,10 +411,10 @@ async def serve(core: Core) -> None:
     """Serve the core on its socket and run the gateway, until one of STOP_SIGNALS; then give the fans back and clean up.
 
     The fans go back first (Supervisor.release_fans), before the gateway
-    and the daemons, which may take STOP_TIMEOUT each to stop: Docker
-    kills the container when its stop grace period ends. From then on the
-    supervisor refuses every change, so a request still coming through the
-    gateway cannot take the fans again.
+    and the daemons, which may take STOP_TIMEOUT and KILL_WAIT_S each to
+    stop: Docker kills the container when its stop grace period ends. From
+    then on the supervisor refuses every change, so a request still coming
+    through the gateway cannot take the fans again.
     """
     # Only the gateway connects here: the requests of browsers are logged there (WEBUI_ACCESS_LOG).
     runner = web.AppRunner(core.app, access_log=None, handle_signals=False)

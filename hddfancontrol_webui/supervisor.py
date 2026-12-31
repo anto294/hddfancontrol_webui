@@ -1243,9 +1243,9 @@ class Supervisor:
     async def release_fans(self) -> None:
         """Give the fans back at once, before anything else stops: the first thing done at SIGTERM.
 
-        The daemons and the gateway may take up to STOP_TIMEOUT each to
-        stop, and Docker kills the container after its stop grace period:
-        the fans must not wait for them. hddfancontrol only measures
+        The daemons and the gateway may take STOP_TIMEOUT and KILL_WAIT_S
+        each to stop, and Docker kills the container after its stop grace
+        period: the fans must not wait for them. hddfancontrol only measures
         (--fan-cmd /bin/true), so nothing else writes them meanwhile. A PWM
         test is cancelled first (its outputs given back), and manual control
         ends; restore_fan_settings is respected as at any final stop. The
