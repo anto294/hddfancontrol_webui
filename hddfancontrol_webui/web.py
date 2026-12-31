@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import functools
 import io
 import logging
 import os
@@ -92,6 +93,8 @@ STATE: web.AppKey[dict[str, Any]] = web.AppKey("state", dict)
 PEERS: web.AppKey[frozenset[int] | None] = web.AppKey("peers")
 AUDIT: web.AppKey[AuditLog] = web.AppKey("audit")
 LOAD_MODULES: web.AppKey[bool] = web.AppKey("load_modules", bool)
+# Who changes the settings, or what becomes of a drive, has it (_one_at_a_time).
+CHANGES: web.AppKey[asyncio.Lock] = web.AppKey("changes", asyncio.Lock)
 
 # The same change sent again within this many seconds (a slider, a script)
 # is counted instead of logged again.
@@ -448,6 +451,28 @@ async def get_archived(request: web.Request) -> web.Response:
 
 
 # ---------------------------
+#   _one_at_a_time
+# ---------------------------
+def _one_at_a_time(handler: Handler) -> Handler:
+    """A handler that changes the settings, or what becomes of a drive: it begins once the one before it has ended.
+
+    Each of them looks, then changes several places one after the other:
+    the settings, the marks of the archived drives, the names, the bays. A
+    drive archived in the seconds that settings took to be saved lost its
+    mark at the end of that: neither monitored nor archived, it was gone
+    from the page, and an hour later its SMART data were deleted.
+    """
+
+    @functools.wraps(handler)
+    async def run(request: web.Request) -> web.StreamResponse:
+        await request.read()  # before its turn: nobody waits for a client that is slow to send
+        async with request.app[CHANGES]:
+            return await handler(request)
+
+    return run
+
+
+# ---------------------------
 #   _drive_change
 # ---------------------------
 async def _drive_change(request: web.Request) -> tuple[str, set[str]] | web.Response:
@@ -511,6 +536,7 @@ async def _drive_answer(request: web.Request, change: Callable[[], Awaitable[Non
 # ---------------------------
 #   post_drive_archive
 # ---------------------------
+@_one_at_a_time
 async def post_drive_archive(request: web.Request) -> web.Response:
     """Archive a monitored drive that is gone: no longer read nor alerted on, its SMART data and history kept."""
     found = await _drive_change(request)
@@ -540,6 +566,7 @@ async def post_drive_archive(request: web.Request) -> web.Response:
 # ---------------------------
 #   post_drive_restore
 # ---------------------------
+@_one_at_a_time
 async def post_drive_restore(request: web.Request) -> web.Response:
     """Monitor an archived drive again, here or not; its data were kept."""
     found = await _drive_change(request)
@@ -567,6 +594,7 @@ async def post_drive_restore(request: web.Request) -> web.Response:
 # ---------------------------
 #   post_drive_delete
 # ---------------------------
+@_one_at_a_time
 async def post_drive_delete(request: web.Request) -> web.Response:
     """Delete an archived drive, or a monitored one that is gone, with all it left: SMART data, history, label, bay.
 
@@ -759,6 +787,7 @@ async def get_settings(request: web.Request) -> web.Response:
 # ---------------------------
 #   put_settings
 # ---------------------------
+@_one_at_a_time
 async def put_settings(request: web.Request) -> web.Response:
     """Check, save and apply new settings.
 
@@ -810,6 +839,7 @@ async def get_backup(request: web.Request) -> web.Response:
 # ---------------------------
 #   post_backup
 # ---------------------------
+@_one_at_a_time
 async def post_backup(request: web.Request) -> web.Response:
     """Check a backup, whole, then apply it: the settings, with each fan and sensor where its chip is now, and the names.
 
@@ -864,6 +894,7 @@ async def _unarchive_monitored(app: web.Application) -> None:
 # ---------------------------
 #   delete_settings
 # ---------------------------
+@_one_at_a_time
 async def delete_settings(request: web.Request) -> web.Response:
     """Delete the saved settings and use the environment again."""
     supervisor = request.app[SUPERVISOR]
@@ -1221,6 +1252,7 @@ def create_app(
     app[BAYS] = bays or Bays(labels.path.parent)
     app[SENSOR_SCAN] = sensor_scan or default_scan
     app[LOAD_MODULES] = load_modules
+    app[CHANGES] = asyncio.Lock()
     # checks: what the startup checks found (checks.py), filled by the lifecycle of __main__.
     app[STATE] = {"sensors": SensorReport(), "checks": []}
     router = app.router

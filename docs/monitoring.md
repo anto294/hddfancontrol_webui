@@ -228,10 +228,11 @@ A drive that drives the fans (under any of its names) is refused (`drive_control
 it leaves fan control in the settings first. A drive still on the host is refused too
 (`drive_present`), and so is any drive while `/dev` lists none (`dev_unreadable`: `/dev`
 is not readable, and every drive would look gone). Changing `monitor_drives` this way saves the
-settings and restarts nothing (`Supervisor.set_monitor_drives`): only the monitor reads it. The new
-list is made from the one in force when its turn comes, since settings being saved just then may
-have another. While `settings.json` is broken it is refused (409 `settings_broken`): the settings
-in force are then the environment's, and saving them would overwrite the file.
+settings and restarts nothing (`Supervisor.set_monitor_drives`): only the monitor reads it. These
+requests and those that save, import or reset the settings wait for each other (`_one_at_a_time`
+of `web.py`, [why](decisions.md#data)): each begins with what the one before left. While
+`settings.json` is broken it is refused (409 `settings_broken`): the settings in force are then
+the environment's, and saving them would overwrite the file.
 
 The history keeps a drive under one of its by-id names (`wwn-` first), maybe not the one
 of the settings, and once the drive is gone `/dev` no longer says which they were: the

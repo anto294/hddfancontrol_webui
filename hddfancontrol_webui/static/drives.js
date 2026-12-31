@@ -122,8 +122,8 @@ function smartCard(device, data) {
         el(
           "div",
           { class: "actions" },
-          el("button", { type: "button", class: "secondary", text: t("action.archive"), onclick: () => changeDrive("archive", device) }),
-          confirmButton(t("action.delete_drive"), t("action.delete_confirm"), () => changeDrive("delete", device)),
+          el("button", { type: "button", class: "secondary", text: t("action.archive"), onclick: (event) => changeDrive("archive", device, event.target) }),
+          confirmButton(t("action.delete_drive"), t("action.delete_confirm"), (button) => changeDrive("delete", device, button)),
         ),
       );
     }
@@ -406,13 +406,16 @@ function confirmButton(text, confirmText, action) {
       return;
     }
     disarm();
-    action();
+    action(button);
   });
   return button;
 }
 
-// action is archive, restore or delete; the answer is the archived drives.
-async function changeDrive(action, device) {
+// action is archive, restore or delete; the answer is the archived drives. It comes after the end of a save that is under
+// way: until then the buttons of the drive are off, or a second tap would be told that there is no such drive.
+async function changeDrive(action, device, button) {
+  const buttons = [...button.parentElement.children];
+  for (const one of buttons) one.disabled = true;
   try {
     await api("POST", `/api/drives/${action}`, { device });
     // The monitored drives changed: the settings form must not save the old list back.
@@ -423,6 +426,8 @@ async function changeDrive(action, device) {
     await loadSmart();
   } catch (error) {
     alertBanner(errorText(error));
+  } finally {
+    for (const one of buttons) one.disabled = false;
   }
 }
 
@@ -437,8 +442,8 @@ function archivedRow(device, data) {
     el(
       "div",
       { class: "actions" },
-      el("button", { type: "button", class: "secondary", text: t("action.restore_drive"), onclick: () => changeDrive("restore", device) }),
-      confirmButton(t("action.delete_drive"), t("action.delete_confirm"), () => changeDrive("delete", device)),
+      el("button", { type: "button", class: "secondary", text: t("action.restore_drive"), onclick: (event) => changeDrive("restore", device, event.target) }),
+      confirmButton(t("action.delete_drive"), t("action.delete_confirm"), (button) => changeDrive("delete", device, button)),
     ),
   );
 }

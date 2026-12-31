@@ -38,6 +38,7 @@ from hddfancontrol_webui.supervisor import Busy, LogBuffer, SettingsBroken, Supe
 from hddfancontrol_webui.templog import TempLog
 from hddfancontrol_webui.updates import RELEASE_PAGE, UpdateCheck
 from hddfancontrol_webui.web import (
+    CHANGES,
     HARDWARE,
     LABELS,
     MONITOR,
@@ -1415,6 +1416,60 @@ async def test_an_archived_drive_monitored_again_from_the_settings(make_client: 
     response = await client.post("/api/drives/restore", json={"device": gone}, headers=FETCH)
     assert response.status == 200 and await response.json() == {}
     assert supervisor.settings.monitor_drives == (DRIVE, gone)
+
+
+async def test_a_drive_archived_while_settings_are_saved_stays_archived(
+    make_client: ClientMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The save, which had the drive among the monitored ones, took its mark off: it was gone from the page, and then its data."""
+    gone = "/dev/disk/by-id/ata-GONE_1"
+    client = await make_client()
+    document = {"monitor_drives": [DRIVE, gone]}
+    assert (await client.put("/api/settings", json=document, headers=FETCH)).status == 200
+    supervisor, monitor = client.app[SUPERVISOR], client.app[MONITOR]
+    monitor.history.save_smart(gone, {"status": "ok", "model": "M"})
+    stopping, stopped, restart = asyncio.Event(), asyncio.Event(), supervisor._restart
+
+    async def slow() -> None:
+        stopping.set()
+        await stopped.wait()  # the programs take up to 20 s to stop
+        await restart()
+
+    monkeypatch.setattr(supervisor, "_restart", slow)
+    save = asyncio.create_task(client.put("/api/settings", json=document, headers=FETCH))
+    await stopping.wait()
+    archive = asyncio.create_task(client.post("/api/drives/archive", json={"device": gone}, headers=FETCH))
+    await asyncio.sleep(0.1)
+    stopped.set()
+    assert [(await save).status, (await archive).status] == [200, 200]
+    assert supervisor.settings.monitor_drives == (DRIVE,) and list(monitor.history.archived()) == [gone]
+    await asyncio.to_thread(monitor.tidy)
+    assert gone in monitor.history.smart()
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("PUT", "/api/settings", {"monitor_drives": [DRIVE]}),
+        ("DELETE", "/api/settings", None),
+        ("POST", "/api/backup", {}),
+        ("POST", "/api/drives/archive", {"device": "/dev/disk/by-id/ata-GONE_1"}),
+        ("POST", "/api/drives/restore", {"device": "/dev/disk/by-id/ata-GONE_1"}),
+        ("POST", "/api/drives/delete", {"device": "/dev/disk/by-id/ata-GONE_1"}),
+    ],
+)
+async def test_changes_of_the_settings_and_of_the_drives_wait_for_each_other(
+    make_client: ClientMaker, method: str, path: str, body: Any
+) -> None:
+    """Each looks first at what the one before left; the page can do anything else meanwhile."""
+    client = await make_client()
+    async with client.app[CHANGES]:
+        change = asyncio.create_task(client.request(method, path, json=body, headers=FETCH))
+        await asyncio.sleep(0.1)
+        assert not change.done()
+        assert (await client.put("/api/labels", json={"key": DRIVE, "label": "A"}, headers=FETCH)).status == 200
+        assert (await client.get("/api/status")).status == 200 and not change.done()
+    assert (await change).status in (200, 400, 404) and not client.app[CHANGES].locked()
 
 
 async def test_an_archive_that_cannot_be_saved_leaves_no_mark(

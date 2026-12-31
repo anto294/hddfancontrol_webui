@@ -47,7 +47,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   ones stayed in the Drives tab, in the bays, in the tiles of the overview, in the log and in
   `/metrics`. Now they are not there, or say when they were measured.
 - **Archiving, restoring or deleting a drive while settings are being saved** no longer brings the
-  list of monitored drives back to the one of before.
+  list of monitored drives back to the one of before. Nor does it lose the drive: one archived in
+  those seconds was gone from the page, and an hour later its SMART data were deleted.
 - **No drive keeps the others from their SMART self-tests.** An answer of one that the web UI does
   not expect cost the others theirs, and a drive in the middle of a test could be spun down.
 - **No summary is sent twice, and no self-test starts twice,** in a container at its limit of

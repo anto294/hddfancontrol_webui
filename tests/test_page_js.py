@@ -57,8 +57,9 @@ class PageNode {
   get lastChild() { return this.childNodes[this.childNodes.length - 1]; }
   get textContent() { return this.childNodes.map((node) => (node instanceof PageNode ? node.textContent : node)).join(""); }
   set textContent(text) { this.childNodes = [String(text)]; this.written += 1; }
-  append(...nodes) { this.childNodes.push(...nodes); }
-  replaceChildren(...nodes) { this.childNodes = nodes; }
+  append(...nodes) { this.childNodes.push(...nodes); this.adopt(nodes); }
+  replaceChildren(...nodes) { this.childNodes = nodes; this.adopt(nodes); }
+  adopt(nodes) { for (const node of nodes) if (node instanceof PageNode) node.parentElement = this; }
   setAttribute(name, value) { (name.startsWith("data-") ? this.dataset : this.attributes)[name.replace("data-", "").replace(/-./g, (part) => part[1].toUpperCase())] = value; }
   getAttribute(name) { return this.attributes[name]; }
   addEventListener(type, listener) { this.listeners[type] = listener; }
@@ -1141,6 +1142,47 @@ const status = async (readings) => {
     assert asked == ["/api/hardware"]  # the map is asked for no more
     assert (failing, silent, told) == ([1, 1], 0, ["smart"])
     assert loads == [1, 0, 1, 0]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_a_drive_is_archived_once_whatever_is_tapped() -> None:
+    """The answer waits for settings that are being saved: a second tap would be told that there is no such drive."""
+    program = page_source() + """
+const asked = [], banners = [];
+let end;
+globalThis.api = (method, path) => {
+  if (method === "GET") return Promise.resolve({ settings: {}, revision: 1 });
+  asked.push(path);
+  return new Promise((resolve, reject) => { end = { resolve, reject }; });
+};
+globalThis.loadSettings = globalThis.loadBays = globalThis.loadSmart = async () => {};
+globalThis.renderSettings = () => {};
+globalThis.alertBanner = (text) => banners.push(text);
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+const press = (button) => { if (!button.disabled) button.listeners.click({ target: button }); };
+const buttonsOf = (box) => [box, ...box.children].flatMap((node) => (node.className === "actions" ? node.children : node === box ? [] : buttonsOf(node)));
+(async () => {
+  const out = [];
+  const gone = { status: "ok", missing: true, archived: 1 };
+  state.settings = { drives: [], monitor_drives: ["/dev/a"] };
+  for (const box of [smartCard("/dev/a", gone), archivedRow("/dev/b", gone)]) {
+    const [keep, remove] = buttonsOf(box);
+    press(keep); press(keep); press(remove); press(remove);
+    out.push([keep.disabled, remove.disabled]);
+    end.reject(Object.assign(new Error("busy"), { data: { error: "busy" } }));
+    await settle();
+    out.push([keep.disabled, remove.disabled]);
+    press(remove); press(remove); press(remove);  // one tap to say it, one to confirm it
+    out.push([keep.disabled, remove.disabled]);
+    end.resolve({});
+    await settle();
+  }
+  process.stdout.write(JSON.stringify([asked, out, banners.length]));
+})();
+"""
+    asked, out, banners = run_node(program)
+    assert asked == [f"/api/drives/{action}" for action in ("archive", "delete", "restore", "delete")]
+    assert out == [[True, True], [False, False], [True, True]] * 2 and banners == 2
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")

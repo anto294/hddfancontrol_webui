@@ -961,6 +961,21 @@ SMART trend of a drive deleted in the meantime cannot come back. (2026-11-22)
 with one drive more or less would replace the user's file, which only needed a fix.
 Settings → Save (or Reset) is the way out, and it shows what will be saved. (2026-11-22)
 
+**The requests that change the settings, or what becomes of a drive, wait for each other.** To
+save, import or reset the settings and to archive, restore or delete a drive are each some
+steps in several places: the settings, the marks of the archived drives, the names, the bays.
+The lock of the supervisor covers the settings alone. A drive archived while settings were
+being saved, which takes seconds, got its mark, and then the save, which had just put a list
+with that drive in force, took the mark off (what is monitored is not archived). It was neither
+monitored nor archived then: gone from the page, with an answer that all was well, and
+`forget_smart` deleted its data at the next hour. Now one lock covers each of these requests
+whole (`_one_at_a_time` of `web.py`). A second tap would then come to a drive that is archived
+already, and be told that there is no such drive: the page keeps the buttons of a drive off
+until the answer. Rejected: a look at the end that puts things right, since each pair of
+requests needs another one. Found by sending every pair of requests to the simulated host, the
+second at every step of the first: what is left must be what one after the other leaves. In 14
+pairs out of 484 it was not. (2026-12-31)
+
 **After a start, the notes on alerts wait for their alert.** A note ends with its alert,
 but the first look after a start comes before the first temperatures and the fan wear
 check: it took those alerts for over, deleted their notes, and the alerts the user had
