@@ -12,7 +12,7 @@ import re
 import sqlite3
 import threading
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -1152,15 +1152,17 @@ async def test_only_the_gateway_may_connect(make_client: ClientMaker, tmp_path: 
         await runner.cleanup()
 
 
-async def test_support(make_client: ClientMaker) -> None:
+async def test_support(make_client: ClientMaker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The support request: the system, the host report, the hardware log lines with addresses masked."""
     client = await make_client()
     logs = client.server.app[SUPERVISOR].logs
     logs.add("sensors", "Loaded nct6775")
     logs.add("gateway", "Login of admin (from 192.168.1.20)")
     logs.add("webui", "Listening on 10.0.0.5 and fe80::1")
-    data = await (await client.get("/api/support")).json()
-    assert data["system"].startswith(("Docker image", "bare metal")) and "kernel" in data["system"]
+    for mark, runs_in in ((tmp_path / "none", "bare metal"), (tmp_path, "Docker image")):  # /.dockerenv is there, or not
+        monkeypatch.setattr(web_module, "CONTAINER_MARKS", (tmp_path / "none", mark))
+        data = await (await client.get("/api/support")).json()
+        assert data["system"] == f"{runs_in} {VERSION}, kernel {os.uname().release}"
     # The chips of the scan first, where a link that is too long is not cut, then the report of the form.
     assert data["host"] == f"== sensors-detect\nnot run\n{client.app[HARDWARE].report()}"
     chips = [
@@ -1470,6 +1472,42 @@ async def test_changes_of_the_settings_and_of_the_drives_wait_for_each_other(
         assert (await client.put("/api/labels", json={"key": DRIVE, "label": "A"}, headers=FETCH)).status == 200
         assert (await client.get("/api/status")).status == 200 and not change.done()
     assert (await change).status in (200, 400, 404) and not client.app[CHANGES].locked()
+
+
+async def test_every_change_waits_for_the_others_or_need_not(make_client: ClientMaker) -> None:
+    """A new request goes in one of these lists: it waits (_one_at_a_time) when it is about the settings or about a drive."""
+    client = await make_client()
+    changes = [route for route in client.server.app.router.routes() if route.method not in ("GET", "HEAD")]
+    waits = {f"{route.method} {route.resource.canonical}" for route in changes if hasattr(route.handler, "__wrapped__")}
+    assert waits == {
+        *("PUT /api/settings", "DELETE /api/settings", "POST /api/backup"),
+        *("POST /api/drives/archive", "POST /api/drives/restore", "POST /api/drives/delete"),
+    }
+    # Each of these changes one thing, or one that the lock of the supervisor covers.
+    assert {f"{route.method} {route.resource.canonical}" for route in changes} - waits == {
+        *("PUT /api/labels", "PUT /api/bays", "PUT /api/alerts/ack", "POST /api/notify/test"),
+        *("POST /api/smart", "POST /api/sensors/scan", "POST /api/restart"),
+        *("PUT /api/manual", "PUT /api/manual/pwm", "POST /api/pwm-test", "DELETE /api/pwm-test"),
+    }
+
+
+async def test_nobody_waits_for_a_client_that_is_slow_to_send(make_client: ClientMaker) -> None:
+    """Its turn comes once all of its document is there."""
+    client = await make_client()
+    sent = asyncio.Event()
+
+    async def slow() -> AsyncIterator[bytes]:
+        yield b'{"interval_s": 33'
+        await sent.wait()
+        yield b"}"
+
+    save = asyncio.create_task(client.put("/api/settings", data=slow(), headers={**FETCH, "Content-Type": "application/json"}))
+    await asyncio.sleep(0.1)
+    async with asyncio.timeout(5):
+        assert (await client.put("/api/settings", json={"interval_s": 22}, headers=FETCH)).status == 200
+    assert not save.done() and client.app[SUPERVISOR].settings.interval_s == 22
+    sent.set()
+    assert (await save).status == 200 and client.app[SUPERVISOR].settings.interval_s == 33
 
 
 async def test_an_archive_that_cannot_be_saved_leaves_no_mark(
