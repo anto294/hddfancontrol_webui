@@ -79,7 +79,8 @@ The footer shows the running version and, when `status.update` names a newer rel
   action goes above them, in `#errors` (`alertBanner`), and stays for 20 seconds
   (`ERROR_SHOWN_MS`) or until it is hidden. That of something a tab reads and cannot (the
   history, the drives) has a key, and stays until it could be read (`clearAlert`) or the
-  tab changes.
+  tab changes. The tab tries again every few seconds, and says the same error once: a new
+  banner each time would be read out by a screen reader, and one that was hidden would be back.
 - **A late answer draws nothing.** What may change while the page waits for an answer (the
   window of the charts, a schedule that is being typed) is looked at again when it comes
   (`loadHistory`, `previewCron`): that for a year can come after that for a day.

@@ -45,6 +45,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   after a sensor scan the **Fans** tab said that there was no fan above the fans that it had found.
 - **A page behind a proxy that logs in by itself is loaded again when the web UI starts again**, as
   at an update. It went on with the scripts of the version before, and its **Logs** tab stood still.
+- **The error that the drives or the history cannot be read is said once**, and stays hidden when
+  you hide it. In the **Drives** tab it came back every 3 seconds, for as long as the disk of
+  `/config` did not answer.
 - **What is selected in the page stays selected**: the version, the speeds in the **Fans** tab and
   the results of the PWM test were written again every few seconds, before one could copy them.
 - **Settings saved just as a summary is made** no longer lose it, with an error in the log.

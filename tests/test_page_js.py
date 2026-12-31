@@ -417,7 +417,7 @@ const banner = (kind, text, ...extra) => ({ ...el("div", {}, ...extra), kind, te
 const later = [];
 globalThis.setTimeout = (run, ms) => later.push([run, ms]);
 const state = { status: { sensors: { modules: [] }, missing_pwms: [], alerts: [], fans: { auto: { failsafe: true } } }, hardware: { hwmons: [] } };
-const shown = () => boxes.errors.children.map((node) => node.text);
+const shown = () => boxes.errors.children.filter((node) => !node.hidden).map((node) => node.text);
 const out = [];
 alertBanner("busy");
 renderBanners();
@@ -432,8 +432,20 @@ later[1][0]();
 out.push([shown(), later.map(([, ms]) => ms)]);
 clearAlert("history");
 out.push(shown());
-boxes.errors.children[0].children[0].children[0].onclick();   // Hide
+const [lasting] = boxes.errors.children;
+alertBanner("unreadable", "smart");  // the tab tried again: a new one would be read out by a screen reader each time
+out.push(boxes.errors.children[0] === lasting);
+lasting.children[0].children[0].onclick();   // Hide
+alertBanner("unreadable", "smart");
 out.push(shown());
+alertBanner("another reason", "smart");
+out.push(shown());
+clearAlert("smart");
+alertBanner("unreadable", "smart");  // it could be read meanwhile
+out.push(shown());
+alertBanner("busy");
+boxes.errors.children[0].children[0].children[0].onclick();
+out.push(boxes.errors.children.length);
 process.stdout.write(JSON.stringify(out));
 """
     )
@@ -443,7 +455,11 @@ process.stdout.write(JSON.stringify(out));
         ["unreadable", "unreadable", "busy"],
         [["unreadable", "unreadable"], [20000, 20000]],
         ["unreadable"],
+        True,
         [],
+        ["another reason"],
+        ["unreadable"],
+        1,
     ]
 
 

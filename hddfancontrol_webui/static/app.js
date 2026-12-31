@@ -836,11 +836,14 @@ async function rescanSensors() {
 // An error, above the banners of the status: those are drawn again at every poll, and it would go with them.
 // The error of an action goes by itself after ERROR_SHOWN_MS, or when it is hidden. With a key, it is that of
 // something that a tab reads and cannot: it stays until clearAlert(key), when it could be read or the tab changes.
+// The tab tries again every few seconds: said once, it is let alone, or hidden, until then.
 function alertBanner(text, key = "") {
+  if (key && [...$("errors").children].some((node) => node.dataset.key === key && node.dataset.text === text)) return;
   clearAlert(key || text);
-  const hide = el("button", { type: "button", class: "link", text: t("action.hide"), onclick: () => node.remove() });
+  const hide = el("button", { type: "button", class: "link", text: t("action.hide"), onclick: () => (key ? (node.hidden = true) : node.remove()) });
   const node = banner("error", text, el("div", { class: "banner-actions" }, hide));
   node.dataset.key = key || text;
+  node.dataset.text = text;
   $("errors").prepend(node);
   if (!key) setTimeout(() => node.remove(), ERROR_SHOWN_MS);
 }
