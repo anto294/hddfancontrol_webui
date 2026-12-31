@@ -230,6 +230,19 @@ def test_upstream_watches_every_pinned_program() -> None:
     assert "SDPARM_SHA256" in workflow and "sources.debian.org/api/src/sdparm" in workflow
 
 
+def test_the_labels_of_a_release_say_its_whole_version() -> None:
+    """metadata-action takes the version from the tag with the highest priority: that of the release, never X.Y or latest."""
+    workflow = (ROOT / ".github" / "workflows" / "docker.yml").read_text(encoding="utf-8")
+    lines = re.findall(r"^ +(type=.+)$", _steps(workflow)["Tags and labels"], flags=re.MULTILINE)
+    tags = [dict(part.split("=", 1) for part in line.split(",")) for line in lines]
+    released = [tag for tag in tags if "github.event_name == 'release'" in tag["enable"]]
+    assert sorted(tag["type"] for tag in released) == ["raw", "raw", "semver"]
+    # Without a priority of its own, a tag has that of its type in the action.
+    default = {"raw": "200", "semver": "900"}
+    first = max(released, key=lambda tag: int(tag.get("priority", default[tag["type"]])))
+    assert first.get("value") == "${{ github.event.release.tag_name }}"
+
+
 def test_the_installer_names_the_other_services_that_drive_fans(tmp_path: Path) -> None:
     """One that runs gets a warning with how to turn it off; the others are not named. It never stops the installation."""
     script = INSTALL.read_text(encoding="utf-8")
