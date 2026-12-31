@@ -51,6 +51,7 @@ function fanInUse(pwm, configured) {
 }
 
 function fanLine(pwm) {
+  state.dragging.delete(pwm.path); // the line of before may have gone with its chip while its slider was dragged
   const range = el("input", { type: "range", min: 0, max: 255, step: 1, "aria-label": pwm.path });
   range.addEventListener("pointerdown", () => state.dragging.add(pwm.path));
   range.addEventListener("pointerup", () => state.dragging.delete(pwm.path));
@@ -101,19 +102,25 @@ function renderFans() {
   const list = $("fan-list");
   const manual = state.status ? state.status.manual : false;
   const configured = new Set((state.settings ? state.settings.pwms : []).map((pwm) => pwm.path));
-  for (const device of state.hardware.hwmons) {
-    if (device.pwms.length === 0) continue;
+  const chips = state.hardware.hwmons.filter((device) => device.pwms.length);
+  // A chip that is gone, or has another number now, leaves the list; and so does what is said while there is none.
+  for (const node of [...list.children]) {
+    if (node.dataset.hwmon ? !chips.some((device) => device.hwmon === node.dataset.hwmon) : chips.length) node.remove();
+  }
+  for (const [index, device] of chips.entries()) {
     let group = list.querySelector(`[data-hwmon="${device.hwmon}"]`);
     if (!group) {
       group = el(
         "div",
         { class: "fan-group", "data-hwmon": device.hwmon },
-        el("h3", { text: `${device.name || "?"} (${device.hwmon})` }),
+        el("h3"),
         el("div", { class: "fan-main" }),
         el("details", { class: "fan-others" }, el("summary"), el("p", { class: "muted small", text: t("fans.others_hint") }), el("div", { class: "fan-rest" })),
       );
-      list.append(group);
+      list.insertBefore(group, list.children[index] || null);
     }
+    setText(group.querySelector("h3"), `${device.name || "?"} (${device.hwmon})`);
+    for (const line of group.querySelectorAll(".fan-line")) if (!device.pwms.some((pwm) => pwm.path === line.dataset.path)) line.remove();
     const main = [];
     const rest = [];
     for (const pwm of device.pwms) {
@@ -127,6 +134,10 @@ function renderFans() {
       line.querySelector(".bar").replaceWith(bar(pwm.value === null ? 0 : pwm.value / 255, "fan"));
       showSlider(line);
       line.querySelector(".rpm").textContent = fmtRpm(pwm.rpm);
+      // Another page may have changed its name, or the chip of another fan have taken this number. What is typed stays.
+      const name = line.querySelector(".label-input");
+      const label = state.labels[pwm.path] || "";
+      if (name.defaultValue !== label && name !== document.activeElement) name.defaultValue = name.value = label;
       const badge = line.querySelector(".badge");
       badge.textContent = configured.has(pwm.path) ? t("fans.configured") : "";
       badge.hidden = !configured.has(pwm.path);

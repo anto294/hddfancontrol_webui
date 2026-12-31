@@ -14,7 +14,11 @@ const state = {
   // The revision the Settings form was last drawn from, and its fields as they were then (settingsTouched).
   formRevision: null,
   formDrawn: "",
+  // What the form shows of the rest of the page, as it was then (pageBasis).
+  formBasis: null,
+  // The names; and how many changes they had seen at least when they were read, as settingsRevision.
   labels: {},
+  labelsRevision: null,
   tab: "overview",
   logSeq: 0,
   logLines: [],
@@ -25,20 +29,23 @@ const state = {
   pending: new Map(),
   // Kernel name of a drive (sda) -> change of its temperature over TREND_SECONDS.
   trend: new Map(),
-  // The last SMART data, for the hints of the settings (recommended maximum).
+  // The last SMART data, for the cards, the bays and the hints of the settings (recommended maximum); and what it was
+  // asked for (smartBasis): "" while no tab needs it, null when it could not be read.
   smartData: null,
-  // Where each drive sits in the case (drives.js); and whether that could not be read, and is to be asked for again.
+  smartBasis: "",
+  // Where each drive sits in the case (drives.js); and how many changes the map had seen, as labelsRevision.
   bays: null,
-  baysFailed: false,
+  baysRevision: null,
+  // What the editor of the bays was last drawn from (bayBasis), and its fields as they were then; null: never.
+  baysBasis: null,
+  baysDrawn: null,
   // Rates from the last two hardware snapshots: per kernel name {busy (0-1),
   // read and write (bytes/s)}, and the share of time the processors were busy.
   io: new Map(),
   cpuUsage: null,
   // The counters of the snapshot the rates were taken from.
   counters: null,
-  // How many SMART readings the last status counted (-1: the data could not be loaded since), and whether it showed a
-  // sensor scan under way: both run in the background, and their end is seen in the status.
-  smartReadings: null,
+  // Whether the last status showed a sensor scan under way: it runs in the background, and its end is seen in the status.
   scanning: false,
 };
 
@@ -227,6 +234,12 @@ function driveTitle(logName) {
   const model = shortModel(drive ? drive.model : rest.join(" "));
   const sub = [label ? model : "", kernel, drive && drive.size_bytes ? fmtBytes(drive.size_bytes) : ""].filter(Boolean).join(" · ");
   return { name: label || model || kernel, sub };
+}
+
+async function loadLabels() {
+  const revision = state.status ? state.status.labels_revision : null;
+  state.labels = await api("GET", "/api/labels");
+  state.labelsRevision = revision;
 }
 
 async function saveLabel(key, label) {
@@ -724,7 +737,7 @@ async function pollStatus() {
   if (state.tab === "fans") renders.push(renderFansState);
   if (state.tab === "pwmtest") renders.push(renderPwmTest);
   if (state.tab === "smart") renders.push(renderSmartTemps);
-  for (const render of [...renders, renderSmartState, wizardOnStatus, followScan]) {
+  for (const render of [...renders, renderSmartState, followBays, wizardOnStatus, followScan]) {
     try {
       render();
     } catch (error) {
@@ -732,6 +745,15 @@ async function pollStatus() {
     }
   }
   await followSettings();
+}
+
+// What the parts that the polls do not draw show besides their own data, as one text to compare: the settings in force,
+// the names, and the drives and chips of the host, without their values. The Settings form, the cards of the drives and
+// the editor of the bays keep the one they were drawn from, and follow it at the next status.
+function pageBasis() {
+  const drives = state.hardware.drives.map((drive) => [drive.name, drive.ids]);
+  const chips = state.hardware.hwmons.map((chip) => [chip.hwmon, chip.name, [...chip.pwms, ...chip.temps].map((part) => part.path)]);
+  return JSON.stringify([state.settingsRevision, state.labels, drives, chips]);
 }
 
 // A sensor scan just ended: the chips it loaded show up in the hardware.
@@ -775,18 +797,19 @@ function updateRates(hardware) {
   state.cpuUsage = total > 0 ? Math.max(0, Math.min(1, (cpu.busy - old.busy) / total)) : null;
 }
 
+// The rates need every snapshot.
+async function loadHardware() {
+  state.hardware = await api("GET", "/api/hardware", undefined, POLL_LIMIT_MS);
+  updateRates(state.hardware);
+}
+
 async function pollHardware() {
   try {
-    state.hardware = await api("GET", "/api/hardware", undefined, POLL_LIMIT_MS);
-    // The rates need every snapshot; the tabs are drawn only while shown (showTab draws them when opened).
-    updateRates(state.hardware);
+    await loadHardware();
+    // The tabs are drawn only while shown (showTab draws them when opened).
     if (state.tab === "overview") renderOverview();
     if (state.tab === "fans") renderFans();
     if (state.tab === "pwmtest") renderPwmTestList();
-    if (state.baysFailed) {
-      state.baysFailed = false;
-      loadBays();
-    }
   } catch {
     // The next poll tries again; pollStatus shows network problems.
   }
@@ -905,13 +928,14 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
+  // The status first: it counts the changes of the names and of the bays, and what is read after it is no older.
   try {
-    state.labels = await api("GET", "/api/labels");
-    await loadSettings();
+    state.status = await api("GET", "/api/status", undefined, POLL_LIMIT_MS);
+    await Promise.all([loadLabels(), loadSettings(), loadHardware()]);
   } catch {
     // pollStatus shows the problem.
   }
-  await Promise.all([pollStatus(), pollHardware(), loadBays()]);
+  await Promise.all([pollStatus(), loadBays()]);
   let first;
   try {
     first = localStorage.getItem("tab") || "overview";

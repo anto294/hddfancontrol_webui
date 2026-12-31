@@ -152,7 +152,8 @@ A page may have read the settings long before it saves them, and a chip that com
 or goes meanwhile changes the path of its fans and sensors. So the settings have a
 revision (`Supervisor.revision`), which counts the changes of what is in force. It comes
 with every answer that holds the settings and is in the status (`settings_revision`), so
-a page knows when to read them again; and a save names the revision its document was
+a page knows when to read them again (the names and the bay map are counted there in the
+same way, `labels_revision` and `bays_revision`); and a save names the revision its document was
 made from (`revision`, next to the settings). `apply` then follows the paths of that
 revision through the moves made since (`_moved`, the last `MOVES_KEPT`, 100;
 `_renamed`), under the lock that the moves are made under. A document without a revision

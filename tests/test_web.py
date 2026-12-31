@@ -1002,6 +1002,27 @@ async def test_bays_api(make_client: ClientMaker) -> None:
     assert bad.status == 400 and (await bad.json())["error"] == "invalid_dev_path"
 
 
+async def test_the_status_tells_the_pages_what_to_read_again(make_client: ClientMaker) -> None:
+    """It counts the changes of the names and of the bays, whoever makes them, as it does those of the settings."""
+    client = await make_client()
+
+    async def revisions() -> tuple[int, int]:
+        """Those of the names and of the bays."""
+        status = await (await client.get("/api/status")).json()
+        return status["labels_revision"], status["bays_revision"]
+
+    labels, bays = await revisions()
+    assert (await client.put("/api/labels", json={"key": DRIVE, "label": "Parity"}, headers=FETCH)).status == 200
+    assert await revisions() == (labels + 1, bays)
+    bay_map = {"rows": 1, "cols": 1, "slots": [DRIVE]}
+    assert (await client.put("/api/bays", json=bay_map, headers=FETCH)).status == 200
+    assert await revisions() == (labels + 1, bays + 1)
+    assert (await client.put("/api/labels", json={"key": "sda", "label": "x"}, headers=FETCH)).status == 400
+    for path in ("/api/labels", "/api/bays"):
+        await client.get(path)
+    assert await revisions() == (labels + 1, bays + 1)
+
+
 async def test_cron_preview(make_client: ClientMaker) -> None:
     """The next runs or stretches of an expression, in the wall clock of the server; a wrong one is a 400."""
     client = await make_client()

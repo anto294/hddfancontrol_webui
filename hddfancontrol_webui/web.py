@@ -253,6 +253,9 @@ async def get_status(request: web.Request) -> web.Response:
         smart_readings=app[MONITOR].smart_readings,
         checks=app[STATE]["checks"],
         alerts=alerts.status() if alerts is not None else [],
+        # As settings_revision: a page that is open reads the names and the bays again when somebody changed them.
+        labels_revision=app[LABELS].revision,
+        bays_revision=app[BAYS].revision,
         # A newer release ({version, url}) found by updates.py, or None.
         update=updates.available if (updates := app[STATE].get("updates")) is not None else None,
     )

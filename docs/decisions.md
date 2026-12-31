@@ -1270,6 +1270,20 @@ more frequent readings, one more command to every drive for a number that the pa
 For the same reason a measure too old for the fans to trust says nothing of now either, where its
 time cannot be told: in the cards, in the bays, in the tiles, in `/metrics`. (2026-12-31)
 
+**A page left open shows what one opened now would.** On a tablet on the wall, or in a tab that
+is never closed, it stays for weeks. It followed the settings that another page saved, but not the
+names, the map of the bays, or the drives and chips that come and go. A drive that had died was
+**OK** in its card until the next SMART reading, up to 6 hours later. After a sensor scan the
+text that there is no fan stood above the fans that it had found. And when two chips had changed
+places, the field for the name of a fan had that of the other one, and whoever changed it there
+named the wrong fan. Now the status counts the changes of the names and of the bays, as those of
+the settings, and each part that the polls do not draw is drawn again when what it was drawn from
+is another (`pageBasis`), a form only when nothing would be lost. Rejected: a connection that stays
+open (WebSocket, server-sent events), one more thing for the gateway to guard and for every proxy to
+let through, when the status is asked for every 3 seconds anyway. Tried in Firefox: after each of
+22 changes made elsewhere, a page left open on each tab was compared with one opened at that
+moment. (2027-01-01)
+
 **What hddfancontrol repeats at every measure stays out of the log.** With an interval of 20
 seconds it was a line every time, "Fan /bin/true speed set to 33.3%", and one more for each
 extra sensor: 42 of the 59 lines of the first minute, tried with 2.1.2 and an interval of 2

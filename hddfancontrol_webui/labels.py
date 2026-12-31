@@ -52,6 +52,8 @@ class Labels:
         self._labels: dict[str, str] = {}
         # Whether there is a file that could not be read: no change may simply write over it (_save).
         self._unread = False
+        # Counts the changes, for the pages that are open: another one may have made them.
+        self.revision = 0
         try:
             self._labels = self._read()
         except Exception as err:  # unreadable, not UTF-8, nested too deep: never a failed start
@@ -73,6 +75,7 @@ class Labels:
         if self._unread:
             with contextlib.suppress(Exception):  # still not: _save sets the file aside
                 self._labels, self._unread = self._read(), False
+                self.revision += 1
 
     def _save(self, labels: dict[str, str]) -> None:
         """Write the labels, then put them in place; a file that cannot be read is kept under another name. The lock is held."""
@@ -81,6 +84,7 @@ class Labels:
             self._unread = False
         write_atomic(self.path, json.dumps(labels, indent=2, ensure_ascii=False) + "\n")
         self._labels = labels
+        self.revision += 1
 
     def all(self) -> dict[str, str]:
         """Return every label. Never waits for a change that is being written: it puts another dict in place when it is done."""

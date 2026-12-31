@@ -49,39 +49,73 @@ def run_node(program: str) -> Any:
     return json.loads(result.stdout)
 
 
-# As much of a browser as the cards of the drives need: nodes that hold others, and texts.
-DOM = """
+# As much of a browser as the lists of the page need: nodes that hold others, with texts and attributes, and simple selectors.
+DOM = r"""
 class PageNode {
-  constructor() { Object.assign(this, { className: "", hidden: false, childNodes: [], dataset: {}, attributes: {}, listeners: {}, written: 0 }); }
+  constructor(tag = "div") { Object.assign(this, { tagName: tag.toUpperCase(), className: "", childNodes: [], dataset: {}, attributes: {}, listeners: {}, written: 0 }); }
   get children() { return this.childNodes.filter((node) => node instanceof PageNode); }
   get lastChild() { return this.childNodes[this.childNodes.length - 1]; }
   get textContent() { return this.childNodes.map((node) => (node instanceof PageNode ? node.textContent : node)).join(""); }
   set textContent(text) { this.childNodes = [String(text)]; this.written += 1; }
-  append(...nodes) { this.childNodes.push(...nodes); this.adopt(nodes); }
-  replaceChildren(...nodes) { this.childNodes = nodes; this.adopt(nodes); }
-  adopt(nodes) { for (const node of nodes) if (node instanceof PageNode) node.parentElement = this; }
-  setAttribute(name, value) { (name.startsWith("data-") ? this.dataset : this.attributes)[name.replace("data-", "").replace(/-./g, (part) => part[1].toUpperCase())] = value; }
-  getAttribute(name) { return this.attributes[name]; }
+  append(...nodes) { for (const node of nodes) this.insertBefore(node, null); }
+  replaceChildren(...nodes) { for (const node of this.children) node.remove(); this.childNodes = []; this.append(...nodes); }
+  insertBefore(node, next) {
+    if (node instanceof PageNode) { node.remove(); node.parentElement = this; }
+    this.childNodes.splice(next ? this.childNodes.indexOf(next) : this.childNodes.length, 0, node);
+  }
+  replaceWith(node) { this.parentElement.insertBefore(node, this); this.remove(); }
+  remove() {
+    if (this.parentElement) this.parentElement.childNodes = this.parentElement.childNodes.filter((node) => node !== this);
+    this.parentElement = null;
+  }
+  contains(node) { return node === this || this.children.some((child) => child.contains(node)); }
+  static key(name) { return name.slice(5).replace(/-./g, (part) => part[1].toUpperCase()); }
+  setAttribute(name, value) {
+    if (name.startsWith("data-")) this.dataset[PageNode.key(name)] = value;
+    else this.attributes[name] = value;
+    if (name === "class") this.className = value;
+  }
+  getAttribute(name) { return (name.startsWith("data-") ? this.dataset[PageNode.key(name)] : this.attributes[name]) ?? null; }
+  toggleAttribute(name, on) { if (on) this.setAttribute(name, ""); else delete this.attributes[name]; }
   addEventListener(type, listener) { this.listeners[type] = listener; }
   scrollIntoView() {}
-  // ".fact" or "[data-device]", and nothing more.
-  querySelectorAll(what) {
-    const is = what[0] === "." ? (node) => node.className.split(" ").includes(what.slice(1)) : (node) => node.dataset[what.slice(6, -1)] !== undefined;
-    return this.children.flatMap((node) => [...(is(node) ? [node] : []), ...node.querySelectorAll(what)]);
+  // What was typed or chosen, else what the page wrote.
+  get defaultValue() { return this.attributes.value ?? ""; }
+  set defaultValue(text) { this.attributes.value = String(text); }
+  get value() {
+    if (this.tagName !== "SELECT") return this.typed ?? this.defaultValue;
+    const options = this.querySelectorAll("option");
+    return (options.find((one) => one.value === this.typed) || options.find((one) => one.selected) || options[0]).value;
   }
-  querySelector(what) { return this.querySelectorAll(what)[0] || null; }
+  set value(text) { this.typed = String(text); }
+  // "input[type=range], .fact, [data-device]": a tag, classes and attributes, never one inside another.
+  matches(selectors) {
+    const has = ([, tag, name, key, value]) => {
+      if (tag) return this.tagName === tag.toUpperCase();
+      if (name) return this.className.split(" ").includes(name);
+      return value === undefined ? this.getAttribute(key) !== null : this.getAttribute(key) === value;
+    };
+    return selectors.split(",").some((one) => [...one.trim().matchAll(/^([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:="?([^"\]]*)"?)?\]/g)].every(has));
+  }
+  querySelectorAll(selectors) { return this.children.flatMap((node) => [...(node.matches(selectors) ? [node] : []), ...node.querySelectorAll(selectors)]); }
+  querySelector(selectors) { return this.querySelectorAll(selectors)[0] || null; }
+}
+for (const name of ["hidden", "disabled", "open", "selected"]) {
+  Object.defineProperty(PageNode.prototype, name, { get() { return name in this.attributes; }, set(on) { this.toggleAttribute(name, on); } });
 }
 const byId = {};
 const document = {
+  activeElement: null,
   documentElement: { dir: "" },
   getElementById: (id) => (byId[id] ||= new PageNode()),
   addEventListener: () => {},
-  createElement: () => new PageNode(),
-  createElementNS: () => new PageNode(),
+  createElement: (tag) => new PageNode(tag),
+  createElementNS: (_, tag) => new PageNode(tag),
   querySelector: () => new PageNode(),
   querySelectorAll: () => [],
 };
 const localStorage = { setItem: () => {} };
+globalThis.CSS = { escape: (text) => text };
 """
 
 
@@ -959,22 +993,28 @@ process.stdout.write(JSON.stringify(out));
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_the_page_follows_the_settings_of_the_server() -> None:
-    """A new revision in the status makes the page read the settings again, once; an open form is drawn again when nothing is lost."""
-    program = function_source("settings.js", "takeSettings") + function_source("settings.js", "followSettings") + """
+    """A new revision in the status makes the page read the settings and the names again, once.
+
+    An open form is drawn again, for the drives and chips that come and go too, when nothing is lost.
+    """
+    names = [("app.js", "loadLabels"), ("app.js", "pageBasis")]
+    names += [("settings.js", name) for name in ("takeSettings", "loadSettings", "followSettings")]
+    program = "".join(function_source(script, name) for script, name in names) + """
 const calls = [];
 let fail = false;
 let touched = false;
-globalThis.state = { status: { settings_revision: 1 }, tab: "overview", settingsRevision: null, formRevision: null, followingSettings: false };
+const revisions = (settings, labels) => ({ settings_revision: settings, labels_revision: labels });
+globalThis.state = { status: revisions(1, 0), tab: "overview", labels: {}, hardware: { drives: [], hwmons: [] }, settingsRevision: null, labelsRevision: null, formBasis: null, followingSettings: false };
 globalThis.api = async (method, path) => {
   calls.push(path);
   if (fail) throw new Error("network down");
-  return path === "/api/labels" ? { a: "Front" } : { settings: { n: state.status.settings_revision }, source: "file", revision: state.status.settings_revision };
+  return path === "/api/labels" ? { a: `Front ${state.status.labels_revision}` } : { settings: { n: state.status.settings_revision }, source: "file", revision: state.status.settings_revision };
 };
 globalThis.pollHardware = async () => calls.push("hardware");
 globalThis.settingsTouched = () => touched;
 globalThis.renderSettings = () => {
   calls.push("form");
-  state.formRevision = state.settingsRevision;
+  state.formBasis = pageBasis();
 };
 const out = [];
 const round = async () => {
@@ -988,21 +1028,32 @@ const round = async () => {
   await Promise.all([followSettings(), round()]); // two statuses at once
   await round();
   state.tab = "settings"; // showTab drew the form
-  state.formRevision = 1;
-  state.status = { settings_revision: 2 }; // a chip came back
+  state.formBasis = pageBasis();
+  state.status = revisions(2, 0); // a chip came back
   touched = true;
   await round();
   touched = false;
   await round();
   await round();
-  process.stdout.write(JSON.stringify([out, state.settings, state.settingsSource, state.settingsRevision, state.labels]));
+  state.status = revisions(2, 1); // somebody gave a name
+  await round();
+  state.labels = { a: "Our own" }; // saveLabel: the next status has another revision, and nothing else that is new
+  await round();
+  state.hardware = { drives: [{ name: "sda", ids: ["/dev/disk/by-id/ata-A"], io: {} }], hwmons: [] };
+  await round();
+  state.hardware = { drives: [{ name: "sda", ids: ["/dev/disk/by-id/ata-A"], io: { busy_ms: 5 } }], hwmons: [] }; // only a value
+  await round();
+  state.hardware.hwmons = [{ hwmon: "hwmon2", name: "nct6798", pwms: [{ path: "/sys/class/hwmon/hwmon2/pwm1" }], temps: [] }];
+  await round();
+  process.stdout.write(JSON.stringify([out, state.settings, state.settingsSource, state.settingsRevision, state.labelsRevision]));
 })();
 """
     read = ["/api/settings", "/api/labels"]
     rounds, *kept = run_node(program)
     # Typed values are not lost: the form is drawn again only at the first status that finds it untouched.
-    assert rounds == [read, read, ["hardware"], [*read, "hardware"], ["form"], []]
-    assert kept == [{"n": 2}, "file", 2, {"a": "Front"}]
+    assert rounds[:6] == [read, read, ["hardware"], [*read, "hardware"], ["form"], []]
+    assert rounds[6:] == [[*read, "hardware", "form"], ["form"], ["form"], [], ["form"]]
+    assert kept == [{"n": 2}, "file", 2, 1]
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
@@ -1069,21 +1120,30 @@ globalThis.api = async (method, path, body) => {
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_the_page_sees_a_smart_reading_shorter_than_its_polls() -> None:
     """The SMART data is asked for again when the server has read a drive, whatever the status said meanwhile."""
-    program = function_source("drives.js", "renderSmartState") + """
+    names = (("app.js", "pageBasis"), ("drives.js", "smartBasis"), ("drives.js", "renderSmartState"))
+    program = "".join(function_source(script, name) for script, name in names) + """
 const button = {}; let loads = 0;
 globalThis.$ = () => button;
-globalThis.loadSmart = () => { loads += 1; };
-globalThis.state = { smartReadings: null };
+globalThis.loadSmart = () => { loads += 1; state.smartBasis = smartBasis(); };
+globalThis.state = { smartBasis: "", settingsRevision: 1, labels: {}, hardware: { drives: [], hwmons: [] } };
 const seen = [[false, 4], [false, 4], [true, 4], [false, 5], [false, 5], [false, 6], [true, 6], [false, 0]].map(([refreshing, readings]) => {
   state.status = { smart_refreshing: refreshing, smart_readings: readings };
   renderSmartState();
-  return [button.disabled, loads];
+  if (!loads) loadSmart(); // a tab that needs them is opened
+  return [button.disabled, loads - 1];
 });
+// Nor are they those of now when other drives are monitored, or one of them is gone.
+state.settingsRevision = 2;
+for (const drives of [[], [], [{ name: "sda", ids: ["/dev/disk/by-id/ata-A"] }]]) {
+  state.hardware.drives = drives;
+  renderSmartState();
+  seen.push(loads - 1);
+}
 process.stdout.write(JSON.stringify(seen));
 """
-    # The first status only gives the count to start from; a server that started again (0) has data to show too.
+    # Nobody needs them at first; a server that started again (0) has data to show too.
     expected = [[False, 0], [False, 0], [True, 0], [False, 1], [False, 1], [False, 2], [True, 2], [False, 3]]
-    assert run_node(program) == expected
+    assert run_node(program) == [*expected, 4, 4, 5]
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
@@ -1107,8 +1167,9 @@ globalThis.alertBanner = (text, key) => banners.push(key);
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 const status = async (readings) => {
   asked = [];
-  state.status = { smart_refreshing: false, smart_readings: readings, latest: null };
+  state.status = { smart_refreshing: false, smart_readings: readings, bays_revision: 0, latest: null };
   renderSmartState();
+  followBays();
   await settle();
   return asked.filter((path) => path === "/api/smart").length;
 };
@@ -1117,15 +1178,12 @@ const status = async (readings) => {
   state.tab = "fans";
   await loadBays();
   const out = [state.bays, $("bay-edit").hidden];
-  await pollHardware();  // it cannot be had yet
-  await settle();
+  await status(4);  // it cannot be had yet
   fails.delete("/api/bays");
-  await pollHardware();
-  await settle();
+  await status(4);
   out.push(state.bays, $("bay-edit").hidden, $("bay-cols").value);
-  asked = [];
-  await pollHardware();
-  out.push(asked);
+  await status(4);
+  out.push(asked.filter((path) => path === "/api/bays"));
   // The SMART data for the bays did not come: at each status, until they are there; without a word while no tab shows them.
   out.push([await status(4), await status(4)], banners.length);
   state.tab = "smart";
@@ -1138,10 +1196,172 @@ const status = async (readings) => {
 """
     before, hidden, bays, still_hidden, cols, asked, failing, silent, told, loads = run_node(program)
     assert (before, hidden) == (None, True)
-    assert (bays["slots"], still_hidden, cols) == (["/dev/disk/by-id/ata-A", ""], False, 2)
-    assert asked == ["/api/hardware"]  # the map is asked for no more
+    assert (bays["slots"], still_hidden, cols) == (["/dev/disk/by-id/ata-A", ""], False, "2")
+    assert asked == []  # the map is asked for no more
     assert (failing, silent, told) == ([1, 1], 0, ["smart"])
     assert loads == [1, 0, 1, 0]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_the_fans_are_those_of_a_page_opened_now() -> None:
+    """A chip that came, went or has another number, a name given elsewhere: the list left them as they were.
+
+    A chip stood there twice then, the text that there is no fan next to the fans, and a field had the name of another fan.
+    """
+    program = page_source() + """
+const path = (hwmon, number) => `/sys/class/hwmon/${hwmon}/pwm${number}`;
+const fanChip = (hwmon, name, ...speeds) => ({ hwmon, name, temps: [], pwms: speeds.map((rpm, index) => ({ path: path(hwmon, index + 1), value: 100, rpm })) });
+const said = (line) => [line.dataset.path, line.querySelector(".rpm").textContent, line.querySelector(".label-input").value];
+const shown = () => $("fan-list").children.map((group) => [group.children.length ? group.querySelector("h3").textContent : group.textContent, ...group.querySelectorAll(".fan-line").map(said)]);
+const out = [];
+const step = (...hwmons) => {
+  state.hardware = { drives: [], hwmons: [fanChip("hwmon0", "acpitz"), ...hwmons] };
+  renderFans();
+  const list = $("fan-list");
+  const open = shown();
+  byId["fan-list"] = new PageNode();  // a page that is opened now
+  renderFans();
+  out.push([open, JSON.stringify(shown()) === JSON.stringify(open)]);
+  byId["fan-list"] = list;
+  return list.children;
+};
+const nothing = step()[0];
+out.push(step()[0] === nothing);  // what did not change stays, or its text could not be copied
+const first = step(fanChip("hwmon2", "nct6798", 900, 0))[0];
+state.labels = { [path("hwmon2", 1)]: "Front" };
+out.push(step(fanChip("hwmon1", "it8688", 700), fanChip("hwmon2", "nct6798", 910, 0))[1] === first);
+state.labels = { [path("hwmon1", 1)]: "Front" };  // the chips changed places, and the name went with its fan
+step(fanChip("hwmon1", "nct6798", 920, 0), fanChip("hwmon2", "it8688", 710));
+// What is being typed stays, and what was typed until the server has it.
+const field = $("fan-list").querySelector(".label-input");
+field.value = "Rear";
+document.activeElement = field;
+state.labels = { [path("hwmon1", 1)]: "Given elsewhere" };
+renderFans();
+const typed = [field.value];
+document.activeElement = null;
+renderFans();
+typed.push(field.value);
+field.value = "Rear";
+renderFans();
+typed.push(field.value);
+state.labels = { [path("hwmon1", 1)]: "Rear" };
+renderFans();
+typed.push(field.value, field.defaultValue);
+step(fanChip("hwmon3", "nct6798", 930));
+step();
+process.stdout.write(JSON.stringify([out, typed]));
+"""
+    (nothing, again, stays, one, two, unmoved, swapped, alone, gone), typed = run_node(program)
+    front, back = (f"/sys/class/hwmon/{hwmon}/pwm1" for hwmon in ("hwmon1", "hwmon2"))
+    none = [[json.loads((STATIC / "i18n" / "en.json").read_text(encoding="utf-8"))["banner.no_pwm"]]]
+    assert (nothing, again, stays, unmoved) == ([none, True], [none, True], True, True)
+    second = "/sys/class/hwmon/hwmon2/pwm2"
+    assert one == [[["nct6798 (hwmon2)", [back, "900 RPM", ""], [second, "0 RPM", ""]]], True]
+    assert two == [
+        [["it8688 (hwmon1)", [front, "700 RPM", ""]], ["nct6798 (hwmon2)", [back, "910 RPM", "Front"], [second, "0 RPM", ""]]],
+        True,
+    ]
+    assert swapped[1] is True and swapped[0][0][:2] == ["nct6798 (hwmon1)", [front, "920 RPM", "Front"]]
+    assert swapped[0][1] == ["it8688 (hwmon2)", [back, "710 RPM", ""]]
+    assert alone == [[["nct6798 (hwmon3)", ["/sys/class/hwmon/hwmon3/pwm1", "930 RPM", ""]]], True] and gone == [none, True]
+    assert typed == ["Rear", "Given elsewhere", "Rear", "Rear", "Rear"]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_the_hints_of_the_limits_come_with_the_smart_data() -> None:
+    """Whenever that comes, and without a look at what is typed in the line: a form drawn before it had none."""
+    program = page_source() + """
+const id = (name) => `/dev/disk/by-id/${name}`;
+state.hardware.drives = [{ name: "sda", ids: [id("wwn-a"), id("ata-a")] }];
+const line = (key, path) => el("tr", { "data-drive": key, "data-id": path }, el("td", {}, numberInput("limit_max", "")), el("td"));
+const lines = [line("sda", id("ata-a")), line(id("ata-gone"), id("ata-gone"))];
+$("limit-list").append(el("tr", {}, el("th")), ...lines);
+let answer;
+globalThis.api = async () => answer;
+const out = [];
+const come = async (data) => {
+  answer = data;
+  await readSmart();
+  out.push(lines.map((one) => one.lastChild.textContent));
+};
+(async () => {
+  await come({});
+  lines[0].querySelector("input").value = "44";
+  await come({ [id("wwn-a")]: { temp_limit: 60 }, [id("ata-gone")]: { temp_limit: 65 } });
+  const field = lines[0].querySelector("input");
+  out.push(field.value);
+  lines[0].querySelector("button").listeners.click();
+  out.push(field.value);
+  await come({ [id("wwn-a")]: {} });
+  process.stdout.write(JSON.stringify(out));
+})();
+"""
+    none, hints, typed, taken, again = run_node(program)
+    assert none == again == ["–", "–"] and hints == ["Use 60.0 °C", "Use 65.0 °C"] and (typed, taken) == ("44", "60")
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_the_editor_of_the_bays_follows_the_map() -> None:
+    """Left open, it had the map of before another page changed it, and would save that. What was changed in it stays."""
+    program = page_source() + """
+const id = (name) => `/dev/disk/by-id/${name}`;
+let map = { rows: 1, cols: 2, slots: [id("a"), ""] };
+let revision = 0, asked = 0;
+const change = (...slots) => { map = { rows: 1, cols: slots.length, slots }; revision += 1; };
+globalThis.api = async (method, path, body) => {
+  if (path !== "/api/bays") return {};
+  if (method === "PUT") change(...body.slots);
+  else asked += 1;
+  return map;
+};
+for (const name of ["bay-rows", "bay-cols"]) byId[name] = new PageNode("input");
+$("bay-edit").append($("bay-rows"), $("bay-cols"), $("bay-editor"));
+state.hardware = { hwmons: [], drives: ["a", "b", "c"].map((name) => ({ name: `sd${name}`, model: name.toUpperCase(), ids: [id(name)] })) };
+const selects = () => $("bay-editor").querySelectorAll("select");
+const out = [];
+const status = async () => {
+  state.status = { bays_revision: revision, smart_readings: 0, latest: null };
+  followBays();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  out.push(selects().map((select) => select.value.split("/").pop()));
+};
+(async () => {
+  await status();  // closed: nothing to draw
+  $("bay-edit").open = true;
+  drawBayEditor();
+  await status();
+  change(id("b"), id("a"));
+  await status();
+  state.labels = { [id("c")]: "Parity" };
+  await status();
+  out.push(selects()[0].children.map((option) => option.textContent));
+  selects()[0].value = id("c");  // chosen, and not saved
+  await status();
+  change(id("b"), id("a"), "");  // another page saves
+  await status();
+  state.hardware.drives.splice(0, 1);  // a drive leaves the host, and is deleted
+  change(id("b"), "", "");
+  await status();
+  await saveBays();
+  out.push(map.slots);
+  await status();
+  document.activeElement = { matches: () => true };  // a list is open
+  change("", id("c"));
+  await status();
+  document.activeElement = null;
+  await status();
+  out.push([asked, $("bay-cols").value, state.bays === map]);
+  process.stdout.write(JSON.stringify(out));
+})();
+"""
+    closed, opened, changed, named, options, chosen, kept, deleted, saved, after, in_use, free, last = run_node(program)
+    assert (closed, opened, changed, named) == ([], ["a", ""], ["b", "a"], ["b", "a"])
+    assert options == ["—", "A · sda", "B · sdb", "Parity · sdc"]
+    assert (chosen, kept, deleted) == (["c", "a"], ["c", "a"], ["c", ""])
+    assert saved == ["/dev/disk/by-id/c", ""] and after == ["c", ""]
+    assert (in_use, free) == (["c", ""], ["", "c"])
+    assert last == [6, "2", True]
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
@@ -1418,7 +1638,7 @@ def test_the_temperatures_of_the_cards_follow_the_polls() -> None:
     """In place, and only what changed: a card drawn anew would lose the focus and a text that is selected."""
     program = page_source() + NINE_DRIVES
     program += """
-for (const name of ["renderHeader", "renderBanners", "renderOverview", "renderFansState", "wizardOnStatus", "followScan", "followSettings", "loadSmart"]) {
+for (const name of ["renderHeader", "renderBanners", "renderOverview", "renderFansState", "followBays", "wizardOnStatus", "followScan", "followSettings", "loadSmart"]) {
   globalThis[name] = () => {};
 }
 const within = (node) => [node, ...node.children.flatMap(within)];

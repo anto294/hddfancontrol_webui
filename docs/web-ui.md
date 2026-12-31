@@ -53,8 +53,8 @@ The footer shows the running version and, when `status.update` names a newer rel
   `pollStatus` does the same with the overview, the Fans state, the PWM test and the
   temperatures of the Drives tab (`renderSmartTemps`), but always runs `renderHeader`,
   `renderBanners` (the banners of the safety rules), `renderSmartState` (a SMART reading
-  that ends reloads the data the bay map and the settings use), `wizardOnStatus`,
-  `followScan` and `followSettings`.
+  that ends reloads the data the bay map and the settings use), `followBays`,
+  `wizardOnStatus`, `followScan` and `followSettings`.
 - **A temperature is the one of now, on every tab** ([why](decisions.md#page)). `tempNow`
   (`drives.js`) says it for the bays and for the cards of the Drives tab, as the overview does:
   what hddfancontrol measured last, with its colour, or that the drive is asleep. Without a
@@ -83,14 +83,21 @@ The footer shows the running version and, when `status.update` names a newer rel
 - **A late answer draws nothing.** What may change while the page waits for an answer (the
   window of the charts, a schedule that is being typed) is looked at again when it comes
   (`loadHistory`, `previewCron`): that for a year can come after that for a day.
-- **The settings are the server's.** The page keeps the ones it read, with their revision
-  (`takeSettings`). When the status names another one (`settings_revision`: a fan or a
-  sensor found under another hwmon number, a save from another page), `followSettings`
-  reads them again, with the names, which follow their fans, and the hardware. An open
-  Settings form is drawn again only when nothing would be lost (`settingsTouched`: no
-  field changed since it was drawn, none in use); otherwise it stays, and its save names
-  the revision it was drawn from (`formRevision`), so that the server follows what moved
-  since ([architecture](architecture.md#settings)).
+- **The settings are the server's**, and so are the names and the map of the bays. The page
+  keeps the ones it read, the settings with their revision (`takeSettings`). When the status
+  names another one (`settings_revision`, `labels_revision`: a fan or a sensor found under
+  another hwmon number, a save from another page), `followSettings` reads the settings, the
+  names and the hardware again; for the map (`bays_revision`) `followBays` does.
+- **A page left open shows what one opened now would** ([why](decisions.md#page)). The polls draw
+  the overview, the fans and the list of the PWM test. The rest keeps what it was drawn from
+  (`pageBasis`: the settings in force, the names, the drives and chips that the host has), and
+  is drawn again at the first status that finds something else: the cards of the drives
+  (`renderSmartState`; the SMART data comes again, since it says which drives are gone), the
+  Settings form and the editor of the bays. A form is drawn again only when nothing would be
+  lost. That of the settings stays as it is while a field is in use or has been changed
+  (`settingsTouched`), and its save names the revision it was drawn from (`formRevision`), so
+  that the server follows what moved since ([architecture](architecture.md#settings)). The
+  editor of the bays waits while it is in use, and keeps the choices that were not saved.
 - **Words stay whole.** The label column of a table (`.list.labels`) is as wide as its
   longest word, in every language; only names that are not ours (drives, fans, paths,
   smartctl's attributes: `.code`) may break anywhere.
@@ -233,12 +240,13 @@ refuse with the answers: the limits of drives not chosen, and a target over the 
 which goes 5 °C under it.
 
 Names (`labels.json`) and the bay map (`bays.json`) are saved on their own endpoints and
-never restart fan control.
+never restart fan control. A name is saved as soon as it is typed, in the Settings form too,
+so it is no change of that form that a new drawing would lose.
 
-What could not be loaded is not empty, nor loaded: the page asks for it again. The settings and
-the names at the next status (`followSettings`), and so the SMART data (`smartReadings` is -1
-then); the bay map with the next snapshot of the hardware (`baysFailed`), and its editor stays
-hidden until it is there, since a save would put an empty map in the place of the real one.
+What could not be loaded is not empty, nor loaded: the page asks for it again at the next
+status, as for what has changed (`followSettings`; `smartBasis` and `baysRevision` are null
+then). The editor of the bays stays hidden until the map is there, since a save would put an
+empty one in the place of the real one.
 
 A tile of the bay map (up to 12 in a row) holds the drawing of its drive and the text beside
 it, or under it where it is too narrow for both: the text wraps by itself (`.bay-text`,

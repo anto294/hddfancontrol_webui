@@ -75,6 +75,23 @@ def test_clear(tmp_path: Path) -> None:
     assert not (tmp_path / "bays.json").exists()
 
 
+def test_the_revision_counts_the_changes(tmp_path: Path) -> None:
+    """A page that is open reads the map again when the status has another one: never for what changed nothing."""
+    bays = Bays(tmp_path)
+    seen = [bays.revision]
+    for change in (
+        lambda: bays.set({"rows": 1, "cols": 2, "slots": [A, B]}),
+        lambda: bays.clear({A}),
+        lambda: bays.clear({A}),
+        lambda: bays.get(),
+    ):
+        change()
+        seen.append(bays.revision)
+    with pytest.raises(BayError):
+        bays.set({"rows": 1, "cols": 1, "slots": ["/etc/passwd"]})
+    assert [*seen, bays.revision] == [0, 1, 2, 2, 2, 2]
+
+
 def test_reading_never_waits_for_a_write(tmp_path: Path) -> None:
     """A map that is being saved on a disk that does not answer does not hold the page, which shows it."""
     bays = Bays(tmp_path)

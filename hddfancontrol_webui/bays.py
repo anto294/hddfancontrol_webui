@@ -78,6 +78,8 @@ class Bays:
         self._map: dict[str, Any] = {"rows": 0, "cols": 0, "slots": []}
         # Whether there is a file that could not be read: the next map does not simply take its place (set).
         self._unread = False
+        # Counts the changes, for the pages that are open: another one may have made them.
+        self.revision = 0
         try:
             self._map = check_bays(json.loads(self.path.read_text(encoding="utf-8")))
         except FileNotFoundError:
@@ -100,6 +102,7 @@ class Bays:
                 self._unread = False
             write_atomic(self.path, json.dumps(checked, indent=2) + "\n")
             self._map = checked
+            self.revision += 1
             return dict(checked, slots=list(checked["slots"]))
 
     def clear(self, drives: AbstractSet[str]) -> bool:
@@ -111,4 +114,5 @@ class Bays:
             cleared = dict(self._map, slots=slots)
             write_atomic(self.path, json.dumps(cleared, indent=2) + "\n")
             self._map = cleared
+            self.revision += 1
             return True
