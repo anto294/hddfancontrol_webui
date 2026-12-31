@@ -25,7 +25,8 @@ The details of a drive (its full SMART table, every attribute, the failure rates
 the trend) open in a window over the page (`openDetails` in `drives.js`, a `<dialog>`
 shown with `showModal`): the cards keep what matters every day, and a long table never
 stretches the tab. Escape, the close button or a click outside it closes it; the trend
-is read the first time it opens.
+is read the first time it opens. The attributes say when they were read, since there is a
+temperature among them, which is not the one of the card.
 
 The footer shows the running version and, when `status.update` names a newer release
 (`updates.py`), a link to its page on GitHub.
@@ -49,10 +50,18 @@ The footer shows the running version and, when `status.update` names a newer rel
 - **Only the tab shown is drawn.** `pollHardware` keeps the rates (`updateRates`) from
   every snapshot, but draws the overview, the fans and the PWM test list only while
   their tab is shown; `showTab` draws a tab from what the page has when it opens.
-  `pollStatus` does the same with the overview, the Fans state and the PWM test, but
-  always runs `renderHeader`, `renderBanners` (the banners of the safety rules),
-  `renderSmartState` (a SMART reading that ends reloads the data the bay map and the
-  settings use), `wizardOnStatus`, `followScan` and `followSettings`.
+  `pollStatus` does the same with the overview, the Fans state, the PWM test and the
+  temperatures of the Drives tab (`renderSmartTemps`), but always runs `renderHeader`,
+  `renderBanners` (the banners of the safety rules), `renderSmartState` (a SMART reading
+  that ends reloads the data the bay map and the settings use), `wizardOnStatus`,
+  `followScan` and `followSettings`.
+- **A temperature is the one of now, on every tab** ([why](decisions.md#page)). `tempNow`
+  (`drives.js`) says it for the bays and for the cards of the Drives tab, as the overview does:
+  what hddfancontrol measured last, with its colour, or that the drive is asleep. Without a
+  measure (a drive that is only monitored, hddfancontrol that does not run, a name that the page
+  does not know, as those of `/dev/disk/by-path`) it is that of the last SMART reading, with
+  `· SMART` next to it and no colour. The cards are drawn when the SMART data comes; at the
+  polls only their temperatures change, in place.
 - **What was asked for is in sight.** The alerts are above every tab, and some of them fill a
   phone. After a tap on a tab, and at each step of the guided setup, `showTop` scrolls to its
   beginning, unless that is in the upper half of the screen already. When the page opens,
@@ -188,7 +197,7 @@ the steps of the guided setup. SVG keeps its colours by itself.
 | --- | --- |
 | Overview | The Control card in two groups (fan control: state, mode, the hottest drive that it follows; services: the programs and **Restart**), the card of the host (CPU), drives with bars and trends, the extra sensors after them (`latest.sensors` of the status names them: only the settings tell them from drives, and they count in no figure about the drives), fans with the speed that they have (the one asked for is in the title of the line), the bay map with animated drives (spinning platters, a head and a LED driven by real I/O; moving electrons for SSDs) |
 | Fans | Every PWM output, its speed, RPM and name, with a slider while it can be moved and a bar otherwise (`showSlider`); a note for each fan chip that no driver of this kernel reads (`no_driver` of `GET /api/hardware`); manual control; the hardware support request |
-| Drives | A card per drive with what matters every day: what it is, its temperature, its age, its self-test, the counters above 0, the failure risk on its scale; all the rest in its details; self-tests; a drive that is gone can be archived or deleted, and the archived ones restored |
+| Drives | A card per drive with what matters every day: what it is, its temperature now, its age, its self-test, the counters above 0, the failure risk on its scale; all the rest in its details; self-tests; a drive that is gone can be archived or deleted, and the archived ones restored |
 | History | Charts of temperatures, PWM and RPM, CSV export; a series has the name of its drive, fan or sensor on the overview (`seriesDriveName`, `pwmLabel`) |
 | Settings | Everything of `settings.json`, folded sections, a cron composer for each schedule, backup; at the top where the settings come from and, when there is a file to delete (`settingsSaved`), **Back to environment variables** |
 | PWM test | Start and stop values of the fans, once a test has run |

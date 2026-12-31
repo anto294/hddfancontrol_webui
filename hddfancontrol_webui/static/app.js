@@ -307,7 +307,6 @@ function showTab(name) {
   }
   for (const other of ["history", "smart"]) if (other !== name) clearAlert(other);
   if (name === "history") loadHistory();
-  if (name === "smart") loadSmart();
   if (name === "settings") renderSettings();
   // The log is polled only while its tab is open: catch up first (after=), then draw it whole.
   if (name === "logs") pollLogs().then(renderLogs);
@@ -321,6 +320,10 @@ function showTab(name) {
   if (name === "pwmtest") {
     renderPwmTestList();
     if (state.status) renderPwmTest();
+  }
+  if (name === "smart") {
+    renderSmartTemps();
+    loadSmart();
   }
   if (name === "fans" || name === "overview") pollHardware();
 }
@@ -717,6 +720,7 @@ async function pollStatus() {
   if (state.tab === "overview") renders.push(renderOverview);
   if (state.tab === "fans") renders.push(renderFansState);
   if (state.tab === "pwmtest") renders.push(renderPwmTest);
+  if (state.tab === "smart") renders.push(renderSmartTemps);
   for (const render of [...renders, renderSmartState, wizardOnStatus, followScan]) {
     try {
       render();

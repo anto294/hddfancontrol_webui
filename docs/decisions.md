@@ -1168,6 +1168,16 @@ in its details, since a card says it anyway when the maximum of the settings is 
 note is above the cards and not only in the details, because an estimate must never be taken
 for a promise. (2026-12-27)
 
+**The temperature of a drive is the one of now, on every tab.** The cards of the Drives tab are
+drawn from the SMART data, read every 6 hours by default, and gave its temperature with its
+colour, as if it were of now: 55 °C in orange, while the overview said 45 °C (issue 22). Of a
+drive in standby they gave the one it had before it fell asleep. Now a card says what the
+overview and the bays say, and follows the polls; where a SMART reading is all there is, as for
+a drive that is only monitored, it says that too. Rejected: the time of an old reading in red,
+proposed in the issue, because data a few hours old is normal and red would look like a fault;
+more frequent readings, one more command to every drive for a number that the page already has.
+(2026-12-31)
+
 **What hddfancontrol repeats at every measure stays out of the log.** With an interval of 20
 seconds it was a line every time, "Fan /bin/true speed set to 33.3%", and one more for each
 extra sensor: 42 of the 59 lines of the first minute, tried with 2.1.2 and an interval of 2

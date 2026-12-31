@@ -7,6 +7,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- **The Drives tab shows the temperature that a drive has now**, the same as the overview. It
+  was that of the last SMART reading, which with the usual schedule can be 6 hours old: a drive
+  at 45 °C could be there at 55 °C, in orange, and one in standby kept the temperature of
+  before. Only the page was wrong: the fans follow the present temperatures. Where a SMART
+  reading is all there is, as for a drive that is only monitored, the card says so. Under
+  **Details**, the SMART attributes, which have a temperature too, now say when they were read.
+
 ## [0.19.0] - 2026-12-27
 
 ### Added
