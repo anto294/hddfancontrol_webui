@@ -1449,6 +1449,43 @@ const status = async () => {
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_the_security_tab_follows_unless_something_would_be_lost() -> None:
+    """Another page made a token: seen within a minute, but not while a password is typed or the recovery codes are shown."""
+    program = page_source() + """
+let read = 0;
+globalThis.loadAuth = () => (read += 1);
+const once = ["two-factor-confirm", "recovery", "token-new"].map($);
+for (const node of once) node.hidden = true;
+const [name, password] = [el("input", { value: "admin" }), el("input", { type: "password" })];
+$("tab-security").append(name, password);
+const out = [];
+const minute = () => {
+  followAuth();
+  out.push(read);
+};
+minute();
+name.value = "anto";
+minute();
+name.value = "admin";
+password.value = "x";
+minute();
+password.value = "";
+document.activeElement = password;
+minute();
+document.activeElement = null;
+minute();
+for (const node of once) {
+  node.hidden = false;
+  minute();
+  node.hidden = true;
+}
+minute();
+process.stdout.write(JSON.stringify(out));
+"""
+    assert run_node(program) == [1, 1, 1, 1, 2, 2, 2, 2, 3]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_a_drive_is_archived_once_whatever_is_tapped() -> None:
     """The answer waits for settings that are being saved: a second tap would be told that there is no such drive."""
     program = page_source() + """

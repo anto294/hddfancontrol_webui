@@ -41,8 +41,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   the right password. The access token never had this limit.
 - **A page left open shows what is there now.** Names given on another page, the bay map, and the
   drives and fan chips that came, went or changed place showed only once the page was loaded again,
-  or hours later. A drive that had failed and vanished went on being **OK** in the **Drives** tab, and
-  after a sensor scan the **Fans** tab said that there was no fan above the fans that it had found.
+  or hours later; an access token made elsewhere, once the **Security** tab was opened again. A
+  drive that had failed and vanished went on being **OK** in the **Drives** tab, and after a sensor
+  scan the **Fans** tab said that there was no fan above the fans that it had found.
 - **A page behind a proxy that logs in by itself is loaded again when the web UI starts again**, as
   at an update. It went on with the scripts of the version before, and its **Logs** tab stood still.
 - **The error that the drives or the history cannot be read is said once**, and stays hidden when

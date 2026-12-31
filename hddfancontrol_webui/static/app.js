@@ -962,6 +962,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   every(() => (state.tab === "fans" || state.tab === "overview" ? POLL_HARDWARE_FAST_MS : POLL_HARDWARE_SLOW_MS), pollHardware);
   every(POLL_LOGS_MS, () => state.tab === "logs" && pollLogs());
   every(POLL_HISTORY_MS, () => state.tab === "history" && loadHistory());
+  every(POLL_HISTORY_MS, () => state.tab === "security" && followAuth());
   every(POLL_HISTORY_MS, () => state.tab === "overview" && loadTrend());
   loadTrend();
 });
