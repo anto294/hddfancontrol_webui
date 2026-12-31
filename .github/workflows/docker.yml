@@ -105,10 +105,13 @@ jobs:
             org.opencontainers.image.description=${{ steps.describe.outputs.text }}
           annotations: |
             org.opencontainers.image.description=${{ steps.describe.outputs.text }}
+          # The labels take their version from the tag with the highest
+          # priority. By default that is X.Y (semver has 900, raw 200), the
+          # same for 0.19.0 and 0.19.1.
           tags: |
             type=raw,value=edge,enable=${{ github.event_name != 'release' && github.ref == 'refs/heads/main' }}
             type=raw,value=experimental,enable=${{ github.event_name != 'release' && github.ref == 'refs/heads/experimental' }}
-            type=raw,value=${{ github.event.release.tag_name }},enable=${{ github.event_name == 'release' }}
+            type=raw,value=${{ github.event.release.tag_name }},priority=1000,enable=${{ github.event_name == 'release' }}
             type=semver,pattern={{major}}.{{minor}},enable=${{ github.event_name == 'release' && !github.event.release.prerelease }}
             type=raw,value=latest,enable=${{ github.event_name == 'release' && !github.event.release.prerelease }}
 

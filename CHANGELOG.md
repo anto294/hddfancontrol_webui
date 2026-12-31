@@ -25,6 +25,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   off. The hardware support request carries what the web UI knows of the
   BMC: model, firmware, configuration, who drives the fans, every sensor.
 
+### Fixed
+
+- **The label with the version of the Docker image is whole.** `docker inspect` showed `0.19` for
+  0.19.0 and for 0.19.1 alike (`org.opencontainers.image.version`); from this release on it shows
+  the full version, like the tag. The images already published keep the label they have. The
+  version at the bottom of the web UI was always the right one.
+
 ## [0.19.1] - 2026-12-31
 
 ### Fixed
