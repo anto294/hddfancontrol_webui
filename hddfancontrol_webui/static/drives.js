@@ -730,7 +730,7 @@ function renderBayEditor() {
   });
   // A drive of the saved map that is not on the host now keeps its bay, unless it is taken out of it.
   for (const id of bays.slots) {
-    if (id && !choices.some((choice) => choice.ids.includes(id))) choices.push({ id, ids: [id], text: `${driveLabelById(id) || shortPath(id)} · ${t("settings.not_found")}` });
+    if (id && !choices.some((choice) => choice.ids.includes(id))) choices.push({ id, ids: [id], text: `${driveLabelById(id) || shortPath(id)} · ${t("bays.missing")}` });
   }
   const slots = [];
   for (let index = 0; index < rows * cols; index += 1) {

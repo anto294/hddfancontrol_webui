@@ -322,7 +322,7 @@ function stepFans(body) {
       next.disabled = wizard.pwms.size === 0;
     });
     if (pwm.gone) {
-      const text = el("span", { class: "choice-text" }, el("strong", { text: pwmLabel(pwm.path) }), el("small", { class: "error", text: t("bays.missing") }));
+      const text = el("span", { class: "choice-text" }, el("strong", { text: pwmLabel(pwm.path) }), el("small", { class: "error", text: t("fans.not_found") }));
       list.append(el("label", { class: "choice" }, box, icon("fan"), text));
       continue;
     }
@@ -397,7 +397,7 @@ function stepMeasure(body) {
     const result = test.paths.includes(path) ? test.results[path] || { status: "pending" } : null;
     const measured = wizard.measured[path];
     const { start, stop } = wizardValues(path);
-    const before = t(!there.includes(path) ? "bays.missing" : fanInForce(path) ? "fans.configured" : "wizard.not_measured");
+    const before = t(!there.includes(path) ? "fans.not_found" : fanInForce(path) ? "fans.configured" : "wizard.not_measured");
     const status = measured ? t("pwmtest.done") : result ? t(`pwmtest.${result.status}`) + (test.current === path ? " …" : "") : before;
     table.append(row(pwmLabel(path), status, String(start), String(stop)));
   }

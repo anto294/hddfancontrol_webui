@@ -92,6 +92,7 @@
   "fans.speed": "Velocidad",
   "unit.rpm": "RPM",
   "fans.configured": "en uso",
+  "fans.not_found": "no encontrado",
   "bays.title": "Bahías",
   "bays.edit": "Mapa de bahías",
   "bays.help": "Dibuja las bahías de tu caja (filas y columnas tal como las ves de frente) y coloca cada disco en la suya: la vista general los muestra como en la caja, y así encuentras al instante el disco que hay que sacar. Arrastra una bahía por su asa sobre otra (o pulsa las dos asas) para intercambiar sus discos.",

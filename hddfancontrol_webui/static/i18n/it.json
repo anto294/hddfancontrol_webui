@@ -92,6 +92,7 @@
   "fans.speed": "Velocità",
   "unit.rpm": "RPM",
   "fans.configured": "comandata",
+  "fans.not_found": "non trovata",
   "bays.title": "Alloggiamenti",
   "bays.edit": "Mappa degli alloggiamenti",
   "bays.help": "Disegna gli alloggiamenti del tuo case (righe e colonne viste da davanti) e metti ogni disco nel suo: la panoramica li mostra come nel case, così trovi subito il disco da estrarre. Trascina un alloggiamento per la maniglia su un altro (o premi le due maniglie) per scambiare i dischi.",

@@ -155,7 +155,7 @@ function renderSettings() {
   const configured = new Map(settings.pwms.map((pwm) => [pwm.path, pwm]));
   const rows = allPwms().filter((pwm) => !pwm.read_only || configured.has(pwm.path)).map((pwm) => ({ path: pwm.path, label: pwmLabel(pwm.path) }));
   for (const path of configured.keys()) {
-    if (!rows.some((r) => r.path === path)) rows.push({ path, label: `${ltr(path)} (${t("settings.not_found")})` });
+    if (!rows.some((r) => r.path === path)) rows.push({ path, label: `${ltr(path)} (${t("fans.not_found")})` });
   }
   for (const item of rows) {
     const pwm = configured.get(item.path);

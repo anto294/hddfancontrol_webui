@@ -776,7 +776,7 @@ async def test_the_guided_setup_a_second_time(windows: Windows, more: dict[str, 
 
 
 NEXT = "[...document.querySelectorAll('#setup-body .wizard-nav button')].filter((one) => !one.hidden && one.dataset.icon === 'arrow_right')[0]"
-CHOICES = "return [...document.querySelectorAll('#setup-body .choice')].map((one) => [one.querySelector('strong').textContent, one.querySelector('small').textContent === T, one.querySelector('input').checked]);"
+CHOICES = "return [...document.querySelectorAll('#setup-body .choice')].map((one) => [one.querySelector('strong').textContent, one.querySelector('small').classList.contains('error') && one.querySelector('small').textContent, one.querySelector('input').checked]);"
 
 
 async def test_the_guided_setup_while_a_drive_and_a_fan_are_gone(windows: Windows) -> None:
@@ -785,7 +785,7 @@ async def test_the_guided_setup_while_a_drive_and_a_fan_are_gone(windows: Window
     With none of the chosen ones on the host it is another host, and they are not ticked.
     """
     await chip_more(windows)
-    gone, missing = "/sys/class/hwmon/hwmon1/pwm1", json.dumps(TEXTS["bays.missing"])
+    gone = "/sys/class/hwmon/hwmon1/pwm1"
     fans = [{"path": path, "start": 90, "stop": 60, "drives": drives} for path, drives in ((f"{CHIP}/pwm1", []), (gone, [B]))]
     own = {"drive_limits": {B: {"max": 44}}, "spin_down_time_s": 0, "spin_down_drives": {B: 1800}}
     now = (await windows.ask("GET", "settings"))["settings"]
@@ -797,16 +797,24 @@ async def test_the_guided_setup_while_a_drive_and_a_fan_are_gone(windows: Window
     before = (await windows.ask("GET", "settings"))["settings"]
 
     async def choices(step: int) -> Any:
-        """What can be chosen in a step: its name, whether it is gone, and whether it is ticked."""
-        return await windows("run", "one", code=f"goTo({step}); {CHOICES.replace('T,', f'{missing},')}")
+        """What can be chosen in a step: its name, what is said of it when it is gone, and whether it is ticked."""
+        return await windows("run", "one", code=f"goTo({step}); {CHOICES}")
 
     await windows("open", "one", tab="overview")
     await windows.click("one", ".open-wizard")
     short = B.rsplit("/", 1)[1]
-    assert await choices(1) == [["Samsung 980", False, False], ["ST4000VN006", False, True], [short, True, True]]
-    assert await choices(2) == [["Front", False, True], ["nct6798 · pwm2", False, False], [gone, True, True]]
+    assert await choices(1) == [
+        ["Samsung 980", False, False],
+        ["ST4000VN006", False, True],
+        [short, TEXTS["bays.missing"], True],
+    ]
+    assert await choices(2) == [
+        ["Front", False, True],
+        ["nct6798 · pwm2", False, False],
+        [gone, TEXTS["fans.not_found"], True],
+    ]
     await windows("run", "one", code=f"{NEXT}.click();")  # the PWM test, which leaves out the one that is gone
-    assert TEXTS["bays.missing"] in await windows.shown_by("one")
+    assert TEXTS["fans.not_found"] in await windows.shown_by("one")
     asked = "const sent = []; const real = api; api = async (...all) => void sent.push(all); startMeasure(); api = real; return sent[0][2].paths;"
     assert await windows("run", "one", code=asked) == [f"{CHIP}/pwm1"]
     await windows("run", "one", code="goTo(5);")
@@ -832,8 +840,16 @@ async def test_the_guided_setup_while_a_drive_and_a_fan_are_gone(windows: Window
     chip.rename(away)
     await windows("advance", "one", ms=20_000)
     await windows("run", "one", code="startWizard();")
-    assert await choices(1) == [["Samsung 980", False, False], ["ST4000VN006", False, True], [short, True, False]]
-    assert await choices(2) == [["Front", False, False], ["nct6798 · pwm2", False, False], [gone, True, False]]
+    assert await choices(1) == [
+        ["Samsung 980", False, False],
+        ["ST4000VN006", False, True],
+        [short, TEXTS["bays.missing"], False],
+    ]
+    assert await choices(2) == [
+        ["Front", False, False],
+        ["nct6798 · pwm2", False, False],
+        [gone, TEXTS["fans.not_found"], False],
+    ]
 
 
 async def test_the_guided_setup_after_a_start_with_the_drives_alone(windows: Windows) -> None:

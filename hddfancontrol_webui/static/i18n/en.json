@@ -92,6 +92,7 @@
   "fans.speed": "Speed",
   "unit.rpm": "RPM",
   "fans.configured": "in use",
+  "fans.not_found": "not found",
   "bays.title": "Bays",
   "bays.edit": "Bay map",
   "bays.help": "Draw the bays of your case (rows and columns as you see them from the front) and put each drive in its bay: the overview then shows them as in the case, so you know at once which drive to pull. Drag a bay by its grip onto another (or press both grips) to swap their drives.",

@@ -92,6 +92,7 @@
   "fans.speed": "Drehzahl",
   "unit.rpm": "U/min",
   "fans.configured": "in Verwendung",
+  "fans.not_found": "nicht gefunden",
   "bays.title": "Einschübe",
   "bays.edit": "Einschubplan",
   "bays.help": "Zeichne die Einschübe deines Gehäuses (Zeilen und Spalten, von vorn gesehen) und setze jedes Laufwerk in seinen Einschub: Die Übersicht zeigt sie dann wie im Gehäuse, und du siehst sofort, welches Laufwerk du ziehen musst. Ziehe einen Einschub am Griff auf einen anderen (oder tippe beide Griffe an), um ihre Laufwerke zu tauschen.",

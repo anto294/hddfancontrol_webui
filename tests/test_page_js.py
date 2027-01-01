@@ -843,7 +843,7 @@ process.stdout.write(JSON.stringify([shown, selects[0].children.map((option) => 
 """
     assert run_node(program) == [
         ["/dev/disk/by-id/wwn-1", "/dev/disk/by-id/wwn-2", ""],
-        ["—", "X1 · sda", "wwn-2 · settings.not_found"],
+        ["—", "X1 · sda", "wwn-2 · bays.missing"],
     ]
 
 

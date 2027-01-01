@@ -92,6 +92,7 @@
   "fans.speed": "Vitesse",
   "unit.rpm": "RPM",
   "fans.configured": "utilisé",
+  "fans.not_found": "introuvable",
   "bays.title": "Baies",
   "bays.edit": "Plan des baies",
   "bays.help": "Dessinez les baies de votre boîtier (lignes et colonnes vues de face) et placez chaque disque dans sa baie : la vue d’ensemble les affiche alors comme dans le boîtier, et vous trouvez tout de suite le disque à retirer. Faites glisser une baie par sa poignée sur une autre (ou appuyez sur les deux poignées) pour échanger leurs disques.",

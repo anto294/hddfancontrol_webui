@@ -92,6 +92,7 @@
   "fans.speed": "Velocidade",
   "unit.rpm": "RPM",
   "fans.configured": "em uso",
+  "fans.not_found": "não encontrada",
   "bays.title": "Baias",
   "bays.edit": "Mapa das baias",
   "bays.help": "Desenhe as baias do seu gabinete (linhas e colunas vistas de frente) e coloque cada disco na sua baia: a visão geral passa a mostrá-los como no gabinete, e você encontra na hora o disco a remover. Arraste uma baia pela alça até outra (ou toque nas duas alças) para trocar os discos entre elas.",
