@@ -235,6 +235,7 @@ function usePwmResults() {
   const result = $("save-result");
   result.textContent = t("pwmtest.review");
   result.className = "small";
+  renderUnsaved();
 }
 
 // ---------------------------------------------------------------------------

@@ -209,6 +209,29 @@ function renderSettings() {
   state.formRevision = state.settingsRevision;
   state.formBasis = pageBasis();
   state.formDrawn = formFields();
+  state.formSaved = JSON.stringify(collectSettings());
+  renderUnsaved();
+}
+
+// The tab is opened. What was typed there before a look at another tab is still there: only the values of now are new.
+function openSettings() {
+  if (settingsTouched()) draw(renderSettingsNow, renderCurve);
+  else renderSettings();
+}
+
+// Beside the button that saves: whether the form has something else than what was saved. Not every field that changes
+// counts (settingsTouched): an open schedule has fields of its own, which are not saved.
+function renderUnsaved() {
+  const unsaved = state.formRevision !== null && JSON.stringify(collectSettings()) !== state.formSaved;
+  $("unsaved").hidden = !unsaved;
+  // "Saved and applied" was said of what the form had before.
+  if (unsaved && $("save-result").classList.contains("ok")) $("save-result").textContent = "";
+}
+
+function discardSettings() {
+  renderSettings();
+  showProblems([]); // they belong to values that are gone
+  $("save-result").textContent = "";
 }
 
 // Everything that can be typed or ticked in the form, as one text to compare. The names are saved on their own.

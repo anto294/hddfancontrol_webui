@@ -101,8 +101,11 @@ The footer shows the running version and, when `status.update` names a newer rel
   cards of the drives (`renderSmartState`; the SMART data comes again, since it says which drives
   are gone), the Settings form and the editor of the bays. A form is drawn again only when nothing
   would be lost. That of the settings stays as it is while a field is in use or has been changed
-  (`settingsTouched`), and its save names the revision it was drawn from (`formRevision`), so
-  that the server follows what moved since ([architecture](architecture.md#settings)). The
+  (`settingsTouched`), a look at another tab included (`openSettings`), and its save names the
+  revision it was drawn from (`formRevision`), so that the server follows what moved since
+  ([architecture](architecture.md#settings)). Beside **Save and apply** the page says that there
+  are changes not saved, and discards them when asked: `renderUnsaved` compares what a save would
+  send with what it would have sent when the form was drawn, at each change and at every status. The
   editor of the bays waits while it is in use, and keeps the choices that were not saved. The
   charts and the Security tab, which the status says nothing about, are read again every minute
   (`POLL_HISTORY_MS`), the latter not while something is typed there, or shown that is shown only

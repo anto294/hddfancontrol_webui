@@ -11,9 +11,11 @@ const state = {
   // How many changes the settings had seen when they were read: the status tells of newer ones (followSettings).
   settingsRevision: null,
   followingSettings: false,
-  // The revision the Settings form was last drawn from, and its fields as they were then (settingsTouched).
+  // The revision the Settings form was last drawn from, its fields as they were then (settingsTouched), and what a save
+  // would have sent (renderUnsaved).
   formRevision: null,
   formDrawn: "",
+  formSaved: "",
   // What the form shows of the rest of the page, as it was then (pageBasis).
   formBasis: null,
   // The names; and how many changes they had seen at least when they were read, as settingsRevision.
@@ -330,7 +332,7 @@ function showTab(name) {
   }
   for (const other of ["history", "smart"]) if (other !== name) clearAlert(other);
   if (name === "history") loadHistory();
-  if (name === "settings") renderSettings();
+  if (name === "settings") openSettings();
   // The log is polled only while its tab is open: catch up first (after=), then draw it whole.
   if (name === "logs") pollLogs().then(renderLogs);
   if (name === "security") loadAuth();
@@ -766,7 +768,7 @@ async function pollStatus() {
   if (state.tab === "fans") renders.push(renderFansState);
   if (state.tab === "pwmtest") renders.push(renderPwmTest);
   if (state.tab === "smart") renders.push(renderSmartTemps);
-  if (state.tab === "settings") renders.push(renderCurve);
+  if (state.tab === "settings") renders.push(renderCurve, renderUnsaved);
   draw(...renders, renderSmartState, followBays, wizardOnStatus, followScan);
   await followSettings();
 }
@@ -911,6 +913,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("smart-refresh").addEventListener("click", refreshSmart);
   $("history-hours").addEventListener("change", loadHistory);
   $("settings-form").addEventListener("submit", saveSettings);
+  for (const type of ["input", "change"]) $("settings-form").addEventListener(type, renderUnsaved);
+  $("discard-settings").addEventListener("click", discardSettings);
   $("settings-form").control_mode.addEventListener("change", renderModeHelp);
   for (const name of ["drive_temp_min", "drive_temp_max", "target_temp", "min_fan_speed_prct"]) {
     $("settings-form")[name].addEventListener("input", renderCurve);

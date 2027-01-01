@@ -1429,6 +1429,15 @@ let through, when the status is asked for every 3 seconds anyway. Tried in Firef
 22 changes made elsewhere, a page left open on each tab was compared with one opened at that
 moment. (2027-01-01)
 
+**What is typed in Settings stays until it is saved or discarded.** The form was drawn anew each
+time its tab was opened: whoever typed a maximum, looked in the **Drives** tab for the one that the
+drive recommends and came back found the old one, without a word. Kept, and without a sign, it could
+pass a week later for what is in force. So the page says beside **Save and apply** that there are
+changes not saved, and **Discard** takes them away. It goes by what a save would send, not by the
+fields: an open schedule has some that are not saved, and a value put back as it was is no change.
+Rejected: a question of the browser when the page is closed, which would stop the one that loads
+itself again after an update too. (2027-01-01)
+
 **A page loads itself again when the web UI has started again.** A session ends with its run, and
 the page goes to the login; behind a proxy that logs in, with the access token for a panel that only
 reads, nothing sent it there. After an update it went on with the scripts of the version before, and

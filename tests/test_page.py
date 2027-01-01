@@ -444,6 +444,36 @@ async def test_a_mistake_in_a_part_of_the_page_shows(windows: Windows) -> None:
         await windows("close", "one")
 
 
+async def test_what_is_typed_in_settings_waits_for_a_save(windows: Windows) -> None:
+    """A look at another tab takes nothing away; the page says that there are changes not saved, and can discard them."""
+    await windows("open", "one", tab="settings")
+    field, unsaved = "#settings-form [name=drive_temp_max]", TEXTS["settings.unsaved"]
+    before = await windows.shown_by("one")
+    assert unsaved not in before
+    await windows.fill("one", field, "49")
+    assert unsaved in await windows.shown_by("one")
+    await windows("run", "one", code="showTab('smart');")
+    await windows("advance", "one", ms=20_000)
+    await windows("run", "one", code="showTab('settings');")
+    seen = await windows.shown_by("one")
+    assert "[drive_temp_max: 49]" in seen and unsaved in seen
+    assert await windows.click("one", "#discard-settings") == before
+    await windows.fill("one", field, "49")
+    await windows.fill("one", field, "50")  # as it was: there is nothing to save
+    assert unsaved not in await windows.shown_by("one")
+    # An open schedule has fields of its own, which are not saved.
+    await windows.click("one", "[data-cron-field=smart_schedule] .cron-compose")
+    await windows("advance", "one", ms=4_000)
+    assert unsaved not in await windows.shown_by("one")
+    await windows.fill("one", field, "48")
+    await windows("run", "one", code="$('settings-form').requestSubmit();")
+    seen = await windows.shown_by("one")
+    assert TEXTS["settings.saved"] in seen and unsaved not in seen
+    await windows.fill("one", field, "47")  # "Saved" was said of what was there before
+    seen = await windows.shown_by("one")
+    assert TEXTS["settings.saved"] not in seen and unsaved in seen
+
+
 async def test_a_page_that_begins_without_an_answer(windows: Windows) -> None:
     """The core does not answer just as the page is opened: everything is there after the first answers, on every tab."""
     await windows("open", "good", tab="overview")
@@ -545,7 +575,8 @@ async def test_the_fans_are_tested_and_the_results_go_in_the_settings(windows: W
     seen = await windows.shown_by("one")
     assert [TEXTS["pwmtest.done"], "120", "60"] == seen[seen.index(TEXTS["pwmtest.done"]) :][:3]
     await windows.click("one", "#pwmtest-use")
-    assert {TEXTS["pwmtest.review"], TEXTS["fans.only_drives"]} <= set(await windows.shown_by("one"))
+    seen = await windows.shown_by("one")
+    assert all(TEXTS[name] in seen for name in ("pwmtest.review", "settings.unsaved", "fans.only_drives"))
     await windows("run", "one", code="$('settings-form').requestSubmit();")
     [pwm] = (await windows.ask("GET", "settings"))["settings"]["pwms"]
     assert (pwm["start"], pwm["stop"]) == (120, 60)
