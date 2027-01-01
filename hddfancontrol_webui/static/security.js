@@ -247,25 +247,26 @@ function pollLogs() {
 }
 
 async function readLogs() {
+  let data;
   try {
-    const data = await api("GET", `/api/logs?after=${state.logSeq}`, undefined, POLL_LIMIT_MS);
-    if (!data.lines.length) return;
-    state.logSeq = data.last;
-    state.logLines.push(...data.lines);
-    const trimmed = state.logLines.length > LOG_MAX_LINES;
-    if (trimmed) state.logLines.splice(0, state.logLines.length - LOG_MAX_LINES);
-    if (state.tab !== "logs") return;
-    // Appending only would let the page keep every line ever shown.
-    if (trimmed) {
-      renderLogs();
-      return;
-    }
-    const log = $("log");
-    const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
-    const source = $("log-source").value;
-    log.append(data.lines.filter((line) => !source || line.source === source).map(formatLog).join(""));
-    if (atBottom) log.scrollTop = log.scrollHeight;
+    data = await api("GET", `/api/logs?after=${state.logSeq}`, undefined, POLL_LIMIT_MS);
   } catch {
-    // The next poll tries again.
+    return; // the next poll tries again
   }
+  if (!data.lines.length) return;
+  state.logSeq = data.last;
+  state.logLines.push(...data.lines);
+  const trimmed = state.logLines.length > LOG_MAX_LINES;
+  if (trimmed) state.logLines.splice(0, state.logLines.length - LOG_MAX_LINES);
+  if (state.tab !== "logs") return;
+  // Appending only would let the page keep every line ever shown.
+  if (trimmed) {
+    renderLogs();
+    return;
+  }
+  const log = $("log");
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  const source = $("log-source").value;
+  log.append(data.lines.filter((line) => !source || line.source === source).map(formatLog).join(""));
+  if (atBottom) log.scrollTop = log.scrollHeight;
 }

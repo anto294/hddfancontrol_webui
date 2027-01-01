@@ -132,9 +132,9 @@ The footer shows the running version and, when `status.update` names a newer rel
 - **Errors are codes.** The API answers `{error: code, problems: [{field, code,
   params}]}`; the page translates `error.<code>` and puts each problem under its field.
 - **A network error is only a network error.** `pollStatus` shows "the server does not
-  answer" only when the request fails; each part of the page is then drawn on its own,
-  and a bug in one goes to the console without hiding the others (the banners of the
-  safety rules first).
+  answer" only when the request fails, and the other polls leave it at that; each part of
+  the page is then drawn on its own (`draw`), and a bug in one goes to the console without
+  hiding the others (the banners of the safety rules first).
 - **No request waits for ever.** `api()` gives each one a limit: `POLL_LIMIT_MS` (20 s) for
   the polls of the status, the hardware and the log, `ANSWER_LIMIT_MS` (130 s, more than
   `CORE_TIMEOUT_S` of the gateway) for the others. A NAS that is switched off, or a network

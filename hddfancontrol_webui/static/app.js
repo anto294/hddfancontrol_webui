@@ -686,22 +686,23 @@ function trendMark(kernel) {
 
 // How much each drive changed in TREND_SECONDS, from the history of the server.
 async function loadTrend() {
+  let data;
   try {
-    const data = await api("GET", `/api/history?hours=${(2 * TREND_SECONDS) / 3600}`);
-    const trend = new Map();
-    for (const series of data.series.filter((s) => s.kind === "temp" && s.points.length > 1)) {
-      const drive = state.hardware.drives.find((d) => d.ids.includes(series.name));
-      const kernel = drive ? drive.name : series.name.split(" ")[0];
-      const [lastTs, lastValue] = series.points[series.points.length - 1];
-      // The newest point at least TREND_SECONDS older, or the oldest one there is.
-      const before = [...series.points].reverse().find(([ts]) => ts <= lastTs - TREND_SECONDS) || series.points[0];
-      trend.set(kernel, lastValue - before[1]);
-    }
-    state.trend = trend;
-    renderOverview();
+    data = await api("GET", `/api/history?hours=${(2 * TREND_SECONDS) / 3600}`);
   } catch {
-    // Only the arrows are missing; the next round tries again.
+    return; // only the arrows are missing; the next round tries again
   }
+  const trend = new Map();
+  for (const series of data.series.filter((s) => s.kind === "temp" && s.points.length > 1)) {
+    const drive = state.hardware.drives.find((d) => d.ids.includes(series.name));
+    const kernel = drive ? drive.name : series.name.split(" ")[0];
+    const [lastTs, lastValue] = series.points[series.points.length - 1];
+    // The newest point at least TREND_SECONDS older, or the oldest one there is.
+    const before = [...series.points].reverse().find(([ts]) => ts <= lastTs - TREND_SECONDS) || series.points[0];
+    trend.set(kernel, lastValue - before[1]);
+  }
+  state.trend = trend;
+  draw(renderOverview);
 }
 
 function renderHeader() {
@@ -723,6 +724,18 @@ function renderHeader() {
   }
 }
 
+// Draw some parts of the page. A bug in one of them is no network problem, which the next poll puts right without a word:
+// it goes to the console, and the other parts are drawn all the same.
+function draw(...renders) {
+  for (const render of renders) {
+    try {
+      render();
+    } catch (error) {
+      console.error(error);
+    }
+  }
+}
+
 async function pollStatus() {
   const before = state.status;
   try {
@@ -737,22 +750,14 @@ async function pollStatus() {
     location.reload();
     return;
   }
-  // A bug in one part of the page is no network problem: it goes to the console,
-  // and the other parts (the banners of the safety rules first) still render.
-  // The header, the banners and the followers (a SMART reading or a sensor scan
-  // that ends, the wizard) run always; a tab is drawn only while shown.
+  // The header, the banners (those of the safety rules first) and the followers (a SMART reading
+  // or a sensor scan that ends, the wizard) run always; a tab is drawn only while shown.
   const renders = [renderHeader, renderBanners];
   if (state.tab === "overview") renders.push(renderOverview);
   if (state.tab === "fans") renders.push(renderFansState);
   if (state.tab === "pwmtest") renders.push(renderPwmTest);
   if (state.tab === "smart") renders.push(renderSmartTemps);
-  for (const render of [...renders, renderSmartState, followBays, wizardOnStatus, followScan]) {
-    try {
-      render();
-    } catch (error) {
-      console.error(error);
-    }
-  }
+  draw(...renders, renderSmartState, followBays, wizardOnStatus, followScan);
   await followSettings();
 }
 
@@ -815,13 +820,13 @@ async function loadHardware() {
 async function pollHardware() {
   try {
     await loadHardware();
-    // The tabs are drawn only while shown (showTab draws them when opened).
-    if (state.tab === "overview") renderOverview();
-    if (state.tab === "fans") renderFans();
-    if (state.tab === "pwmtest") renderPwmTestList();
   } catch {
-    // The next poll tries again; pollStatus shows network problems.
+    return; // the next poll tries again; pollStatus shows network problems
   }
+  // The tabs are drawn only while shown (showTab draws them when opened).
+  if (state.tab === "overview") draw(renderOverview);
+  if (state.tab === "fans") draw(renderFans);
+  if (state.tab === "pwmtest") draw(renderPwmTestList);
 }
 
 // The scan runs in the background (202 at once); the status shows it until it is over.

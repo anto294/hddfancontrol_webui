@@ -406,6 +406,26 @@ async def test_a_web_ui_that_goes_and_comes_back(windows: Windows) -> None:
     await windows("close", "two")
 
 
+async def test_a_mistake_in_a_part_of_the_page_shows(windows: Windows) -> None:
+    """What cannot be drawn is no network problem: the console says it, or nobody would know, and the page goes on."""
+    for tab, part in (
+        ("overview", "renderOverview"),
+        ("fans", "renderFans"),
+        ("pwmtest", "renderPwmTestList"),
+        ("logs", "formatLog"),
+    ):
+        await windows("open", "one", tab=tab)
+        await windows("run", "one", code=f"{part} = () => {{ throw new Error('made up in {part}'); }};")
+        await windows("asked", "one")
+        windows.client.app[SUPERVISOR].logs.add("webui", "One more line")
+        await windows("advance", "one", ms=16_000)
+        errors = await windows("errors", "one")
+        assert errors and all(f"made up in {part}" in error for error in errors), (tab, errors[:2])
+        assert Counter(await windows("asked", "one"))["GET /api/status"] == 5
+        assert TEXTS["error.network"] not in await windows("seen", "one")
+        await windows("close", "one")
+
+
 async def test_a_page_that_begins_without_an_answer(windows: Windows) -> None:
     """The core does not answer just as the page is opened: everything is there after the first answers, on every tab."""
     await windows("open", "good", tab="overview")
