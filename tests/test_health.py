@@ -159,6 +159,15 @@ def test_counters_raise_the_risk() -> None:
     assert attrs["pending_sectors"]["band"] == 6 and attrs["crc_errors"]["band"] == 0
 
 
+def test_a_sas_drive_is_judged_by_the_same_tables() -> None:
+    """What is counted is the same; only the numbers of the attributes are not its own."""
+    sata = {**HDD, "reallocated_sectors": 773, "reported_uncorrectable": 0}
+    health, same = assess({**sata, "protocol": "SCSI"}, {}, NOW), assess({**sata, "protocol": "ATA"}, {}, NOW)
+    assert health is not None and same is not None
+    assert health["band"] == same["band"] == 5 and health["life"] == same["life"]
+    assert {a["id"] for a in health["attributes"]} == {None} and 5 in {a["id"] for a in same["attributes"]}
+
+
 def test_growing_counter_counts_more() -> None:
     """A critical counter that grew counts at least GROWING_RATIO times a clean drive."""
     trend = {"reallocated_sectors": [[NOW - 40 * DAY, 0], [NOW - DAY, 1]]}

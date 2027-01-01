@@ -135,6 +135,13 @@ an empty `smart_schedule` nothing is read but on demand, new drives included.
   that it is (`_counted`, [why](decisions.md#data)): not when its name is of something else
   (`_OTHER_MEANING`), and with the number that smartctl prints, not the raw value, where
   some drives keep other numbers too.
+- A SAS drive has no attributes. Its grown defects, the sectors that it has put aside since it
+  left the factory, count as reallocated sectors; its uncorrected errors, of reads, writes and
+  verifies together, as reported uncorrectable ones; the endurance indicator of an SSD as wear
+  (`_scsi_counters`, [why](decisions.md#data)). So they have the same warnings, alerts, trend and
+  failure rate. Only where smartctl names the transport of such a drive (`_SCSI_TRANSPORTS`, from
+  its version 7.3): behind USB it is the enclosure that answers, and its zeros say nothing of the
+  drive in it.
 - `-l scttemp` gives the temperature limits the drive itself recommends, shown as a
   hint, never applied by itself (some drives report limits well under their
   datasheet).
@@ -180,7 +187,8 @@ drives, not a forecast, and the Drives tab says so above the cards (`health.esti
   count over the rate at 0 (`relative_risk`, at least 1). The drive takes its worst
   counter (counters move together, so they are not multiplied), and at least
   `GROWING_RATIO` (4) when a critical counter grew in the last `GROWTH_DAYS` (30) of
-  the trend.
+  the trend. A SAS drive goes by the same tables: the drives of Backblaze are SATA ones, but
+  what is counted is the same.
 - **The drive's rate** is the rate of its age times that ratio (`AFR_MAX` at most); an
   SSD with ATA counters takes the rate of a young drive, since the age curve is the one
   of hard drives. The page shows it as "1.4 % a year", like an average drive, or
@@ -216,8 +224,8 @@ drive after its idle time and so interrupt it. The monitor knows the drives unde
 `LONG_TEST_GUARD` when it begins to monitor them: after a start of the web UI, and after a
 drive was taken out of the settings and put back (`_recall_selftests`). They count until a
 reading says otherwise. It reads each of them again every `SELFTEST_POLL` (5 min) until the
-test is over (`follow_selftests`); that last reading has the result, so the page shows it at
-once. A reading that fails says nothing, for up to `LONG_TEST_GUARD`. A test that still runs
+test is over (`follow_selftests`); that last reading has the result (`_selftest`, from the log
+of an ATA, NVMe or SAS drive), so the page shows it at once. A reading that fails says nothing, for up to `LONG_TEST_GUARD`. A test that still runs
 after `SELFTEST_MAX` (3 days) does not count any more: some old drives say forever that one
 is running. `Supervisor.keep_awake` takes the list and starts hd-idle again without those
 drives, and nothing else.

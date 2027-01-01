@@ -209,6 +209,95 @@ def sas(answer: str) -> dict[str, Any]:
     }
 
 
+# What smartctl 7.5 gives for a SAS hard drive with some years behind it.
+SAS = {
+    "device": {"name": "/dev/sdc", "type": "scsi", "protocol": "SCSI"},
+    "scsi_model_name": "HP MB4000JVYZQ",
+    "rotation_rate": 7200,
+    "scsi_transport_protocol": {"name": "SAS (SPL-4)", "value": 6},
+    "smart_status": {"passed": True},
+    "temperature": {"current": 34, "drive_trip": 60},
+    "power_on_time": {"hours": 63802, "minutes": 12},
+    "scsi_start_stop_cycle_counter": {"accumulated_start_stop_cycles": 107, "accumulated_load_unload_cycles": 2227},
+    "scsi_grown_defect_list": 773,
+    "scsi_error_counter_log": {
+        "read": {"total_errors_corrected": 543212, "total_uncorrected_errors": 3},
+        "write": {"total_errors_corrected": 0, "total_uncorrected_errors": 1},
+        "verify": {"total_errors_corrected": 12, "total_uncorrected_errors": 0},
+    },
+}
+
+
+def test_the_counters_of_a_sas_drive() -> None:
+    """It has no attributes: its grown defects are reallocated sectors, and its uncorrected errors those that it reported."""
+    summary = summarize(SAS, 0)
+    assert summary["status"] == "warning" and summary["warnings"] == ["reallocated_sectors", "reported_uncorrectable"]
+    assert summary["reallocated_sectors"] == 773 and summary["reported_uncorrectable"] == 4
+    assert summary["start_stop_count"] == 107 and summary["load_cycle_count"] == 2227 and summary["attributes"] == []
+    assert trend_values(summary) == {
+        "reallocated_sectors": 773.0,
+        "reported_uncorrectable": 4.0,
+        "power_on_hours": 63802.0,
+    }
+    clean = {**SAS, "scsi_grown_defect_list": 0, "scsi_error_counter_log": {"read": {"total_uncorrected_errors": 0}}}
+    summary = summarize(clean, 0)
+    assert summary["status"] == "ok" and summary["reallocated_sectors"] == summary["reported_uncorrectable"] == 0
+    # One that gives no log of its errors: nothing is said of them.
+    summary = summarize({key: value for key, value in clean.items() if key != "scsi_error_counter_log"}, 0)
+    assert "reported_uncorrectable" not in summary and summary["reallocated_sectors"] == 0
+
+
+@pytest.mark.parametrize("transport", [None, {"name": "USB attached SCSI (UAS)", "value": 9}])
+def test_the_zeros_of_an_enclosure_say_nothing(transport: dict[str, Any] | None) -> None:
+    """Behind USB it is the enclosure that answers for a drive that it hides: no counter at all, and its risk stays unknown."""
+    usb = {**SAS, "scsi_grown_defect_list": 0, "scsi_transport_protocol": transport}
+    if transport is None:
+        del usb["scsi_transport_protocol"]
+    summary = summarize(usb, 0)
+    assert summary["status"] == "ok" and not {"reallocated_sectors", "reported_uncorrectable", "load_cycle_count"} & set(
+        summary
+    )
+
+
+@pytest.mark.parametrize(
+    ("rpm", "used", "wear", "warnings"), [(0, 5, 5, []), (0, 89, 89, []), (0, 90, 90, ["worn_out"]), (10000, 0, None, [])]
+)
+def test_the_wear_of_a_sas_ssd(rpm: int, used: int, wear: int | None, warnings: list[str]) -> None:
+    """Told like that of an NVMe drive; a hard drive that answers 0 is no SSD as good as new."""
+    clean = {**SAS, "scsi_grown_defect_list": 0, "scsi_error_counter_log": {}, "rotation_rate": rpm}
+    summary = summarize({**clean, "scsi_percentage_used_endurance_indicator": used}, 0)
+    assert summary.get("percentage_used") == wear and summary["warnings"] == warnings
+
+
+@pytest.mark.parametrize(
+    ("value", "result", "passed"),
+    [
+        (0, "Completed", True),
+        (1, "Aborted (by user command)", None),
+        (2, "Aborted (device reset ?)", None),
+        (3, "Unknown error, incomplete", False),
+        (5, "Failed in first segment", False),
+        (7, "Failed in segment", False),
+        (15, "Self test in progress ...", None),
+    ],
+)
+def test_the_self_test_of_a_sas_drive(value: int, result: str, passed: bool | None) -> None:
+    """The newest one of its log; one that failed is a warning, as for the other drives."""
+    test: dict[str, Any] = {"code": {"value": 2, "string": "Background long"}, "result": {"value": value, "string": result}}
+    test |= {"self_test_in_progress": True} if value == 15 else {"power_on_time": {"hours": 21000}}
+    older = {"code": {"value": 1, "string": "Background short"}, "result": {"value": 5, "string": "Failed in first segment"}}
+    clean = {**SAS, "scsi_grown_defect_list": 0, "scsi_error_counter_log": {}}
+    summary = summarize({**clean, "scsi_self_test_0": test, "scsi_self_test_1": older}, 0)
+    assert summary["selftest"] == {
+        "type": "Background long",
+        "result": result,
+        "passed": passed,
+        "hours": None if value == 15 else 21000,
+        "running": value == 15,
+    }
+    assert summary["testing"] is (value == 15) and summary["warnings"] == (["selftest_failed"] if passed is False else [])
+
+
 NOT_READY = "device is NOT READY (e.g. spun down, busy)"
 
 
@@ -415,6 +504,9 @@ def test_a_self_test_under_way() -> None:
     }
     assert summarize({**passed, "scsi_self_test_0": done}, 0)["testing"] is False
     assert summarize({**passed, "scsi_self_test_0": running, "scsi_self_test_1": done}, 0)["testing"] is True
+    for under_way in (False, True):  # as smartctl 8.0 also says it, whatever the log has
+        status = {"in_progress": under_way, **({"completion_percent": 10} if under_way else {})}
+        assert summarize({**passed, "scsi_self_test_0": done, "scsi_self_test_status": status}, 0)["testing"] is under_way
     for operation, testing in ((0, False), (1, True), (2, True)):
         nvme = {**passed, "nvme_self_test_log": {"current_self_test_operation": {"value": operation}}}
         assert summarize(nvme, 0)["testing"] is testing

@@ -26,6 +26,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   does for the NCT6686D of MSI and ASRock, for three chips of Fintek, and for the ITE IT8613E of
   small NAS such as the UGREEN DXP4800 and the TerraMaster F4-424 Pro, which Linux drives since
   version 7.4.
+- **A SAS drive with errors is no longer said to be OK.** The web UI went by the verdict of the drive
+  alone, which comes late or never: one with hundreds of defects, or with data that it could not
+  read, was OK, and a self-test that had failed was told nowhere. Now it gives the same warnings and
+  alerts as a SATA drive, and its card has its failure risk, the wear of an SSD and the result of
+  its last self-test. **A SAS drive with old errors gives a SMART warning after the update:** take
+  note of it, and it shows again only when there are more.
 - **No SMART warnings for nothing with some SSDs and some old drives.** A Crucial MX500 shows one
   pending sector now and then, and none a moment later: a quirk of the drive, and each time an alert
   came and went. The OCZ Vector and Vertex 450 keep the gigabytes that they have read and written

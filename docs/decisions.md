@@ -1101,6 +1101,21 @@ numbers we watch), and the count is the number that smartctl prints. A name that
 know still counts: a false alarm is better than a silence. Rejected: a list of models of our
 own, since smartctl has one that grows. (2027-01-01)
 
+**The errors of a SAS drive count as those of a SATA one.** (`_scsi_counters` of `smart.py`.) It
+has no attributes, and the web UI went by them alone: a drive with 773 grown defects, or with 39
+errors that it could not correct, was OK until the drive itself said that it was failing, which
+comes late or never, and a self-test that failed was told nowhere. smartctl gives the numbers
+with the command that we run already. They go under the names of the attributes that count the same
+thing (reallocated sectors, reported uncorrectable errors, wear), so the page, the alerts, the
+trend and the failure rate had them without a word more in eleven languages. Backblaze's tables
+are of SATA drives, but a sector put aside is the same thing in both, and they are used as a
+ratio only. A drive with old errors gets its warning at the first reading after the update: one
+takes note of it, and it shows again when there are more. Rejected: names of their own, which
+Backblaze's tables do not have; `smartctl -x`, for the defects that wait, which few drives
+count and which costs each of them more commands; the counters of a drive on USB, where the
+enclosure answers zero for a drive that it hides. Tried on the outputs of some 40 real drives,
+never on one of ours. (2027-01-01)
+
 **sdparm says whether a SAS drive that is not ready only sleeps.** Of a SAS drive that
 was stopped, or a USB enclosure without ATA commands, smartctl gives up with "device is
 NOT READY (e.g. spun down, busy)", in its text and in no message of its JSON: every

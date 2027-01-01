@@ -290,7 +290,7 @@ def assess(summary: dict[str, Any], trend: dict[str, list[list[float]]], now: fl
             attributes.append(
                 {
                     "key": key,
-                    "id": attr_id,
+                    "id": None if summary.get("protocol") == "SCSI" else attr_id,  # a SAS drive has no attributes
                     "value": value,
                     "afr": afr,
                     "ratio": round(ratio, 1),

@@ -24,6 +24,7 @@ from conftest import Client, ClientMaker, only_shown
 from hddfancontrol_webui.alerts import Alerts
 from hddfancontrol_webui.auth import AuthStore
 from hddfancontrol_webui.gateway import create_gateway
+from hddfancontrol_webui.smart import summarize
 from hddfancontrol_webui.twofactor import app_code
 from hddfancontrol_webui.web import HISTORY, MONITOR, STATE, SUPERVISOR
 
@@ -1019,6 +1020,33 @@ async def test_the_fans_are_tested_and_the_results_go_in_the_settings(windows: W
     await windows("run", "one", code="$('settings-form').requestSubmit();")
     [pwm] = (await windows.ask("GET", "settings"))["settings"]["pwms"]
     assert (pwm["start"], pwm["stop"]) == (120, 60)
+
+
+async def test_the_card_of_a_sas_drive(windows: Windows) -> None:
+    """Its defects, its errors, its risk and its self-test, as for the other drives; an ID of an attribute it has none."""
+    counters = {"scsi_grown_defect_list": 773, "scsi_error_counter_log": {"read": {"total_uncorrected_errors": 39}}}
+    test = {"code": {"string": "Background long"}, "result": {"value": 5, "string": "Failed in first segment"}}
+    said = {
+        "device": {"protocol": "SCSI"},
+        "scsi_model_name": "HP MB4000JVYZQ",
+        "scsi_transport_protocol": {"value": 6},
+        "rotation_rate": 7200,
+        "power_on_time": {"hours": 63802},
+        "smart_status": {"passed": True},
+        "scsi_self_test_0": {**test, "power_on_time": {"hours": 63000}},
+    }
+    windows.smart[A] = summarize({**said, **counters}, 0)
+    await windows.read_smart()
+    await windows("open", "one", tab="smart")
+    seen = await windows.shown_by("one")
+    for warning in ("reallocated_sectors", "reported_uncorrectable", "selftest_failed"):
+        assert TEXTS[f"smart.warn.{warning}"] in seen
+    assert {"773", "39"} <= set(seen)
+    card = f"""document.querySelector('#smart-list [title="{A}"]').closest('article')"""
+    await windows("run", "one", code=f"{card}.querySelector('.details-open').click();")
+    dialog = await windows("run", "one", code="return document.querySelector('dialog').textContent;")
+    assert "Long · Failed · Failed in first segment · 63000 hours" in dialog and TEXTS["health.title"] in dialog
+    assert "null" not in dialog and "undefined" not in dialog
 
 
 async def test_a_drive_from_its_card(windows: Windows) -> None:
