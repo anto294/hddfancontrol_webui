@@ -63,7 +63,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   scan the **Fans** tab said that there was no fan above the fans that it had found.
 - **What you typed in Settings is still there after a look at another tab.** It was gone, without a
   word. Beside **Save and apply** the page now says that there are changes not saved, and **Discard**
-  takes them away.
+  takes them away. The guided setup goes on where you left it too: it began again at its first page,
+  with nothing chosen.
 - **Settings shows the temperatures and the speeds of now.** In a page left open there, the column
   **Now** of the sensors, the speed of each fan and the hottest drive on the curve stayed those of when
   the tab was opened, for hours. So did the speeds of the fans in the guided setup.

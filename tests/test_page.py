@@ -577,6 +577,10 @@ async def test_the_guided_setup_from_its_first_page_to_the_fans(windows: Windows
     await windows("advance", "one", ms=7_000)
     assert (await windows.ask("GET", "status"))["manual"] is False
     await windows("run", "one", code="document.querySelector('#setup-body input[type=checkbox]').click();")
+    # A look at another tab: it goes on from here. Closed, it would begin again.
+    before = await windows.shown_by("one")
+    await windows("run", "one", code="showTab('smart');")
+    assert await windows.click("one", ".open-wizard") == before and "[null: true]" in before
     seen = await press("wizard.next")
     assert TEXTS["wizard.measure_title"] in seen
     # Nothing new, nothing drawn again: the button that the keyboard is on stays where it is.
@@ -598,6 +602,7 @@ async def test_the_guided_setup_from_its_first_page_to_the_fans(windows: Windows
     assert [drive["path"] if isinstance(drive, dict) else drive for drive in saved["pwms"]] == [f"{CHIP}/pwm1"]
     assert len(saved["drives"]) == 2 and (saved["drive_temp_min"], saved["drive_temp_max"]) == (30, 45)
     assert (await windows.ask("GET", "status"))["mode"] == "running"
+    assert TEXTS["wizard.welcome_title"] in await windows.click("one", ".open-wizard")  # saved: it begins again
 
 
 async def test_the_fans_are_tested_and_the_results_go_in_the_settings(windows: Windows) -> None:

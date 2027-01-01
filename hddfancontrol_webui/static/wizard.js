@@ -20,6 +20,8 @@ const SPIN_DOWN = { never: 0, short: 1200, long: 3600 };
 const STEPS = ["welcome", "drives", "fans", "measure", "temps", "spindown", "summary"];
 
 const wizard = {
+  // Begun, and neither closed nor saved.
+  open: false,
   step: 0,
   drives: new Set(),
   pwms: new Set(),
@@ -55,6 +57,7 @@ function wizardWanted() {
 }
 
 function openWizard() {
+  wizard.open = true;
   wizard.step = 0;
   wizard.drives = new Set(state.hardware.drives.filter(wizardTicks).map(wizardDriveId));
   wizard.pwms = new Set();
@@ -65,8 +68,15 @@ function openWizard() {
 }
 
 // By hand, from any tab. When it opens by itself, at the first start, the alerts above it come first.
+// One that was left for another tab goes on where it was, with what was chosen.
 function startWizard() {
-  openWizard();
+  if (wizard.open) {
+    showTab("setup");
+    renderBanners();
+    renderWizard();
+  } else {
+    openWizard();
+  }
   showTop("setup");
 }
 
@@ -76,6 +86,7 @@ function closeWizard() {
   } catch {
     // Then the guided setup may open again at the next visit; no harm.
   }
+  wizard.open = false;
   stopIdentify();
   showTab("overview");
   renderBanners();

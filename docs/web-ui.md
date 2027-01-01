@@ -263,7 +263,8 @@ which goes 5 °C under it. To begin with the hard drives are ticked, but not tho
 (`wizardTicks`): a memory stick, which is a hard drive for the kernel, gives no temperature.
 No fan is ticked, and wherever fans are chosen (here, in the PWM test and in Settings) one
 text says which to leave out: those of the processor or of a graphics card, and pumps
-(`fans.only_drives`).
+(`fans.only_drives`). Left for another tab, it goes on where it was, with what was chosen, until
+it is closed or saved (`wizard.open`).
 
 Names (`labels.json`) and the bay map (`bays.json`) are saved on their own endpoints and
 never restart fan control. A name is saved as soon as it is typed, in the Settings form too,
