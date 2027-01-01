@@ -578,6 +578,8 @@ def test_a_driver_that_registers_in_the_old_way(fake_sys: Path, fake_dev: Path, 
     """w83795, f71882fg, dme1737: the files of the chip, its name too, are not in hwmonN but where its device is."""
     hardware, base = Hardware(fake_dev, fake_sys, tmp_path / "noproc"), fake_sys / "class/hwmon"
     chip, before, lines = "/sys/devices/platform/nct6775.656", hardware.hwmons(), hardware.report().splitlines()
+    (fake_sys / "devices/platform/nct6775.656/name").write_text("adt7475\n")  # as the device of every chip on I2C has
+    assert hardware.hwmons() == before
     old_driver(base / "hwmon2")
     assert sorted(file.name for file in (base / "hwmon2").iterdir()) == ["device"]
     old, other = hardware.hwmons()

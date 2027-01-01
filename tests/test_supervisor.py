@@ -413,6 +413,7 @@ async def test_pwm_test_cancel(setup: tuple[Supervisor, Path], make_script: Scri
             {"error": "Fan did not stabilize after 30s"},
         ),
         ("Error: something short", 1, {"error": "something short"}),
+        ("INFO [hddfancontrol] Testing fan device/1, this may take a long time", 1, {"error": "exit code 1"}),
     ],
 )
 async def test_why_the_test_of_a_fan_failed(
