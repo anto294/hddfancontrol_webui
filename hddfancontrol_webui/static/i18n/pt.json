@@ -218,7 +218,7 @@
   "settings.fans_help": "As saídas PWM a controlar, com o valor em que cada ventoinha começa a girar e para. O teste PWM descobre esses valores.",
   "settings.use": "Usar",
   "settings.groups": "Grupos de ventoinhas",
-  "settings.groups_help": "Cada ventoinha pode seguir só alguns discos: por exemplo, as ventoinhas do gabinete para os discos enterprise que esquentam mais, e outra ventoinha para o resto. Uma ventoinha sem nenhum disco marcado, ou com todos, segue todos os discos.",
+  "settings.groups_help": "Cada ventoinha pode seguir só alguns discos: por exemplo, as ventoinhas do gabinete para os discos enterprise que esquentam mais, e outra ventoinha para o resto. Uma ventoinha sem nenhum disco marcado, ou com todos, segue todos os discos. Um disco que não esteja marcado em nenhuma é seguido por todas.",
   "settings.groups_none": "Escolha pelo menos dois discos e uma ventoinha acima para criar grupos.",
   "settings.groups_all": "Nada marcado: todos os discos.",
   "settings.limits": "Limites por disco",

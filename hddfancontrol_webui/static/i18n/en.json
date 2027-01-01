@@ -218,7 +218,7 @@
   "settings.fans_help": "The PWM outputs to control, with the value at which each fan starts and stops. The PWM test finds them.",
   "settings.use": "Use",
   "settings.groups": "Fan groups",
-  "settings.groups_help": "Each fan can follow only some drives: for example the case fans for the hot enterprise drives, another fan for the rest. A fan with no drive ticked, or all of them, follows every drive.",
+  "settings.groups_help": "Each fan can follow only some drives: for example the case fans for the hot enterprise drives, another fan for the rest. A fan with no drive ticked, or all of them, follows every drive. A drive that is ticked for no fan is followed by all of them.",
   "settings.groups_none": "Choose at least two drives and one fan above to make groups.",
   "settings.groups_all": "Nothing ticked: every drive.",
   "settings.limits": "Limits per drive",

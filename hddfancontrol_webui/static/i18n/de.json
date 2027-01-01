@@ -218,7 +218,7 @@
   "settings.fans_help": "Die zu steuernden PWM-Ausgänge mit dem Wert, bei dem jeder Lüfter anläuft und stehen bleibt. Der PWM-Test ermittelt sie.",
   "settings.use": "Verwenden",
   "settings.groups": "Lüftergruppen",
-  "settings.groups_help": "Jeder Lüfter kann nur bestimmten Laufwerken folgen: zum Beispiel die Gehäuselüfter den heißen Enterprise-Festplatten und ein anderer Lüfter dem Rest. Ein Lüfter ohne angehaktes Laufwerk (oder mit allen) folgt jedem Laufwerk.",
+  "settings.groups_help": "Jeder Lüfter kann nur bestimmten Laufwerken folgen: zum Beispiel die Gehäuselüfter den heißen Enterprise-Festplatten und ein anderer Lüfter dem Rest. Ein Lüfter ohne angehaktes Laufwerk (oder mit allen) folgt jedem Laufwerk. Einem Laufwerk, das bei keinem Lüfter angehakt ist, folgen alle.",
   "settings.groups_none": "Wähle oben mindestens zwei Laufwerke und einen Lüfter aus, um Gruppen zu bilden.",
   "settings.groups_all": "Nichts angehakt: alle Laufwerke.",
   "settings.limits": "Grenzwerte je Laufwerk",

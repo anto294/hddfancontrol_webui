@@ -203,7 +203,7 @@ In every mode hddfancontrol only measures: it reads the drive temperatures witho
 
 - **Curve:** the same curve as hddfancontrol, with a margin so that the fans do not keep speeding up and slowing down: a drive asks for more speed as soon as it warms up, but for less only once it is 2 °C cooler, and a fan slows down by at most 10 % per check. With **Samples averaged** (`AVERAGE`) above 1 it goes by the average of the last samples of each drive.
 - **Auto:** a PI controller (feedback control, not machine learning). It speeds up at once when the drives warm up, and slows down at most 10 % per check, so a short dip does not stop the fans.
-- **Fan groups:** in **Settings**, each fan can follow only some drives; by default it follows all of them.
+- **Fan groups:** in **Settings**, each fan can follow only some drives; by default it follows all of them. A drive that is in no group, as one that took the place of another, is followed by every fan.
 - **Limits per drive:** each drive can have its own minimum, target and maximum instead of the common ones. The **Drives** tab shows the highest temperature the drive itself recommends. It is only a hint and is never applied by itself: some drives, such as the Seagate Exos, report 40 °C, well under the limit of their datasheet.
 - **Extra sensors:** the temperature sensors of **Settings** count when they have a range: each asks for a speed in proportion between its minimum and maximum, and every fan runs at the higher of that and what its drives need.
 

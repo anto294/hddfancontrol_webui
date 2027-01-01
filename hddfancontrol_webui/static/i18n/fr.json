@@ -218,7 +218,7 @@
   "settings.fans_help": "Les sorties PWM à piloter, avec la valeur à laquelle chaque ventilateur démarre et s’arrête. Le test PWM les trouve.",
   "settings.use": "Utiliser",
   "settings.groups": "Groupes de ventilateurs",
-  "settings.groups_help": "Chaque ventilateur peut ne suivre que certains disques : par exemple les ventilateurs du boîtier pour les disques d’entreprise qui chauffent, un autre ventilateur pour le reste. Un ventilateur sans disque coché, ou avec tous, suit tous les disques.",
+  "settings.groups_help": "Chaque ventilateur peut ne suivre que certains disques : par exemple les ventilateurs du boîtier pour les disques d’entreprise qui chauffent, un autre ventilateur pour le reste. Un ventilateur sans disque coché, ou avec tous, suit tous les disques. Un disque qui n’est coché pour aucun ventilateur est suivi par tous.",
   "settings.groups_none": "Choisissez au moins deux disques et un ventilateur ci-dessus pour créer des groupes.",
   "settings.groups_all": "Rien de coché : tous les disques.",
   "settings.limits": "Limites par disque",

@@ -218,7 +218,7 @@
   "settings.fans_help": "Las salidas PWM que se controlan, con el valor al que cada ventilador arranca y se detiene. La prueba PWM los encuentra.",
   "settings.use": "Usar",
   "settings.groups": "Grupos de ventiladores",
-  "settings.groups_help": "Cada ventilador puede seguir solo a algunos discos: por ejemplo, los ventiladores de la caja para los discos enterprise que más se calientan y otro ventilador para el resto. Un ventilador sin ningún disco marcado, o con todos, sigue a todos los discos.",
+  "settings.groups_help": "Cada ventilador puede seguir solo a algunos discos: por ejemplo, los ventiladores de la caja para los discos enterprise que más se calientan y otro ventilador para el resto. Un ventilador sin ningún disco marcado, o con todos, sigue a todos los discos. A un disco que no esté marcado en ninguno lo siguen todos.",
   "settings.groups_none": "Elige arriba al menos dos discos y un ventilador para crear grupos.",
   "settings.groups_all": "Ninguno marcado: todos los discos.",
   "settings.limits": "Límites por disco",
