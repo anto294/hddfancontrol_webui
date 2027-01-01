@@ -937,7 +937,7 @@ async def https_only(request: web.Request, handler: Handler) -> web.StreamRespon
     """
     if not request.app[FORCE_HTTPS] or _is_https(request) or request.path in HTTP_PATHS:
         return await handler(request)
-    if request.path.startswith("/api/") or request.path == "/metrics" or request.method != "GET":
+    if request.path.startswith("/api/") or request.path == "/metrics" or request.method not in ("GET", "HEAD"):
         return json_error(403, "https_required")
     return web.FileResponse(STATIC_DIR / "https.html", headers={"Cache-Control": "no-store"})
 

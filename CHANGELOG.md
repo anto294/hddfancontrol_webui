@@ -94,6 +94,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **No urgent alert at a boot for what is only late:** a drive, or the chip of the fans, that
   comes after the web UI has two minutes to do so. The log and the page say at once that it is not
   there, as before.
+- **A monitor that asks with `HEAD`** gets the answer of a `GET` with `FORCE_HTTPS` too: it was told
+  403 where the page is there.
 - **The log says when the saved password or access token cannot be read**, because its file is
   damaged. The web UI asked for the first setup again, or refused the token, without a reason.
 - **The label with the version of the Docker image is whole.** `docker inspect` showed `0.19` for

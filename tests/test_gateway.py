@@ -1631,6 +1631,7 @@ async def test_force_https(make_gateway: GatewayMaker) -> None:
     page = await client.get("/settings?x=1", headers={"Host": "nas.lan:8080"}, allow_redirects=False)
     assert page.status == 200 and "/static/https.js" in await page.text()
     assert "Location" not in page.headers and "Content-Security-Policy" in page.headers
+    assert (await client.head("/settings")).status == 200  # as some monitors ask whether a page is there
     api = await client.get("/api/status")
     assert api.status == 403 and (await api.json())["error"] == "https_required"
     assert (await client.post("/api/login", json={})).status == 403
