@@ -33,7 +33,7 @@ from .alerts import (
     Condition,
     render,
 )
-from .const import AHEAD_MAX_S, PLACE_PERIOD, RECORD_PERIOD
+from .const import AHEAD_MAX_S, PLACE_PERIOD, RECORD_PERIOD, local_time
 from .cron import parse
 from .echo import TOLD
 from .fancontrol import NULL_HOLD_INTERVALS, DriveTemps, drive_ceiling
@@ -314,7 +314,7 @@ class Monitor:
         latest = self.temp_log.latest()
         if latest is not None and settings.drives and self._age(latest) >= self._fresh(settings):
             key.append(latest["time"])
-            parts.append(f"controlled: not measured since {datetime.fromisoformat(latest['time']).astimezone():%d/%m %H:%M}")
+            parts.append(f"controlled: not measured since {local_time(datetime.fromisoformat(latest['time']).timestamp())}")
         elif latest is not None and settings.drives:
             by_name, measured = split_sample(latest, count)
             drives = [(name.split()[0], temp) for name, temp in by_name.items()]
@@ -652,8 +652,7 @@ class Monitor:
         lang = settings.notify_language
         before = parse(settings.notify_summary).previous(due - 60)
         since = int(max(before or 0, due - MAX_SUMMARY_DAYS * 86400))
-        span = {name: time.strftime("%d/%m %H:%M", time.localtime(stamp)) for name, stamp in (("from", since), ("to", due))}
-        lines = [render(lang, "summary.title", span)]
+        lines = [render(lang, "summary.title", {"from": local_time(since), "to": local_time(due)})]
         drives = self.hardware.drives(full=False)
         by_id = {i: drive for drive in drives for i in drive.ids}
         stats = self.history.stats(since)

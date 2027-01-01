@@ -49,6 +49,21 @@ def run_node(program: str) -> Any:
     return json.loads(result.stdout)
 
 
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_english_dates_have_the_order_of_the_browser() -> None:
+    """Whoever reads the page in English in Europe, by choice or because it has not their language, took 1/2 for the first of February."""
+    browsers = ("en-US", "en-GB", "en-AU", "en", "nl-NL", "pl", "es-US", "en-US@posix", "", "enm")
+    program = function_source("i18n.js", "englishLocale") + f"""
+let navigator;
+process.stdout.write(JSON.stringify({json.dumps(browsers)}.map((language) => {{
+  navigator = {{ language }};
+  return new Date(2027, 0, 2).toLocaleDateString(englishLocale());
+}})));
+"""
+    month, day = "1/2/2027", "02/01/2027"
+    assert run_node(program) == [month, day, day, month, day, day, month, month, month, day]
+
+
 # As much of a browser as the lists of the page need: nodes that hold others, with texts and attributes, and simple selectors.
 DOM = r"""
 class PageNode {

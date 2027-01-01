@@ -105,6 +105,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   not controlled. Fans chosen in the page never had this. From the first start of this release on
   each one is kept with its chip, and so is a sensor of `HWMONS`: look once at the **Fans** tab, and
   if the fans that it drives are the wrong ones, write the paths of now in the variable.
+- **Dates that cannot be taken for another day.** In English the page had the month first for
+  everybody, so that 1/2/2027 was in January also for a British reader, or for one whose language
+  the page does not have. Now it has the order of the browser. The notifications, the summary and
+  the log had the day first, whoever reads them: now they have `2027-01-02 08:00`.
 - **No false alarm on the health of a drive that has changed name.** With `DRIVES=/dev/sda …` in the
   environment a name can be another drive's after a boot. The counters of the two drives were one
   trend then, and one that had a few bad sectors for years could get the warning of a count that

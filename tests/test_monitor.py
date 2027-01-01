@@ -317,7 +317,7 @@ def test_temperature_summary(tmp_path: Path, fake_sys: Path, fake_dev: Path, mon
         sample["time"] = since.astimezone().isoformat()
         old = monitor.summary()
         assert old is not None and old[0] != warm[0]
-        assert old[1].startswith(f"controlled: not measured since {since:%d/%m %H:%M} | fans: ")
+        assert old[1].startswith(f"controlled: not measured since {since:%Y-%m-%d %H:%M} | fans: ")
     monitor._fans[path] = (50.2, 812)
     # One that is gone keeps its last data, but it is not at that temperature now.
     link.unlink()
@@ -534,7 +534,7 @@ def test_summary(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     due = monitor.summary_due(local(18, 9) + 1800)
     assert due == local(18, 9)
     text = monitor.build_summary(due)
-    assert text.splitlines()[0] == "hddfancontrol: from 17/11 09:00 to 18/11 09:00"
+    assert text.splitlines()[0] == "hddfancontrol: from 2026-11-17 09:00 to 2026-11-18 09:00"
     assert "ST4000VN006 (sda): highest 45 °C, average 43 °C" in text  # a NAS often has several of one model
     assert "pwm1: 1000 RPM on average" in text and "Alerts: 1 raised, 0 still active" in text and "700" not in text
     assert "SMART: 0 OK, 1 to check, 0 failing" in text
@@ -1121,7 +1121,7 @@ async def test_what_has_run_does_not_run_again_on_a_full_disk(
     await looks(18, 9)
     await monitor.alerts.flush()
     assert [text.splitlines()[0] for text in sent] == [
-        f"hddfancontrol: from {day - 1}/11 09:00 to {day}/11 09:00" for day in (17, 18)
+        f"hddfancontrol: from 2026-11-{day - 1} 09:00 to 2026-11-{day} 09:00" for day in (17, 18)
     ]
     error = "ERROR: saving the times of the summary and the self-tests failed, trying again: OperationalError: "
     assert lines[:1] == [error + "attempt to write a readonly database"] and sum("ERROR" in line for line in lines) == 1

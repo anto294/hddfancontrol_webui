@@ -171,6 +171,11 @@ sign. The messages of the server do the same (`DECIMAL_COMMA` in `alerts.py`). A
 follows its noun ("Restarts: {count}"), so that the text is right for one too in every
 language, or the key has a twin for one (`alert.hidden_one`).
 
+So do dates, but English alone does not tell their order: 1/2/2027 is in January for an
+American, in February for nearly everybody else. The page takes that of the browser, and has
+the day first for one in a language that the page does not have (`englishLocale`). The server
+does not know who reads: its log and its messages have `2027-01-02 08:00` (`local_time`).
+
 Arabic turns the page right to left (`dir="rtl"`). So the CSS uses logical properties
 (`margin-inline-start`, `text-align: start`), never left or right, and a number with
 its unit, or a path, goes through `ltr()`, which wraps it in direction isolates so

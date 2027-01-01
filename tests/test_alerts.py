@@ -277,7 +277,7 @@ async def test_a_message_that_cannot_be_delivered_now_is_tried_again(monkeypatch
     down["on"] = False
     tries.clear()
     await alerts.flush()
-    late = time.strftime("[%d/%m %H:%M] ", time.localtime(1_900_000_000.0 - LATE_S))
+    late = time.strftime("[%Y-%m-%d %H:%M] ", time.localtime(1_900_000_000.0 - LATE_S))
     assert [url for url, _ in tries] == ["https://x.example/b"] * 2
     assert tries[0][1].startswith(f"{late}sda is at 51") and tries[1][1].startswith(f"{late}Back to normal")
     assert [line for line in logs if "notification" in line] == [
@@ -434,7 +434,7 @@ async def test_a_new_try_respects_the_quiet_hours(monkeypatch: pytest.MonkeyPatc
     clock["now"] = evening + 9 * 3600 + 60
     await alerts.update({**worn, **hot})
     await alerts.flush()
-    assert len(sent) == 2 and "[26/12 21:59] Back" in sent[1]
+    assert len(sent) == 2 and "[2026-12-26 21:59] Back" in sent[1]
     await alerts.stop()
 
 
@@ -476,7 +476,7 @@ async def test_no_reminders_pile_up_behind_a_message(monkeypatch: pytest.MonkeyP
         clock["now"] += 3600
     down["on"] = False
     await alerts.flush()
-    assert len(sent) == 1 and sent[0].startswith("[02/03 12:00] sda is at 51")
+    assert len(sent) == 1 and sent[0].startswith("[2026-03-02 12:00] sda is at 51")
     for _ in range(2):  # the second look has nothing to add
         await alerts.update(hot)
         await alerts.flush()

@@ -54,6 +54,14 @@ def since_boot() -> float:
 
 
 # ---------------------------
+#   local_time
+# ---------------------------
+def local_time(stamp: float) -> str:
+    """A time of the host for the log and the messages, 2027-01-02 08:00: nobody knows there whether who reads has the month first."""
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(stamp))
+
+
+# ---------------------------
 #   _version
 # ---------------------------
 def _version() -> str:
