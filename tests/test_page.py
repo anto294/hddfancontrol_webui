@@ -509,7 +509,7 @@ async def test_a_drive_takes_the_place_of_one_that_died(windows: Windows) -> Non
     assert (await windows("run", "one", code=bay))[0] == "Parity"
     await windows("run", "one", code="showTab('settings');")
     row = '#drive-list tr[data-drive="{}"] [name={}]'
-    for drive, box in ((A, "drive_use"), (A, "drive_monitor"), ("sdd", "drive_use"), ("nvme0n1", "drive_use")):
+    for drive, box in ((A, "drive_monitor"), (A, "drive_use"), ("sdd", "drive_use"), ("nvme0n1", "drive_use")):
         await windows.click("one", row.format(drive, box))
     await windows.click("one", row.format("nvme0n1", "drive_monitor"))
     await windows("run", "one", code="$('settings-form').requestSubmit();")
@@ -749,6 +749,26 @@ async def test_the_guided_setup_a_second_time(windows: Windows, more: dict[str, 
         ("pwm2", 92, 62, []),
         ("pwm1", 200, 110, []),
     ]
+
+
+async def test_the_guided_setup_with_the_names_of_the_kernel(windows: Windows) -> None:
+    """/dev/sdb in the settings, as an old variable has it: that drive is ticked, no other, and saved under a name that stays."""
+    now = (await windows.ask("GET", "settings"))["settings"]
+    await windows.ask("PUT", "settings", {**now, "drives": ["/dev/sdb"], "monitor_drives": ["/dev/sdb", N]})
+    await windows("open", "one", tab="overview")
+    await windows.click("one", ".open-wizard")
+    assert await windows("run", "one", code="return [[...wizard.drives], [...wizard.pwms]];") == [[B], [f"{CHIP}/pwm1"]]
+    save = "goTo(6); document.querySelector('#setup-body .wizard-nav [data-icon=arrow_right]').click();"
+    # A save that the server refuses says what is wrong, and of what.
+    await windows("run", "one", code=f"wizard.drives.add('/dev/mapper/vg-data'); {save}")
+    refused = await windows("run", "one", code="return document.querySelector('#setup-body .error').textContent;")
+    assert (
+        refused.startswith(TEXTS["error.invalid_settings"])
+        and f"/dev/mapper/vg-data: {TEXTS['error.invalid_drive']}" in refused
+    )
+    await windows("run", "one", code=f"wizard.drives.delete('/dev/mapper/vg-data'); {save}")
+    saved = (await windows.ask("GET", "settings"))["settings"]
+    assert (saved["drives"], saved["monitor_drives"]) == ([B], [N, B])
 
 
 async def test_the_guided_setup_from_its_first_page_to_the_fans(windows: Windows) -> None:
