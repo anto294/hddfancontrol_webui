@@ -55,6 +55,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   `/config` did not answer.
 - **What is selected in the page stays selected**: the version, the speeds in the **Fans** tab and
   the results of the PWM test were written again every few seconds, before one could copy them.
+  Nor does the guided setup lose the button that the keyboard is on, in the step that measures the
+  fans.
 - **Settings saved just as a summary is made** no longer lose it, with an error in the log.
 - **With `LEAVE_OUT_DEAD_DRIVES=true`, a drive that works is not taken for dead** when
   hddfancontrol, which could not start for another reason, can again just while the drives are

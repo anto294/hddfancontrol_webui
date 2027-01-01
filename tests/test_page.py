@@ -389,6 +389,55 @@ async def test_a_page_that_begins_without_an_answer(windows: Windows) -> None:
         assert await windows.shown_by("late") == await windows.shown_by("good"), tab
 
 
+async def test_the_guided_setup_from_its_first_page_to_the_fans(windows: Windows) -> None:
+    """It opens by itself on a host that was never set up, asks, and leaves the fans controlled; a fan is heard on the way."""
+    await windows.ask("DELETE", "settings")
+
+    async def press(what: str, tab: str = "setup") -> list[str]:
+        """Press a button by its text, in its step; return what the page shows then."""
+        find = (
+            f"[...document.querySelectorAll('#tab-{tab} button')].find((one) => one.textContent === {json.dumps(TEXTS[what])})"
+        )
+        await windows("run", "one", code=f"{find}.click();")
+        return await windows.shown_by("one")
+
+    await windows("open", "one", tab="overview", storage={"setupSkipped": ""})
+    assert TEXTS["wizard.welcome_title"] in await windows.shown_by("one")
+    seen = await press("wizard.start")
+    assert TEXTS["wizard.drives_title"] in seen and seen.count("[null: true]") == 2  # the hard drives, and not the SSD
+    seen = await press("wizard.next")
+    assert TEXTS["wizard.fans_title"] in seen and "[button, off]" in seen  # no fan was chosen yet
+    pwm = windows.root / "sys/class/hwmon/hwmon2/pwm1"
+    await press("wizard.identify")
+    assert pwm.read_text().strip() == "255" and (await windows.ask("GET", "status"))["manual"] is True
+    await windows("advance", "one", ms=4_000)
+    assert TEXTS["wizard.identify_running"].replace("{seconds}", "6") in await windows.shown_by("one")
+    await windows("advance", "one", ms=7_000)
+    assert (await windows.ask("GET", "status"))["manual"] is False
+    await windows("run", "one", code="document.querySelector('#setup-body input[type=checkbox]').click();")
+    seen = await press("wizard.next")
+    assert TEXTS["wizard.measure_title"] in seen
+    # Nothing new, nothing drawn again: the button that the keyboard is on stays where it is.
+    focus = "const button = document.querySelector('#setup-body .wizard-nav button:not(.link)'); button.focus();"
+    await windows("run", "one", code=focus)
+    await windows("advance", "one", ms=10_000)
+    assert await windows("run", "one", code="return document.activeElement.tagName;") == "BUTTON"
+    await press("wizard.measure_start")
+    assert TEXTS["wizard.measure_running"] in await windows.shown_by("one")
+    await press("action.cancel_test")
+    await windows("advance", "one", ms=4_000)
+    await press("wizard.measure_later")
+    await windows("run", "one", code="document.querySelector('#setup-body [value=cool]').click();")
+    await press("wizard.next")
+    await press("wizard.next")
+    seen = await press("wizard.save")
+    assert TEXTS["wizard.summary_title"] not in seen and TEXTS["overview.mode"] in seen
+    saved = (await windows.ask("GET", "settings"))["settings"]
+    assert [drive["path"] if isinstance(drive, dict) else drive for drive in saved["pwms"]] == [f"{CHIP}/pwm1"]
+    assert len(saved["drives"]) == 2 and (saved["drive_temp_min"], saved["drive_temp_max"]) == (30, 45)
+    assert (await windows.ask("GET", "status"))["mode"] == "running"
+
+
 @pytest.mark.parametrize("lang", ["it", "ar"])
 async def test_the_page_in_another_language(windows: Windows, lang: str) -> None:
     """Every tab is drawn, and no key stands where a text should be."""
