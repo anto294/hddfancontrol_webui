@@ -1032,25 +1032,26 @@ class Rules:
 
         A null counts too, for NULL_HOLD_INTERVALS after a hot reading: a
         probe that failed, or a drive that has only just fallen asleep. Only
-        after two such readings in a row, since the code reads the newest
-        sample once per interval, and may have missed one.
+        after two such readings in a row, and from the first of them: the code
+        reads the newest sample once per interval, and may have missed the
+        other, as that between a hang of hddfancontrol and the null.
         """
         samples = [s for s in self.programs.samples if s.pid == self.sup.hddfancontrol.pid and s.at > since]
         begin = max((s.at for s in samples if s.at < self.now - reaction), default=None)
         if begin is None:
             return set()
-        hold = (fancontrol.NULL_HOLD_INTERVALS - 1) * settings.interval_s - 1
+        hold = fancontrol.NULL_HOLD_INTERVALS * settings.interval_s - 1
         cooler: set[str] = set()
-        before: dict[str, bool] = {}
-        held: dict[str, float] = {}  # when each drive was last read hot, for the second time at least
+        last: dict[str, float] = {}  # when each drive was last read, if it was hot
+        held: dict[str, float] = {}  # the same of the reading before that one, if both were
         for sample in samples:
             for kernel, temp in sample.drives.items():
                 if temp is None:
                     hot = held.get(kernel, 0.0) > max(self.host.clock.changed, sample.at - hold)
                 else:
                     hot = temp >= _limit(settings, kernel)
-                    held[kernel] = sample.at if hot and before.get(kernel) else 0.0
-                    before[kernel] = hot
+                    held[kernel] = last.get(kernel, 0.0) if hot else 0.0
+                    last[kernel] = sample.at if hot else 0.0
                 if sample.at >= begin and not hot:
                     cooler.add(kernel)
         return {BY_ID[kernel] for kernel in set(samples[-1].drives) - cooler}
