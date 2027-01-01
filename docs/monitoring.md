@@ -189,22 +189,24 @@ drives, not a forecast, and the Drives tab says so above the cards (`health.esti
   `GROWING_RATIO` (4) when a critical counter grew in the last `GROWTH_DAYS` (30) of
   the trend. A SAS drive goes by the same tables: the drives of Backblaze are SATA ones, but
   what is counted is the same.
-- **The drive's rate** is the rate of its age times that ratio (`AFR_MAX` at most); an
-  SSD with ATA counters takes the rate of a young drive, since the age curve is the one
-  of hard drives. The page shows it as "1.4 % a year", like an average drive, or
-  "13 % a year", 9.4× an average drive (`times`, the rate over `FLEET_AFR`).
+- **The drive's rate** is the rate of its age times that ratio (`AFR_MAX` at most); a drive
+  that does not say how fast it turns takes the rate of a young one. The page shows it as
+  "1.4 % a year", like an average drive, or "13 % a year", 9.4× an average drive (`times`,
+  the rate over `FLEET_AFR`).
+- **An SSD has no rate** (`ssd` in the summary): both tables are of hard drives, and say nothing
+  of one that puts blocks aside as it wears ([why](decisions.md#data)).
 - **Colour**: seven bands from green to red (`band`, 0 to 6): the rate over
   `FLEET_AFR` moves up one band at each of `BAND_LIMITS` (1.5, 2.5, 4, 8, 16, 32). The
   card shows a scale of the seven with the drive's band lit, and each counter above 0
-  takes the band of its own ratio, not always red. An NVMe drive (no ATA counters) is
-  in band 0, or `WARNING_BAND` (4) when it reports a warning; a drive SMART itself says
+  takes the band of its own ratio, not always red. An SSD, NVMe or not, is in band 0, or
+  `WARNING_BAND` (4) when it reports a warning; a drive SMART itself says
   is failing is in `FAILING_BAND` (6), "replace soon". `risk` (low for bands 0–2,
   medium 3–4, high 5–6) is kept in the answer for other readers.
 - **Life**: a hard drive with its power-on hours gets the chance it still works in 1, 3
   and 5 years (`SURVIVAL_YEARS`), from the same rates rising with its age year by year
   (`survival`). SSD/NVMe: the years of wear left (`percentage_used`) at the pace of the
   drive's own hours, and of its trend when it covers `WEAR_PACE_DAYS` and moved; the two
-  give the range. A SATA SSD gets a rate but no life (its wear is in vendor attributes).
+  give the range. A SATA SSD gets no life (its wear is in vendor attributes).
 
 **Self-tests.** Every minute the SMART loop starts the short or long tests that are due
 (`selftest_short`, `selftest_long`, cron), with `smartctl -n standby -i -t short|long`

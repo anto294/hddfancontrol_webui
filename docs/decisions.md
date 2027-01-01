@@ -1212,6 +1212,16 @@ seven colour bands from green to red replace three levels, so a small count look
 Why: an estimate that scares owners of healthy drives teaches them to ignore it; one
 that matches the fleet's numbers keeps red for drives that need it. (2026-11-27)
 
+**The statistics of hard drives are for hard drives.** (`ssd`.) Backblaze's tables are of a fleet
+of hard drives, and we used them for SATA SSDs too: five blocks put aside, which an SSD does as it
+wears, made "4.1 % a year, 3× an average drive". Scrutiny, where the table comes from, has stopped
+using it for SSDs as well ([1170](https://github.com/AnalogJ/scrutiny/issues/1170), December 2026).
+An SSD now goes by what it reports, as NVMe drives did already: no warning, or a problem, without a
+number. A drive that does not say how fast it turns counts as a hard drive, since an old one may not
+say it. Rejected: the wear of a SATA SSD from `endurance_used` of smartctl 7.5, which is a guess
+from an attribute that each maker fills in its own way: a wrong one would call a good drive worn
+out. (2027-01-01)
+
 **Nothing is deleted while `settings.json` is broken.** The hourly `tidy` skips `purge`
 and `forget_smart` while the store reports an error (`Monitor(settings_ok=...)`) and
 keeps the by-id names only. Why: the environment that stands in for a broken file may

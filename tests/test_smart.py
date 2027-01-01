@@ -140,6 +140,13 @@ def test_an_attribute_counts_what_smartctl_says(number: int, name: str, value: i
     assert summary["attributes"][0]["raw"] == (printed or value)  # the table shows what smartctl prints, as ever
 
 
+@pytest.mark.parametrize(("rate", "rpm", "ssd"), [(7200, 7200, False), (0, None, True), (None, None, False)])
+def test_whether_a_drive_is_an_ssd(rate: int | None, rpm: int | None, ssd: bool) -> None:
+    """It says that it does not turn; an old hard drive may not say anything."""
+    summary = summarize({**ATA, **({} if rate is None else {"rotation_rate": rate})}, 0)
+    assert summary["rpm"] == rpm and summary["ssd"] is ssd
+
+
 @pytest.mark.parametrize(("passed", "code"), [(False, 0), (True, 8), (None, 8)])
 def test_a_drive_fails_when_it_says_so_or_smartctl_does(passed: bool | None, code: int) -> None:
     """Either is enough: the answer of the drive, or the bit of the exit status."""

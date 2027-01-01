@@ -290,6 +290,7 @@ def summarize(data: dict[str, Any], exit_code: int) -> dict[str, Any]:
     summary.update(
         family=data.get("model_family", ""),
         rpm=rpm if isinstance(rpm, int) and rpm > 0 else None,
+        ssd=rpm == 0,
         form_factor=data.get("form_factor", {}).get("name", ""),
         protocol=data.get("device", {}).get("protocol", ""),
         link_max=speed.get("max", {}).get("string", ""),

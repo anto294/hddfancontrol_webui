@@ -32,6 +32,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   alerts as a SATA drive, and its card has its failure risk, the wear of an SSD and the result of
   its last self-test. **A SAS drive with old errors gives a SMART warning after the update:** take
   note of it, and it shows again only when there are more.
+- **A SATA SSD is no longer judged by the statistics of hard drives.** Backblaze's figures, which give
+  the failure risk in the **Drives** tab, are of hard drives: five blocks put aside, which are little
+  for an SSD, made it three times as likely to fail. Its card now says whether the drive reports a
+  problem, as that of an NVMe drive does.
 - **No SMART warnings for nothing with some SSDs and some old drives.** A Crucial MX500 shows one
   pending sector now and then, and none a moment later: a quirk of the drive, and each time an alert
   came and went. The OCZ Vector and Vertex 450 keep the gigabytes that they have read and written

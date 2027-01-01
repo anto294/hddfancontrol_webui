@@ -1049,6 +1049,24 @@ async def test_the_card_of_a_sas_drive(windows: Windows) -> None:
     assert "null" not in dialog and "undefined" not in dialog
 
 
+async def test_the_card_of_an_ssd(windows: Windows) -> None:
+    """No failure rate, which is of hard drives: whether the drive reports a problem, and no note on where a rate is from."""
+    table = [{"id": 5, "name": "Reallocate_NAND_Blk_Cnt", "raw": {"value": 5, "string": "5"}}]
+    said = {"model_name": "CT500MX500SSD1", "rotation_rate": 0, "power_on_time": {"hours": 20000}}
+    windows.smart[A] = summarize({**said, "smart_status": {"passed": True}, "ata_smart_attributes": {"table": table}}, 0)
+    await windows.read_smart()
+    await windows("open", "one", tab="smart")
+    card = f"""document.querySelector('#smart-list [title="{A}"]').closest('article')"""
+    seen = await windows("run", "one", code=f"return {card}.textContent;")
+    assert TEXTS["health.nvme_warn"] in seen and TEXTS["health.like_average"] not in seen
+    await windows("run", "one", code=f"{card}.querySelector('.details-open').click();")
+    dialog = await windows("run", "one", code="return document.querySelector('dialog').textContent;")
+    assert "Reallocate_NAND_Blk_Cnt" in dialog
+    assert not any(
+        TEXTS[text] in dialog for text in ("health.title", "health.note_risk", "health.note_age", "health.note_wear")
+    )
+
+
 async def test_a_drive_from_its_card(windows: Windows) -> None:
     """Its details with their trend; once it is gone: archived, monitored again, and deleted at the second press only."""
     attribute = {"id": 5, "name": "Reallocated_Sector_Ct", "value": 99, "worst": 99, "thresh": 10, "raw": "8", "failed": ""}

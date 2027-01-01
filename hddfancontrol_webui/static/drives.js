@@ -176,7 +176,9 @@ function smartCard(device, data) {
     }
     details.append(el("h4", { text: t("health.title") }), el("div", { class: "attrs-scroll" }, risks));
   }
-  if (health && health.band !== null) details.append(el("p", { class: "muted small", text: t(`health.note_${health.life && health.life.basis !== "risk" ? health.life.basis : "risk"}`) }));
+  // Where the numbers come from, when the card has any.
+  const basis = health && health.life && health.life.basis !== "risk" ? health.life.basis : health && health.afr !== null ? "risk" : "";
+  if (basis) details.append(el("p", { class: "muted small", text: t(`health.note_${basis}`) }));
   // The trend of the counters, read when the details are opened.
   const trend = el("div", { class: "smart-trend" });
   details.append(el("h4", { text: t("smart.trend") }), trend);
