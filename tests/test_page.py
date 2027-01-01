@@ -251,6 +251,12 @@ async def chip_only_shown(windows: Windows) -> None:
     (windows.root / "sys/class/hwmon/hwmon1/pwm1").chmod(0o444)
 
 
+async def no_chip_at_all(windows: Windows) -> None:
+    """The host has no hwmon device any more, as when no module was loaded."""
+    for folder in (windows.root / "sys/class/hwmon").iterdir():
+        shutil.rmtree(folder)
+
+
 async def no_chip(windows: Windows) -> None:
     """Both of them go."""
     for name in ("hwmon1", "hwmon5"):
@@ -376,6 +382,7 @@ async def test_a_fan_is_moved_by_hand(windows: Windows) -> None:
     )
     await windows("advance", "fans", ms=3_000)
     assert (await windows("run", "fans", code=look))[3] == "75 %"
+    assert await windows("run", "fans", code="return document.querySelector('#fan-list input[type=range]').value;") == "190"
     await windows("run", "fans", code="$('manual-toggle').click();")
     await windows("advance", "fans", ms=0)
     assert (await windows.ask("GET", "status"))["manual"] is False
@@ -449,6 +456,45 @@ async def test_a_mistake_in_a_part_of_the_page_shows(windows: Windows) -> None:
         await windows("close", "one")
 
 
+async def test_what_the_form_says_of_this_moment(windows: Windows) -> None:
+    """How fast each fan turns, how warm each sensor is, and the hottest drive on a curve that is there while the limits make one."""
+    await windows("open", "one", tab="settings")
+    now = "return Object.fromEntries([...document.querySelectorAll('#settings-form tr[data-path]')].map((line) => [line.dataset.path.split('/').slice(-2).join('/'), line.querySelector('.reading').textContent]));"
+    assert await windows("run", "one", code=now) == {
+        "hwmon2/pwm1": "812 RPM",
+        "hwmon2/pwm2": "–",
+        "hwmon2/temp1_input": "41.5 °C",
+        "hwmon2/temp2_input": "38.0 °C",
+        "hwmon10/temp1_input": "27.8 °C",
+    }
+    chart = "const curve = $('curve-chart').querySelector('svg'); return curve && curve.querySelector('title').textContent;"
+    dot = TEXTS["settings.curve_now"].replace("{temp}", "47.0 °C")
+    assert await windows("run", "one", code=chart) == dot
+    await windows.fill("one", "#settings-form [name=drive_temp_min]", "60")  # over the maximum
+    assert await windows("run", "one", code=chart) is None
+    await windows.fill("one", "#settings-form [name=drive_temp_min]", "30")
+    assert await windows("run", "one", code=chart) == dot
+
+
+async def test_a_fan_and_a_sensor_that_are_gone_can_be_taken_out(windows: Windows) -> None:
+    """They have a line of their own, ticked, which says that they are not found; those of the host have none of it."""
+    sensor = f"{CHIP}/temp1_input"
+    now = (await windows.ask("GET", "settings"))["settings"]
+    await windows.ask("PUT", "settings", {**now, "hwmons": [{"path": sensor}]})
+    lines = "return [...document.querySelectorAll('#pwm-list tr[data-path], #hwmon-list tr[data-path]')].map((line) => [line.dataset.path.split('/').pop(), line.querySelector('input').checked, line.textContent.includes('{gone}')]);"
+    lines = lines.replace("{gone}", TEXTS["settings.not_found"])
+    await windows("open", "one", tab="settings")
+    there = [["pwm1", True, False], ["pwm2", False, False], ["temp1_input", True, False], ["temp2_input", False, False]]
+    assert await windows("run", "one", code=lines) == [*there, ["temp1_input", False, False]]  # the last is another chip's
+    await no_chip_at_all(windows)
+    await windows("open", "two", tab="settings")
+    assert await windows("run", "two", code=lines) == [["pwm1", True, True], ["temp1_input", True, True]]
+    untick = "for (const box of document.querySelectorAll('#pwm-list input[type=checkbox], #hwmon-list input[type=checkbox]')) box.checked = false;"
+    await windows("run", "two", code=f"{untick} $('settings-form').requestSubmit();")
+    saved = (await windows.ask("GET", "settings"))["settings"]
+    assert (saved["pwms"], saved["hwmons"]) == ([], [])
+
+
 async def test_a_drive_that_comes_back_stays_monitored(windows: Windows) -> None:
     """One that is only monitored was away when the form was drawn: there is no tick for it, and a save leaves it as it was."""
     await drive_gone(windows)
@@ -489,6 +535,14 @@ async def test_what_is_typed_in_settings_waits_for_a_save(windows: Windows) -> N
     await windows.fill("one", field, "47")  # "Saved" was said of what was there before
     seen = await windows.shown_by("one")
     assert TEXTS["settings.saved"] not in seen and unsaved in seen
+    # A save that was refused: what was wrong goes with the changes.
+    before = await windows.click("one", "#discard-settings")
+    await windows.fill("one", field, "20")  # under the minimum
+    await windows("run", "one", code="$('settings-form').requestSubmit();")
+    seen = await windows.shown_by("one")
+    assert TEXTS["error.invalid_settings"] in seen and any(TEXTS["error.range_order"] in text for text in seen)
+    after, colours = await windows.click("one", "#discard-settings"), ("<ok>", "<error>")
+    assert [text for text in after if text not in colours] == [text for text in before if text not in colours]
 
 
 async def test_a_page_that_begins_without_an_answer(windows: Windows) -> None:
@@ -513,6 +567,11 @@ async def test_fans_that_their_driver_only_shows(windows: Windows) -> None:
     for tab in ("fans", "pwmtest", "settings"):  # with fans that can all be chosen there is nothing to say
         await windows("open", "zero", tab=tab)
         assert not {note, TEXTS["banner.no_pwm"]} & set(await windows.shown_by("zero"))
+    offered = "return [...document.querySelectorAll('{where}')].map((one) => one.value || one.dataset.path);"
+    assert await windows("run", "zero", code=offered.format(where="#pwm-list tr[data-path]")) == [
+        f"{CHIP}/pwm1",
+        f"{CHIP}/pwm2",
+    ]
     (chip / "pwm2").chmod(0o444)
     await windows("open", "one", tab="fans")
     assert note in await windows.shown_by("one")
@@ -520,7 +579,6 @@ async def test_fans_that_their_driver_only_shows(windows: Windows) -> None:
     await windows("advance", "one", ms=4_000)
     sliders = "return [...document.querySelectorAll('#fan-list input[type=range]')].map((range) => !range.hidden);"
     assert await windows("run", "one", code=sliders) == [True, False]
-    offered = "return [...document.querySelectorAll('{where}')].map((one) => one.value || one.dataset.path);"
     for tab, where in (("pwmtest", "#pwmtest-list input"), ("settings", "#pwm-list tr[data-path]")):
         await windows("run", "one", code=f"showTab('{tab}');")
         assert await windows("run", "one", code=offered.format(where=where)) == [f"{CHIP}/pwm1"]
@@ -533,6 +591,7 @@ async def test_fans_that_their_driver_only_shows(windows: Windows) -> None:
     await windows("run", "two", code="startWizard();")
     seen = await windows.shown_by("two")
     assert note in seen and TEXTS["wizard.no_pwm"] not in seen and TEXTS["wizard.start"] not in seen
+    assert "[button, off]" in seen  # Next: there is nothing to choose
     # The drives are measured, and there is no fan to choose: the page does not go on asking for one.
     await windows.ask("PUT", "manual", {"enabled": False})
     now = (await windows.ask("GET", "settings"))["settings"]
@@ -573,8 +632,10 @@ async def test_the_guided_setup_from_its_first_page_to_the_fans(windows: Windows
     assert TEXTS["wizard.welcome_title"] in await windows.shown_by("one")
     seen = await press("wizard.start")
     # The hard drives are ticked, but not the SSD nor the stick; the array is not there.
-    assert TEXTS["wizard.drives_title"] in seen and (seen.count("[null: true]"), seen.count("[null: false]")) == (2, 2)
-    assert any(text.startswith("sdc") and text.endswith("USB") for text in seen) and not any("md0" in text for text in seen)
+    assert TEXTS["wizard.drives_title"] in seen and any(text.startswith("sdc") and text.endswith("USB") for text in seen)
+    ticks = "return Object.fromEntries([...document.querySelectorAll('#setup-body .choice')].map((one) => [one.querySelector('small').textContent.replace(/ .* · /, ' '), one.querySelector('input').checked]));"
+    ticked = {"sda hard drive": True, "sdb hard drive": True, "nvme0n1 SSD": False, "sdc USB": False}
+    assert await windows("run", "one", code=ticks) == ticked
     seen = await press("wizard.next")
     assert TEXTS["wizard.fans_title"] in seen and "[button, off]" in seen  # no fan was chosen yet
     assert TEXTS["fans.only_drives"] in seen and any(text.endswith(" % · 812 RPM") for text in seen)
@@ -615,6 +676,13 @@ async def test_the_guided_setup_from_its_first_page_to_the_fans(windows: Windows
     assert len(saved["drives"]) == 2 and (saved["drive_temp_min"], saved["drive_temp_max"]) == (30, 45)
     assert (await windows.ask("GET", "status"))["mode"] == "running"
     assert TEXTS["wizard.welcome_title"] in await windows.click("one", ".open-wizard")  # saved: it begins again
+    await press("wizard.start")
+    assert await windows("run", "one", code=ticks) == ticked
+    # By hand, in a page where it did not open by itself.
+    await windows("open", "two", tab="overview")
+    await windows.click("two", ".open-wizard")
+    await windows.click("two", "#setup-body .wizard-nav button:not(.secondary):not(.link)")
+    assert await windows("run", "two", code=ticks) == ticked
 
 
 async def test_the_fans_are_tested_and_the_results_go_in_the_settings(windows: Windows) -> None:
@@ -882,6 +950,7 @@ async def test_a_line_of_the_charts_is_switched_off(windows: Windows) -> None:
 async def test_the_language_is_chosen(windows: Windows) -> None:
     """The page is loaded again in it."""
     await windows("open", "one", tab="overview")
+    assert await windows("run", "one", code="return I18N.locale;") == "en-GB"  # the dates and the numbers of this browser
     await windows.click("one", ".lang-button")
     await windows("run", "one", code="document.querySelector('li[data-code=it]').click();")
     assert (
@@ -890,10 +959,11 @@ async def test_the_language_is_chosen(windows: Windows) -> None:
     )
 
 
-@pytest.mark.parametrize("lang", ["it", "ar"])
-async def test_the_page_in_another_language(windows: Windows, lang: str) -> None:
+@pytest.mark.parametrize(("lang", "locale"), [("it", "it"), ("ar", "ar-u-nu-latn")])
+async def test_the_page_in_another_language(windows: Windows, lang: str, locale: str) -> None:
     """Every tab is drawn, and no key stands where a text should be."""
     await windows("open", "one", tab="overview", storage={"lang": lang})
+    assert await windows("run", "one", code="return I18N.locale;") == locale
     for tab in (*TABS, "security", "logs", "setup"):
         await windows("run", "one", code=f"showTab('{tab}'); if ('{tab}' === 'setup') openWizard();")
         seen = await windows.shown_by("one")
