@@ -830,9 +830,39 @@ table comes with an ID and no address: an ITE one is looked for by its hwmon nam
 follows the ID (`it8688`, with `it87952` for 0x8695; the driver from outside the kernel adds
 the model of the motherboard, `it8689_90080909`), and the IT8883 (0x8883), a bridge
 without sensors, is left out. Of the other families nothing is said, because the kernel
-may read a chip that sensors-detect does not know (the Nuvoton NCT6799D): only the
-support request has them. A chip of the SMBus, told by a few registers, and the interface
-of a BMC (`IPMI BMC KCS`, also `to-be-written`) are never named. (2026-12-24)
+may read a chip that sensors-detect does not know: only the support request has them, but
+for those of `_NEWER_CHIPS` (the next entry). A chip of the SMBus, told by a few registers,
+and the interface of a BMC (`IPMI BMC KCS`, also `to-be-written`) are never named.
+(2026-12-24)
+
+**The driver that may know a chip is tried when sensors-detect names none.** Its version
+3.6.2 is of January 2024, and does not know the Nuvoton NCT6799D and its sisters (NCT6796D-S,
+NCT6701D), which many motherboards of ASUS and ASRock have since 2022: it prints `Found unknown
+chip with ID 0xd806` and names no driver, while `nct6775` drives them since Linux 6.5
+(lm-sensors [462](https://github.com/lm-sensors/lm-sensors/issues/462) and
+[544](https://github.com/lm-sensors/lm-sensors/issues/544)). So nobody loaded that driver,
+and the page said that there was no fan. It says `to-be-written` for the ITE IT8613E of many
+small NAS (UGREEN DXP4800, TerraMaster F4-424 Pro), which `it87` drives since Linux 7.4, and
+[outside the kernel](https://github.com/frankcrawford/it87) for longer; there the **Fans** tab
+said that the kernel had no driver, whichever it was. Now, after sensors-detect, the scan loads
+the driver that may know each chip that nothing in hwmon reads (`_try_drivers`):
+
+- for any ITE chip, `it87`: it learns new ones in many releases, and the one from outside
+  the kernel has the same name;
+- for the others, the driver in `_NEWER_CHIPS`, by the ID: the NCT6799D and its sisters, the
+  NCT6686D (`nct6683`, Linux 5.13), and the Fintek F71858AD (6.0), F81966 (5.17) and F81968
+  (7.0), all of `f71882fg`.
+
+These drivers read the ID of the chip before anything else, as sensors-detect did a moment
+before. One that does not know it answers `No such device`, and then the kernel has no driver:
+the note of the Fans tab says so. A module that cannot be loaded gets its banner like any
+other, but not `it87`: most kernels do not know those chips, and a banner would ask for good to
+load a module that does not help, so only the log says it. With `Device or resource busy` it
+has found its chip, and ACPI keeps it: the banner is right. Rejected: to try `nct6775` and
+`nct6683` for every unknown chip of their family, since nobody could tell which one to load on
+the host when the container cannot; to wait for a newer sensors-detect, whose development
+version has the NCT6799D since April 2026, but not the others. Tried with the real modprobe on a
+VM, which has none of these chips, never with one of them. (2027-01-01)
 
 **On a Gigabyte motherboard the driver `it87` looks for the fan chips, not sensors-detect.**
 Is it safe to run `sensors-detect --auto` at every start there? No. Many of these

@@ -434,16 +434,16 @@ button in the "No PWM output" banner):
   the kernel, every hwmon chip with its `pwm`, `fan` and `temp` files, the usual sensor
   modules, the drives (name, bus, model) and whether `/dev/ipmi0` is there.
 - `GET /api/support` puts before them the chips of the last sensor scan
-  (`== sensors-detect`: every Super I/O chip with its address and the driver
-  sensors-detect names, the unknown ones by their ID, or why there are none), which the
-  shell block of the form does not have. They come first because a long link is cut from
-  the end of the host part. It adds the system (Docker image or bare metal, version,
-  kernel) and the last `SUPPORT_LOG_LINES` (30) log lines of `SUPPORT_SOURCES` (sensors,
-  hddfancontrol, fan-control, webui; never the gateway's or the audit's, which name
-  users and addresses, nor what is said of a certificate, whose path often has the name
-  of the host). Addresses are masked anyway (`mask_addresses`), and so are the
-  `/dev/disk/by-id` names of the drives, which hold their serial numbers (the
-  `hddfancontrol` command line, the own limits of the fan control): each becomes its
+  (`== sensors-detect`: every Super I/O chip with its address and the driver that
+  sensors-detect or `_NEWER_CHIPS` names, the unknown ones by their ID, or why there are
+  none), which the shell block of the form does not have. They come first because a long
+  link is cut from the end of the host part. It adds the system (Docker image or bare
+  metal, version, kernel) and the last `SUPPORT_LOG_LINES` (30) log lines of
+  `SUPPORT_SOURCES` (sensors, hddfancontrol, fan-control, webui; never the gateway's or
+  the audit's, which name users and addresses, nor what is said of a certificate, whose
+  path often has the name of the host). Addresses are masked anyway (`mask_addresses`),
+  and so are the `/dev/disk/by-id` names of the drives, which hold their serial numbers
+  (the `hddfancontrol` command line, the own limits of the fan control): each becomes its
   kernel name (`sda`), or `<drive>` when it is not on the host (`mask_drives`).
 - The page shows it all first. **Open on GitHub** opens the form with its `system`,
   `host` and `logs` fields filled in by their ids; past `SUPPORT_MAX_URL` (7500

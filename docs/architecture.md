@@ -245,12 +245,16 @@ cancelled at the stop; `checks` in the status is empty until they end.
    than the gateway's `CORE_TIMEOUT_S`); the page follows `sensors.state` in the status and
    reads the hardware again when it is `done`. The same output names the chips of the board
    (`detected_chips`): the Super I/O chips with their address and the driver
-   sensors-detect knows, and those newer than its table by their ID alone.
+   sensors-detect knows, and those newer than its table by their ID alone, but for a few
+   that Linux knows (`_NEWER_CHIPS`, such as the Nuvoton NCT6799D).
    `without_driver` tells which of them no driver of this kernel reads, by what is in
    hwmon now: a chip whose driver is `to-be-written` when no hwmon device is at its
    address (`it87.2624` is 0xa40), an unknown ITE chip when no hwmon chip has the name of
-   its ID (`it8688`). The scan logs them once; `GET /api/hardware` gives them as
-   `no_driver`, looked at again for every snapshot, for the note of the Fans tab.
+   its ID (`it8688`), one of `_NEWER_CHIPS` when its driver has no device. For these the
+   scan loads the driver that may know them (`_try_drivers`): `it87` for an ITE chip, the
+   one of `_NEWER_CHIPS` for the others. Those that are left the scan logs once;
+   `GET /api/hardware` gives them as `no_driver`, looked at again for every snapshot, for
+   the note of the Fans tab.
 3. `Supervisor.start`: hddfancontrol, hd-idle, the fan controller. The page answers since
    before step 2, so a save, a restart or manual control may have started them already:
    it stops what runs first. During a PWM test it starts nothing, the end of the test

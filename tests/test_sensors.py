@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -80,6 +81,23 @@ modprobe it87
 /usr/local/bin/sensors -s
 #----cut here----
 """
+# What it prints for the chip of an ASUS ROG STRIX B850-F, an NCT6701D (lm-sensors issue 544), which nct6775 reads.
+B850_OUTPUT = """
+Some Super I/O chips contain embedded sensors. We have to write to
+standard I/O ports to probe them. This is usually safe.
+Probing for Super-I/O at 0x2e/0x2f
+Trying family `National Semiconductor/ITE'...               No
+Trying family `SMSC'...                                     No
+Trying family `VIA/Winbond/Nuvoton/Fintek'...               Yes
+Found unknown chip with ID 0xd806
+    (logical device B has address 0x290, could be sensors)
+Probing for Super-I/O at 0x4e/0x4f
+Trying family `National Semiconductor/ITE'...               No
+Trying family `SMSC'...                                     No
+Trying family `VIA/Winbond/Nuvoton/Fintek'...               No
+Trying family `ITE'...                                      No
+"""
+WINBOND = "VIA/Winbond/Nuvoton/Fintek"
 IT8686E = DetectedChip("ITE IT8686E Super IO Sensors", "to-be-written", 0xA40)
 IT8792E = DetectedChip("ITE IT8792E Super IO Sensors", "it87", 0xA60)
 # The hwmon chips of that board (Hardware.hwmon_chips) with Linux 6.18: only the second fan chip.
@@ -96,6 +114,14 @@ def unknown_chip(chip_id: str, family: str = "ITE", guess: str = "") -> str:
     if guess:
         lines.append(f"    (logical device 4 has address 0x{guess}, could be sensors)")
     return "\n".join([*lines, "Probing for Super-I/O at 0x4e/0x4f", "Trying family `ITE'...             No", ""])
+
+
+# ---------------------------
+#   known_chip
+# ---------------------------
+def known_chip(name: str, address: int, driver: str = "to-be-written") -> str:
+    """The summary of sensors-detect for a chip of its table."""
+    return f"Driver `{driver}':\n  * ISA bus, address 0x{address:x}\n    Chip `{name}' (confidence: 9)\n"
 
 
 # ---------------------------
@@ -181,12 +207,12 @@ def test_the_likely_address_of_an_unknown_chip_counts() -> None:
 
 
 def test_what_is_no_missing_driver() -> None:
-    """The kernel may read an unknown chip of another family (the NCT6799D), and a BMC interface is no fan chip: never named."""
+    """The kernel may read an unknown chip of another family, and a BMC interface is no fan chip: never named."""
 
     def never() -> list[tuple[str, str]]:
         raise AssertionError("no chip in doubt: /sys is not read")
 
-    nuvoton = unknown_chip("d802", "VIA/Winbond/Nuvoton/Fintek", "290")
+    nuvoton = unknown_chip("d902", WINBOND, "290")
     bmc = "Driver `to-be-written':\n  * ISA bus, address 0xca0\n    Chip `IPMI BMC KCS' (confidence: 4)\n"
     smsc = "Trying family `SMSC'...          Yes\nFound unknown non-standard chip with ID 0x28\n"
     known = "Driver `nct6775':\n  * ISA bus, address 0x290\n    Chip `Nuvoton NCT6798D Super IO Sensors' (confidence: 9)\n"
@@ -195,7 +221,7 @@ def test_what_is_no_missing_driver() -> None:
     # The support request has them all.
     report = SensorReport(state="done", chips=detected_chips(nuvoton + bmc + smsc + known + X470_OUTPUT))
     assert report.describe_chips().splitlines() == [
-        "VIA/Winbond/Nuvoton/Fintek (ID 0xd802): unknown chip, maybe at 0x290",
+        "VIA/Winbond/Nuvoton/Fintek (ID 0xd902): unknown chip, maybe at 0x290",
         "IPMI BMC KCS at 0xca0: driver to-be-written",
         "SMSC (ID 0x28): unknown chip",
         "Nuvoton NCT6798D at 0x290: driver nct6775",
@@ -248,6 +274,125 @@ async def test_scan_looks_at_the_chips_after_loading_the_modules(fake_sys: Path,
     assert ("it8686", "it87.2624") in sensors.Hardware(sys_root=fake_sys).hwmon_chips()
     assert report.chips == [IT8686E, IT8792E]
     assert not any("no driver" in line for line in lines)
+
+
+@pytest.mark.parametrize(
+    ("output", "title", "told"),
+    [
+        (B850_OUTPUT, "Nuvoton NCT6799D", "Nuvoton NCT6799D (ID 0xd806), maybe at 0x290: driver to-be-written"),
+        (unknown_chip("d802", WINBOND), "Nuvoton NCT6799D", "Nuvoton NCT6799D (ID 0xd802): driver to-be-written"),
+        (unknown_chip("d441", WINBOND), "Nuvoton NCT6686D", "Nuvoton NCT6686D (ID 0xd441): driver to-be-written"),
+        (unknown_chip("0903", WINBOND), "Fintek F71858AD", "Fintek F71858AD (ID 0x903): driver to-be-written"),
+        (unknown_chip("1502", WINBOND), "Fintek F81966", "Fintek F81966 (ID 0x1502): driver to-be-written"),
+        (unknown_chip("1806", WINBOND), "Fintek F81968", "Fintek F81968 (ID 0x1806): driver to-be-written"),
+    ],
+)
+def test_a_chip_that_only_the_kernel_knows_has_its_name(output: str, title: str, told: str) -> None:
+    """Its ID alone would tell nobody what to look for; and a device of its driver reads it, at whatever address."""
+    (chip,) = detected_chips(output)
+    assert chip.title == title and str(chip) == told and titles(output, []) == [title]
+    assert titles(output, [("any", f"{sensors.may_read(chip)}.2592")]) == [] and titles(output, [("any", "it87.2624")]) == [
+        title
+    ]
+
+
+# ---------------------------
+#   scan_board
+# ---------------------------
+async def scan_board(
+    fake_sys: Path, make_script: ScriptMaker, output: str, driver: str, answer: tuple[str, str] | str
+) -> tuple[SensorReport, list[str], list[str]]:
+    """Scan a board for which sensors-detect prints this; the report, the log and the chips that the Fans tab names.
+
+    No fan chip is in hwmon yet, and modprobe loads only this driver, which
+    finds one (its hwmon name and device), or says this.
+    """
+    shutil.rmtree(fake_sys / "class" / "hwmon" / "hwmon2", ignore_errors=True)
+    body = f"if sys.argv[1:] != ['--', {driver!r}]: sys.exit('modprobe: FATAL: Module ' + sys.argv[-1] + ' not found')\n"
+    if isinstance(answer, str):
+        body += f"sys.exit({answer!r})\n"
+    else:
+        folder = fake_sys / "class" / "hwmon" / "hwmon20"
+        body += f"os.mkdir({str(folder)!r}); open({str(folder / 'name')!r}, 'w').write({answer[0]!r})\n"
+        body += (
+            f"os.symlink({'../' + answer[1]!r}, {str(folder / 'device')!r}); os.mkdir({str(fake_sys / 'module' / driver)!r})\n"
+        )
+    lines: list[str] = []
+    detect, modprobe = make_script("sensors-detect", f"print({output!r})"), make_script("modprobe", body)
+    report = await scan_sensor_modules(lines.append, detect, modprobe, fake_sys)
+    chips = without_driver(report.chips, sensors.Hardware(sys_root=fake_sys).hwmon_chips)
+    return report, lines, [chip.title for chip in chips]
+
+
+@pytest.mark.parametrize(
+    ("output", "driver", "found"),
+    [
+        (B850_OUTPUT, "nct6775", ("nct6799", "nct6775.656")),
+        (unknown_chip("d441", WINBOND), "nct6683", ("nct6686", "nct6683.2592")),
+        (unknown_chip("1502", WINBOND, "290"), "f71882fg", ("f81866a", "f71882fg.656")),
+        # Linux 7.4, or the driver from outside the kernel.
+        (known_chip("ITE IT8613E Super IO Sensors", 0xA30), "it87", ("it8613", "it87.2608")),
+        (unknown_chip("8696"), "it87", ("it8696", "it87.2624")),
+        (known_chip("ITE IT8613E Super IO Sensors", 0xA30) + unknown_chip("8883"), "it87", ("it8613", "it87.2608")),
+    ],
+)
+async def test_the_driver_that_knows_a_chip_is_loaded(
+    fake_sys: Path, make_script: ScriptMaker, output: str, driver: str, found: tuple[str, str]
+) -> None:
+    """sensors-detect has none for it, since its table is older than the kernel: the fans of the chip were nowhere to be seen."""
+    report, lines, notes = await scan_board(fake_sys, make_script, output, driver, found)
+    assert [(m.module, m.status) for m in report.modules[1:]] == [(driver, STATUS_LOADED)] and notes == []
+    assert f"Loaded module {driver}" in lines and sum(f"trying {driver}" in line for line in lines) == 1
+    # The chip is there now: at the next scan there is nothing to try.
+    report, lines, notes = await scan_board(fake_sys, make_script, output, driver, "never asked")
+    assert len(report.modules) == 1 and notes == [] and not any("trying" in line for line in lines)
+
+
+@pytest.mark.parametrize(
+    ("output", "driver", "title"),
+    [
+        (B850_OUTPUT, "nct6775", "Nuvoton NCT6799D"),
+        (known_chip("ITE IT8613E Super IO Sensors", 0xA30), "it87", "ITE IT8613E"),
+        (unknown_chip("8696"), "it87", "ITE (ID 0x8696)"),
+    ],
+)
+async def test_a_driver_that_does_not_know_the_chip(
+    fake_sys: Path, make_script: ScriptMaker, output: str, driver: str, title: str
+) -> None:
+    """An older kernel: the Fans tab says that it has no driver, and no banner asks to load a module that does not help."""
+    error = f"modprobe: ERROR: could not insert '{driver}': No such device"
+    report, lines, notes = await scan_board(fake_sys, make_script, output, driver, error)
+    assert report.failed == [] and len(report.modules) == 1 and notes == [title]
+    assert lines[-1].startswith(f"This kernel has no driver for the fan chip {title}: ")
+
+
+@pytest.mark.parametrize(
+    ("driver", "error", "failed"),
+    [
+        ("nct6775", "modprobe: FATAL: Module nct6775 not found in directory /lib/modules/6.18.1", True),
+        ("nct6775", "modprobe: ERROR: could not insert 'nct6775': Operation not permitted", True),
+        # Few releases of Linux know the chip: a banner would stay for good, for nothing.
+        ("it87", "modprobe: FATAL: Module it87 not found in directory /lib/modules/6.18.1", False),
+        # It has found its chip, and ACPI keeps it.
+        ("it87", "modprobe: ERROR: could not insert 'it87': Device or resource busy", True),
+    ],
+)
+async def test_a_driver_that_cannot_look(
+    fake_sys: Path, make_script: ScriptMaker, driver: str, error: str, failed: bool
+) -> None:
+    """Its module has to be loaded on the host: a banner says so, and then nobody says that the kernel has no driver."""
+    output = B850_OUTPUT if driver == "nct6775" else known_chip("ITE IT8613E Super IO Sensors", 0xA30)
+    report, lines, notes = await scan_board(fake_sys, make_script, output, driver, error)
+    assert report.failed == ([driver] if failed else []) and bool(notes) is not failed
+    assert any("annot load" in line and error in line and "on the host" in line for line in lines)
+    assert report.chips[0].driver == (driver if failed else "to-be-written")
+
+
+async def test_a_driver_that_sensors_detect_names_is_not_tried_again(fake_sys: Path, make_script: ScriptMaker) -> None:
+    """It has looked at both chips of the board when it was loaded for the other one (issue 21)."""
+    report, lines, notes = await scan_board(fake_sys, make_script, X470_OUTPUT, "it87", ("it8792", "it87.2656"))
+    assert [m.module for m in report.modules] == ["i2c-dev", "it87"] and notes == ["ITE IT8686E"]
+    assert not any("trying" in line for line in lines)
 
 
 # ---------------------------

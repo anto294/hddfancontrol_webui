@@ -19,6 +19,13 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- **The fans of many recent motherboards show up by themselves.** Many of ASUS and ASRock since 2022
+  have a Nuvoton NCT6799D, or its sisters NCT6796D-S and NCT6701D. Linux has a driver for them since
+  version 6.5, but `sensors-detect` does not know these chips and names none: the web UI said that
+  there was no fan, until you loaded `nct6775` on the host yourself. Now it loads the driver. So it
+  does for the NCT6686D of MSI and ASRock, for three chips of Fintek, and for the ITE IT8613E of
+  small NAS such as the UGREEN DXP4800 and the TerraMaster F4-424 Pro, which Linux drives since
+  version 7.4.
 - **The fans of a USB fan controller stay under control** (Corsair Commander Pro, NZXT,
   Aquacomputer). Linux gives such a device a number of its own, another one at some boots and each
   time it is plugged in or reset, and the web UI then took it for gone: its fans stayed at their
