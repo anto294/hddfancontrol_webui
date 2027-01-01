@@ -276,6 +276,12 @@ change (`_chip_moved`): a path that another chip has got gives a temperature all
 The chip is recorded only from a file that is there: the folder of a missing one may belong
 to any chip.
 
+The fans and the sensors of the environment (`PWM`, `HWMONS`) are kept with their chips too,
+from the first start on, in `environment-places.json` (`SettingsStore.keep_places`): each path
+of the variable stands for what was there then, wherever it is now. Another path in the
+variable is another fan, taken where it is at that start; other numbers after the same path
+are for the same fan. When that file cannot be used, the paths are taken as they are.
+
 The chip of an NVMe drive's sensor is its controller (`…/0000:01:00.0/nvme/nvme0`),
 whose number the kernel gives in the order in which the drives answer: with two drives,
 `nvme0` and `nvme1` can change places at a boot. So `Hardware.locate` also takes a
@@ -382,7 +388,7 @@ hwmon number (one is on USB, where the kernel gives it another number of its own
 that refuse a value or a mode or that another program takes back, hddfancontrol that ends or hangs with a drive (half of the times in the
 kernel, where not even SIGKILL ends it before the drive answers), a clock set to another time,
 a host that sleeps for hours, a `/config` that is full or whose disk does not answer (with the
-temperature log there in half of the lives, and in memory in the others), a
+temperature log there in half of the lives, and in memory in the others), fans that the environment names (in one life of five), a
 `settings.json` that cannot be read, threads that cannot be started, an error in the
 control loop, an event loop that stands still, settings saved, also from a page opened
 before a chip moved, sliders, PWM tests, some without an end and some cancelled as they

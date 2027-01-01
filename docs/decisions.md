@@ -164,6 +164,19 @@ and amc6821) whose bus got another number: 0.19.1 reports its fan missing, this 
 The first chip of the simulated host has such a number: without this, every one of its half days
 breaks a rule. (2027-01-01)
 
+**The fans that the environment names are kept with their chips, in a file of their own.**
+(`environment-places.json`.) Why: a variable has only a path, and after the next boot its hwmon
+number may be another chip's. A fan chosen in the page was found again on its chip, one of `PWM`
+was not: whatever was at `/sys/class/hwmon/hwmon3/pwm1` at that boot was driven, without a word,
+were it the fan of the processor or a pump, and nobody drove the one that was meant. Not in
+`settings.json`, which would win over the variables from then on: whoever changes one would see
+nothing happen. Each path for itself, and not the variable as a whole: one more fan in it, or
+other numbers after a path, moves none of the others. Rejected: a warning alone, since the
+variables are those of the image that many come from, and so are their paths. The simulated host
+has its fans in the environment in one life of five, with a rule about them (`named`). It found
+at once that **Back to environment variables**, when it failed halfway, left in force the fans of
+the page as if they were those of the environment: the file is deleted last now. (2027-01-01)
+
 **The chip of a sensor, and of a fan, is recorded only from a file that is there.** One
 with no chip recorded whose file is missing stays without one, and is found at its path
 when a file is there again. Why: the chip is read from the hwmon folder of the path, and

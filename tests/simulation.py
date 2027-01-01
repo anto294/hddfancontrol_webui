@@ -60,6 +60,7 @@ from hddfancontrol_webui import answers, fancontrol, hardware, labels, storage, 
 from hddfancontrol_webui import settings as settings_module
 from hddfancontrol_webui.backup import make_backup, place_labels, read_backup
 from hddfancontrol_webui.const import (
+    ENV_PLACES_FILE,
     MANUAL_IDLE_TIMEOUT,
     MANUAL_WATCH_PERIOD,
     PLACE_PERIOD,
@@ -70,7 +71,7 @@ from hddfancontrol_webui.const import (
     TEMP_LOG_DIR,
     TEMP_LOG_FILE,
 )
-from hddfancontrol_webui.settings import Pwm, Settings, SettingsError, SettingsStore, from_dict
+from hddfancontrol_webui.settings import SOURCE_ENV, Pwm, Settings, SettingsError, SettingsStore, from_dict
 from hddfancontrol_webui.templog import TempLog, split_sample
 
 REPO = Path(__file__).resolve().parents[1]
@@ -115,6 +116,15 @@ CHIPS: dict[str, tuple[str, dict[str, str]]] = {
     ),
     "core": ("platform/coretemp.0", {"name": "coretemp", "temp1_input": "45000", "temp2_input": "44000"}),
     "nvme": ("pci0000:00/0000:01:00.0/nvme/nvme0", {"name": "nvme", "temp1_input": "39000"}),
+}
+
+
+# A web UI that is set with the variables of its container, written at the first boot: the chips have the numbers 0 to 3.
+VARIABLES = {
+    "DRIVES": f"{BY_ID['sda']} {BY_ID['sdb']}",
+    "PWM": "/sys/class/hwmon/hwmon0/pwm1:100:60 /sys/class/hwmon/hwmon1/pwm2:120:50",
+    "HWMONS": "/sys/class/hwmon/hwmon2/temp1_input:50:90",
+    "INTERVAL": "30s",
 }
 
 
@@ -272,13 +282,16 @@ class Chip:
 class Host:
     """The fake host: its drives, its chips with their files, and what can happen to them."""
 
-    def __init__(self, root: Path, clock: Clock, log_in_memory: bool, leave_out: bool) -> None:
+    def __init__(self, root: Path, clock: Clock, log_in_memory: bool, leave_out: bool, with_variables: bool) -> None:
         """Make its /sys and /dev under root, with every chip there.
 
         log_in_memory: whether there is a place for the temperature log, or
-        it is in /config. leave_out: LEAVE_OUT_DEAD_DRIVES.
+        it is in /config. leave_out: LEAVE_OUT_DEAD_DRIVES. with_variables:
+        whether the environment of the web UI has drives and fans, by the
+        paths that they have at the first boot.
         """
         self.clock = clock
+        self.variables = dict(VARIABLES) if with_variables else {}
         self.log_in_memory, self.leave_out = log_in_memory, leave_out
         self.sys, self.dev, self.config, self._aside = root / "sys", root / "dev", root / "config", root / "aside"
         self._memory = root / "memory"
@@ -797,7 +810,7 @@ class Core:
             self._names,
         )
         self.sup = supervisor.Supervisor(
-            SettingsStore(host.config, env={}),
+            SettingsStore(host.config, env=host.variables),
             logs,
             temp_log.path,
             self.fans,
@@ -897,6 +910,7 @@ class Rules:
         self.violations: dict[str, str] = {}
         self.checked: Counter[str] = Counter()
         self.wanted: str | None = None  # a rule that is to be broken: once it is, the life can end
+        self._named: list[str | None] = []  # the chips of the fans and the sensor of the environment, in every run
 
     def begin(self, core: Core) -> None:
         """Judge this run from now on, and forget what was seen before it."""
@@ -1180,6 +1194,17 @@ class Rules:
                 path = self.host.path(output)
                 yield None if path in driven else f"{output}, at {path}, is in the settings but nobody drives it"
 
+    def named(self) -> Iterator[str | None]:
+        """The fans that the environment names by their paths are on the chips that they were on at first, at every boot."""
+        kept = (self.host.config / ENV_PLACES_FILE).exists()  # not when /config was full at the first start
+        if self.sup.source != SOURCE_ENV or self.sup._lock.locked() or not kept:
+            return
+        ones = (*self.sup.settings.pwms, *self.sup.settings.hwmons)
+        chips = [None if one.chip is None else self.host.named(one.chip) for one in ones]
+        if chips and None not in chips:
+            self._named = self._named or chips
+            yield None if chips == self._named else f"the fans of the environment are those of {chips}, not of {self._named}"
+
     def measured(self) -> Iterator[str | None]:
         """The drives that are there are measured, whatever happened to another one."""
         settings, programs = self.sup.settings, self.programs
@@ -1349,6 +1374,7 @@ class Rules:
 CONTROL_RULES = ("hot", "stale", "stopped", "failed", "sensor", "drive", "unguided", "calm", "taken", "alarm")
 LOOK_RULES = (
     "followed",
+    "named",
     "measured",
     "own",
     "foreign",
@@ -1444,8 +1470,10 @@ class Life:
         self.clock = Clock()
         self.story = Story(self.clock, root, verbose)
         # As in a container without a tmpfs, the odd ones have the temperature log on the disk of /config. Two in a row are
-        # without LEAVE_OUT_DEAD_DRIVES, as it is by default, and the next two with it.
-        self.host = Host(root, self.clock, log_in_memory=seed % 2 == 0, leave_out=seed % 4 in (2, 3))
+        # without LEAVE_OUT_DEAD_DRIVES, as it is by default, and the next two with it. One in five has its fans in the
+        # environment, until somebody saves others.
+        kind = {"log_in_memory": seed % 2 == 0, "leave_out": seed % 4 in (2, 3), "with_variables": seed % 5 == 0}
+        self.host = Host(root, self.clock, **kind)
         self.programs = Programs(self.host, random.Random(f"{seed} programs"))
         self.rules = Rules(self.host, self.programs, self.story)
         self._kept: list[Any] = []  # the runs that ended: see _bury
@@ -1787,7 +1815,7 @@ class Life:
             file.write_text(json.dumps(make_backup(core.sup.settings, core.labels.all(), core.hardware)))
 
     async def reset(self, core: Core) -> None:
-        """Back to the settings of the environment, which has none."""
+        """Back to the settings of the environment, which has none in most lives (Host.variables)."""
         await core.sup.reset()
 
     async def restart(self, core: Core) -> None:
@@ -2068,6 +2096,7 @@ BREAKS: dict[str, tuple[Any, str, Any]] = {
     "taken": (fancontrol.PwmWriter, "_take", _without_mode),
     "alarm": (fancontrol.FanController, "_stale", _by_its_time_alone),
     "followed": (supervisor.Supervisor, "recheck_fans", _nothing),
+    "named": (SettingsStore, "_at_their_places", lambda self, settings: settings),
     "measured": (supervisor.Supervisor, "_away", _none_away),
     "own": (supervisor.Supervisor, "_chip_moved", lambda self: False),
     "foreign": (hardware.Hardware, "locate", lambda self, path, chip: path),

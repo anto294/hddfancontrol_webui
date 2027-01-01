@@ -579,7 +579,7 @@ class Supervisor:
                 self._give_back_leftovers()
             else:
                 settings, missing, lost, away = await self._place(self.settings)
-                await self._keep_place(settings)
+                await self._keep_place(self.settings, settings)
                 self._put_in_force(self.settings, settings, missing, lost, away)
                 if not self.test.running:
                     await self._stop_daemons()
@@ -610,17 +610,18 @@ class Supervisor:
                 "and got their mode back: " + ", ".join(given)
             )
 
-    async def _keep_place(self, settings: Settings) -> None:
-        """Save settings whose fans or extra sensors moved, or got their chip recorded, when the settings come from the file.
+    async def _keep_place(self, before: Settings, settings: Settings) -> None:
+        """Save settings whose fans or extra sensors moved, or got their chip recorded, as _place returned them given before.
 
-        Only a convenience (the next start finds the chip again): a full or
-        read-only /config must never keep the fans from being controlled.
+        Those of the environment stay there, and only the places are saved.
+        A full or read-only /config must never keep the fans from being
+        controlled.
         """
-        if self.source != SOURCE_FILE or settings == self.settings:
+        if settings == before:
             return
         try:
-            await asyncio.to_thread(self.store.save, settings)
-        except OSError as err:
+            await asyncio.to_thread(self.store.save if self.source == SOURCE_FILE else self.store.keep_places, settings)
+        except Exception as err:  # a full disk, no thread for it: the fans come first
             self._log(
                 f"ERROR: cannot save the settings with the new place of the fans and sensors, they are used anyway: {err}"
             )
@@ -692,7 +693,7 @@ class Supervisor:
         known = (self.missing_pwms, self.missing_hwmons, self.missing_drives)
         if (missing, lost, away) == known and settings == self.settings:
             return False
-        await self._keep_place(settings)
+        await self._keep_place(self.settings, settings)
         # _place keeps the order of the fans and of the sensors: each one is compared with itself, under its new path.
         pairs = list(zip(self.settings.pwms, settings.pwms, strict=True))
         back = [new.path for old, new in pairs if old.path in self.missing_pwms and new.path not in missing]
@@ -1375,9 +1376,11 @@ class Supervisor:
         """Go back to the settings of the environment and restart."""
         async with self._lock:
             self._refuse_during_test()
-            await asyncio.to_thread(self.store.reset)
-            settings, self.source = await asyncio.to_thread(self.store.load)
-            self._put_in_force(settings, *await self._place(settings))
+            # The file goes once nothing else can fail: else what is in force would be neither the file's nor the variables'.
+            placed, *gone = await self._place((await asyncio.to_thread(self.store.from_env))[0])
+            settings, self.source = await asyncio.to_thread(self.store.reset)
+            await self._keep_place(settings, placed)
+            self._put_in_force(settings, placed, *gone)
             self._log("Saved settings deleted, using the environment variables")
             await self._restart()
 

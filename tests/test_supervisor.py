@@ -7,6 +7,7 @@ import contextlib
 import json
 import math
 import os
+import shutil
 import signal
 import threading
 import time
@@ -27,7 +28,7 @@ from hddfancontrol_webui.const import RESTART_RESET_AFTER
 from hddfancontrol_webui.fancontrol import FanController, PwmWriter
 from hddfancontrol_webui.hardware import Hardware
 from hddfancontrol_webui.labels import Labels
-from hddfancontrol_webui.settings import Hwmon, Pwm, SettingsError, SettingsStore, from_dict
+from hddfancontrol_webui.settings import Hwmon, Pwm, Settings, SettingsError, SettingsStore, from_dict
 from hddfancontrol_webui.supervisor import Busy, Daemon, LogBuffer, ReadOnly, Supervisor, _aside
 from hddfancontrol_webui.templog import TempLog, split_sample
 
@@ -658,6 +659,67 @@ async def test_fans_follow_their_chip(
     assert store.load()[0].pwms[0].path == back
     await wait_for(lambda: back in supervisor.fans.writer.values)
     assert any("came back" in line["text"] for line in supervisor.logs.since(0))
+    await supervisor.stop()
+
+
+async def test_the_fans_of_the_environment_are_kept_with_their_chip(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A variable has only a path: after a boot that numbers two chips the other way round it is the fan of the processor's."""
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "calls.log"))
+    hwmon, chip = fake_sys / "class/hwmon", "/sys/devices/platform/nct6775.656"
+    shutil.copytree(hwmon / "hwmon2", hwmon / "hwmon3", symlinks=True)
+    (hwmon / "hwmon3/device").unlink()
+    (fake_sys / "devices/platform/it87.2624").mkdir()
+    (hwmon / "hwmon3/device").symlink_to("../../../devices/platform/it87.2624")
+    two, three = PWM1, PWM1.replace("hwmon2", "hwmon3")
+    programs = {
+        "hddfancontrol": make_script("hddfancontrol", FAKE_HDDFANCONTROL),
+        "hdidle": make_script("hd-idle", "time.sleep(60)"),
+    }
+    moved: list[dict[str, str]] = []
+
+    async def start(fan: str) -> tuple[Supervisor, str | None, str]:
+        """A start of the web UI with this fan in PWM; where it is driven, and on which chip."""
+        store = SettingsStore(tmp_path / "config", {"DRIVES": CONFIG["drives"][0], "PWM": fan})
+        fans = FanController(PwmWriter(fake_sys), lambda: None, lambda text: None)
+        host = Hardware(fake_dev, fake_sys)
+        supervisor = Supervisor(store, LogBuffer(echo=False), None, fans, hardware=host, on_pwm_moved=moved.append, **programs)
+        await supervisor.start()
+        await wait_for(lambda: fans.writer.values or supervisor.missing_pwms)
+        assert supervisor.source == "environment" and not (tmp_path / "config/settings.json").exists()
+        return supervisor, supervisor.settings.pwms[0].chip, supervisor.settings.pwms[0].path
+
+    for boot in range(3):
+        supervisor, *found = await start(f"{two}:200:75")
+        assert found == [chip, three if boot else two] and list(supervisor.fans.writer.values) == found[1:]
+        await supervisor.stop()
+        if boot == 0:
+            for old, new in (("hwmon2", "aside"), ("hwmon3", "hwmon2"), ("aside", "hwmon3")):
+                (hwmon / old).rename(hwmon / new)
+    assert moved == [{two: three}]  # its name went with it, once
+    # Other numbers for the same path are those of that fan; and it is the same one after the page's settings are deleted.
+    supervisor, *found = await start(f"{two}:180:70")
+    assert found == [chip, three] and supervisor.settings.pwms[0].start == 180
+    await supervisor.apply(from_dict({**CONFIG, "pwms": [{"path": two, "start": 200, "stop": 75}]}))
+    assert supervisor.settings.pwms[0].chip != chip
+    await supervisor.reset()
+    assert supervisor.source == "environment" and supervisor.settings.pwms[0].path == three
+    await supervisor.stop()
+    # Its chip is gone: the other one has its first path, and is let alone.
+    (hwmon / "hwmon3").rename(tmp_path / "gone")
+    supervisor, *found = await start(f"{two}:200:75")
+    assert supervisor.missing_pwms and found[0] == chip and supervisor.fans.writer.values == {}
+    await supervisor.stop()
+    # Another path in the variable is another fan, taken where it is now.
+    (tmp_path / "gone").rename(hwmon / "hwmon4")
+    supervisor, *found = await start(f"{two.replace('pwm1', 'pwm2')}:200:75")
+    assert found == ["/sys/devices/platform/it87.2624", two.replace("pwm1", "pwm2")]
+    # The way back to the variables keeps the places too, when no start had them in force yet.
+    await supervisor.apply(from_dict({**CONFIG, "interval_s": 30}))
+    supervisor.store.places.unlink()
+    await supervisor.reset()
+    assert supervisor.store.places.exists() and supervisor.source == "environment"
     await supervisor.stop()
 
 
@@ -2459,6 +2521,27 @@ time.sleep(60)
         assert told[-1] == f"These extra sensors are back, they are measured again: {back}"
     finally:
         await supervisor.stop()
+
+
+async def test_a_way_back_to_the_variables_that_fails_changes_nothing(
+    setup: tuple[Supervisor, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The file was deleted first: what was in force was then neither the file's nor the environment's."""
+    supervisor, _ = setup
+    await supervisor.start()
+    before = supervisor.settings
+
+    async def no_thread(*_: Any) -> Any:
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as failing:
+        failing.setattr(supervisor, "_place", no_thread)
+        with pytest.raises(RuntimeError):
+            await supervisor.reset()
+    assert supervisor.store.path.exists() and (supervisor.settings, supervisor.source) == (before, "file")
+    await supervisor.reset()
+    assert not supervisor.store.path.exists() and (supervisor.settings, supervisor.source) == (Settings(), "environment")
+    await supervisor.stop()
 
 
 async def test_the_revision_counts_the_changes_of_the_settings(setup: tuple[Supervisor, Path]) -> None:

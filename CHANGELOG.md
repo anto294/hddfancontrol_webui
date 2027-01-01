@@ -99,6 +99,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **No urgent alert at a boot for what is only late:** a drive, or the chip of the fans, that
   comes after the web UI has two minutes to do so. The log and the page say at once that it is not
   there, as before.
+- **Fans set with the `PWM` variable are the same fans after a reboot.** The web UI drove whatever
+  was at their path. When the kernel had numbered the chips in another order, that could be an
+  output of another chip, such as the fan of the processor or a pump, and the fan that you meant was
+  not controlled. Fans chosen in the page never had this. From the first start of this release on
+  each one is kept with its chip, and so is a sensor of `HWMONS`: look once at the **Fans** tab, and
+  if the fans that it drives are the wrong ones, write the paths of now in the variable.
 - **Fans on a chip of an I2C bus stay under control at every boot.** Some motherboards, such as
   older ones of Supermicro, have their fan chip there. The kernel counts these buses as their
   drivers are loaded, and can give one another number at the next boot: the fans were missing then,
