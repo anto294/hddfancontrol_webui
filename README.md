@@ -425,6 +425,8 @@ The web UI is two Python processes with aiohttp, the core and the gateway, which
 
 **You cannot log in any more.** Reset the login with a code from the log of the container: see [Two-factor login](#two-factor-login). If the code of your app is refused and the password is right, the clock of the NAS may be wrong: use a recovery code.
 
+**It stays empty inside another page, such as a dashboard of Home Assistant or Organizr.** On purpose: the web UI lets no page show it in a frame, where you could be made to click on its buttons without seeing them. Link to it instead; for its values there are `/metrics` and the API (see [Prometheus and Grafana](#prometheus-and-grafana)).
+
 **It asks for the setup code again after every restart.** `/config` is on a file system without owners (FAT, exFAT, a Windows share), where the web UI cannot keep its credentials: they last until the next start, as the log says. Keep `/config` on ext4, XFS, Btrfs or ZFS, or set `WEBUI_USERNAME` and `WEBUI_PASSWORD`. On a Windows share there is no history either, since SQLite cannot lock its file there.
 
 **A yellow banner names a problem with permissions, devices or programs.** At start the web UI checks what it needs (root, a writable `/config`, the drives in `/dev`, the fan files, the capabilities for SMART and the sensor modules, the programs, the time zone) and says what to do for each one it lacks; the log has the same lines (`startup check:`). Most are fixed by `privileged: true` and the volumes of the example; restart after the fix. **Hide** hides one in that browser while it says the same.
