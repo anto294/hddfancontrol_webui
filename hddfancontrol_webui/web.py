@@ -282,7 +282,7 @@ def _hardware_snapshot(app: web.Application) -> dict[str, Any]:
     """
     hardware = app[HARDWARE]
     report: SensorReport = app[STATE]["sensors"]
-    chips = without_driver(report.chips, hardware.hwmon_chips)
+    chips = without_driver(report.chips, hardware)
     return {**hardware.snapshot(), "no_driver": [chip.title for chip in chips]}
 
 
@@ -705,7 +705,7 @@ async def _codes_now(app: web.Application) -> list[str]:
         "banner.environment_error": "environment" in status["settings_unusable"],
         "banner.module_failed": sensors.failed,
         "banner.no_pwm": sensors.state == "done" and not outputs,
-        "fans.no_driver": await asyncio.to_thread(without_driver, sensors.chips, hardware.hwmon_chips),
+        "fans.no_driver": await asyncio.to_thread(without_driver, sensors.chips, hardware),
         "banner.read_only": status["read_only"],
         "banner.missing_pwms": status["missing_pwms"],
         "banner.failsafe": fans["auto"]["failsafe"],

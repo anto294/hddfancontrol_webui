@@ -32,6 +32,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   does for the NCT6686D of MSI and ASRock, for three chips of Fintek, and for the ITE IT8613E of
   small NAS such as the UGREEN DXP4800 and the TerraMaster F4-424 Pro, which Linux drives since
   version 7.4.
+- **The page says why a NAS with an embedded controller shows no fan.** On many QNAP NAS, on the
+  Minisforum N5 and on the ZimaCube the fans belong to an ITE IT8528, IT5571 or IT5570, which no
+  driver of the Linux kernel reads, and the web UI only said that it found no fan output. Now the
+  **Fans** tab names the controller, and the README has the drivers that others have written for
+  these machines.
 - **A SAS drive with errors is no longer said to be OK.** The web UI went by the verdict of the drive
   alone, which comes late or never: one with hundreds of defects, or with data that it could not
   read, was OK, and a self-test that had failed was told nowhere. Now it gives the same warnings and

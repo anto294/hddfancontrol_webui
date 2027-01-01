@@ -69,6 +69,10 @@ _NEWER_CHIPS = (
     (0xFFFF, 0x1502, "Fintek F81966", "f71882fg"),
     (0xFFFF, 0x1806, "Fintek F81968", "f71882fg"),
 )
+# Embedded controllers that sensors-detect does not know either. On some NAS and mini PCs one drives the fans in the place of
+# a fan chip, in a way of that machine alone (Minisforum N5, ZimaCube, QNAP): no driver of Linux reads them, and those from
+# outside the kernel have names of their own.
+_CONTROLLERS = {0x5570: "ITE IT5570", 0x5571: "ITE IT5571", 0x8528: "ITE IT8528"}
 
 # The maker of the motherboards whose second Super I/O chip sensors-detect can block (docs/decisions.md).
 GIGABYTE = "Gigabyte Technology Co., Ltd."
@@ -108,8 +112,8 @@ class DetectedChip:
     """A chip that sensors-detect found at an ISA address, or one that is not in its table (chip_id).
 
     Of the latter only its ID and family are known, and its name when it is
-    one of _NEWER_CHIPS. driver is the one that sensors-detect names, or
-    that _try_drivers found out.
+    one of _NEWER_CHIPS or _CONTROLLERS. driver is the one that
+    sensors-detect names, or that _try_drivers found out.
     """
 
     name: str = ""
@@ -210,7 +214,9 @@ def detected_chips(output: str) -> list[DetectedChip]:
             family = match.group(1)
         elif match := _UNKNOWN.fullmatch(line):
             number = int(match.group(1), 16)
-            name = next((name for bits, known, name, _ in _NEWER_CHIPS if number & bits == known), "")
+            name = _CONTROLLERS.get(number) or next(
+                (name for bits, known, name, _ in _NEWER_CHIPS if number & bits == known), ""
+            )
             chips.append(DetectedChip(name=name, driver=NO_DRIVER if name else "", chip_id=number, family=family))
         elif match := _GUESS.fullmatch(line):
             if chips and chips[-1].chip_id is not None:
@@ -241,8 +247,11 @@ def may_read(chip: DetectedChip) -> str:
     """The driver that may read a chip which sensors-detect has none for, "" when there is none to try.
 
     For every ITE chip it is it87, which learns new ones in many releases of
-    Linux; the one from outside the kernel knows more of them.
+    Linux; the one from outside the kernel knows more of them. Not for their
+    embedded controllers.
     """
+    if chip.chip_id in _CONTROLLERS:
+        return ""
     if chip.family == FAMILY_ITE or chip.name.startswith(f"{FAMILY_ITE} "):
         return MODULE_IT87
     return next((driver for _, _, name, driver in _NEWER_CHIPS if name == chip.name), "")
@@ -251,19 +260,20 @@ def may_read(chip: DetectedChip) -> str:
 # ---------------------------
 #   without_driver
 # ---------------------------
-def without_driver(chips: Iterable[DetectedChip], hwmon_chips: Callable[[], list[tuple[str, str]]]) -> list[DetectedChip]:
-    """The fan chips among these that no driver of this kernel reads.
+def without_driver(chips: Iterable[DetectedChip], host: Hardware) -> list[DetectedChip]:
+    """The fan chips among these that no driver of this kernel reads. Blocking.
 
     sensors-detect says "to-be-written" whatever the kernel: a newer one, or a
     driver from elsewhere, may read the chip all the same. So a chip counts
-    only when nothing in hwmon (hwmon_chips: Hardware.hwmon_chips, asked only
-    when there is a chip in doubt) stands for it: no device at its address,
-    or, for a chip sensors-detect does not know, no hwmon name with its ID
-    (ITE, whose names follow the ID) or no device of its driver
-    (_NEWER_CHIPS). Nothing is said of the others that it does not know,
-    since the kernel may read them. "IPMI BMC KCS" is the way to a server's
-    BMC, not a chip. FIRST_CHIP is read when hwmon has any ITE chip that is
-    not a second one.
+    only when nothing in hwmon (asked only when there is a chip in doubt)
+    stands for it: no device at its address, or, for a chip sensors-detect
+    does not know, no hwmon name with its ID (ITE, whose names follow the ID)
+    or no device of its driver (_NEWER_CHIPS). Nobody can tell which driver
+    from outside the kernel reads one of _CONTROLLERS: it counts while the
+    host has no fan output at all. Nothing is said of the others that
+    sensors-detect does not know, since the kernel may read them. "IPMI BMC
+    KCS" is the way to a server's BMC, not a chip. FIRST_CHIP is read when
+    hwmon has any ITE chip that is not a second one.
     """
     doubtful = [
         chip
@@ -273,7 +283,7 @@ def without_driver(chips: Iterable[DetectedChip], hwmon_chips: Callable[[], list
     ]
     if not doubtful:
         return []
-    hwmon = hwmon_chips()
+    hwmon = host.hwmon_chips()
     names = _ite_chips(hwmon)
     devices = [match for _, device in hwmon if (match := _DEVICE.fullmatch(device))]
     addresses = {int(match.group(2)) for match in devices}
@@ -286,6 +296,8 @@ def without_driver(chips: Iterable[DetectedChip], hwmon_chips: Callable[[], list
             return bool(names - SECOND_CHIPS)
         if chip.chip_id is None:
             return False
+        if chip.chip_id in _CONTROLLERS:
+            return bool(host.pwm_paths())
         if chip.family == FAMILY_ITE:
             return _ITE_NAMES.get(chip.chip_id, f"it{chip.chip_id:04x}") in names
         return may_read(chip) in {match.group(1) for match in devices}
@@ -444,7 +456,7 @@ async def _try_drivers(report: SensorReport, log: Log, modprobe: str, sys_root: 
     banner would ask for good to load a module that does not help. BUSY is
     another matter: it87 has found its chip, and ACPI keeps it.
     """
-    lost = await asyncio.to_thread(without_driver, report.chips, Hardware(sys_root=sys_root).hwmon_chips)
+    lost = await asyncio.to_thread(without_driver, report.chips, Hardware(sys_root=sys_root))
     done = {"", *looked, *(result.module for result in report.modules)}
     for driver in dict.fromkeys(map(may_read, lost)):
         if driver in done:
@@ -485,8 +497,7 @@ async def scan_sensor_modules(
         await _detect(report, log, sensors_detect, modprobe, sys_root)
         await _try_drivers(report, log, modprobe, sys_root, looked)
     # After the modules: one of them may read a chip that sensors-detect knows no driver for.
-    hardware = Hardware(sys_root=sys_root)
-    for chip in await asyncio.to_thread(without_driver, report.chips, hardware.hwmon_chips):
+    for chip in await asyncio.to_thread(without_driver, report.chips, Hardware(sys_root=sys_root)):
         log(
             f"This kernel has no driver for the fan chip {chip.title}: the fans on its connectors cannot be seen or controlled (HFC-114)"
         )

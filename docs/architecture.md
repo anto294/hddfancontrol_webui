@@ -251,9 +251,11 @@ cancelled at the stop; `checks` in the status is empty until they end.
    `without_driver` tells which of them no driver of this kernel reads, by what is in
    hwmon now: a chip whose driver is `to-be-written` when no hwmon device is at its
    address (`it87.2624` is 0xa40), an unknown ITE chip when no hwmon chip has the name of
-   its ID (`it8688`), one of `_NEWER_CHIPS` when its driver has no device. For these the
-   scan loads the driver that may know them (`_try_drivers`): `it87` for an ITE chip, the
-   one of `_NEWER_CHIPS` for the others. Those that are left the scan logs once;
+   its ID (`it8688`), one of `_NEWER_CHIPS` when its driver has no device, an embedded
+   controller of `_CONTROLLERS` (IT5570, IT5571, IT8528) while the host has no fan output.
+   For these, but the controllers, the scan loads the driver that may know them
+   (`_try_drivers`): `it87` for an ITE chip, the one of `_NEWER_CHIPS` for the others.
+   Those that are left the scan logs once;
    `GET /api/hardware` gives them as `no_driver`, looked at again for every snapshot, for
    the note of the Fans tab.
 3. `Supervisor.start`: hddfancontrol, hd-idle, the fan controller. The page answers since

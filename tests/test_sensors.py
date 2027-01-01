@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import types
 from pathlib import Path
 
 import pytest
@@ -129,7 +130,8 @@ def known_chip(name: str, address: int, driver: str = "to-be-written") -> str:
 # ---------------------------
 def titles(output: str, hwmon: list[tuple[str, str]]) -> list[str]:
     """The chips of this output that the page names, with these hwmon chips on the host."""
-    return [chip.title for chip in without_driver(detected_chips(output), lambda: hwmon)]
+    host = types.SimpleNamespace(hwmon_chips=lambda: hwmon)
+    return [chip.title for chip in without_driver(detected_chips(output), host)]  # type: ignore[arg-type]  # all that it asks
 
 
 def test_chip_modules() -> None:
@@ -209,15 +211,12 @@ def test_the_likely_address_of_an_unknown_chip_counts() -> None:
 def test_what_is_no_missing_driver() -> None:
     """The kernel may read an unknown chip of another family, and a BMC interface is no fan chip: never named."""
 
-    def never() -> list[tuple[str, str]]:
-        raise AssertionError("no chip in doubt: /sys is not read")
-
     nuvoton = unknown_chip("d902", WINBOND, "290")
     bmc = "Driver `to-be-written':\n  * ISA bus, address 0xca0\n    Chip `IPMI BMC KCS' (confidence: 4)\n"
     smsc = "Trying family `SMSC'...          Yes\nFound unknown non-standard chip with ID 0x28\n"
     known = "Driver `nct6775':\n  * ISA bus, address 0x290\n    Chip `Nuvoton NCT6798D Super IO Sensors' (confidence: 9)\n"
     for output in (nuvoton, bmc, smsc, known, ""):
-        assert without_driver(detected_chips(output), never) == []
+        assert without_driver(detected_chips(output), None) == []  # type: ignore[arg-type]  # no chip in doubt: no /sys
     # The support request has them all.
     report = SensorReport(state="done", chips=detected_chips(nuvoton + bmc + smsc + known + X470_OUTPUT))
     assert report.describe_chips().splitlines() == [
@@ -320,7 +319,7 @@ async def scan_board(
     lines: list[str] = []
     detect, modprobe = make_script("sensors-detect", f"print({output!r})"), make_script("modprobe", body)
     report = await scan_sensor_modules(lines.append, detect, modprobe, fake_sys)
-    chips = without_driver(report.chips, sensors.Hardware(sys_root=fake_sys).hwmon_chips)
+    chips = without_driver(report.chips, sensors.Hardware(sys_root=fake_sys))
     return report, lines, [chip.title for chip in chips]
 
 
@@ -388,6 +387,18 @@ async def test_a_driver_that_cannot_look(
     assert report.chips[0].driver == (driver if failed else "to-be-written")
 
 
+@pytest.mark.parametrize("number", ["5570", "5571", "8528"])
+async def test_the_controller_that_drives_the_fans_of_a_nas(fake_sys: Path, make_script: ScriptMaker, number: str) -> None:
+    """Minisforum N5, ZimaCube, QNAP: no driver of Linux to try, and one from outside the kernel has a name of its own."""
+    output = unknown_chip(number, "National Semiconductor/ITE")
+    # With any fan output on the host, that driver may be there, or another chip may have the fans: nothing is said.
+    assert without_driver(detected_chips(output), sensors.Hardware(sys_root=fake_sys)) == []
+    report, lines, notes = await scan_board(fake_sys, make_script, output, "it87", ("any", "it87.656"))
+    assert report.failed == [] and len(report.modules) == 1 and notes == [f"ITE IT{number}"]
+    assert lines[-1].startswith(f"This kernel has no driver for the fan chip ITE IT{number}: ")
+    assert report.describe_chips() == f"ITE IT{number} (ID 0x{number}): driver to-be-written"
+
+
 async def test_a_driver_that_sensors_detect_names_is_not_tried_again(fake_sys: Path, make_script: ScriptMaker) -> None:
     """It has looked at both chips of the board when it was loaded for the other one (issue 21)."""
     report, lines, notes = await scan_board(fake_sys, make_script, X470_OUTPUT, "it87", ("it8792", "it87.2656"))
@@ -432,7 +443,7 @@ class Motherboard:
 
     def notes(self, report: SensorReport) -> list[str]:
         """What the Fans tab names."""
-        return [chip.title for chip in without_driver(report.chips, sensors.Hardware(sys_root=self.sys_root).hwmon_chips)]
+        return [chip.title for chip in without_driver(report.chips, sensors.Hardware(sys_root=self.sys_root))]
 
 
 @pytest.mark.parametrize(

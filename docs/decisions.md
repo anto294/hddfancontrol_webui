@@ -864,6 +864,20 @@ the host when the container cannot; to wait for a newer sensors-detect, whose de
 version has the NCT6799D since April 2026, but not the others. Tried with the real modprobe on a
 VM, which has none of these chips, never with one of them. (2027-01-01)
 
+**The embedded controller of a NAS is named, as long as the host shows no fan output.**
+(`_CONTROLLERS` in `sensors.py`.) On many QNAP NAS (ITE IT8528), on the Minisforum N5 (IT5571), on
+the ZimaCube and on some mini PCs (IT5570) no fan chip drives the fans but a small computer with a
+program of the maker. sensors-detect says `Found unknown chip with ID 0x5571`, and the page said
+that there was no fan output, maybe for a module that was not loaded. No driver of Linux reads these
+controllers, and none will read them all, since each maker keeps other things at other places: the
+drivers that people write refuse, or should, every machine but one. So `it87` is not tried, and the
+README names those drivers. Once one is loaded nothing tells that it reads the controller, since its
+hwmon name is its own: so the note is there only while the host has no fan output at all. A board
+with a fan chip too, as the UGREEN iDX6011 (IT8622E and IT5571), says nothing of its controller.
+Their code takes the fans and gives them back as ours asks (1 in `pwmN_enable` for manual, 2 for
+automatic): read, never tried. Rejected: every ID that looks like one of these, mostly of
+laptops, whose fans nobody would drive from here. (2027-01-01)
+
 **On a Gigabyte motherboard the driver `it87` looks for the fan chips, not sensors-detect.**
 Is it safe to run `sensors-detect --auto` at every start there? No. Many of these
 motherboards have a second Super I/O chip at 0x4e (IT8790E, IT8792E or IT8795E, IT87952E),
