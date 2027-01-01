@@ -457,7 +457,32 @@ class Monitor:
         for device in set(self._smart_unsaved) - set(settings.monitor_drives):
             self._smart_unsaved.pop(device, None)
         self.history.purge(settings.history_days)
+        self._take_over(settings.monitor_drives)
         self.history.forget_smart(set(settings.monitor_drives) | set(self.history.archived()))
+
+    def _take_over(self, devices: Iterable[str]) -> None:
+        """Give these monitored drives the SMART data that is kept under another name of theirs, if it is nobody's now. Blocking.
+
+        Another stable name was chosen for a drive in Settings, or the guided
+        setup gave one to /dev/sda: the next forget_smart would delete its
+        data and its trend, as those of a drive that nobody monitors.
+        /dev/sda may have been another drive when that data was read: it
+        counts only when its serial number is part of a name of this one.
+        """
+        serials = {device: str(data.get("serial") or "") for device, data in self.history.smart().items()}
+        loose = set(serials) - {*self._settings().monitor_drives, *self.history.archived()}
+        drives = self.hardware.drives(full=False) if loose else []
+        for device in devices:
+            drive = next((d for d in drives if device in d.ids or device == f"/dev/{d.name}"), None)
+            ids = [] if drive is None else drive.ids
+            for old in sorted(loose):
+                serial, known = serials[old], serials.get(device)
+                if serial and known and serial != known:
+                    continue  # a drive that was there before, in the same enclosure
+                same = drive is not None and old == f"/dev/{drive.name}" and serial and any(serial in one for one in ids)
+                if same or old in ids or device in self.history.drive_ids(old):
+                    self.history.rename_smart(old, device)
+                    loose.remove(old)
 
     def remember_ids(self) -> None:
         """Keep in history.db the /dev/disk/by-id names of each monitored drive that is here, when they changed. Blocking.
@@ -1032,13 +1057,18 @@ class Monitor:
         """Read the monitored drives that have no SMART data at all, once each: whoever has just added one looks for it.
 
         Until the next run of smart_schedule, maybe hours later, it was not
-        even in the Drives tab.
+        even in the Drives tab. One that is only under another name now gets
+        what it had under the old one (_take_over).
         """
         monitored = self._settings().monitor_drives
         self._introduced.intersection_update(monitored)  # taken out and added again: once more
         known = await asyncio.to_thread(self.smart)
         new = [device for device in monitored if device not in known and device not in self._introduced]
         if new:
+            try:
+                await asyncio.to_thread(self._take_over, new)
+            except sqlite3.Error as err:  # tidy() tries again before it deletes anything
+                self._failed("finding the SMART data of a drive under its other names", err)
             async with self._smart_lock:
                 await self._read_drives(new, time.time())
             self._introduced.update(new)

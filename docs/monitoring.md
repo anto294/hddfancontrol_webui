@@ -148,6 +148,11 @@ drive: `forget_smart` (neither monitored nor archived) and `forget_drive`. It is
 drive, and not of its name: with another serial number (`smart_serial:` in `meta`) it begins
 again, since `/dev/sda`, which only the environment can name, may be another drive after a
 boot, and the counters of two drives one after the other look like those of one that fails.
+And it goes with the drive to another name of its own: with another stable name chosen in the
+Settings tab, or the one that the guided setup gives to `/dev/sda`, `Monitor._take_over` finds
+the data under the old name (among the by-id names of the drive; that of `/dev/sda` only if its
+serial number is part of one of them) and `rename_smart` moves it, at the next look at the new
+drives, and in any case before `forget_smart` deletes anything.
 `GET /api/smart/history?device=` gives it to the **Trend** section of the card's
 details, which draws the counters that were ever above 0 and the wear with the chart
 of the History tab.

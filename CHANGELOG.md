@@ -75,6 +75,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   say where it was.
 - On a phone the titles of the table with the start and stop of the fans broke in the middle of a
   word, as **Anlau-f** in German, and in Arabic the **Security** tab was wider than the screen.
+- **A drive keeps its SMART data and its trend when you choose another stable name for it** in
+  **Settings**. An hour later they were deleted, as those of a drive that is no longer monitored.
 - **The bay of a drive that is gone shows the name that you gave it**, so that you know which one to
   pull. It showed its path, such as `wwn-0x5000c500…`.
 - **A drive that you tick for the fans in Settings is monitored too**, as in the guided setup, unless

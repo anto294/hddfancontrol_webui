@@ -106,6 +106,7 @@ WRITES = (
     "save_smart",
     "record_smart",
     "forget_smart",
+    "rename_smart",
     "remember_ids",
     "save_note",
     "delete_notes",

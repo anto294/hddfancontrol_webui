@@ -1671,6 +1671,89 @@ def test_tidy_keeps_the_names_of_the_drives(tmp_path: Path, fake_sys: Path, fake
     monitor.history.close()
 
 
+WWN = "/dev/disk/by-id/wwn-0x5000c500e0000001"
+
+
+@pytest.mark.parametrize(
+    ("old", "serial", "new", "kept"),
+    [
+        (DRIVE, "ZW627CWW", WWN, True),  # another stable name of it, chosen in Settings
+        ("/dev/sda", "ZW627CWW", DRIVE, True),  # from a variable, and then the guided setup gave it a stable one
+        ("/dev/sda", "X1Y2", DRIVE, False),  # /dev/sda was another drive when it was read
+        ("/dev/sda", "", DRIVE, False),  # nor can anybody tell
+        ("/dev/sda", "ZW627CWW", "/dev/disk/by-id/nvme-Samsung_980_S64", False),  # another drive is monitored now
+    ],
+)
+async def test_a_drive_keeps_its_smart_data_under_another_name(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, old: str, serial: str, new: str, kept: bool
+) -> None:
+    """Without this, the data and its trend were deleted within the hour, as those of a drive that nobody monitors."""
+    monitored: dict[str, tuple[str, ...]] = {"now": (old,)}
+    read: list[str] = []
+
+    async def reader(device: str) -> dict[str, Any]:
+        read.append(device)
+        return {"status": "standby"}  # it sleeps: a reading gives nothing now
+
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, Settings(), reader)
+    monitor._settings = lambda: Settings(monitor_drives=monitored["now"])
+    day = int(time.time()) - 86400
+    for history_device in (old, "/dev/disk/by-id/ata-ARCHIVED"):
+        monitor._save_smart(history_device, {"status": "ok", "serial": serial}, day, {"pending_sectors": 3.0})
+    monitor.history.archive("/dev/disk/by-id/ata-ARCHIVED")
+    monitored["now"] = (new,)
+    await monitor.read_new_drives()
+    monitor.tidy()
+    trend = {"pending_sectors": [[day, 3.0]]}
+    assert read == [new] and monitor.history.smart_history(new) == (trend if kept else {})
+    assert set(monitor.history.smart()) == {new, "/dev/disk/by-id/ata-ARCHIVED"}
+    assert monitor.smart()[new].get("asleep") is (True if kept else None)
+    monitor.history.close()
+
+
+def test_a_drive_that_is_gone_keeps_its_smart_data_under_another_name(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """/dev no longer says which names it had: those kept while it was there do."""
+    monitored = {"now": DRIVE}
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, Settings())
+    monitor._settings = lambda: Settings(monitor_drives=(monitored["now"],))
+    monitor._save_smart(DRIVE, {"status": "failing"}, int(time.time()), {"pending_sectors": 3.0})
+    monitor.tidy()
+    for link in (fake_dev / "disk/by-id").glob("*"):
+        if link.readlink().name.startswith("sda"):
+            link.unlink()
+    monitored["now"] = WWN
+    monitor.tidy()
+    assert list(monitor.history.smart()) == [WWN] and monitor.history.smart_history(WWN)
+    monitor.history.close()
+
+
+async def test_the_data_of_another_drive_is_not_taken_over(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Two drives in the same enclosure one after the other have its name: the serial number tells them apart. A full disk waits."""
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, Settings(monitor_drives=(WWN,)))
+    for device, serial in ((DRIVE, "OLD"), (WWN, "NEW")):
+        monitor._save_smart(device, {"status": "ok", "serial": serial}, int(time.time()), {"pending_sectors": 3.0})
+    monitor._take_over([WWN])
+    assert monitor.history.smart()[WWN]["serial"] == "NEW" and DRIVE in monitor.history.smart()
+
+    def full(old: str, new: str) -> None:
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monitor.history.forget_smart({DRIVE})
+    rename, monitor.history.rename_smart = monitor.history.rename_smart, full  # type: ignore[method-assign]
+    await monitor.read_new_drives()
+    assert "under its other names" in caplog.text
+    monitor.history.forget_smart({DRIVE})
+    with pytest.raises(sqlite3.OperationalError):
+        monitor.tidy()
+    assert DRIVE in monitor.history.smart()  # not deleted before it could be given to the other name
+    monitor.history.rename_smart = rename  # type: ignore[method-assign]
+    monitor.tidy()
+    assert monitor.history.smart()[WWN]["serial"] == "OLD" and DRIVE not in monitor.history.smart()
+    monitor.history.close()
+
+
 def test_tidy_deletes_nothing_while_the_saved_settings_are_broken(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     """With settings.json broken, the environment stands in: tidy keeps every sample and SMART reading, and says so once."""
     lines: list[str] = []

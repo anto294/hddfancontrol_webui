@@ -1066,6 +1066,14 @@ keeps the by-id names only. Why: the environment that stands in for a broken fil
 monitor other drives and keep fewer days; a mistake in a file can be fixed, but the
 SMART trend of a drive deleted in the meantime cannot come back. (2026-11-22)
 
+**SMART data follows a drive to another name of its own.** It is kept under the name that the
+settings have, and a drive has several: with another one chosen in the **Settings** tab the data
+of the old name was that of a drive that nobody monitors, and went at the next hour, with months
+of trend that cannot be read again. So the data is looked for under every by-id name of the drive
+before anything is deleted (`Monitor._take_over`). Rejected: to keep it under one name for good,
+`wwn-` first, as the temperatures are. The settings, the alerts and the archive all go by the
+name of the settings, and what is stored now would have to be moved all the same. (2027-01-01)
+
 **A change of the monitored drives is refused while `settings.json` is broken.**
 `Supervisor.set_monitor_drives` raises `SettingsBroken` and the API answers 409
 `settings_broken`. Why: the settings in force are then the environment's; saving them

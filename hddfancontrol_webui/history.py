@@ -638,6 +638,20 @@ class History:
         return len(gone)
 
     @_on_disk()
+    def rename_smart(self, old: str, new: str) -> None:
+        """Give what is kept of a drive under one of its names (SMART data, trend, self-test times) to another name of it.
+
+        What the new name has already, of a reading since, stays. The last
+        SMART data goes last: should the disk refuse something, it is still
+        under the old name, and all of this can be done again.
+        """
+        keys = [(pattern.format(new), pattern.format(old)) for pattern in DRIVE_META_KEYS]
+        self._db.executemany("UPDATE OR IGNORE meta SET key = ? WHERE key = ?", keys)
+        self._db.executemany("DELETE FROM meta WHERE key = ?", [(key,) for _, key in keys])
+        self._db.execute("UPDATE OR IGNORE smart_history SET device = ? WHERE device = ?", (new, old))
+        self._db.execute("UPDATE OR IGNORE smart SET device = ? WHERE device = ?", (new, old))
+
+    @_on_disk()
     def record_smart(self, device: str, values: dict[str, float], ts: int | None = None, serial: str = "") -> None:
         """Keep the SMART counters of a reading in the trend: one reading per drive per UTC day, the newest.
 
