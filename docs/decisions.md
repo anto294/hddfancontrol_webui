@@ -626,6 +626,24 @@ hd-idle stopped gives an I/O error, and one with `allow_restart` is read. A driv
 refuses the standby, as `scsi_debug` does, goes on spinning, and hd-idle says so in the
 log. The standby itself was not tried, nor any real SAS drive. (2026-12-26)
 
+**Only drives are listed, and the guided setup does not tick those on USB.** `Hardware.drives`
+goes by the name of the kernel (`sda`, `nvme0n1`). Why: udev gives a name in `/dev/disk/by-id` to
+arrays (`md0`), to LVM and encrypted volumes (`dm-0`) and to optical drives (`sr0`) too. All of
+them were listed, and the guided setup ticked each one that the kernel calls rotational: the
+volumes of Proxmox VE on a hard drive, an array of OpenMediaVault, a DVD drive, and the memory
+stick that Unraid starts from, since a stick on USB is rotational for the kernel. None of them has a
+temperature. hddfancontrol ends at the first drive without one, so whoever went through the
+guided setup without a second look had every fan at full speed. A stick cannot be told from a
+hard drive in an enclosure, which may give its temperature: both are listed, and the user ticks
+what is right. Rejected: to ask each drive for its temperature in that step, as `answers.py`
+does: with many drives it takes a minute, and a drive that sleeps does not say whether it has
+one; to go by what `smartctl` says, which is another program than the one that measures. A drive
+under multipath has only names that lead to its `dm-` device, which hddfancontrol never could
+read: it is no longer listed either. The name of the LVM volume on a whole drive
+(`lvm-pv-uuid-…`) comes last among those of the drive, since it goes with the volume. Tried with
+the real programs on Linux 7.3, with a volume on a drive of `scsi_debug` and a memory stick made
+of the kernel's USB gadget. (2027-01-01)
+
 **`auto` is a command type of its own, and `ata` stays the usual one.** Why `auto`: a SAS
 drive knows no ATA command, so with `ata` it never slept, and the guided setup did not say
 so. One command for all of the drives is no answer where there are SATA drives too: behind a

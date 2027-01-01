@@ -246,7 +246,8 @@ no drive and no fan, until it is closed once (`localStorage` `setupSkipped`). It
 a settings document from the answers and saves it through `PUT /api/settings`, like the
 Settings tab. The settings it does not ask about stay, except the ones the server would
 refuse with the answers: the limits of drives not chosen, and a target over the maximum,
-which goes 5 °C under it.
+which goes 5 °C under it. To begin with the hard drives are ticked, but not those on USB
+(`wizardTicks`): a memory stick, which is a hard drive for the kernel, gives no temperature.
 
 Names (`labels.json`) and the bay map (`bays.json`) are saved on their own endpoints and
 never restart fan control. A name is saved as soon as it is typed, in the Settings form too,

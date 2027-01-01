@@ -37,6 +37,12 @@ function wizardDriveId(drive) {
   return drive.ids[0];
 }
 
+// The drives that are ticked to begin with: the hard ones, but on USB. The kernel takes every memory stick there for a
+// hard drive, such as the one that Unraid starts from, and hddfancontrol ends at a drive that gives no temperature.
+function wizardTicks(drive) {
+  return drive.rotational !== false && drive.bus !== "usb";
+}
+
 // First start: nothing chosen yet and nothing saved from the web UI.
 function wizardWanted() {
   if (!state.settings || state.settingsSource !== "environment") return false;
@@ -50,7 +56,7 @@ function wizardWanted() {
 
 function openWizard() {
   wizard.step = 0;
-  wizard.drives = new Set(state.hardware.drives.filter((d) => d.rotational !== false).map(wizardDriveId));
+  wizard.drives = new Set(state.hardware.drives.filter(wizardTicks).map(wizardDriveId));
   wizard.pwms = new Set();
   wizard.measured = {};
   showTab("setup");
@@ -142,7 +148,7 @@ function stepDrives(body) {
   for (const drive of state.hardware.drives) {
     const id = wizardDriveId(drive);
     const label = driveLabelById(id);
-    const kind = drive.rotational === false ? t("wizard.ssd") : t("wizard.hdd");
+    const kind = drive.bus === "usb" ? "USB" : drive.rotational === false ? t("wizard.ssd") : t("wizard.hdd");
     const box = el("input", { type: "checkbox", checked: wizard.drives.has(id) });
     box.addEventListener("change", () => {
       if (box.checked) wizard.drives.add(id);

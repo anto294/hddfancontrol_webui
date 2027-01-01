@@ -19,7 +19,7 @@ import pytest
 
 from hddfancontrol_webui import monitor as monitor_module
 from hddfancontrol_webui.alerts import Alerts
-from hddfancontrol_webui.hardware import Hardware
+from hddfancontrol_webui.hardware import Drive, Hardware
 from hddfancontrol_webui.history import History
 from hddfancontrol_webui.monitor import LATE_SECONDS, Monitor
 from hddfancontrol_webui.settings import Settings, from_dict
@@ -992,6 +992,13 @@ async def test_what_has_run_is_known_without_a_thread_to_save_it(
     monitor.tidy()
     assert monitor._runs_unsaved == {} and monitor.history.get_meta(f"selftest_long_started_{DRIVE}") == str(time.time())
     monitor.history.close()
+
+
+def test_the_history_keeps_a_drive_under_a_name_of_its_own() -> None:
+    """Not that of the LVM volume on it, which is the first in order and goes with the volume."""
+    lvm, own = "/dev/disk/by-id/lvm-pv-uuid-3Hq0aB", "/dev/disk/by-id/nvme-Samsung_980_S64"
+    assert Monitor._stable_name(Drive("nvme0n1", ids=[own, lvm])) == own
+    assert Monitor._stable_name(Drive("nvme0n1", ids=[lvm])) == lvm
 
 
 async def test_nobody_is_called_for_what_is_only_late_at_a_start(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:

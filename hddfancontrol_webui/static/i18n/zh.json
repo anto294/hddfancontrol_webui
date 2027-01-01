@@ -382,7 +382,7 @@
   "wizard.read_only": "容器无法写入风扇设置（/sys 为只读），因为它未以特权模式运行。请在应用的 YAML 中设置 privileged: true，重新部署后再回到这里。",
   "wizard.no_pwm": "未找到任何风扇输出，可能缺少传感器芯片的内核模块：请查看上方的提示，加载模块后再重新打开设置向导。",
   "wizard.drives_title": "哪些硬盘需要散热？",
-  "wizard.drives_text": "风扇转速由这些硬盘的温度决定，以最热的那块为准。机械硬盘已默认勾选；SSD 和 NVMe 硬盘通常不需要。",
+  "wizard.drives_text": "风扇转速由这些硬盘的温度决定，以最热的那块为准。机械硬盘已默认勾选，但 USB 硬盘除外，因为它们常常读不到温度；SSD 和 NVMe 硬盘通常不需要。",
   "wizard.drives_hint": "只会读取这些硬盘，并且绝不会为了读取温度而唤醒休眠的硬盘。",
   "wizard.no_drives": "未找到硬盘。容器中是否挂载了 /dev？",
   "wizard.hdd": "机械硬盘",

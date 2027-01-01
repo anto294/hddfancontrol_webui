@@ -37,7 +37,7 @@ from .const import AHEAD_MAX_S, PLACE_PERIOD, RECORD_PERIOD
 from .cron import parse
 from .echo import TOLD
 from .fancontrol import NULL_HOLD_INTERVALS, DriveTemps, drive_ceiling
-from .hardware import Drive, Hardware
+from .hardware import LVM_NAME, Drive, Hardware
 from .health import assess
 from .history import DRIVE_META_KEYS, History
 from .settings import Pwm, Settings
@@ -260,8 +260,9 @@ class Monitor:
 
     @staticmethod
     def _stable_name(drive: Drive) -> str:
-        """The by-id path that names a drive: its wwn- one, else the first in order."""
-        return min(drive.ids, key=lambda i: (not os.path.basename(i).startswith("wwn-"), i))
+        """The by-id path that names a drive: its wwn- one, else the first in order; that of an LVM volume only without another."""
+        names = {path: os.path.basename(path) for path in drive.ids}
+        return min(names, key=lambda i: (not names[i].startswith("wwn-"), names[i].startswith(LVM_NAME), i))
 
     def record_once(self) -> int:
         """Take the newest temperatures, if new, and the fan speeds for the history. Return how many values.

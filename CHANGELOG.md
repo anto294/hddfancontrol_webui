@@ -99,6 +99,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **No urgent alert at a boot for what is only late:** a drive, or the chip of the fans, that
   comes after the web UI has two minutes to do so. The log and the page say at once that it is not
   there, as before.
+- **The guided setup ticks only drives that can have a temperature.** The list of the drives had
+  mdadm arrays, LVM and encrypted volumes and optical drives too, and the guided setup ticked them
+  by itself as hard drives, like the memory stick that Unraid starts from. hddfancontrol does not
+  start with one of these: after the last step every fan ran at full speed. Now only drives are
+  listed, here as in **Settings**, and those on USB are ticked only by you. If your fans always run
+  at full speed, look for such a drive in **Settings**.
 - **Two web UIs at the same address, on two ports, no longer log each other out**, such as two NAS
   reached through SSH tunnels at `localhost`. Browsers do not tell the cookies of two ports apart.
 - **The page says when it is the environment variables that have an invalid value.** It said that the

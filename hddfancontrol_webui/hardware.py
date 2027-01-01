@@ -25,6 +25,9 @@ from pathlib import Path
 from typing import Any
 
 _PART = re.compile(r"-part\d+$")
+# A drive, by its kernel name: on SATA, SAS or USB, or NVMe. Whatever else has a name in /dev/disk/by-id is none, and gives
+# hddfancontrol no temperature, so that it ends: an array (md0), an LVM or encrypted volume (dm-0), an optical drive (sr0).
+_DRIVE = re.compile(r"(?:sd[a-z]+|nvme[0-9]+n[0-9]+)\Z")
 # The size of each raw read of a sysfs file (a sysfs attribute is at most a page).
 READ_BLOCK = 65536
 # What a drive is in /dev. The tests, whose /dev holds plain files, accept those too.
@@ -32,6 +35,8 @@ _IS_DRIVE_NODE = stat.S_ISBLK
 # Several names point at the same drive. These say less than the model and
 # serial names, and only show when a drive has no other one.
 _LOW_PRIORITY = ("wwn-", "nvme-eui.", "nvme-nvme.", "eui.")
+# This one is of the LVM volume on the whole drive, and goes with it: to another drive, or away.
+LVM_NAME = "lvm-pv-uuid-"
 _PWM = re.compile(r"^pwm(\d+)$")
 _TEMP = re.compile(r"^temp(\d+)_input$")
 _HWMON = re.compile(r"^hwmon\d+$")
@@ -218,6 +223,15 @@ def _drive_key(name: str) -> tuple[Any, ...]:
 
 
 # ---------------------------
+#   _by_id_key
+# ---------------------------
+def _by_id_key(path: str) -> tuple[bool, bool, str]:
+    """Sort the by-id names of a drive: the first one is shown, and kept by the settings."""
+    name = os.path.basename(path)
+    return name.startswith(LVM_NAME), name.startswith(_LOW_PRIORITY), path
+
+
+# ---------------------------
 #   stable_chip
 # ---------------------------
 def stable_chip(path: str) -> str:
@@ -300,12 +314,14 @@ class Hardware:
                 kernel_name = entry.resolve().name
             except OSError:
                 continue
+            if not _DRIVE.match(kernel_name):
+                continue
             drive = found.get(kernel_name)
             if drive is None:
                 drive = found[kernel_name] = self._drive(kernel_name) if full else self._drive_name(kernel_name)
             drive.ids.append(f"/dev/disk/by-id/{entry.name}")
         for drive in found.values():
-            drive.ids.sort(key=lambda p: (Path(p).name.startswith(_LOW_PRIORITY), p))
+            drive.ids.sort(key=_by_id_key)
         return sorted(found.values(), key=lambda d: _drive_key(d.name))
 
     def _drive_name(self, kernel_name: str) -> Drive:

@@ -53,6 +53,37 @@ def test_the_name_with_the_model_comes_first(tmp_path: Path) -> None:
     assert [path.rsplit("/", 1)[-1] for path in drive.ids] == [*names[2:], *names[:2]]
 
 
+def test_what_has_a_name_and_is_no_drive(tmp_path: Path) -> None:
+    """udev names arrays, LVM and encrypted volumes, optical drives and memory cards too: none has a temperature."""
+    by_id = tmp_path / "dev/disk/by-id"
+    by_id.mkdir(parents=True)
+    links = {
+        "md-name-nas:0": "md0",
+        "md-uuid-0123:4567:89ab:cdef": "md127",
+        "dm-name-pve-root": "dm-0",
+        "dm-uuid-CRYPT-LUKS2-0123-luks": "dm-1",
+        "ata-HL-DT-ST_DVDRAM_GU90N": "sr0",
+        "mmc-SC32G_0x12345678": "mmcblk0",
+        "usb-SanDisk_Ultra_Fit_4C53-0:0": "sda",
+        "ata-WDC_WD40EFRX_WD-1": "sdaa",
+        "lvm-pv-uuid-3Hq0aB-cD1e": "sdaa",
+        "wwn-0x50014ee20aaaaaaa": "sdaa",
+        "lvm-pv-uuid-4Ir1bC-dE2f": "nvme1n2",
+        "nvme-Samsung_980_S64": "nvme1n2",
+    }
+    for link, name in links.items():
+        (tmp_path / "dev" / name).touch()
+        (by_id / link).symlink_to(f"../../{name}")
+    for full in (True, False):
+        drives = Hardware(tmp_path / "dev", tmp_path / "sys").drives(full)
+        names = {drive.name: [path.rsplit("/", 1)[-1] for path in drive.ids] for drive in drives}
+        assert names == {
+            "nvme1n2": ["nvme-Samsung_980_S64", "lvm-pv-uuid-4Ir1bC-dE2f"],
+            "sda": ["usb-SanDisk_Ultra_Fit_4C53-0:0"],
+            "sdaa": ["ata-WDC_WD40EFRX_WD-1", "wwn-0x50014ee20aaaaaaa", "lvm-pv-uuid-3Hq0aB-cD1e"],
+        }
+
+
 def test_hwmons(fake_sys: Path, fake_dev: Path) -> None:
     """PWM outputs with their fan speed, temperatures in °C, natural order."""
     hardware = Hardware(fake_dev, fake_sys)

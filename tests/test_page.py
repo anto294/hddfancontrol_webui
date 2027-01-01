@@ -444,6 +444,14 @@ async def test_a_page_that_begins_without_an_answer(windows: Windows) -> None:
 async def test_the_guided_setup_from_its_first_page_to_the_fans(windows: Windows) -> None:
     """It opens by itself on a host that was never set up, asks, and leaves the fans controlled; a fan is heard on the way."""
     await windows.ask("DELETE", "settings")
+    # A memory stick, which the kernel takes for a hard drive, and an array of drives: neither has a temperature.
+    stick = windows.root / "sys/devices/pci0000:00/0000:00:14.0/usb1/1-1/host9/block/sdc"
+    for name, text in {"device/model": "Ultra Fit\n", "queue/rotational": "1\n", "size": "60062500\n"}.items():
+        write(stick / name, text)
+    (windows.root / "sys/class/block/sdc").symlink_to(stick)
+    for link, name in {"usb-SanDisk_Ultra_Fit_4C53-0:0": "sdc", "md-name-nas:0": "md0"}.items():
+        write(windows.root / "dev" / name, "")
+        (windows.root / "dev/disk/by-id" / link).symlink_to(f"../../{name}")
 
     async def press(what: str, tab: str = "setup") -> list[str]:
         """Press a button by its text, in its step; return what the page shows then."""
@@ -456,7 +464,9 @@ async def test_the_guided_setup_from_its_first_page_to_the_fans(windows: Windows
     await windows("open", "one", tab="overview", storage={"setupSkipped": ""})
     assert TEXTS["wizard.welcome_title"] in await windows.shown_by("one")
     seen = await press("wizard.start")
-    assert TEXTS["wizard.drives_title"] in seen and seen.count("[null: true]") == 2  # the hard drives, and not the SSD
+    # The hard drives are ticked, but not the SSD nor the stick; the array is not there.
+    assert TEXTS["wizard.drives_title"] in seen and (seen.count("[null: true]"), seen.count("[null: false]")) == (2, 2)
+    assert any(text.startswith("sdc") and text.endswith("USB") for text in seen) and not any("md0" in text for text in seen)
     seen = await press("wizard.next")
     assert TEXTS["wizard.fans_title"] in seen and "[button, off]" in seen  # no fan was chosen yet
     pwm = windows.root / "sys/class/hwmon/hwmon2/pwm1"
