@@ -351,6 +351,7 @@ def test_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     store.reset()
     assert not store.path.exists() and store.error is None
+    store.reset()  # nothing to delete: no error
 
 
 def test_store_with_invalid_environment(tmp_path: Path) -> None:

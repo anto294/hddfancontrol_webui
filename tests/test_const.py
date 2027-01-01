@@ -17,6 +17,20 @@ def test_version_drops_the_v_of_the_tag(monkeypatch: pytest.MonkeyPatch, value: 
     assert const._version() == expected
 
 
+@pytest.mark.parametrize(("installed", "expected"), [("0.19.1", "0.19.1"), ("0.0.0", "dev"), (None, "dev")])
+def test_version_without_the_image(monkeypatch: pytest.MonkeyPatch, installed: str | None, expected: str) -> None:
+    """On bare metal it is that of the package; one made from the sources, or run from them, has none."""
+
+    def version(name: str) -> str:
+        if installed is None:
+            raise const.metadata.PackageNotFoundError(name)
+        return installed
+
+    monkeypatch.delenv("APP_VERSION", raising=False)
+    monkeypatch.setattr(const.metadata, "version", version)
+    assert const._version() == expected
+
+
 def test_env_flag(caplog: pytest.LogCaptureFixture) -> None:
     """The true words, anything else false, and the default for missing or empty. What is neither is told in the log."""
     env = {"A": " Yes ", "B": "0", "C": "maybe", "D": ""}
