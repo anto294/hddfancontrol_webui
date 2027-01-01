@@ -545,6 +545,20 @@ def test_drivetemp_is_listed_never_read(fake_sys: Path, fake_dev: Path, monkeypa
     assert any(path == f"{fake_sys}/class/hwmon/hwmon2/temp1_input" for path in opened)
 
 
+def test_an_output_that_its_driver_only_shows(fake_sys: Path, fake_dev: Path) -> None:
+    """Nobody may write it, by the mode of its file: what nct6683 does on most motherboards, and sysfs tells root so too."""
+    chip, hardware = fake_sys / "class/hwmon/hwmon2", Hardware(fake_dev, fake_sys)
+    (chip / "pwm1").chmod(0o444)
+    [device] = [device for device in hardware.hwmons() if device.pwms]
+    assert [(pwm.path, pwm.value, pwm.read_only) for pwm in device.pwms] == [
+        ("/sys/class/hwmon/hwmon2/pwm1", 128, True),
+        ("/sys/class/hwmon/hwmon2/pwm2", 255, False),
+    ]
+    assert hardware.pwm_paths() == {"/sys/class/hwmon/hwmon2/pwm1", "/sys/class/hwmon/hwmon2/pwm2"}
+    shown = [hardware.only_shown(f"/sys/class/hwmon/{output}") for output in ("hwmon2/pwm1", "hwmon2/pwm2", "hwmon9/pwm1")]
+    assert shown == [True, False, False]
+
+
 @pytest.mark.parametrize("status", ["suspended", "suspending", "active", "unsupported"])
 def test_a_graphics_card_that_sleeps_is_not_read(
     fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch, status: str

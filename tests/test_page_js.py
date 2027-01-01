@@ -884,23 +884,29 @@ process.stdout.write(JSON.stringify(out));
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_the_fans_tab_names_a_chip_without_driver() -> None:
-    """One note for each fan chip that no driver reads, drawn again only when the chips change."""
-    program = language_source("en") + function_source("fans.js", "renderNoDriver") + """
+    """One note for each fan chip that no driver reads, or whose driver only reads it; drawn again only when the chips change."""
+    program = language_source("en") + function_source("fans.js", "renderFanNotes")
+    program += function_source("app.js", "allPwms") + function_source("app.js", "readOnlyNotes") + """
 let drawn = 0;
 const box = { children: [], replaceChildren(...notes) { drawn += 1; this.children = notes; } };
 const $ = () => box;
 const el = (tag, attrs) => ({ textContent: attrs.text });
 const out = [];
-for (const no_driver of [undefined, [], ["ITE IT8686E"], ["ITE IT8686E"], ["ITE IT8686E", "ITE (ID 0x8695)"], []]) {
-  globalThis.state = { hardware: { no_driver } };
-  renderNoDriver();
+const fan = (number, read_only) => ({ path: `/sys/class/hwmon/hwmon4/pwm${number}`, read_only });
+const msi = { hwmon: "hwmon4", name: "nct6687", pwms: [fan(1, true), fan(2, true)], temps: [] };
+const other = { hwmon: "hwmon2", name: "it8688", pwms: [fan(1, false)], temps: [] };
+const hosts = [[undefined], [[]], [["ITE IT8686E"]], [["ITE IT8686E"]], [["ITE IT8686E", "ITE (ID 0x8695)"]], [[]], [[], [other]], [[], [other, msi]]];
+for (const [no_driver, hwmons = []] of hosts) {
+  globalThis.state = { hardware: { no_driver, hwmons } };
+  renderFanNotes();
   out.push([drawn, box.children.map((note) => note.textContent)]);
 }
 process.stdout.write(JSON.stringify(out));
 """
     shown = run_node(program)
-    assert [drawn for drawn, _ in shown] == [0, 0, 1, 1, 2, 3]
-    assert [len(notes) for _, notes in shown] == [0, 0, 1, 1, 2, 0]
+    assert [drawn for drawn, _ in shown] == [0, 0, 1, 1, 2, 3, 3, 4]
+    assert [len(notes) for _, notes in shown] == [0, 0, 1, 1, 2, 0, 0, 1]
+    assert "for nct6687 shows the fans but cannot set their speed" in shown[7][1][0]
     assert "a fan chip, ITE IT8686E, that this kernel has no driver for" in shown[2][1][0]
     assert "ITE (ID 0x8695)" in shown[4][1][1]
 
@@ -1871,25 +1877,27 @@ process.stdout.write(JSON.stringify(out));
 
 @pytest.mark.skipif(NODE is None, reason="needs node")
 def test_a_slider_is_there_only_while_it_can_be_moved() -> None:
-    """In manual control, and not while the web UI has the fans at full speed for safety; otherwise a bar shows the speed."""
-    names = (("app.js", "setText"), ("fans.js", "renderFansState"), ("fans.js", "showSlider"))
+    """In manual control, but not at full speed for safety, nor for an output only shown; otherwise a bar shows the speed."""
+    names = (("app.js", "setText"), ("app.js", "allPwms"), ("app.js", "pwmChoices"))
+    names += (("fans.js", "renderFansState"), ("fans.js", "showSlider"))
     program = written_source() + "".join(function_source(script, name) for script, name in names) + """
 const range = { disabled: false, hidden: false };
 const bar = { toggleAttribute: (name, on) => { bar[name] = on; } };
-const line = { querySelector: (selector) => (selector === ".bar" ? bar : range) };
+const line = { dataset: { path: "pwm1" }, querySelector: (selector) => (selector === ".bar" ? bar : range) };
 const nodes = {};
 globalThis.$ = (id) => (nodes[id] ||= {});
 globalThis.t = (key) => key;
 globalThis.document = { querySelectorAll: () => [line] };
 globalThis.state = { hardware: { drives: [] } };
-const out = [[false, false], [true, false], [true, true]].map(([manual, safety]) => {
+const out = [[false, false], [true, false], [true, true], [true, false, true]].map(([manual, safety, read_only = false]) => {
+  state.hardware.hwmons = [{ name: "nct6687", pwms: [{ path: "pwm1", read_only }] }];
   state.status = { manual, mode: manual ? "manual" : "running", read_only: false, fans: { safety, safety_reason: "" }, pwm_test: { running: false } };
   renderFansState();
   return [range.disabled, range.hidden, bar.hidden];
 });
 process.stdout.write(JSON.stringify(out));
 """
-    assert run_node(program) == [[True, True, False], [False, False, True], [True, True, False]]
+    assert run_node(program) == [[True, True, False], [False, False, True], [True, True, False], [True, True, False]]
 
 
 @pytest.mark.skipif(NODE is None, reason="needs node")
@@ -1913,6 +1921,7 @@ globalThis.$ = (id) => (nodes[id] ||= {});
 globalThis.putNodes = () => {};
 globalThis.t = globalThis.pwmLabel = (text) => text;
 globalThis.headRow = globalThis.row = () => ({});
+globalThis.pwmChoices = () => [{ path: "pwm1" }];
 const none = { running: false, paths: [], results: {}, current: null, stopped_by: "" };
 const out = [none, { ...none, running: true, paths: ["pwm1"] }, { ...none, paths: ["pwm1"], results: { pwm1: { status: "done", start: 90, stop: 70 } } }].map((test) => {
   globalThis.state = { status: { read_only: false, pwm_test: test } };

@@ -134,12 +134,17 @@ class Cpu:
 # ---------------------------
 @dataclass
 class PwmOutput:
-    """A PWM file of a hwmon device, with the speed of the fan of the same number."""
+    """A PWM file of a hwmon device, with the speed of the fan of the same number.
+
+    read_only: its driver shows the output and takes no value, as nct6683
+    does on most motherboards: nothing here can control that fan.
+    """
 
     path: str
     value: int | None = None
     enable: int | None = None
     rpm: int | None = None
+    read_only: bool = False
 
 
 # ---------------------------
@@ -189,6 +194,22 @@ def _read(path: str | os.PathLike[str]) -> str | None:
         return None
     text = b"".join(chunks).decode("utf-8", errors="replace")
     return text.replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
+# ---------------------------
+#   _only_shown
+# ---------------------------
+def _only_shown(path: str | os.PathLike[str]) -> bool:
+    """Whether nobody may write a sysfs file, by its mode: that is how a driver shows a value that it cannot set.
+
+    sysfs refuses it then to root too, whatever its capabilities (and
+    os.access, which goes by those, says that root may). Where /sys is
+    mounted read only the mode says nothing of it (Hardware.read_only).
+    """
+    try:
+        return not os.stat(path).st_mode & 0o222
+    except OSError:
+        return False
 
 
 # ---------------------------
@@ -441,7 +462,7 @@ class Hardware:
         for name in files:
             if match := _PWM.match(name):
                 number = match.group(1)
-                output = PwmOutput(path=f"{real}/{name}")
+                output = PwmOutput(path=f"{real}/{name}", read_only=_only_shown(f"{directory}/{name}"))
                 if not asleep:
                     output.value = _read_int(f"{directory}/{name}")
                     output.enable = _read_int(f"{directory}/pwm{number}_enable")
@@ -652,6 +673,10 @@ class Hardware:
         except OSError as err:
             return err.strerror or str(err)
         return None
+
+    def only_shown(self, path: str) -> bool:
+        """Whether the driver of a PWM output takes no value for it (PwmOutput.read_only). No for one that is not here."""
+        return _only_shown(self._sys / path.removeprefix("/sys/"))
 
     def writable(self, path: str) -> bool | None:
         """Whether a /sys file can be written by this process: None when it is not here."""

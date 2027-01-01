@@ -279,6 +279,24 @@ function allPwms() {
   return state.hardware.hwmons.flatMap((device) => device.pwms.map((pwm) => ({ ...pwm, chip: device.name || device.hwmon })));
 }
 
+// Those that can be chosen. The driver of some chips only shows its fans (read_only, as nct6683 on most motherboards).
+function pwmChoices() {
+  return allPwms().filter((pwm) => !pwm.read_only);
+}
+
+// One text for each of those chips: why its fans cannot be chosen.
+function readOnlyNotes() {
+  const chips = new Set(allPwms().filter((pwm) => pwm.read_only).map((pwm) => pwm.chip));
+  return [...chips].map((chip) => t("fans.read_only", { chip }));
+}
+
+// Under a list of fans to choose from: why some are not in it, or why it is empty.
+function renderChoiceNotes(id) {
+  const notes = readOnlyNotes();
+  if (!notes.length && !pwmChoices().length) notes.push(t("banner.no_pwm"));
+  putNodes($(id), notes.map((text) => el("p", { class: "muted small", text })));
+}
+
 // Copy a text, that of a node if no other is given, and say so in result. Over plain HTTP the clipboard is not
 // available: what the node shows is selected instead.
 async function copyText(node, result, text = node.innerText) {
@@ -457,7 +475,9 @@ function fillBanners(box, status) {
       ),
     );
   }
-  if (status.mode === "waiting" && state.tab !== "setup") {
+  // With the drives chosen and no fan to choose, there is nothing left to ask for: they are measured all the same.
+  const done = () => state.settings && state.settings.drives.length && !pwmChoices().length;
+  if (status.mode === "waiting" && state.tab !== "setup" && !done()) {
     box.append(banner("info", t("banner.waiting"), el("button", { class: "link", text: t("wizard.open"), onclick: startWizard })));
   }
   if (status.fans.auto.failsafe) box.append(banner("error", t("banner.failsafe")));
@@ -778,7 +798,7 @@ async function pollStatus() {
 // the editor of the bays keep the one they were drawn from, and follow it at the next status.
 function pageBasis() {
   const drives = state.hardware.drives.map((drive) => [drive.name, drive.ids]);
-  const chips = state.hardware.hwmons.map((chip) => [chip.hwmon, chip.name, [...chip.pwms, ...chip.temps].map((part) => part.path)]);
+  const chips = state.hardware.hwmons.map((chip) => [chip.hwmon, chip.name, [...chip.pwms, ...chip.temps].map((part) => [part.path, part.read_only])]);
   return JSON.stringify([state.settingsRevision, state.labels, drives, chips]);
 }
 

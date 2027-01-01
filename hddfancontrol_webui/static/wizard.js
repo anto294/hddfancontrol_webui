@@ -133,8 +133,9 @@ function stepWelcome(body) {
   body.append(list);
   if (state.status && state.status.read_only) {
     body.append(banner("error", t("wizard.read_only")), wizardNav(false));
-  } else if (!allPwms().length) {
-    body.append(banner("warning", t("wizard.no_pwm")), wizardNav(false));
+  } else if (!pwmChoices().length) {
+    const notes = readOnlyNotes();
+    body.append(...(notes.length ? notes : [t("wizard.no_pwm")]).map((text) => banner("warning", text)), wizardNav(false));
   } else {
     body.append(el("p", { class: "muted small", text: t("wizard.welcome_safe") }), wizardNav(true, t("wizard.start")));
   }
@@ -209,7 +210,7 @@ async function identify(path) {
 // fan runs. Only the numbers change: building the step again would throw away a name being typed.
 function updateFanChoices() {
   if (STEPS[wizard.step] !== "fans") return;
-  for (const pwm of allPwms()) {
+  for (const pwm of pwmChoices()) {
     const line = document.querySelector(`#setup-body .choice[data-path="${CSS.escape(pwm.path)}"]`);
     if (!line) continue;
     setText(line.querySelector(".reading"), `${fmtPct(pwm.value)} · ${fmtRpm(pwm.rpm)}`);
@@ -232,7 +233,7 @@ function stopIdentify() {
 function stepFans(body) {
   body.append(stepTitle("fan", "wizard.fans_title"), el("p", { text: t("wizard.fans_text") }), banner("warning", t("fans.only_drives")));
   const list = el("div", { class: "choice-list" });
-  for (const pwm of allPwms()) {
+  for (const pwm of pwmChoices()) {
     const busy = wizard.identifying && wizard.identifying.path === pwm.path;
     const box = el("input", { type: "checkbox", checked: wizard.pwms.has(pwm.path) });
     box.addEventListener("change", () => {
@@ -260,7 +261,7 @@ function stepFans(body) {
       ),
     );
   }
-  body.append(list, el("p", { class: "muted small", text: t("wizard.fans_hint") }));
+  body.append(list, ...[t("wizard.fans_hint"), ...readOnlyNotes()].map((text) => el("p", { class: "muted small", text })));
   const nav = wizardNav(wizard.pwms.size > 0);
   const next = nav.querySelector("button:not(.secondary):not(.link)");
   body.append(nav);

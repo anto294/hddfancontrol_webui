@@ -135,6 +135,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   start with one of these: after the last step every fan ran at full speed. Now only drives are
   listed, here as in **Settings**, and those on USB are ticked only by you. If your fans always run
   at full speed, look for such a drive in **Settings**.
+- **Fans that Linux only shows are no longer offered.** On many MSI and ASRock motherboards (Nuvoton
+  NCT6687D and its like) the driver of the kernel, up to Linux 7.4, shows the speed of the fans and
+  cannot set it. The web UI offered them like any other, and whoever chose one read **Permission
+  denied**, even with `privileged: true`. Now the **Fans** tab says why, and they are not in the lists
+  to choose from. The README has what can be done about it. Nor does the page go on asking to choose
+  fans where there is none to choose: the drives are measured and spun down without them.
 - **Wherever fans are chosen, the page says which to leave out**: that of the processor or of a
   graphics card, and pumps. Only the guided setup said so, and of the processor alone, while the PWM
   test stops each fan that is ticked, for minutes, and the README said to tick every output with one.

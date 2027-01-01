@@ -599,6 +599,21 @@ as the page is open, and a PWM test stops each one, for `PWM_TEST_MAX_S` (10 min
 most. With an interval as long as that the watch of the test had not looked once before it
 was over. It costs a start of hddfancontrol that was due anyway. (2026-12-26)
 
+**An output that its driver only shows is told, and never offered.** `nct6683`, the driver of
+the kernel for the Nuvoton chips of many MSI and ASRock motherboards, makes its `pwmN` files with
+mode 0444 and no `pwmN_enable`, up to Linux 7.4 (7.5 can set them on many of those boards); so
+does `amdgpu` for a card whose fan it cannot set. They stood in every list like any other, and
+whoever chose one got "Permission denied" from the kernel, in a container with all its
+privileges. `hwmons()` marks them (`PwmOutput.read_only`): the Fans tab shows them without a
+slider and says why, one note per chip, and the guided setup, the PWM test and Settings leave
+them out with the same note, but for one that is in the settings already, which must be there to
+be taken out. Where no fan can be chosen, the banner that asks for one goes once the drives are
+chosen: they are measured and spun down without fans too. Found by the mode of the file, not by
+the name of the driver: an `nct6687` of a newer kernel, or of the driver from outside it, can be
+written and is offered. And not by `os.access`, which says yes to root: it goes by the
+capabilities, while sysfs goes by the mode (tried on Linux 7.3, in a privileged container too).
+Read in the source: we have no such motherboard. (2027-01-01)
+
 **Read only when `/sys` is read only.** Nothing starts, and a red banner says so. Why:
 an unprivileged container cannot write the fans; pretending it controls them would be
 dangerous. (2026-11-16)

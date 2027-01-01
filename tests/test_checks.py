@@ -59,11 +59,12 @@ def test_every_problem_is_found(tmp_path: Path, fake_dev: Path, fake_sys: Path) 
         {
             "drives": [DRIVE],
             "monitor_drives": [DRIVE, "/dev/disk/by-id/ata-GONE"],
-            "pwms": [{"path": PWM1, "start": 80, "stop": 40}],
+            "pwms": [{"path": path, "start": 80, "stop": 40} for path in (PWM1, PWM1.replace("pwm1", "pwm2"))],
         }
     )
     (fake_dev / "sda").chmod(0)
-    (fake_sys / "class" / "hwmon" / "hwmon2" / "pwm1").chmod(0o444)
+    (fake_sys / "class" / "hwmon" / "hwmon2" / "pwm1").chmod(0o422)  # not by its owner, who runs the tests
+    (fake_sys / "class" / "hwmon" / "hwmon2" / "pwm2").chmod(0o444)  # by nobody: its driver only shows it
     config = tmp_path / "config"
     config.mkdir()
     config.chmod(0o500)
@@ -76,6 +77,7 @@ def test_every_problem_is_found(tmp_path: Path, fake_dev: Path, fake_sys: Path) 
         "drive_not_readable",
         "missing_capabilities",
         "pwm_not_writable",
+        "pwm_read_only",
         "program_missing",
     ]
     by_code = {p["code"]: p["params"] for p in problems}

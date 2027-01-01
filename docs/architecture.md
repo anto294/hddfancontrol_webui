@@ -218,7 +218,8 @@ cancelled at the stop; `checks` in the status is empty until they end.
    (`no_drives`: its names are links that udev makes on the host, and a container has them
    only from the volume `/dev`, privileged or not), a drive of the settings that is here
    but does not open (`drive_not_readable`, an open with `O_NONBLOCK`, nothing read), a
-   chosen PWM file not writable (`pwm_not_writable`), root without `CAP_SYS_RAWIO`,
+   chosen PWM file not writable (`pwm_not_writable`) or that its driver only shows
+   (`pwm_read_only`, [why](decisions.md#fan-control)), root without `CAP_SYS_RAWIO`,
    `CAP_SYS_ADMIN` or, with `LOAD_SENSOR_MODULES`, `CAP_SYS_MODULE`
    (`missing_capabilities`, from `CapEff` of `/proc/self/status`), a program not in
    `PATH` (`program_missing`), a `TZ` that is no time zone (`time_zone_unknown`: the

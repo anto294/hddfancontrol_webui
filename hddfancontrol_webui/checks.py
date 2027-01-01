@@ -55,6 +55,8 @@ MESSAGES = {
     "drive_not_readable": "{drive} cannot be opened ({error}): its temperature and SMART data cannot be read. "
     "Give the container the device (privileged: true).",
     "pwm_not_writable": "{path} cannot be written: this fan cannot be controlled. Run the container with privileged: true.",
+    "pwm_read_only": "{path} can only be read: the driver of its chip shows this fan but cannot set its speed. Take it out of "
+    "the settings.",
     "missing_capabilities": "the core lacks {caps}: SMART (CAP_SYS_RAWIO, CAP_SYS_ADMIN for NVMe) or loading "
     "the sensor modules (CAP_SYS_MODULE) will fail. Run the container with privileged: true.",
     "program_missing": "{program} is not installed or not in PATH: {what} cannot run.",
@@ -195,9 +197,11 @@ def startup_checks(
         if (found := _capabilities(hardware, load_modules)) is not None:
             problems.append(found)
         if not hardware.read_only():
-            problems += [
-                _problem("pwm_not_writable", path=pwm.path) for pwm in settings.pwms if hardware.writable(pwm.path) is False
-            ]
+            for pwm in settings.pwms:
+                if hardware.only_shown(pwm.path):
+                    problems.append(_problem("pwm_read_only", path=pwm.path))
+                elif hardware.writable(pwm.path) is False:
+                    problems.append(_problem("pwm_not_writable", path=pwm.path))
     for name, program in programs.items():
         if name in ("sensors-detect", "modprobe") and not load_modules:
             continue

@@ -98,6 +98,7 @@ function renderSettingsNow() {
   for (const line of document.querySelectorAll("#pwm-list tr[data-path], #hwmon-list tr[data-path]")) {
     setText(line.querySelector(".reading"), now.get(line.dataset.path) || "–");
   }
+  renderChoiceNotes("pwm-notes");
 }
 
 // Whether there is a settings.json to delete, a broken one too: without it there is nothing to go back from.
@@ -148,11 +149,11 @@ function renderSettings() {
   }
   $("other-drives").value = settings.drives.filter((d) => !known.has(d)).join(" ");
 
-  // Fans: every PWM output found, and the configured ones that are missing.
+  // Fans: every PWM output that can be chosen, and the configured ones, missing or not.
   const pwms = $("pwm-list");
   pwms.replaceChildren(headRow(t("settings.use"), t("fans.output"), t("settings.start"), t("settings.stop"), t("fans.speed")));
   const configured = new Map(settings.pwms.map((pwm) => [pwm.path, pwm]));
-  const rows = allPwms().map((pwm) => ({ path: pwm.path, label: pwmLabel(pwm.path) }));
+  const rows = allPwms().filter((pwm) => !pwm.read_only || configured.has(pwm.path)).map((pwm) => ({ path: pwm.path, label: pwmLabel(pwm.path) }));
   for (const path of configured.keys()) {
     if (!rows.some((r) => r.path === path)) rows.push({ path, label: `${ltr(path)} (${t("settings.not_found")})` });
   }

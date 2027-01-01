@@ -246,6 +246,11 @@ async def chip_asleep(windows: Windows) -> None:
     write(windows.root / "sys/devices/platform/it87.2624/power/runtime_status", "suspended\n")
 
 
+async def chip_only_shown(windows: Windows) -> None:
+    """Another driver has it now, which takes no value for its fans."""
+    (windows.root / "sys/class/hwmon/hwmon1/pwm1").chmod(0o444)
+
+
 async def no_chip(windows: Windows) -> None:
     """Both of them go."""
     for name in ("hwmon1", "hwmon5"):
@@ -267,7 +272,7 @@ async def deleted(windows: Windows) -> None:
 
 CHANGES: tuple[Change, ...] = (
     *(names, bays, settings, bad_smart, drive_gone, archived, restored, drive_back),
-    *(chip_moved, chip_more, warmer, chip_asleep, no_chip, reset, deleted),
+    *(chip_moved, chip_more, warmer, chip_asleep, chip_only_shown, no_chip, reset, deleted),
 )
 
 
@@ -487,6 +492,49 @@ async def test_a_page_that_begins_without_an_answer(windows: Windows) -> None:
             await windows("run", page, code=f"showTab('{tab}');")
         good = await windows.shown_by("good")
         assert await windows.shown_by("late") == good and (tab == "smart" or any("Front" in text for text in good)), tab
+
+
+async def test_fans_that_their_driver_only_shows(windows: Windows) -> None:
+    """As on the MSI boards: they are in the Fans tab, which says why they cannot be controlled, and nowhere to be chosen."""
+    chip = windows.root / "sys/class/hwmon/hwmon2"
+    note = TEXTS["fans.read_only"].replace("{chip}", "nct6798")
+    for tab in ("fans", "pwmtest", "settings"):  # with fans that can all be chosen there is nothing to say
+        await windows("open", "zero", tab=tab)
+        assert not {note, TEXTS["banner.no_pwm"]} & set(await windows.shown_by("zero"))
+    (chip / "pwm2").chmod(0o444)
+    await windows("open", "one", tab="fans")
+    assert note in await windows.shown_by("one")
+    await windows.click("one", "#manual-toggle")
+    await windows("advance", "one", ms=4_000)
+    sliders = "return [...document.querySelectorAll('#fan-list input[type=range]')].map((range) => !range.hidden);"
+    assert await windows("run", "one", code=sliders) == [True, False]
+    offered = "return [...document.querySelectorAll('{where}')].map((one) => one.value || one.dataset.path);"
+    for tab, where in (("pwmtest", "#pwmtest-list input"), ("settings", "#pwm-list tr[data-path]")):
+        await windows("run", "one", code=f"showTab('{tab}');")
+        assert await windows("run", "one", code=offered.format(where=where)) == [f"{CHIP}/pwm1"]
+        assert note in await windows.shown_by("one")
+    # One that is in the settings, as from the PWM variable, is there to be taken out.
+    (chip / "pwm1").chmod(0o444)
+    await windows("open", "two", tab="settings")
+    assert await windows("run", "two", code=offered.format(where="#pwm-list tr[data-path]")) == [f"{CHIP}/pwm1"]
+    # With no other fan the guided setup says so, and not that a module may be missing.
+    await windows("run", "two", code="startWizard();")
+    seen = await windows.shown_by("two")
+    assert note in seen and TEXTS["wizard.no_pwm"] not in seen and TEXTS["wizard.start"] not in seen
+    # The drives are measured, and there is no fan to choose: the page does not go on asking for one.
+    await windows.ask("PUT", "manual", {"enabled": False})
+    now = (await windows.ask("GET", "settings"))["settings"]
+    await windows.ask("PUT", "settings", {**now, "pwms": []})
+    await windows("open", "three", tab="pwmtest")
+    assert (await windows.ask("GET", "status"))["mode"] == "waiting"
+    assert TEXTS["banner.waiting"] not in await windows.shown_by("three")
+    assert await windows("run", "three", code="return $('pwmtest-start').disabled;") is True
+    shutil.rmtree(chip)
+    await windows("open", "four", tab="pwmtest")
+    assert TEXTS["banner.no_pwm"] in await windows.shown_by("four")
+    await windows.ask("PUT", "settings", {**now, "pwms": [], "drives": []})
+    await windows("open", "five", tab="overview")
+    assert TEXTS["banner.waiting"] in await windows.shown_by("five")
 
 
 async def test_the_guided_setup_from_its_first_page_to_the_fans(windows: Windows) -> None:

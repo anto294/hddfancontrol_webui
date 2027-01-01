@@ -227,11 +227,11 @@ the steps of the guided setup. SVG keeps its colours by itself.
 | Tab | What |
 | --- | --- |
 | Overview | The Control card in two groups (fan control: state, mode, the hottest drive that it follows; services: the programs and **Restart**), the card of the host (CPU), drives with bars and trends, the extra sensors after them (`latest.sensors` of the status names them: only the settings tell them from drives, and they count in no figure about the drives), fans with the speed that they have (the one asked for is in the title of the line), the bay map with animated drives (spinning platters, a head and a LED driven by real I/O; moving electrons for SSDs) |
-| Fans | Every PWM output, its speed, RPM and name, with a slider while it can be moved and a bar otherwise (`showSlider`); a note for each fan chip that no driver of this kernel reads (`no_driver` of `GET /api/hardware`); manual control; the hardware support request |
+| Fans | Every PWM output, its speed, RPM and name, with a slider while it can be moved and a bar otherwise (`showSlider`); a note for each fan chip that no driver of this kernel reads (`no_driver` of `GET /api/hardware`) or whose driver only shows its fans (`read_only` of an output: in no list to choose from, `pwmChoices`); manual control; the hardware support request |
 | Drives | A card per drive with what matters every day: what it is, its temperature now, its age, its self-test, the counters above 0, the failure risk on its scale; all the rest in its details; self-tests; a drive that is gone can be archived or deleted, and the archived ones restored |
 | History | Charts of temperatures, PWM and RPM, CSV export; a series has the name of its drive, fan or sensor on the overview (`seriesDriveName`, `pwmLabel`) |
 | Settings | Everything of `settings.json`, folded sections, a cron composer for each schedule, backup; at the top where the settings come from and, when there is a file to delete (`settingsSaved`), **Back to environment variables** |
-| PWM test | Start and stop values of the fans, once a test has run |
+| PWM test | Start and stop values of the fans, once a test has run; under the list, as in Settings, why it lacks some or is empty (`renderChoiceNotes`) |
 | Security | Credentials; the two-factor login, turned on with a QR code (`qrCode`, always dark on white) and a code of the app, and its recovery codes, shown once; the access token for programs. The fields of a code (`.with-code`) are there only when the login asks for one |
 | Logs | The last lines of every source |
 
