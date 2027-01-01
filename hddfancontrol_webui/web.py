@@ -230,8 +230,8 @@ async def healthz(request: web.Request) -> web.Response:
 async def get_status(request: web.Request) -> web.Response:
     """State of the daemons, the fans, the PWM test and the sensor modules; never the login state (GET /api/auth has it)."""
     app = request.app
-    # The pages ask for the status every few seconds while they are open. A program that does so all the time is not one:
-    # manual control would never end by itself.
+    # The pages ask for the status every few seconds while they are open. A program that does so all the time is not one
+    # (gateway.forward): manual control would never end by itself.
     if HEADER_PROGRAM not in request.headers:
         app[SUPERVISOR].touch_manual()
     data = app[SUPERVISOR].status()

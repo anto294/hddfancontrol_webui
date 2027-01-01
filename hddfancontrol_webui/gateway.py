@@ -1626,7 +1626,10 @@ async def forward(request: web.Request) -> web.StreamResponse:
     headers = {name: request.headers[name] for name in FORWARD_HEADERS if name in request.headers}
     headers[HEADER_USER] = auth.username
     headers[HEADER_CLIENT] = request.remote or ""
-    if not _logged_in(request) and request.app[TOKEN].check(request.headers.get("Authorization", "")):
+    # Our page sends CSRF_HEADER with whatever it asks for. A program that reads the status all the time, with a password
+    # or the token, is no open page: manual control would never end by itself. With the token nothing is.
+    token = not _logged_in(request) and request.app[TOKEN].check(request.headers.get("Authorization", ""))
+    if token or request.headers.get(CSRF_HEADER) != "fetch":
         headers[HEADER_PROGRAM] = "yes"
     body = await request.read()
     url = "http://core" + request.rel_url.raw_path_qs

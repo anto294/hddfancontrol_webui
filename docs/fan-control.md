@@ -309,7 +309,9 @@ A slider per PWM output, for finding out which fan is which. Any output of the h
 be set, not only the configured ones. Manual control is never saved, and it ends by
 itself after `MANUAL_IDLE_TIMEOUT` (120 s) without a sign of the page: every open page
 asks for the status every few seconds, also from a background tab while manual control
-is on. A safety loop watches the drives meanwhile: once it has put the fans at full
+is on. A program that reads the status, Home Assistant for one, is no page and keeps nothing
+alive ([why](decisions.md#fan-control)); one that means to hold the fans asks as the page does,
+with `X-Requested-With: fetch` and the password. A safety loop watches the drives meanwhile: once it has put the fans at full
 speed, it writes 255 again at every check until manual control ends, so a fan whose
 write failed the first time does not stay slow next to a hot drive. With no drive chosen
 nothing is measured, so there is nothing to watch (`drive_danger`): a hot drive in the

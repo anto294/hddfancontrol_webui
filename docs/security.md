@@ -127,7 +127,8 @@ Then the gateway answers its own endpoints (`/api/login`, `/api/logout`, `/api/s
 `/api/reset`, `/api/auth` and what is under it) and pages, or forwards `/api/…` and
 `/metrics` to the core with `forward`. It **builds the core's headers from scratch**: only
 `Content-Type`, `Accept`, and its own `X-Webui-User`, `X-Webui-Client` and, on a request
-with the access token, `X-Webui-Program`. A client therefore cannot forge who it is. An
+that is not of the page, `X-Webui-Program`: one with the access token, or without the
+`X-Requested-With: fetch` that the page sends with everything it asks for. A client therefore cannot forge who it is. An
 answer without a length (the CSV of the history) is passed on in
 pieces of `PIECE_BYTES` (64 KB), never held whole; when the core stops in the middle, the
 connection is closed without the end of the answer, so the browser does not take a part

@@ -69,6 +69,14 @@ PWM output.** Why: manual control is how a user finds out which fan is which bef
 choosing them. Each output is restored when manual control ends, and manual control
 ends by itself 2 minutes after the last page closes. (2026-11-16)
 
+**Only the page keeps manual control alive, not whoever reads the status.** It ends by itself two
+minutes after the last page closes, and a page is known by its asking for the status. So is a
+program, and one with the username and password, as Home Assistant reads it every 30 seconds,
+counted as a page that is never closed: a fan set at 20 % stayed there for days, with the safety
+rules alone to watch over it. A request with the access token did not count already. Now none does
+without the header that the page sends with everything it asks for (`X-Requested-With`), which a
+program has no reason to send when it only reads. (2027-01-01)
+
 **Drives have two separate choices: the ones that drive the fans and the monitored
 ones.** Why: an SSD or a boot drive may deserve SMART alerts without having a say on
 the case fans. (2026-11-16)

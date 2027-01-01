@@ -138,5 +138,5 @@ CORE_SOCKET_ENV = "HFC_CORE_SOCKET"
 WEB_DIR_ENV = "HFC_WEB_DIR"
 HEADER_USER = "X-Webui-User"
 HEADER_CLIENT = "X-Webui-Client"
-# On a request with the access token: from a program, which is no open page (Supervisor.touch_manual).
+# On a request that is not of our page: it must not keep manual control alive (Supervisor.touch_manual).
 HEADER_PROGRAM = "X-Webui-Program"

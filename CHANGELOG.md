@@ -23,6 +23,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   with a dying drive, where nothing ends it, not even a kill. A save or **Restart** then waited for as
   long as the drive was silent, minutes or for good, and so the drive could not be taken out of the
   settings either. Now the web UI goes on after 20 seconds, and measures the other drives.
+- **Manual control ends by itself also when a program reads the status.** It ends two minutes after
+  the page is closed, but a program with the username and password that asks for `/api/status`, as
+  Home Assistant may do every 30 seconds, counted as an open page: the fans stayed where they had
+  been put, for days, until a drive reached its maximum. With an access token it always ended.
 - **A notification that could not be sent arrives soon after its server is back.** Every new alert
   put the next try off, and made the pause before it longer: after a few of them, a server that had
   been away for some minutes could get all the messages half an hour later, the urgent ones too.

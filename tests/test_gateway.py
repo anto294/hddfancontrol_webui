@@ -673,6 +673,29 @@ async def test_basic_auth_and_metrics(make_gateway: GatewayMaker, monkeypatch: p
     assert (await gw.client.get("/metrics", headers={"Authorization": good})).status == 200
 
 
+async def test_only_the_page_is_an_open_page(make_gateway: GatewayMaker) -> None:
+    """A program that read the status with the password kept manual control alive for good, as a page that is never closed."""
+    gw = await make_gateway(CREDENTIALS)
+    client = gw.client
+    await said(client.post("/api/login", json=GOOD, headers=FETCH))
+    token = (await said(client.post("/api/auth/token", json={"current": GOOD["password"]}, headers=FETCH)))["token"]
+    session = client.session.cookie_jar.filter_cookies(client.make_url("/"))
+    client.session.cookie_jar.clear()
+    basic = {"Authorization": "Basic " + base64.b64encode(b"anto:a-long-password").decode()}
+    bearer = {"Authorization": f"Bearer {token}"}
+    gw.seen.clear()
+    for cookies, headers in (
+        (session, FETCH),  # the page
+        ({}, {**basic, **FETCH}),  # the page, behind a proxy that logs in
+        (session, {}),  # the address typed in a browser
+        ({}, basic),
+        ({}, bearer),
+        ({}, {**bearer, **FETCH}),  # a panel that only reads cannot begin manual control, nor keep that of others
+    ):
+        assert (await client.get("/api/status", headers=headers, cookies=cookies)).status == 200
+    assert [HEADER_PROGRAM in record["headers"] for record in gw.seen] == [False, False, True, True, True, True]
+
+
 async def test_an_old_token_keeps_nobody_from_logging_in(make_gateway: GatewayMaker, monkeypatch: pytest.MonkeyPatch) -> None:
     """A program goes on with the token of before: ten times, and its address, that of a proxy too, was blocked for its owner."""
     gw = await make_gateway(CREDENTIALS)
