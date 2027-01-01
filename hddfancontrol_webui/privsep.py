@@ -295,8 +295,9 @@ def _close_config(config_dir: Path, user: WebUser, log: logging.Logger) -> None:
     for granted that only root can add or swap a name in it. A folder the
     gateway could write (its own, its group's, or everyone's, with the
     sticky bit too: it only protects names that exist, and the gateway
-    could create pwm-state.json or templog/ before root) is given to root
-    and closed to writes by others. A file system without modes of its own
+    could create pwm-state.json or templog/ before root) is closed to
+    writes by others, and given to root when it is the gateway's own: that
+    of another user stays theirs. A file system without modes of its own
     may take that without an error and ignore it: then the web UI goes on,
     and the log and the page say so (config_open).
     """
@@ -304,15 +305,17 @@ def _close_config(config_dir: Path, user: WebUser, log: logging.Logger) -> None:
     mode = stat.S_IMODE(info.st_mode)
     if not _open_to(user, info):
         return
+    own = info.st_uid == user.uid
     log.error(
-        "%s: the gateway could write it (owner %d, group %d, mode %o): giving it to root and closing it to others (HFC-121)",
+        "%s: the gateway could write it (owner %d, group %d, mode %o): %sclosing it to others (HFC-121)",
         config_dir,
         info.st_uid,
         info.st_gid,
         mode,
+        "giving it to root and " if own else "",
     )
     try:
-        if info.st_uid == user.uid:
+        if own:
             os.chown(config_dir, 0, -1)
         config_dir.chmod(mode & ~(stat.S_IWGRP | stat.S_IWOTH))
     except OSError as err:
