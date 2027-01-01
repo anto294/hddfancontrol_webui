@@ -1396,6 +1396,19 @@ async def test_the_language_is_chosen(windows: Windows) -> None:
     )
 
 
+@pytest.mark.parametrize("kept", [True, False])
+async def test_the_theme_is_chosen(windows: Windows, kept: bool) -> None:
+    """As the system, light, dark and round again. Where the browser keeps nothing, it lasts for this page."""
+    await windows("open", "one", tab="overview")
+    if not kept:
+        await windows("run", "one", code="localStorage.setItem = () => { throw new Error('denied'); };")
+    look = "return [document.documentElement.dataset.theme || '', document.querySelector('.theme-button').title, localStorage.getItem('theme')];"
+    for theme in ("light", "dark", "auto", "light"):
+        await windows.click("one", ".theme-button")
+        shown, title, saved = await windows("run", "one", code=look)
+        assert (shown or "auto", title) == (theme, TEXTS[f"theme.{theme}"]) and saved == (theme if kept else None)
+
+
 @pytest.mark.parametrize(("lang", "locale"), [("it", "it"), ("ar", "ar-u-nu-latn")])
 async def test_the_page_in_another_language(windows: Windows, lang: str, locale: str) -> None:
     """Every tab is drawn, and no key stands where a text should be."""

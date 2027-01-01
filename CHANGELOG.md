@@ -287,6 +287,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   403 where the page is there.
 - **The log says when the saved password or access token cannot be read**, because its file is
   damaged. The web UI asked for the first setup again, or refused the token, without a reason.
+- The dark theme can be chosen also in a browser that lets the page keep nothing. The button stayed on
+  the light one.
 - **The label with the version of the Docker image is whole.** `docker inspect` showed `0.19` for
   0.19.0 and for 0.19.1 alike (`org.opencontainers.image.version`); from this release on it shows
   the full version, like the tag. The images already published keep the label they have. The

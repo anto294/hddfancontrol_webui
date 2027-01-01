@@ -273,7 +273,8 @@ function setupThemeToggle() {
     };
     show(savedTheme());
     button.addEventListener("click", () => {
-      const next = THEMES[(THEMES.indexOf(savedTheme()) + 1) % THEMES.length];
+      // From the one in use, and not from the one that was kept: there may be nothing to keep it in.
+      const next = THEMES[(THEMES.indexOf(document.documentElement.dataset.theme || "auto") + 1) % THEMES.length];
       try {
         localStorage.setItem(THEME_KEY, next);
       } catch {
