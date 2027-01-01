@@ -37,7 +37,7 @@ from .const import AHEAD_MAX_S, PLACE_PERIOD, RECORD_PERIOD
 from .cron import parse
 from .echo import TOLD
 from .fancontrol import NULL_HOLD_INTERVALS, DriveTemps, drive_ceiling
-from .hardware import LVM_NAME, Drive, Hardware
+from .hardware import LVM_NAME, Drive, Hardware, i2c_place
 from .health import assess
 from .history import DRIVE_META_KEYS, History
 from .settings import Pwm, Settings
@@ -547,7 +547,7 @@ class Monitor:
         key = f"fan_at_{path}"
         saved = self.history.get_meta(key)
         at: dict[str, Any] = json.loads(saved) if saved else {"chip": chip, "since": 0}
-        if at["chip"] != chip:
+        if at["chip"] != chip and (i2c_place(chip) is None or i2c_place(str(at["chip"])) != i2c_place(chip)):
             self.history.set_meta(f"fan_baseline_{path}", NO_BASELINE)
             at = {"chip": chip, "since": int(now)}
         if json.dumps(at) != saved:
@@ -562,7 +562,7 @@ class Monitor:
         # Every output, not only the chosen ones: one of them may move there at the next boot.
         since = {path: self._fan_since(path, now) for path in {*self._fans, *(pwm.path for pwm in chosen)}}
         for pwm in chosen:
-            if pwm.chip and self.hardware.chip_of(pwm.path) != pwm.chip:
+            if pwm.chip and self.hardware.locate(pwm.path, pwm.chip) != pwm.path:
                 continue  # its chip is gone: another fan may be there
             key = f"fan_baseline_{pwm.path}"
             saved = self.history.get_meta(key)
@@ -724,7 +724,7 @@ class Monitor:
         or before a start of fan control that fails has placed the fans: the
         fan found there is another one.
         """
-        if pwm.chip and self.hardware.chip_of(pwm.path) != pwm.chip:
+        if pwm.chip and self.hardware.locate(pwm.path, pwm.chip) != pwm.path:
             return None, None
         return self._fans.get(pwm.path, (None, None))
 

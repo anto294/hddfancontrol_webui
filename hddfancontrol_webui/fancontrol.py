@@ -510,10 +510,7 @@ class PwmWriter:
         there).
         """
         value = max(0, min(PWM_MAX, int(value)))
-        taken = self.taken_on(path)
-        if chip is None:
-            chip = taken
-        if chip is not None and (self._host.locate(path, chip) != path or taken not in (None, chip)):
+        if any(owner is not None and self._host.locate(path, owner) != path for owner in {chip, self.taken_on(path)}):
             self._refused.add(path)  # should the chip come back there, its mode is written again first
             raise OSError(errno.ENODEV, _MOVED)
         mode = self._read(f"{path}_enable") if path in self._saved else None

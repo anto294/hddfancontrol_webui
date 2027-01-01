@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import shutil
 import sqlite3
 import threading
 import time
@@ -22,7 +23,7 @@ from hddfancontrol_webui.alerts import Alerts
 from hddfancontrol_webui.hardware import Drive, Hardware
 from hddfancontrol_webui.history import History
 from hddfancontrol_webui.monitor import LATE_SECONDS, Monitor
-from hddfancontrol_webui.settings import Settings, from_dict
+from hddfancontrol_webui.settings import Pwm, Settings, from_dict
 from hddfancontrol_webui.templog import TempLog
 
 DRIVE = "/dev/disk/by-id/ata-ST4000VN006-3CW104_ZW627CWW"
@@ -991,6 +992,25 @@ async def test_what_has_run_is_known_without_a_thread_to_save_it(
     assert len(sent) == 1 and started == ["long"] and set(monitor._under_test) == {DRIVE}
     monitor.tidy()
     assert monitor._runs_unsaved == {} and monitor.history.get_meta(f"selftest_long_started_{DRIVE}") == str(time.time())
+    monitor.history.close()
+
+
+def test_a_fan_on_an_i2c_bus_with_another_number_is_the_same(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """It is read, and what is known of its wear is not thrown away, as it is when another chip has its path; only then."""
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, Settings())
+    pwm, link = "/sys/class/hwmon/hwmon2/pwm1", fake_sys / "class/hwmon/hwmon2/device"
+    device = fake_sys / "devices/pci0000:00/0000:00:1f.4"
+    chosen = Pwm(pwm, 200, 75, chip="/sys/devices/pci0000:00/0000:00:1f.4/i2c-7/7-002e")
+    monitor._fans = {pwm: (50.0, 900)}
+    since, read = [], []
+    for now, chip in enumerate(("i2c-0/0-002e", "i2c-3/3-002e", "i2c-3/3-002f", "i2c-1/1-002f"), 100):
+        shutil.rmtree(device, ignore_errors=True)
+        (device / chip).mkdir(parents=True)
+        link.unlink()
+        link.symlink_to(device / chip)
+        since.append(monitor._fan_since(pwm, now))
+        read.append(monitor._reading(chosen)[1])
+    assert since == [0, 0, 102, 102] and read == [900, 900, None, None]
     monitor.history.close()
 
 

@@ -6,6 +6,7 @@ import asyncio
 import errno
 import json
 import os
+import shutil
 import stat
 import threading
 import time
@@ -1512,6 +1513,39 @@ def test_the_state_of_a_usb_fan_controller_is_found_after_an_update(fake_sys: Pa
     writer = PwmWriter(fake_sys, state, boot(tmp_path, "boot-1"))
     (fake_sys / "class/hwmon/hwmon2/pwm1_enable").write_text("1\n")
     assert writer.restore_leftovers() == [PWM1] and read(fake_sys, "pwm1_enable") == "5"
+
+
+def test_a_fan_on_an_i2c_bus_whose_number_is_another(fake_sys: Path, tmp_path: Path) -> None:
+    """It is written, also when its bus gets yet another number meanwhile, and gets back the mode it had."""
+    device = fake_sys / "devices/pci0000:00/0000:00:1f.4"
+    link = fake_sys / "class/hwmon/hwmon2/device"
+
+    def bus(number: int) -> str:
+        """The bus of the chip has this number now; return the path of the chip."""
+        shutil.rmtree(device, ignore_errors=True)
+        (device / f"i2c-{number}/{number}-002e").mkdir(parents=True)
+        link.unlink()
+        link.symlink_to(device / f"i2c-{number}/{number}-002e")
+        return f"/sys/devices/pci0000:00/0000:00:1f.4/i2c-{number}/{number}-002e"
+
+    saved = bus(0)  # when the fan was chosen
+    bus(3)
+    state = tmp_path / "pwm-state.json"
+    writer = PwmWriter(fake_sys, state, boot(tmp_path, "boot-1"))
+    for value in (60, 70):
+        writer.write(PWM1, value, saved)
+        assert (read(fake_sys, "pwm1"), read(fake_sys, "pwm1_enable")) == (str(value), "1")
+    bus(4)
+    writer.write(PWM1, 80, saved)
+    assert read(fake_sys, "pwm1") == "80" and writer.place(PWM1, saved) == PWM1
+    # Killed there: the next run finds the state under the number of then, and that of its first write is still the chip's.
+    bus(5)
+    after = PwmWriter(fake_sys, state, tmp_path / "boot_id")
+    after.write(PWM1, 90, saved)
+    after.restore()
+    assert read(fake_sys, "pwm1_enable") == "5" and not after.owed
+    with pytest.raises(OSError, match="No such device|chip"):
+        after.write(PWM1, 90, saved.replace("002e", "002f"))
 
 
 @pytest.mark.parametrize(("value", "left"), [("255", True), ("254", True), ("253", False), ("", False)])

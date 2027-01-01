@@ -247,6 +247,37 @@ def test_a_fan_controller_on_usb_is_known_by_its_port(fake_sys: Path, fake_dev: 
     assert hardware.locate(three, chip("1-9", "0003:1E71:2019")) is None and hardware.locate(three, chip("1-2")) is None
 
 
+def add_i2c(sys_root: Path, number: int, bus: int, device: str = "0000:00:1f.4", address: str = "002e") -> str:
+    """Add a fan chip on this I2C bus of a device, with the files of the fake one, under a hwmon number; return its path."""
+    place = f"devices/pci0000:00/{device}/i2c-{bus}/{bus}-{address}"
+    (sys_root / place).mkdir(parents=True)
+    folder = sys_root / "class" / "hwmon" / f"hwmon{number}"
+    shutil.copytree(sys_root / "class" / "hwmon" / "hwmon2", folder, symlinks=True)
+    (folder / "device").unlink()
+    (folder / "device").symlink_to(sys_root / place)
+    return f"/sys/{place}"
+
+
+def test_a_chip_on_an_i2c_bus_is_found_under_another_number(fake_sys: Path, fake_dev: Path) -> None:
+    """The kernel counts the buses in the order in which their drivers come: one more graphics card, and it is another."""
+    hardware = Hardware(fake_dev, fake_sys)
+    chip = add_i2c(fake_sys, 3, 7)
+    device = chip.removesuffix("/i2c-7/7-002e")
+    before, path = f"{device}/i2c-0/0-002e", "/sys/class/hwmon/hwmon3/pwm1"
+    assert hardware.locate(path, chip) == hardware.locate(path, before) == path
+    assert hardware.locate("/sys/class/hwmon/hwmon9/pwm1", before) == path  # its hwmon number is another one too
+    # Only on that device, at that address, and with that file.
+    for other in (f"{device}/i2c-0/0-002f", f"{device}5/i2c-0/0-002e", f"{device}/i2c-0/1-002e", f"{before}/hwmon", device):
+        assert hardware.locate(path, other) is None, other
+    assert hardware.locate("/sys/class/hwmon/hwmon3/pwm9", before) is None
+    # With two buses on the device, that address may be another chip's: none is taken for the one saved.
+    second = add_i2c(fake_sys, 4, 8)
+    assert hardware.locate(path, before) is None
+    assert [hardware.locate(path, one) for one in (chip, second)] == [path, "/sys/class/hwmon/hwmon4/pwm1"]
+    shutil.rmtree(fake_sys / "class/hwmon/hwmon3")
+    assert hardware.locate(path, before) is hardware.locate(path, chip) is None
+
+
 def test_drive_connection(tmp_path: Path) -> None:
     """The bus, the controller driver and the NVMe link come from the place of the drive in sysfs."""
     sys_root = tmp_path / "sys"

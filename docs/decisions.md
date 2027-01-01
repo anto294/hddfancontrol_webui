@@ -131,16 +131,12 @@ which the drives answer. On a host with two NVMe drives they changed places at 4
 of 128 (its kernel log): found by its whole path, the sensor was missing at those boots
 (an alert, and full speed when it has a range), and choosing it again then made it
 missing at all the others. The PCI address before the controller stays. No other chip, but
-one on USB (below), is matched by less than its whole path: the number of an I2C adapter
-(`i2c-1`) is the kernel's too, but was not seen to change (the same host kept `i2c-1` at all
-128 boots), and those chips can drive fans, where taking one chip for another is worse than
-reporting it missing. Such a chip, when its number changes, is reported missing until it is
-chosen again. (2026-12-18)
+one on USB or on an I2C bus (below), is matched by less than its whole path. (2026-12-18)
 
 **A fan controller on USB is known by its port, not by the number of its HID device.**
 `stable_chip` leaves the number out wherever the path of a chip comes in: from `/sys`, from the
-settings, from `pwm-state.json`, from a backup. Why: it was taken to last as that of an I2C
-adapter does, without a look at a USB device. In the kernel log of 136 boots of one host, a
+settings, from `pwm-state.json`, from a backup. Why: it was taken to last, without a look at a
+USB device. In the kernel log of 136 boots of one host, a
 device that never changed port had four different numbers, and at 30 boots not its usual one;
 another got a new one in the middle of 55, when its hub was reset. A Corsair Commander Pro, an
 NZXT or an Aquacomputer controller whose number changes was gone for the web UI: its fans stayed
@@ -150,6 +146,23 @@ one device: each interface of a USB device has one. Tried with the kernel's own 
 (`corsair-cpro`) on a pretended Commander Pro made with `uhid`: plugged in again, 0.19.1 leaves
 its fans alone, and this version goes on. One of the chips of the simulated host has such a
 number: with the number kept, every one of its eight half days breaks a rule. (2027-01-01)
+
+**A chip on an I2C bus is found under another number of the bus, when its device has only one.**
+When the chip recorded is not there, `Hardware.locate` takes the one at the same address on the
+bus of the same device (`…/0000:00:1f.4/i2c-1/1-002e`), whatever number that bus has now. Why:
+some motherboards, such as older ones of Supermicro, have their fan chip there, and so are the
+temperature sensors of the memory modules. The number was taken to last, because one host kept it
+at 128 boots. But adapter numbers, the kernel's documentation says, ["can even change from one
+boot to the next"](https://docs.kernel.org/i2c/dev-interface.html): a graphics card has buses
+too, and its driver may be loaded first or last. At such a boot the fans were missing, with an
+urgent alert, until somebody chose them again. Only when that device has a single bus, as the
+SMBus controllers of Intel: that of AMD has three, where the same address may be another chip's,
+and taking one chip for another is worse than reporting it missing. There a chip whose number
+changes is missing as before. Rejected: to leave the number out of what is kept, as for USB,
+since two such chips would be one. Tried on Linux 7.3 with a chip made by the kernel (`i2c-stub`
+and amc6821) whose bus got another number: 0.19.1 reports its fan missing, this version goes on.
+The first chip of the simulated host has such a number: without this, every one of its half days
+breaks a rule. (2027-01-01)
 
 **The chip of a sensor, and of a fan, is recorded only from a file that is there.** One
 with no chip recorded whose file is missing stays without one, and is found at its path

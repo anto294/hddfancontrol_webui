@@ -47,6 +47,9 @@ _BRIDGE_PORT = re.compile(r"^(usb|fw)\d")
 _PCI_ADDRESS = re.compile(r"^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-9a-f]$")
 # The end of the chip path of an NVMe drive's sensor: the number of the controller (Hardware.locate).
 _NVME_CONTROLLER = re.compile(r"/nvme/nvme[0-9]+\Z")
+# The end of the chip path of one on an I2C bus, such as i2c-1/1-002e: the number of the bus, twice, and the address there.
+_I2C_CHIP = re.compile(r"/i2c-([0-9]+)/\1-([0-9a-f]{4})\Z")
+_I2C_BUS = re.compile(r"i2c-[0-9]+\Z")
 # The end of the path of an HID device, such as 0003:1B1C:0C10.0005: on USB, of this vendor and product, and the fifth that
 # the kernel has met since its start (stable_chip).
 _HID_DEVICE = re.compile(r"(/[0-9A-F]{4}:[0-9A-F]{4}:[0-9A-F]{4})\.[0-9A-F]{4,}\Z")
@@ -253,6 +256,15 @@ def _nvme_device(chip: str) -> str | None:
     """The device an NVMe controller sits on (its chip path without /nvme/nvmeN), or None for any other chip."""
     device, found = _NVME_CONTROLLER.subn("", chip)
     return device if found else None
+
+
+# ---------------------------
+#   i2c_place
+# ---------------------------
+def i2c_place(chip: str) -> tuple[str, str] | None:
+    """The device that an I2C bus is on and the address of a chip there, without the number of the bus; None for any other chip."""
+    match = _I2C_CHIP.search(chip)
+    return None if match is None else (chip[: match.start()], match.group(2))
 
 
 # ---------------------------
@@ -502,8 +514,14 @@ class Hardware:
         nvme1 can change places at a boot. So a controller that is not found
         under its number is looked for under any other, on the same device
         (the PCI address before it, which stays): it is the one only when
-        nothing else there has that file. No other chip is looked for by
-        anything but its whole path.
+        nothing else there has that file.
+
+        So is a chip on an I2C bus, .../0000:00:1f.4/i2c-1/1-002e: the buses
+        too are numbered in the order in which their drivers are loaded,
+        those of a graphics card among them. It is the same one on the same
+        device at the same address, but only when that device has a single
+        bus: on another bus of it, the same address is another chip's. No
+        other chip is looked for by anything but its whole path.
         """
         if self.chip_of(path) == chip and (self._sys / path.removeprefix("/sys/")).exists():
             return path
@@ -523,7 +541,17 @@ class Hardware:
             same = [candidate for candidate, owner in chips.items() if owner is not None and _nvme_device(owner) == device]
             if len(same) == 1:
                 return same[0]
+        place = i2c_place(chip)
+        if place is not None and self._has_one_bus(place[0]):
+            return next((candidate for candidate, owner in chips.items() if owner and i2c_place(owner) == place), None)
         return None
+
+    def _has_one_bus(self, device: str) -> bool:
+        """Whether a device of /sys/devices has one I2C bus, and no more."""
+        try:
+            return sum(_I2C_BUS.match(name) is not None for name in os.listdir(self._sys / device.removeprefix("/sys/"))) == 1
+        except OSError:
+            return False
 
     def exists(self, path: str) -> bool:
         """Whether a /sys file is there. Only looks: nothing is read, and no error is raised."""

@@ -288,9 +288,14 @@ too: `…/usb1/1-9/1-9:1.0/0003:1B1C:0C10.0005`. It is another one at many boots
 time the device is plugged in or reset. So the chip is kept without it (`stable_chip`): the
 port, the vendor and the product say which one it is ([why](decisions.md#fan-control)).
 
-Every other chip is found by its whole path only. One on an I2C adapter has a number of the
-kernel in its path too (`i2c-1`): should it change, the sensor (or the fan) is reported
-missing until it is chosen again.
+A chip on an I2C bus (the fan chip of some server boards, the sensors of the memory modules)
+has the number of the bus in its path, `…/0000:00:1f.4/i2c-1/1-002e`, which the kernel gives in
+the order in which the drivers are loaded. Under another number it is looked for on the same
+device at the same address, but only when that device has a single bus; else it is reported
+missing until it is chosen again, since on another bus the same address is another chip's
+([why](decisions.md#fan-control)). The chip recorded stays as it was.
+
+Every other chip is found by its whole path only.
 
 A sensor is missing when its chip is gone, or when its file is not there and no chip is
 known to find it by (its hwmon folder had no `device` link, or the chip has a name

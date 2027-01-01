@@ -38,6 +38,7 @@ import json
 import logging
 import os
 import random
+import re
 import selectors
 import shutil
 import subprocess
@@ -92,11 +93,12 @@ DRIVES = {"sda": "ata-A1", "sdb": "ata-B2", "sdc": "ata-C3", "nvme0n1": "nvme-D4
 BY_ID = {kernel: f"/dev/disk/by-id/{name}" for kernel, name in DRIVES.items()}
 # The chips, by their place in /sys/devices, with their files at a boot. The outputs are in the modes that real ones are
 # found in: automatic (2, 5), manual (1), full speed without control (0), and one whose driver has no pwmN_enable. What
-# their drivers do with a value and with a mode is in DriverFile. The second is on USB, as a fan controller that one adds:
-# the kernel gives it another number each time that it comes (Host.move).
+# their drivers do with a value and with a mode is in DriverFile. The first is on an I2C bus, as on some server boards, and
+# the second on USB, as a fan controller that one adds: the kernel gives the bus, and the device on USB, another number each
+# time that they come (Host.move).
 CHIPS: dict[str, tuple[str, dict[str, str]]] = {
     "nct": (
-        "platform/nct6775.656",
+        "pci0000:00/0000:00:1f.4/i2c-0/0-002d",
         {
             "name": "nct6798",
             "pwm1": "90",
@@ -303,7 +305,7 @@ class Host:
         for kernel, name in DRIVES.items():
             (self.dev / kernel).touch()
             (self.dev / "disk" / "by-id" / name).symlink_to(f"../../{kernel}")
-        self._met = 0  # how many HID devices the kernel has met
+        self._met = 0  # how many HID devices, and I2C buses, the kernel has met
         for name, (_, files) in CHIPS.items():
             (self._aside / name).mkdir()
             for file, value in files.items():
@@ -345,6 +347,11 @@ class Host:
         if "/usb1/" in CHIPS[name][0]:
             self._met += 1
             device = device.with_name(f"{device.name}.{self._met:04X}")
+        if "/i2c-0/" in CHIPS[name][0]:
+            self._met += 1
+            bus = device.parent
+            shutil.rmtree(bus.parent, ignore_errors=True)  # the bus went with the chip: its device has one
+            device = bus.with_name(f"i2c-{self._met}") / device.name.replace("0-", f"{self._met}-", 1)
         device.mkdir(parents=True, exist_ok=True)
         link.unlink(missing_ok=True)
         link.symlink_to(device)
@@ -473,7 +480,13 @@ class Host:
         file = pwm.path.rsplit("/", 1)[-1]
         if pwm.chip is None:
             return self.at(pwm.path)
-        return next((o for o in OWN if o.file == file and pwm.chip == f"/sys/devices/{CHIPS[o.chip][0]}"), None)
+        return next((o for o in OWN if o.file == file and self.named(pwm.chip) == o.chip), None)
+
+    @staticmethod
+    def named(chip: str) -> str | None:
+        """The chip that a path of /sys/devices stands for, whatever the number of its I2C bus was when it was kept."""
+        place = re.sub(r"/i2c-\d+/\d+-", "/i2c-0/0-", chip.removeprefix("/sys/devices/"))
+        return next((name for name, (path, _) in CHIPS.items() if path == place), None)
 
     def usable(self, output: Output) -> bool:
         """Whether an output is on the host and takes writes."""
@@ -1195,7 +1208,7 @@ class Rules:
                 and sample.at > max(since, self.now - LOOK_PERIOD)
             ):
                 for sensor, name in zip(self.sup.sensors, sample.owners, strict=True):
-                    right = sensor.chip is None or (name is not None and sensor.chip == f"/sys/devices/{CHIPS[name][0]}")
+                    right = sensor.chip is None or (name is not None and self.host.named(sensor.chip) == name)
                     yield None if right else f"{sensor.path}, of {sensor.chip}, was read from {name}"
 
     def foreign(self) -> Iterator[str | None]:
@@ -1638,8 +1651,8 @@ class Life:
     async def unplug(self, core: Core) -> None:
         """A chip goes, more often than not one that the settings use: its module is unloaded, or its USB cable pulled."""
         settings, here = core.sup.settings, self.host.here()
-        chips = {pwm.chip for pwm in settings.pwms} | {hwmon.chip for hwmon in settings.hwmons}
-        used = [name for name in here if f"/sys/devices/{CHIPS[name][0]}" in chips]
+        chips = {self.host.named(one.chip) for one in (*settings.pwms, *settings.hwmons) if one.chip is not None}
+        used = [name for name in here if name in chips]
         if here:
             self.host.move({self.rng.choice(used if used and self.rng.random() < 0.7 else here): None})
 
