@@ -176,7 +176,8 @@ SELECT at, (
 
 # The alerts and the meta keys that belong to one monitored drive (alerts.py, monitor.py).
 DRIVE_ALERT_KEYS = ("missing:{}", "smart:{}", "smart_error:{}")
-DRIVE_META_KEYS = ("selftest_short_{}", "selftest_long_{}", "selftest_long_started_{}", "drive_ids:{}")
+SERIAL_KEY = "smart_serial:{}"  # the serial number of the drive that the trend of this name is of
+DRIVE_META_KEYS = ("selftest_short_{}", "selftest_long_{}", "selftest_long_started_{}", "drive_ids:{}", SERIAL_KEY)
 
 
 # ---------------------------
@@ -637,14 +638,25 @@ class History:
         return len(gone)
 
     @_on_disk()
-    def record_smart(self, device: str, values: dict[str, float], ts: int | None = None) -> None:
-        """Keep the SMART counters of a reading in the trend: one reading per drive per UTC day, the newest."""
+    def record_smart(self, device: str, values: dict[str, float], ts: int | None = None, serial: str = "") -> None:
+        """Keep the SMART counters of a reading in the trend: one reading per drive per UTC day, the newest.
+
+        With another serial number than before, device is the name of another
+        drive now, as /dev/sda can be after a boot: the trend begins again,
+        since the counters of the two would look like a drive that is failing.
+        """
         if not values:
             return
         ts = int(ts or time.time())
         day = ts - ts % 86400
+        key = SERIAL_KEY.format(device)
         self._db.execute("BEGIN")
         try:
+            known = self._db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+            if serial and known is not None and known[0] != serial:
+                self._db.execute("DELETE FROM smart_history WHERE device = ?", (device,))
+            if serial:
+                self._db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, serial))
             self._db.execute("DELETE FROM smart_history WHERE device = ? AND ts >= ? AND ts < ?", (device, day, day + 86400))
             self._db.executemany(
                 "INSERT INTO smart_history (device, ts, key, value) VALUES (?, ?, ?, ?)",

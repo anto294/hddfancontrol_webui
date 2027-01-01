@@ -1550,6 +1550,44 @@ async def test_a_failing_job_does_not_stop_the_purge(
     monitor.history.close()
 
 
+async def test_the_trend_is_of_a_drive_and_not_of_its_name(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """/dev/sda can be another drive after a boot: its old sectors looked like new ones, of a drive that is failing."""
+    (fake_dev / "sdb").write_text("")
+    moved, clean = ({"status": "ok", "serial": serial, "reallocated_sectors": n} for serial, n in (("OLD", 8), ("NEW", 0)))
+    answers: dict[str, dict[str, Any]] = {"/dev/sda": clean, "/dev/sdb": moved}
+
+    async def reader(device: str) -> dict[str, Any]:
+        return dict(answers[device])
+
+    settings = from_dict({"monitor_drives": ["/dev/sda", "/dev/sdb"]})
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, settings, reader)
+    before = time.time() - 20 * 86400
+
+    def counts(device: str) -> list[float]:
+        """The trend of a name."""
+        return [count for _, count in monitor.history.smart_history(device)["reallocated_sectors"]]
+
+    for device, count in (("/dev/sda", 0), ("/dev/sdb", 8)):
+        monitor.history.record_smart(device, {"reallocated_sectors": count}, before, answers[device]["serial"])
+    await monitor.refresh_smart()
+    assert counts("/dev/sda") == [0, 0] and counts("/dev/sdb") == [8, 8]
+    answers = {"/dev/sda": {"status": "error"}, "/dev/sdb": clean}  # the boot: one is not ready yet
+    await monitor.refresh_smart()
+    answers["/dev/sda"] = moved
+    await monitor.refresh_smart()
+    assert counts("/dev/sda") == [8] and counts("/dev/sdb") == [0]
+    assert [monitor.smart_view()[device]["health"]["growing"] for device in answers] == [[], []]
+    # A reading without a number says nothing of whose it is.
+    monitor.history.record_smart("/dev/sdb", {"reallocated_sectors": 0}, before, "")
+    assert counts("/dev/sdb") == [0, 0]
+    monitor.history.forget_drive("/dev/sdb", set())
+    assert (
+        monitor.history.get_meta("smart_serial:/dev/sdb") is None
+        and monitor.history.get_meta("smart_serial:/dev/sda") == "OLD"
+    )
+    monitor.history.close()
+
+
 async def test_smart_readings_feed_the_trend(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     """A fresh reading keeps its counters in the trend; a drive asleep or unreadable adds nothing."""
     answers = [

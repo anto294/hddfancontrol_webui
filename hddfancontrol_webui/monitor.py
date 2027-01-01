@@ -963,7 +963,7 @@ class Monitor:
         try:
             self.history.save_smart(device, data, ts)
             self._smart_unsaved.pop(device, None)
-            self.history.record_smart(device, trend, ts)
+            self.history.record_smart(device, trend, ts, str(data.get("serial") or ""))
         except sqlite3.Error as err:
             self._failed("saving the SMART data", err)
         else:

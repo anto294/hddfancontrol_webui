@@ -105,6 +105,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   not controlled. Fans chosen in the page never had this. From the first start of this release on
   each one is kept with its chip, and so is a sensor of `HWMONS`: look once at the **Fans** tab, and
   if the fans that it drives are the wrong ones, write the paths of now in the variable.
+- **No false alarm on the health of a drive that has changed name.** With `DRIVES=/dev/sda …` in the
+  environment a name can be another drive's after a boot. The counters of the two drives were one
+  trend then, and one that had a few bad sectors for years could get the warning of a count that
+  keeps growing. Now the trend begins again with another serial number. Better write the
+  `/dev/disk/by-id/…` names, which stay, as the page does.
 - **Fans on a chip of an I2C bus stay under control at every boot.** Some motherboards, such as
   older ones of Supermicro, have their fan chip there. The kernel counts these buses as their
   drivers are loaded, and can give one another number at the next boot: the fans were missing then,

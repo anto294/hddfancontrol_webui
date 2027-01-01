@@ -142,7 +142,10 @@ reallocation events, CRC errors, spin retries, NVMe media errors, wear, spare an
 power-on hours) in the `smart_history` table of `history.db`, one reading per drive per
 UTC day (the newest of the day wins). `history_days` does not purge it: a counter
 growing over months is the point, and it costs a few rows a day. It goes with the
-drive: `forget_smart` (neither monitored nor archived) and `forget_drive`.
+drive: `forget_smart` (neither monitored nor archived) and `forget_drive`. It is that of a
+drive, and not of its name: with another serial number (`smart_serial:` in `meta`) it begins
+again, since `/dev/sda`, which only the environment can name, may be another drive after a
+boot, and the counters of two drives one after the other look like those of one that fails.
 `GET /api/smart/history?device=` gives it to the **Trend** section of the card's
 details, which draws the counters that were ever above 0 and the wear with the chart
 of the History tab.
