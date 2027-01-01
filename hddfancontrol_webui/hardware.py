@@ -782,6 +782,15 @@ class Hardware:
         except OSError:
             return ""
 
+    def sectors(self, path: str) -> int | None:
+        """What the drive that a /dev path leads to has read and written since the boot, in sectors of 512 bytes, or None.
+
+        A counter of the kernel: nothing is asked of the drive.
+        """
+        node = self.node(path)
+        io = self._io(self._sys / "class" / "block" / node) if node else None
+        return None if io is None else io.read_sectors + io.write_sectors
+
     def disk_number(self, node: str) -> str | None:
         """What tells the disk that has a kernel name now from one that had it before: None when there is none of that name.
 

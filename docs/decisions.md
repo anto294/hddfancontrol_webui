@@ -1082,6 +1082,15 @@ writes a sample, so the fans stay at full speed until somebody empties the folde
 hddfancontrol 2.1.2). With one file it renames nothing. The option is as old as `--temp-log`
 (2.1.0). (2026-12-25)
 
+**A drive that slept at a SMART reading is read once it works.** (`read_woken_drives`.) The
+readings are at fixed hours, every 6 by default, and leave a sleeping drive alone. One that is
+used for an hour a night, as a backup drive, slept at all of them: it was never read again
+after the start of the web UI, and would have failed unseen. Now what it has read and written,
+which the kernel counts, tells that it woke up. Rejected: to wake it after some readings missed,
+as smartd can, since nothing here may wake a drive; to ask every minute whether it sleeps,
+which is a program each time for what a counter says. 32 KiB and not the first sector, since
+Linux 5.5 to 5.17 counts also the commands that ask. (2027-01-01)
+
 **SMART with `-n standby`.** Why: reading SMART must never be the reason a drive spins
 up. A sleeping drive keeps its previous data. (2026-11-16)
 

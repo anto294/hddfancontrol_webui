@@ -32,6 +32,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   alerts as a SATA drive, and its card has its failure risk, the wear of an SSD and the result of
   its last self-test. **A SAS drive with old errors gives a SMART warning after the update:** take
   note of it, and it shows again only when there are more.
+- **A drive that always sleeps when SMART is read is read too.** The readings are at fixed hours and
+  do not wake a drive: one that is used only at night, for the backups, was never read again, and
+  would have failed without an alert. Now it is read within a minute of its next use.
 - **A SATA SSD is no longer judged by the statistics of hard drives.** Backblaze's figures, which give
   the failure risk in the **Drives** tab, are of hard drives: five blocks put aside, which are little
   for an SSD, made it three times as likely to fail. Its card now says whether the drive reports a

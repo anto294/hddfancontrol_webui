@@ -120,6 +120,11 @@ A monitored drive without any SMART data, as one just added, is read within a mi
 the **Drives** tab. Once only: one that sleeps, or does not answer, waits for its turn. With
 an empty `smart_schedule` nothing is read but on demand, new drives included.
 
+A drive that slept at a reading is read once it is awake, within a minute
+(`read_woken_drives`, [why](decisions.md#data)). Nothing is asked of it meanwhile: the sectors
+that it has read and written since the boot (`Hardware.sectors`, a counter of the kernel) tell
+that it has been used, when they are `AWAKE_SECTORS` (64, 32 KiB) more than at that reading.
+
 - A drive that is gone is not read: it keeps its last data (`Monitor.gone`). Its card says
   that it is not there, with no word on its risk, the summary leaves it out, and in
   `/metrics` its `smart_ok` is 0 with the status `missing`.

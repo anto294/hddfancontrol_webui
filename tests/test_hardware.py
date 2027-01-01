@@ -465,8 +465,11 @@ def test_drive_io(fake_sys: Path, fake_dev: Path) -> None:
     drives = {d.name: d for d in Hardware(fake_dev, fake_sys).drives()}
     assert drives["sda"].io == DriveIo(busy_ms=15230, read_sectors=821344, write_sectors=409600, in_flight=2)
     assert drives["nvme0n1"].io is None
+    name, hardware = "/dev/disk/by-id/ata-ST4000VN006-3CW104_ZW627CWW", Hardware(fake_dev, fake_sys)
+    assert hardware.sectors(name) == hardware.sectors("/dev/sda") == 821344 + 409600
+    assert hardware.sectors("/dev/nvme0n1") is None and hardware.sectors("/dev/disk/by-id/ata-Gone") is None
     (block / "sda" / "stat").write_text("1 2 3\n")
-    assert Hardware(fake_dev, fake_sys).drives()[1].io is None
+    assert Hardware(fake_dev, fake_sys).drives()[1].io is None and hardware.sectors(name) is None
     (block / "sda" / "stat").write_text("a b c d e f g h i j\n")
     assert Hardware(fake_dev, fake_sys).drives()[1].io is None
 

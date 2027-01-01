@@ -197,6 +197,76 @@ async def test_a_drive_just_added_is_read_without_waiting_for_the_schedule(
     monitor.history.close()
 
 
+async def test_a_drive_that_sleeps_at_every_run_is_read_once_it_works(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One that is used for an hour a night would never be read again, and fail unseen. Nothing is asked while it sleeps."""
+    stat, read = fake_sys / "class/block/sda/stat", 0
+    answer: dict[str, Any] = {"status": "ok", "reallocated_sectors": 0}
+
+    async def reader(device: str) -> dict[str, Any]:
+        nonlocal read
+        assert device == DRIVE
+        read += 1
+        return dict(answer)
+
+    def used(sectors: int) -> None:
+        stat.write_text(f"1 0 {sectors - 8} 9 1 0 8 9 0 9 9\n")
+
+    monitored = {"now": (DRIVE,)}
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, Settings(), reader)
+    monitor._settings = lambda: Settings(monitor_drives=monitored["now"], smart_schedule="0 0 1 1 *")
+    used(1000)
+    await monitor.refresh_smart()
+    await monitor.read_woken_drives()
+    assert read == 1  # it was awake
+    answer = {"status": "standby"}
+    await monitor.refresh_smart()
+    for sectors, readings in ((1000, 2), (1063, 2), (1064, 3), (1127, 3), (5000, 4)):  # awake for a moment, twice
+        used(sectors)
+        await monitor.read_woken_drives()
+        assert read == readings, sectors
+    assert monitor.smart()[DRIVE]["asleep"] is True
+    answer = {"status": "warning", "reallocated_sectors": 8, "warnings": ["reallocated_sectors"]}
+    used(9000)
+    await monitor.read_woken_drives()
+    data = monitor.smart()[DRIVE]
+    assert read == 5 and data["reallocated_sectors"] == 8 and "asleep" not in data
+    used(99000)
+    await monitor.read_woken_drives()
+    assert read == 5  # the next time is that of the schedule
+    # Put back after it was taken out, it counts from 0 again. One that is gone, or not monitored any more, is not read.
+    answer = {"status": "standby"}
+    await monitor.refresh_smart()
+    stat.unlink()
+    await monitor.read_woken_drives()
+    assert read == 6
+    used(500)
+    await monitor.read_woken_drives()
+    assert read == 7
+    used(9000)
+    monitored["now"] = ()
+    await monitor.read_woken_drives()
+    monitored["now"] = (DRIVE,)
+    await monitor.read_woken_drives()
+    assert read == 7
+    # The loop looks every minute.
+    await monitor.refresh_smart()
+    looks: list[int] = []
+
+    async def next_look(_: float) -> None:
+        looks.append(read)
+        used(9000 + 1000 * len(looks))
+        if len(looks) == 4:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(monitor_module.asyncio, "sleep", next_look)
+    with pytest.raises(asyncio.CancelledError):
+        await monitor._smart_loop()
+    assert looks == [8, 9, 10, 11]
+    monitor.history.close()
+
+
 async def test_smart_reading_in_the_background(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     """refresh_smart_soon reads once at a time, logs a failure, and stop() ends a reading under way."""
     lines: list[str] = []
