@@ -287,7 +287,9 @@ const cookies = new Map();
 async function ask(url, options = {}) {
   const headers = { ...options.headers, cookie: [...cookies].map(([name, value]) => `${name}=${value}`).join("; ") };
   const response = await fetch(SERVER + url, { method: options.method, headers, body: options.body, redirect: "manual" });
-  for (const cookie of response.headers.getSetCookie()) {
+  // The node of Debian 12 has no getSetCookie, and gives them all as one text. No date in them is followed by a =.
+  const given = response.headers.getSetCookie?.() ?? (response.headers.get("set-cookie") || "").split(/, (?=[\w-]+=)/).filter(Boolean);
+  for (const cookie of given) {
     const [, name, value] = /^([^=]+)=([^;]*)/.exec(cookie);
     if (value && !/max-age=0/i.test(cookie)) cookies.set(name, value);
     else cookies.delete(name);
