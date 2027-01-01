@@ -659,6 +659,42 @@ async def test_fans_that_their_driver_only_shows(windows: Windows) -> None:
     assert TEXTS["pwmtest.unwatched"] in await windows.shown_by("five")
 
 
+async def test_the_guided_setup_a_second_time(windows: Windows) -> None:
+    """It begins with what is in force, and with nothing changed in it nothing changes: names, groups, values, monitored drives."""
+    now = (await windows.ask("GET", "settings"))["settings"]
+    fans = [{"path": f"{CHIP}/pwm{n}", "start": 90 + n, "stop": 60 + n, "drives": [drive]} for n, drive in ((1, A), (2, B))]
+    sleep = {"spin_down_time_s": 3600, "drive_temp_min": 30, "drive_temp_max": 45, "target_temp": 40}
+    await windows.ask("PUT", "settings", {**now, **sleep, "drives": [A, B], "monitor_drives": [A, B, N], "pwms": fans})
+    before = (await windows.ask("GET", "settings"))["settings"]
+    await windows("open", "one", tab="overview")
+    await windows.click("one", ".open-wizard")
+    step = "[...document.querySelectorAll('#setup-body .wizard-nav button')].filter((one) => !one.hidden && one.dataset.icon === 'arrow_right')[0]"
+    words = []
+    for _ in range(6):
+        await windows("run", "one", code=f"{step}.click();")
+        words += await windows.shown_by("one")
+    # The fans have values, so the test can be left out without others in their place.
+    assert TEXTS["wizard.measure_title"] in words and TEXTS["fans.configured"] in words
+    assert TEXTS["wizard.measure_later"] not in words and TEXTS["wizard.not_measured"] not in words
+    assert TEXTS["wizard.summary_title"] in words
+    await windows("run", "one", code=f"{step}.click();")
+    assert (await windows.ask("GET", "settings"))["settings"] == before
+    # A drive that is left out is still monitored, and no group names it; a fan that is new has safe values.
+    await windows.ask("PUT", "settings", {**before, "pwms": before["pwms"][1:]})
+    await windows("advance", "one", ms=4_000)
+    await windows(
+        "run", "one", code=f"startWizard(); wizard.drives.delete({json.dumps(B)}); wizard.pwms.add('{CHIP}/pwm1'); goTo(3);"
+    )
+    assert TEXTS["wizard.measure_later"] in await windows.shown_by("one")
+    await windows("run", "one", code=f"goTo(6); {step}.click();")
+    after = (await windows.ask("GET", "settings"))["settings"]
+    assert after["drives"] == [A] and sorted(after["monitor_drives"]) == sorted([A, B, N])
+    assert [(one["path"][-4:], one["start"], one["stop"], one["drives"]) for one in after["pwms"]] == [
+        ("pwm2", 92, 62, []),
+        ("pwm1", 200, 110, []),
+    ]
+
+
 async def test_the_guided_setup_from_its_first_page_to_the_fans(windows: Windows) -> None:
     """It opens by itself on a host that was never set up, asks, and leaves the fans controlled; a fan is heard on the way."""
     await windows.ask("DELETE", "settings")

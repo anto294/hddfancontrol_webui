@@ -270,12 +270,15 @@ no drive and no fan, until it is closed once (`localStorage` `setupSkipped`). It
 a settings document from the answers and saves it through `PUT /api/settings`, like the
 Settings tab. The settings it does not ask about stay, except the ones the server would
 refuse with the answers: the limits of drives not chosen, and a target over the maximum,
-which goes 5 °C under it. To begin with the hard drives are ticked, but not those on USB
-(`wizardTicks`): a memory stick, which is a hard drive for the kernel, gives no temperature.
-No fan is ticked, and wherever fans are chosen (here, in the PWM test and in Settings) one
-text says which to leave out: those of the processor or of a graphics card, and pumps
-(`fans.only_drives`). Left for another tab, it goes on where it was, with what was chosen, until
-it is closed or saved (`wizard.open`).
+which goes 5 °C under it. It begins with what is in force (`openWizard`): the drives, the fans
+with their values and groups, the temperatures and the sleep that are one of its choices. So it
+can be done again, and what is not changed in it stays: a drive that is only monitored too, and
+the name of each drive, which its SMART data is kept under (`wizardMonitored`). At a first setup
+the hard drives are ticked, but not those on USB (`wizardTicks`): a memory stick, which is a hard
+drive for the kernel, gives no temperature. No fan is ticked, and wherever fans are chosen (here,
+in the PWM test and in Settings) one text says which to leave out: those of the processor or of a
+graphics card, and pumps (`fans.only_drives`). Left for another tab, it goes on where it was, with
+what was chosen, until it is closed or saved (`wizard.open`).
 
 Names (`labels.json`) and the bay map (`bays.json`) are saved on their own endpoints and
 never restart fan control. A name is saved as soon as it is typed, in the Settings form too,

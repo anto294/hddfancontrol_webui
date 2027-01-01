@@ -847,10 +847,16 @@ process.stdout.write(JSON.stringify([shown, selects[0].children.map((option) => 
     ]
 
 
+def wizard_document() -> str:
+    """The functions of the guided setup that put its answers in the settings."""
+    names = ("wizardDriveId", "fanInForce", "wizardValues", "wizardMonitored", "wizardDocument")
+    return "".join(function_source("wizard.js", name) for name in names)
+
+
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_wizard_document_is_one_the_server_takes() -> None:
     """The guided setup drops the limits of drives not chosen and a target over its maximum; the rest of the settings stays."""
-    program = function_source("wizard.js", "wizardDriveId") + function_source("wizard.js", "wizardDocument") + """
+    program = wizard_document() + """
 const ids = (n) => [`/dev/disk/by-id/wwn-${n}`, `/dev/disk/by-id/ata-${n}`];
 globalThis.PRESETS = { cool: { min: 30, max: 45 } };
 globalThis.SPIN_DOWN = { never: 0 };
@@ -859,7 +865,7 @@ globalThis.SAFE_STOP = 75;
 globalThis.wizard = { preset: "cool", spinDown: "never", drives: new Set([ids(1)[0]]), pwms: new Set(["/sys/class/hwmon/hwmon1/pwm1"]), measured: {} };
 globalThis.state = {
   hardware: { drives: [{ name: "sda", ids: ids(1) }, { name: "sdb", ids: ids(2) }] },
-  settings: { interval_s: 30, target_temp: 46, drive_limits: { [ids(1)[1]]: { max: 44 }, [ids(2)[0]]: { max: 44 }, "/dev/disk/by-id/wwn-9": { max: 44 } } },
+  settings: { interval_s: 30, target_temp: 46, drives: [ids(1)[0]], monitor_drives: ["/dev/sda", ids(2)[1], "/dev/disk/by-id/wwn-9"], drive_limits: { [ids(1)[1]]: { max: 44 }, [ids(2)[0]]: { max: 44 }, "/dev/disk/by-id/wwn-9": { max: 44 } } },
 };
 process.stdout.write(JSON.stringify(wizardDocument()));
 """
@@ -867,6 +873,8 @@ process.stdout.write(JSON.stringify(wizardDocument()));
     assert document["drive_limits"] == {"/dev/disk/by-id/wwn-1": {"max": 44}} and document["target_temp"] == 40
     settings = from_dict(document)
     assert settings.interval_s == 30 and settings.drives == ("/dev/disk/by-id/wwn-1",)
+    # The ones that are only monitored stay, also one that is away; /dev/sda, which the kernel can give to another, does not.
+    assert settings.monitor_drives == ("/dev/disk/by-id/ata-2", "/dev/disk/by-id/wwn-9", "/dev/disk/by-id/wwn-1")
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
@@ -882,7 +890,7 @@ process.stdout.write(JSON.stringify(wizardDocument()));
 )
 def test_the_wizard_picks_a_command_that_a_sas_drive_knows(chosen: str, command: str, expected: str) -> None:
     """With ata, the usual one, a SAS drive never goes to sleep. What was chosen in Settings stays."""
-    program = function_source("wizard.js", "wizardDriveId") + function_source("wizard.js", "wizardDocument") + f"""
+    program = wizard_document() + f"""
 globalThis.PRESETS = {{ cool: {{ min: 30, max: 45 }} }};
 globalThis.SPIN_DOWN = {{ short: 1200 }};
 globalThis.wizard = {{ preset: "cool", spinDown: "short", drives: new Set({json.dumps(chosen.split())}.map((name) => `/dev/disk/by-id/${{name}}`)), pwms: new Set(), measured: {{}} }};
