@@ -1853,7 +1853,8 @@ class Mute:
         await wait_for(lambda: self.supervisor.hddfancontrol.pid is not None)
         pid = self.supervisor.hddfancontrol.pid
         assert pid  # never 0, which is this whole group of processes
-        os.kill(pid, signal.SIGKILL)
+        with contextlib.suppress(ProcessLookupError):  # one that starts just now ends by itself at a drive that is mute
+            os.kill(pid, signal.SIGKILL)
 
     def asked(self) -> int:
         """How many times a drive was asked alone: hddfancontrol measures every second then."""
