@@ -898,9 +898,10 @@ button.link {
   grid-column: 1 / -1;
 }
 
+/* minmax(0, …): with a plain 1fr the column is as wide as a field is by itself, twenty wide letters of an Arabic font. */
 .fields.narrow {
   max-width: 420px;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .field {
