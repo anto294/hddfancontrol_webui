@@ -114,6 +114,31 @@ def test_writer_without_enable_file(fake_sys: Path) -> None:
     assert (chip / "pwm3").read_text().strip() == "255"
 
 
+@pytest.mark.parametrize("mode", ["1", "2"])
+def test_an_output_whose_mode_is_read_only(fake_sys: Path, mode: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One that is always manual (pwm5 and pwm6 of dme1737) takes values all the same; of one that is not, nothing is written."""
+    real = Path.write_text
+
+    def write_text(self: Path, *args: Any, **options: Any) -> int:
+        """As sysfs for a file with mode 0444, to root too."""
+        if self.name == "pwm1_enable":
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+        return real(self, *args, **options)
+
+    real(fake_sys / "class/hwmon/hwmon2/pwm1_enable", mode + "\n")
+    monkeypatch.setattr(Path, "write_text", write_text)
+    writer = PwmWriter(fake_sys)
+    if mode == "1":
+        assert writer.write(PWM1, 90) is False and writer.write(PWM1, 91) is False
+        assert read(fake_sys, "pwm1") == "91"
+        writer.restore()
+        assert read(fake_sys, "pwm1") == "255"  # as any that was found in manual mode
+    else:
+        with pytest.raises(PermissionError):
+            writer.write(PWM1, 90)
+        assert read(fake_sys, "pwm1") == "128" and not writer._saved
+
+
 def sample(temps: dict[str, float | None], age: float = 0) -> dict[str, Any]:
     """A temperature sample age seconds old."""
     return {"time": (datetime.now(UTC) - timedelta(seconds=age)).isoformat(), "temps": temps}

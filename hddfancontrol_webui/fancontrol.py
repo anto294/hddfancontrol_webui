@@ -461,11 +461,12 @@ class PwmWriter:
         Saved only once the mode is written: after a failed write, the next
         one tries the mode again instead of writing a value into a file that
         may not be a fan at all. An output whose driver has no pwmN_enable
-        file is saved as it is. always: write the mode even when it already
-        reads as manual. After a value that was refused the mode is written
-        again, the state saved first is kept: the chip may have taken the
-        output back (its module loaded again, another program), and some
-        drivers then refuse every value.
+        file is saved as it is, and so is one that is always in manual mode,
+        whose file nobody may write (pwm5 and pwm6 of dme1737). always:
+        write the mode even when it already reads as manual. After a value
+        that was refused the mode is written again, the state saved first is
+        kept: the chip may have taken the output back (its module loaded
+        again, another program), and some drivers then refuse every value.
         """
         if path in self._saved and path not in self._refused:
             return
@@ -490,7 +491,11 @@ class PwmWriter:
             self._original[path] = original
             self._store_state()
         if os.path.lexists(enable_file) and (always or enable != str(ENABLE_MANUAL)):
-            enable_file.write_text(f"{ENABLE_MANUAL}\n", encoding="utf-8")
+            try:
+                enable_file.write_text(f"{ENABLE_MANUAL}\n", encoding="utf-8")
+            except PermissionError:
+                if enable != str(ENABLE_MANUAL):
+                    raise
         self._saved[path] = original
         self._owed.discard(path)
 

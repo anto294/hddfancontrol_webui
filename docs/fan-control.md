@@ -163,7 +163,8 @@ after **Restart**. A drive given by the name of an interface (`ata`) cannot be l
   the run before may have left it so.
 - It sets `pwmN_enable` to 1 (manual), then the value. It writes only paths that pass
   `is_pwm_path` (`/sys/class/hwmon/hwmonN/pwmN`) and that are there: nothing is saved
-  for an output that is not.
+  for an output that is not. An output that is always in manual mode, whose `pwmN_enable`
+  says 1 and can only be read (`pwm5` and `pwm6` of `dme1737`), gets the value alone.
 - An output is one of a chip, not a path. The hwmon numbers can change while the web UI
   runs: a module loaded again, a USB fan controller plugged in again. So every write
   first checks that the path is still on the chip the output was taken on

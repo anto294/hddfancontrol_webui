@@ -173,6 +173,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   step, after the test. Now it watches the ones that you ticked there, and says why a test was
   stopped. In **PWM test** a warning says when no drive is chosen yet, so that nobody watches, and
   the README has the drives chosen first.
+- **The fans on the outputs `pwm5` and `pwm6` of an SMSC DME1737** (or Asus A8000) can be controlled.
+  These outputs are always in manual mode, which the driver lets nobody write: the web UI wrote it all
+  the same, and stopped there with **Permission denied**.
 - **Fans that Linux only shows are no longer offered.** On many MSI motherboards and some of ASRock
   (Nuvoton NCT6687D and its like) the driver of the kernel, up to Linux 7.4, shows the speed of the
   fans and cannot set it. The web UI offered them like any other, and whoever chose one read **Permission
