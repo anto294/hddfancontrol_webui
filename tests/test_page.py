@@ -959,6 +959,13 @@ async def test_the_form_of_the_settings(windows: Windows) -> None:
     assert saved["drive_limits"] == {A: {"max": 60}}
     await windows.click("one", "#notify-test")
     assert await windows.text("one", "notify-result") == TEXTS["error.no_notify_url"]
+    # One that is typed and not saved would not be the one that it goes to: nothing is sent.
+    await windows.fill("one", "[name=notify_url]", "https://ntfy.invalid/new")
+    await windows("asked", "one")
+    await windows.click("one", "#notify-test")
+    assert await windows.text("one", "notify-result") == TEXTS["settings.notify_unsaved"]
+    assert "POST /api/notify/test" not in await windows("asked", "one")
+    await windows.click("one", "#discard-settings")
     # The backup, then the way back to the environment, at the second press only; then the backup again.
     await windows.click("one", "#export-settings")
     backup = await windows("saved", "one")

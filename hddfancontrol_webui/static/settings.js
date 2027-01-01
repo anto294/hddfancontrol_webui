@@ -590,6 +590,13 @@ function setupNotifyField() {
 async function testNotify() {
   const result = $("notify-result");
   const button = $("notify-test");
+  // The server sends it with the saved settings: "Sent" would be said of another address than the one in sight.
+  const typed = collectSettings();
+  if (["notify_url", "notify_format", "notify_language"].some((name) => typed[name] !== state.settings[name])) {
+    result.textContent = t("settings.notify_unsaved");
+    result.className = "small error";
+    return;
+  }
   button.disabled = true;
   result.textContent = "";
   try {

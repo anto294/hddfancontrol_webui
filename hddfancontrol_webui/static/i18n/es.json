@@ -466,6 +466,7 @@
   "settings.notify_summary": "Resumen",
   "settings.notify_summary_help": "Temperatura máxima y media de cada disco, velocidad de los ventiladores, alertas y SMART desde el resumen anterior; se envía como las alertas.",
   "settings.notify_sent": "Enviado: comprueba que haya llegado.",
+  "settings.notify_unsaved": "Guarda primero: el mensaje de prueba va a la dirección guardada.",
   "action.notify_test": "Enviar un mensaje de prueba",
   "alert.fans_missing": "Ya no se encuentra el chip de los ventiladores, así que estos ventiladores no se controlan: {fans}. Vuelve a elegirlos en Ajustes.",
   "alert.drive_missing": "{drive} ya no está en el host: desconectado, averiado o descartado por su controladora. Revísalo, o archívalo o elimínalo en la pestaña Discos.",

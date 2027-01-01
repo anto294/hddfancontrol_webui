@@ -466,6 +466,7 @@
   "settings.notify_summary": "Zusammenfassung",
   "settings.notify_summary_help": "Höchst- und Durchschnittstemperatur jedes Laufwerks, Lüfterdrehzahlen, Warnungen und SMART seit der vorigen Zusammenfassung, gesendet wie die Warnungen.",
   "settings.notify_sent": "Gesendet: Prüfe, ob sie angekommen ist.",
+  "settings.notify_unsaved": "Speichere zuerst: Die Testnachricht geht an die gespeicherte Adresse.",
   "action.notify_test": "Testnachricht senden",
   "alert.fans_missing": "Der Lüfterchip ist nicht mehr zu finden, daher werden diese Lüfter nicht gesteuert: {fans}. Wähle sie in den Einstellungen neu aus.",
   "alert.drive_missing": "{drive} ist nicht mehr auf dem Host: ausgesteckt, defekt oder vom Controller abgemeldet. Prüfe es oder archiviere bzw. lösche es im Tab Laufwerke.",

@@ -466,6 +466,7 @@
   "settings.notify_summary": "摘要",
   "settings.notify_summary_help": "自上次摘要以来每块硬盘的最高和平均温度、风扇转速、告警和 SMART 情况，与告警一样发送。",
   "settings.notify_sent": "已发送：请确认是否收到。",
+  "settings.notify_unsaved": "请先保存：测试消息会发送到已保存的地址。",
   "action.notify_test": "发送测试消息",
   "alert.fans_missing": "找不到风扇芯片，以下风扇不再受控制：{fans}。请在“设置”中重新选择。",
   "alert.drive_missing": "{drive} 已从主机上消失：可能被拔出、已损坏或被控制器移除。请检查该硬盘，或在“硬盘”页中将其归档或删除。",

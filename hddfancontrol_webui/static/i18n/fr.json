@@ -466,6 +466,7 @@
   "settings.notify_summary": "Récapitulatif",
   "settings.notify_summary_help": "Température maximale et moyenne de chaque disque, vitesse des ventilateurs, alertes et SMART depuis le récapitulatif précédent, envoyé comme les alertes.",
   "settings.notify_sent": "Envoyé : vérifiez qu’il est bien arrivé.",
+  "settings.notify_unsaved": "Enregistrez d’abord : le message de test part à l’adresse enregistrée.",
   "action.notify_test": "Envoyer un message de test",
   "alert.fans_missing": "La puce des ventilateurs est introuvable, ces ventilateurs ne sont donc plus pilotés : {fans}. Choisissez-les à nouveau dans Paramètres.",
   "alert.drive_missing": "{drive} n’est plus présent sur l’hôte : débranché, en panne ou abandonné par son contrôleur. Vérifiez-le, ou archivez-le ou supprimez-le dans l’onglet Disques.",

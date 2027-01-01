@@ -466,6 +466,7 @@
   "settings.notify_summary": "Resumo",
   "settings.notify_summary_help": "Temperatura máxima e média de cada disco, velocidade das ventoinhas, alertas e SMART desde o resumo anterior, enviado como os alertas.",
   "settings.notify_sent": "Enviada: confira se chegou.",
+  "settings.notify_unsaved": "Salve primeiro: a mensagem de teste vai para o endereço salvo.",
   "action.notify_test": "Enviar uma mensagem de teste",
   "alert.fans_missing": "O chip das ventoinhas não é mais encontrado, por isso estas ventoinhas não são controladas: {fans}. Escolha-as de novo em Configurações.",
   "alert.drive_missing": "{drive} não está mais no host: removido, com defeito ou derrubado pela controladora. Verifique-o, ou arquive-o ou exclua-o na aba Discos.",

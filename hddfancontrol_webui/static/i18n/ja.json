@@ -466,6 +466,7 @@
   "settings.notify_summary": "サマリー",
   "settings.notify_summary_help": "前回のサマリー以降の各ドライブの最高・平均温度、ファン回転数、アラート、SMARTの状況を、アラートと同じ方法で送ります。",
   "settings.notify_sent": "送信しました。届いたか確認してください。",
+  "settings.notify_unsaved": "先に保存してください。テストメッセージは、保存済みのアドレスに送られます。",
   "action.notify_test": "テストメッセージを送信",
   "alert.fans_missing": "ファンのチップが見つからなくなったため、次のファンを制御していません：{fans}。「設定」でファンを選び直してください。",
   "alert.drive_missing": "{drive} がホストから消えました。取り外された、故障した、またはコントローラーから切り離された可能性があります。確認するか、「ドライブ」タブでアーカイブまたは削除してください。",

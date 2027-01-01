@@ -80,6 +80,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **A drive that you tick for the fans in Settings is monitored too**, as in the guided setup, unless
   you take that tick away. One that took the place of a dead drive was easily left without SMART data
   and its alerts.
+- **The test message no longer goes to another address than the one you see.** It goes to the one that
+  is saved: with a new one typed and not saved yet, the page said **Sent** of the old one. Now it asks
+  you to save first.
 - **When the PWM test of a fan fails, the page says why and what to do.** A fan without a speed wire,
   one that never stops, a connector without a speed sensor: many cannot be measured, and can be used
   all the same. The page had the words of hddfancontrol, in English, or only `exit code 1`, and the
