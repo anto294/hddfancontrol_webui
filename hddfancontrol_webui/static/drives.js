@@ -697,7 +697,8 @@ function renderBays() {
       tile.querySelector(".bay-mark").title = says;
     }
     tile.title = io ? `${id}\n${t("bays.io", { busy: Math.round(io.busy * 100), read: fmtRate(io.read), write: fmtRate(io.write) })}` : id;
-    setText(tile.querySelector(".bay-name"), drive ? driveTitle(logName).name : shortPath(id));
+    // One that is gone keeps the name that it was given: it is the one to pull.
+    setText(tile.querySelector(".bay-name"), drive ? driveTitle(logName).name : driveLabelById(id) || shortPath(id));
     setText(tile.querySelector(".bay-kernel"), drive ? drive.name : "");
     setText(tile.querySelector(".bay-temp"), drive ? now.text || "—" : t("bays.missing"));
     const art = tile.querySelector(".drive-art");

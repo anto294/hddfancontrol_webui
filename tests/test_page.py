@@ -476,6 +476,18 @@ async def test_what_the_form_says_of_this_moment(windows: Windows) -> None:
     assert await windows("run", "one", code=chart) == dot
 
 
+async def test_the_bay_of_a_drive_that_died_has_its_name(windows: Windows) -> None:
+    """It says by its name which one to pull."""
+    await windows.ask("PUT", "labels", {"key": A, "label": "Parity"})
+    (windows.root / "dev/sda").unlink()
+    for link in (windows.root / "dev/disk/by-id").iterdir():
+        if not link.exists():
+            link.unlink()
+    await windows("open", "one", tab="overview")
+    bay = "return [...document.querySelectorAll('#bay-map .bay')].map((one) => (one.querySelector('.bay-name') || one).textContent);"
+    assert (await windows("run", "one", code=bay))[0] == "Parity"
+
+
 async def test_a_fan_ticked_by_hand_has_safe_values(windows: Windows) -> None:
     """Nobody has measured it: it gets those of the guided setup, in sight, and can be saved. What was typed stays."""
     await windows("open", "one", tab="settings")
