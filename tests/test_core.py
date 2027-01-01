@@ -348,6 +348,7 @@ async def test_it_starts_whatever_config_is_like(
             status = await ask("GET", "status")
             assert status["mode"] == "running" and code in [check["code"] for check in status["checks"]]
             assert (await ask("GET", "history?hours=1", status=503))["error"] == "history_unavailable"
+            assert any("ERROR: Cannot read history.db: " in line["text"] for line in (await ask("GET", "logs"))["lines"])
             if in_memory:
                 await until(lambda: 0 < speed(fan) < 255)
             else:
@@ -363,6 +364,21 @@ async def test_it_starts_whatever_config_is_like(
         config.chmod(0o700)
     assert not [path.name for path in config.iterdir() if "corrupt" in path.name]
     assert (config / "templog").exists() is not in_memory
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="as root the gateway needs the user of the image")
+async def test_the_page_says_what_is_wrong_with_the_settings(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, short_path: Path
+) -> None:
+    """It sends to its Logs tab, where the reason must be: what the modules log is not only for docker logs."""
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/settings.json").write_text(json.dumps(SETTINGS | {"interval_s": "soon"}))
+    async with running_core(tmp_path, make_script, short_path) as (ask, log, _core):
+        assert (await ask("GET", "status"))["settings_error"][0]["field"] == "interval_s"
+        said = [line["text"] for line in (await ask("GET", "logs"))["lines"] if line["source"] == "webui"]
+        text = f"Invalid values in {tmp_path}/config/settings.json, using the environment: interval_s: "
+        assert [line for line in said if line.startswith(f"ERROR: {text}")]
+        assert log.read_text().count(text) == 1  # and docker logs has it once
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="as root the gateway needs the user of the image")

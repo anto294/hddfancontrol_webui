@@ -1408,6 +1408,18 @@ with care that says "48.3 °C" still reads as English. There is no thousands sig
 "1.250" is a decimal in half of the languages and a thousand in the others. The log, the
 CSV export, `/metrics` and the API keep the point: programs read them. (2026-12-24)
 
+**The log of the page has what the modules log.** Each record of Python's logging is a line of the
+**Logs** tab too, of the source `webui` (`LogHandler`, `LogBuffer.show`), with its error and without
+the traceback, which stays in `docker logs`. Why: the page says "see Logs" when the saved settings
+cannot be used, and that tab had nothing. What the modules log went to stderr alone: which setting
+was wrong, why the history cannot be read, which fan could not be given back, that a file was set
+aside. Whoever uses the page on a NAS may never open a terminal. What has a line of its own there
+already is marked `TOLD` and is not shown twice: an error of the loops, and the tries of a
+notification, whose detail would come again at each of them, for a day. An open page that asks for a
+database that cannot be read wrote the same error every 3 seconds: now it does once an hour
+(`HISTORY_ERROR_S`). The support request leaves out what is said of a certificate, whose path often
+has the name of the host on the Internet. (2027-01-01)
+
 ## Branches and images
 
 **Features under test live on the `experimental` branch, which is checked like `main`

@@ -81,8 +81,8 @@ def set_aside(path: Path) -> str:
 # ---------------------------
 #   reason
 # ---------------------------
-def reason(err: Exception) -> str:
-    """What an error says of a file that could not be read, for the log.
+def reason(err: BaseException) -> str:
+    """What an error says, as of a file that could not be read, for the log.
 
     Never its repr: that of a UnicodeDecodeError has all that was read, and
     the files of /config hold the address of the notifications with its

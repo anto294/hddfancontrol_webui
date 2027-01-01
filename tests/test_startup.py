@@ -35,7 +35,7 @@ def test_a_question_starts_no_second_copy(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """With anything on the command line the program answers and ends: a second copy would drive the same fans."""
-    monkeypatch.setattr(main_module, "build", lambda: pytest.fail("it started"))
+    monkeypatch.setattr(main_module, "build", lambda logs: pytest.fail("it started"))
     monkeypatch.setattr(sys, "argv", ["hddfancontrol-webui", *arguments])
     with pytest.raises(SystemExit) as ended:
         main_module.main()

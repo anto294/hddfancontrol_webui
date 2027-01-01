@@ -25,7 +25,10 @@ from urllib.parse import urlsplit
 import aiohttp
 from aiohttp.abc import AbstractResolver, ResolveResult
 
-_LOGGER = logging.getLogger(__name__)
+from .echo import TOLD
+
+# The detail of each try, for the log of the container alone: alerts.py says once in that of the page what came of a message.
+_LOGGER = logging.LoggerAdapter(logging.getLogger(__name__), TOLD)
 
 # How long a server may take to be connected to, and then to answer.
 NOTIFY_TIMEOUT = 10.0

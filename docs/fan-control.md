@@ -350,7 +350,8 @@ lead to it (`_stop_daemons`, `release_fans`) after an error of a daemon, of a wa
 the PWM test. `LogBuffer` echoes to stdout from a
 thread of its own, through a queue of `ECHO_QUEUE` (1000) lines that drops what does
 not fit, so `add()` never waits on the event loop. What the modules log goes to stderr in
-the same way (`LogHandler`, `echo.py`), with its tracebacks put together in that thread.
+the same way (`LogHandler`, `echo.py`), with its tracebacks put together in that thread, and
+as a line without its traceback to the log of the page ([why](decisions.md#page)).
 
 The settings themselves are capped: drive temperatures up to 80 °C, the limits of one
 SATA/SAS drive up to 70 °C.

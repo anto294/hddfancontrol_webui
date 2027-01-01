@@ -54,6 +54,7 @@ from pathlib import Path
 from typing import Any
 
 from .aio import cancel_and_wait
+from .echo import TOLD
 from .hardware import Hardware
 from .settings import Hwmon, Pwm, Settings, is_pwm_path
 from .storage import DiskThread, reason, write_atomic
@@ -974,7 +975,7 @@ class FanController:
         logged, self.error = self.error, text
         if text != logged:
             self._log(f"ERROR: fan control failed, every fan goes to full speed: {text}")
-            _LOGGER.error("Fan control failed", exc_info=err)
+            _LOGGER.error("Fan control failed", exc_info=err, extra=TOLD)
 
     def _stale(self, latest: dict[str, Any] | None, stale_after: float) -> bool:
         """Whether the newest sample is too old to trust, or there is none: by its own time, and by when it was first seen here.

@@ -65,9 +65,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   the results of the PWM test were written again every few seconds, before one could copy them.
   Nor does the guided setup lose the button that the keyboard is on, in the step that measures the
   fans.
-- **The Logs tab says why a test message could not be sent.** The page sent you there, but the reason
-  was only in `docker logs`. And a server whose certificate is not trusted, as a self-signed one, is
-  told from an address that is wrong.
+- **The Logs tab has the errors that it lacked.** Why the saved settings cannot be used, why the
+  history cannot be read, why a test message could not be sent: the page sent you there, but the
+  reason was only in `docker logs`. And a notification server whose certificate is not trusted, as a
+  self-signed one, is told from an address that is wrong.
 - **Settings saved just as a summary is made** no longer lose it, with an error in the log.
 - **With `LEAVE_OUT_DEAD_DRIVES=true`, a drive that works is not taken for dead** when
   hddfancontrol, which could not start for another reason, can again just while the drives are

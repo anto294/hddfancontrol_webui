@@ -18,6 +18,7 @@ import sqlite3
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -117,14 +118,13 @@ class Core:
 # ---------------------------
 #   build
 # ---------------------------
-def build() -> Core:
-    """Build the core and its gateway from the environment."""
+def build(logs: LogBuffer) -> Core:
+    """Build the core and its gateway from the environment. What they say goes to logs, for the page."""
     config_dir = Path(os.environ.get("CONFIG_DIR", str(DEFAULT_CONFIG_DIR)))
     if config_dir.is_dir():
         tighten_config(config_dir, logging.getLogger(__name__))
     load_modules = env_flag(os.environ, "LOAD_SENSOR_MODULES", True)
 
-    logs = LogBuffer()
     # hddfancontrol writes its log all the time, and only the last line is read: in memory, where there is a place for it.
     log_on_disk = config_dir / TEMP_LOG_DIR / TEMP_LOG_FILE
     memory = memory_dir("hddfancontrol-temps-")
@@ -468,14 +468,16 @@ def main() -> None:
     """Run until one of STOP_SIGNALS, which stop the daemons and give the fans back."""
     _answer_arguments(sys.argv[1:])
     write_utf8()
-    logging.basicConfig(level=logging.INFO, format="[webui] %(levelname)s %(name)s: %(message)s", handlers=[LogHandler()])
+    logs = LogBuffer()
+    handler = LogHandler(partial(logs.show, SOURCE_WEBUI))
+    logging.basicConfig(level=logging.INFO, format="[webui] %(levelname)s %(name)s: %(message)s", handlers=[handler])
     # Everything the core writes in /config (history, settings, labels) is root's alone.
     os.umask(0o077)
-    core = build()
+    core = build(logs)
     try:
         asyncio.run(serve(core))
     finally:
-        core.supervisor.logs.close()  # the last lines (the fans given back) reach docker logs
+        logs.close()  # the last lines (the fans given back) reach docker logs
 
 
 if __name__ == "__main__":

@@ -427,7 +427,8 @@ button in the "No PWM output" banner):
   the end of the host part. It adds the system (Docker image or bare metal, version,
   kernel) and the last `SUPPORT_LOG_LINES` (30) log lines of `SUPPORT_SOURCES` (sensors,
   hddfancontrol, fan-control, webui; never the gateway's or the audit's, which name
-  users and addresses). Addresses are masked anyway (`mask_addresses`), and so are the
+  users and addresses, nor what is said of a certificate, whose path often has the name
+  of the host). Addresses are masked anyway (`mask_addresses`), and so are the
   `/dev/disk/by-id` names of the drives, which hold their serial numbers (the
   `hddfancontrol` command line, the own limits of the fan control): each becomes its
   kernel name (`sda`), or `<drive>` when it is not on the host (`mask_drives`).

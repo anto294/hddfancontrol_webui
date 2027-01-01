@@ -884,7 +884,11 @@ async def test_a_database_that_does_not_answer(
     for path in ("history", "history.csv", "smart", f"smart/history?device={DRIVE}", "drives/archived"):
         answer = await client.get(f"/api/{path}")
         assert answer.status == 503 and (await answer.json())["error"] == "history_unavailable", path
-    assert caplog.text.count("Cannot read history.db: the disk does not answer") == 5
+    said = "Cannot read history.db: the disk does not answer"
+    assert caplog.text.count(said) == 1  # a page that is open asks again and again: once an hour will do
+    monkeypatch.setattr(web_module, "HISTORY_ERROR_S", 0.0)
+    await client.get("/api/smart")
+    assert caplog.text.count(said) == 2
     refused = await client.post("/api/drives/archive", json={"device": DRIVE}, headers=FETCH)
     assert refused.status == 503 and (await refused.json())["error"] == "history_unavailable"
     lines = [line["text"] for line in client.app[SUPERVISOR].logs.since(0) if line["source"] == "audit"]
@@ -1113,6 +1117,7 @@ async def test_support(make_client: ClientMaker, tmp_path: Path, monkeypatch: py
     logs.add("sensors", "Loaded nct6775")
     logs.add("gateway", "Login of admin (from 192.168.1.20)")
     logs.add("webui", "Listening on 10.0.0.5 and fe80::1")
+    logs.add("webui", "ERROR: Cannot copy TLS_CERT and TLS_KEY for the gateway: No such file: '/certs/nas.example.com.pem'")
     for mark, runs_in in ((tmp_path / "none", "bare metal"), (tmp_path, "Docker image")):  # /.dockerenv is there, or not
         monkeypatch.setattr(web_module, "CONTAINER_MARKS", (tmp_path / "none", mark))
         data = await (await client.get("/api/support")).json()
@@ -1129,7 +1134,7 @@ async def test_support(make_client: ClientMaker, tmp_path: Path, monkeypatch: py
         "== sensors-detect\nITE IT8686E at 0xa40: driver to-be-written\nNuvoton (ID 0xd802): unknown chip\n== board\n"
     )
     assert "[sensors] Loaded nct6775" in data["logs"] and "gateway" not in data["logs"]
-    assert "[webui] Listening on <address> and <address>" in data["logs"]
+    assert "[webui] Listening on <address> and <address>" in data["logs"] and "example.com" not in data["logs"]
 
 
 async def test_support_hides_the_serial_numbers(make_client: ClientMaker) -> None:

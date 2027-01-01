@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from hddfancontrol_webui.echo import ECHO_QUEUE, Echo, LogHandler
+from hddfancontrol_webui.echo import ECHO_QUEUE, TOLD, Echo, LogHandler
 from hddfancontrol_webui.supervisor import LogBuffer
 
 
@@ -115,6 +115,33 @@ def test_no_thread_to_write_with(monkeypatch: pytest.MonkeyPatch, capsys: pytest
     echo.put(lambda: "two")
     echo.close()
     assert capsys.readouterr().out == "two (1 earlier lines were not echoed: stdout was too slow)\n"
+
+
+def test_the_page_gets_what_is_logged(capsys: pytest.CaptureFixture[str]) -> None:
+    """A line for each record, with its error and no traceback; not those it has already. One that fails is in stderr alone."""
+    shown: list[str] = []
+    logger, handler = logging.Logger("hddfancontrol_webui.x"), LogHandler(shown.append)
+    logger.addHandler(handler)
+
+    class Mute(Exception):
+        def __str__(self) -> str:
+            raise ValueError("no text")
+
+    logger.info("The history goes on")
+    logger.warning("Cannot save %s", "the labels", exc_info=True)  # no error is being handled
+    logger.error("Cannot restore pwm1", exc_info=OSError("No such device"))
+    logger.error("Told in another line", exc_info=OSError("No such device"), extra=TOLD)
+    logger.error("No text for it", exc_info=Mute())
+    handler.close()
+    assert shown == [
+        "The history goes on",
+        "WARNING: Cannot save the labels",
+        "ERROR: Cannot restore pwm1: OSError: No such device",
+    ]
+    said = capsys.readouterr().err
+    assert all(
+        text in said for text in ("The history goes on", "Cannot save the labels", "Told in another line", "No text for it")
+    )
 
 
 def test_a_traceback_is_put_together_by_the_thread(

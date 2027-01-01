@@ -100,6 +100,8 @@ CHANGES: web.AppKey[asyncio.Lock] = web.AppKey("changes", asyncio.Lock)
 # The same change sent again within this many seconds (a slider, a script)
 # is counted instead of logged again.
 AUDIT_REPEAT_S = 60.0
+# The same error of the history is logged again after this long: an open page asks for it every few seconds.
+HISTORY_ERROR_S = 3600.0
 
 
 # ---------------------------
@@ -196,11 +198,15 @@ async def core_guard(request: web.Request, handler: Handler) -> web.StreamRespon
 #   _answer
 # ---------------------------
 async def _answer(request: web.Request, handler: Handler) -> web.StreamResponse:
-    """The answer of the handler, or an error that the page can tell when history.db cannot be read (monitor.py says why)."""
+    """The answer of the handler, or an error that the page can tell when history.db cannot be read: the log says why."""
     try:
         return await handler(request)
     except sqlite3.Error as err:
-        _LOGGER.error("Cannot read history.db: %s", err)
+        state, now = request.app[STATE], time.monotonic()
+        said, at = state.get("history_error", ("", 0.0))
+        if str(err) != said or now - at >= HISTORY_ERROR_S:
+            state["history_error"] = str(err), now
+            _LOGGER.error("Cannot read history.db: %s", err)
         return _json_error(503, "history_unavailable")
 
 
@@ -702,7 +708,9 @@ async def get_support(request: web.Request) -> web.Response:
     in_container = await asyncio.to_thread(lambda: any(mark.exists() for mark in CONTAINER_MARKS))
     runs_in = "Docker image" if in_container else "bare metal"
     lines = [line for line in app[SUPERVISOR].logs.since(0) if line["source"] in SUPPORT_SOURCES]
-    logs = "\n".join(f"[{line['source']}] {line['text']}" for line in lines[-SUPPORT_LOG_LINES:])
+    # What is said of a certificate has its path, often with the name of the host on the Internet.
+    lines = [line for line in lines if "TLS_" not in line["text"]][-SUPPORT_LOG_LINES:]
+    logs = "\n".join(f"[{line['source']}] {line['text']}" for line in lines)
     return web.json_response(
         {
             "system": f"{runs_in} {VERSION}, kernel {os.uname().release}",
