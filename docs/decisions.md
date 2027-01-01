@@ -864,6 +864,17 @@ the host when the container cannot; to wait for a newer sensors-detect, whose de
 version has the NCT6799D since April 2026, but not the others. Tried with the real modprobe on a
 VM, which has none of these chips, never with one of them. (2027-01-01)
 
+That is the version of the image. A bare metal install, when its scan is turned on, runs the one of
+its distribution, which is still 3.6.0, of 2019, in Debian 12 and so in Proxmox VE 8 and
+OpenMediaVault 7, in Ubuntu 24.04, in Rocky Linux 9 and in Fedora 45. The tables of the two,
+compared line by line, differ for two chips that matter here. 3.6.0 does not know the NCT6687D of
+many MSI boards (`Found unknown chip with ID 0xd592`), which `nct6683` reads since Linux 5.11: it is
+in `_NEWER_CHIPS` too. For the NCT6775F and its sisters, of the boards of 2010 to 2012, it names
+`w83627ehf`, which gave them up in Linux 5.6: the module answered `No such device`, and a banner
+asked for good to load it on the host. They have been in `nct6775` since 3.10, as 3.6.2 says, so
+that name takes the place of the other (`_MOVED_CHIP`). Tried with the two real scripts, on a model
+of the ports with each chip. (2027-01-02)
+
 **The embedded controller of a NAS is named, as long as the host shows no fan output.**
 (`_CONTROLLERS` in `sensors.py`.) On many QNAP NAS (ITE IT8528), on the Minisforum N5 (IT5571), on
 the ZimaCube and on some mini PCs (IT5570) no fan chip drives the fans but a small computer with a
