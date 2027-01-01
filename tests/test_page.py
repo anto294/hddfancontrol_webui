@@ -221,11 +221,29 @@ async def chip_moved(windows: Windows) -> None:
 async def chip_more(windows: Windows) -> None:
     """A module is loaded: one more chip with fans, before the other one."""
     chip = windows.root / "sys/class/hwmon/hwmon1"
-    for name, text in {"name": "it8688", "pwm1": "90", "pwm1_enable": "2", "fan1_input": "700"}.items():
+    values = {"name": "it8688", "pwm1": "90", "pwm1_enable": "2", "fan1_input": "700", "temp1_input": "39000"}
+    for name, text in values.items():
         write(chip / name, text + "\n")
     device = windows.root / "sys/devices/platform/it87.2624"
     device.mkdir(parents=True)
     (chip / "device").symlink_to("../../../devices/platform/it87.2624")
+
+
+async def warmer(windows: Windows) -> None:
+    """The drives and a sensor are warmer, and the fans turn faster: what each tab says of this moment."""
+    log = windows.root / "config/templog/temps.jsonl"
+    sample = json.loads(log.read_text())
+    for measure in sample["measures"]:
+        measure["temp_celcius"] += 4
+    log.write_text(log.read_text() + json.dumps(sample) + "\n")
+    chip = windows.root / "sys/class/hwmon/hwmon1"
+    for name, text in {"pwm1": "220", "fan1_input": "1900", "temp1_input": "61000"}.items():
+        write(chip / name, text + "\n")
+
+
+async def chip_asleep(windows: Windows) -> None:
+    """The kernel puts the new one to sleep, as it does with a graphics card: nobody reads it then."""
+    write(windows.root / "sys/devices/platform/it87.2624/power/runtime_status", "suspended\n")
 
 
 async def no_chip(windows: Windows) -> None:
@@ -249,7 +267,7 @@ async def deleted(windows: Windows) -> None:
 
 CHANGES: tuple[Change, ...] = (
     *(names, bays, settings, bad_smart, drive_gone, archived, restored, drive_back),
-    *(chip_moved, chip_more, no_chip, reset, deleted),
+    *(chip_moved, chip_more, warmer, chip_asleep, no_chip, reset, deleted),
 )
 
 
@@ -469,8 +487,11 @@ async def test_the_guided_setup_from_its_first_page_to_the_fans(windows: Windows
     assert any(text.startswith("sdc") and text.endswith("USB") for text in seen) and not any("md0" in text for text in seen)
     seen = await press("wizard.next")
     assert TEXTS["wizard.fans_title"] in seen and "[button, off]" in seen  # no fan was chosen yet
-    assert TEXTS["fans.only_drives"] in seen
+    assert TEXTS["fans.only_drives"] in seen and any(text.endswith(" % · 812 RPM") for text in seen)
     pwm = windows.root / "sys/class/hwmon/hwmon2/pwm1"
+    write(pwm.with_name("fan1_input"), "640\n")
+    await windows("advance", "one", ms=16_000)  # nothing is pressed, and the speeds are those of now
+    assert any(text.endswith(" % · 640 RPM") for text in await windows.shown_by("one"))
     await press("wizard.identify")
     assert pwm.read_text().strip() == "255" and (await windows.ask("GET", "status"))["manual"] is True
     await windows("advance", "one", ms=4_000)

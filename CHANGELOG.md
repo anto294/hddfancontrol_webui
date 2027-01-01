@@ -61,6 +61,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   or hours later; an access token made elsewhere, once the **Security** tab was opened again. A
   drive that had failed and vanished went on being **OK** in the **Drives** tab, and after a sensor
   scan the **Fans** tab said that there was no fan above the fans that it had found.
+- **Settings shows the temperatures and the speeds of now.** In a page left open there, the column
+  **Now** of the sensors, the speed of each fan and the hottest drive on the curve stayed those of when
+  the tab was opened, for hours. So did the speeds of the fans in the guided setup.
 - **A page behind a proxy that logs in by itself is loaded again when the web UI starts again**, as
   at an update. It went on with the scripts of the version before, and its **Logs** tab stood still.
 - **The error that the drives or the history cannot be read is said once**, and stays hidden when

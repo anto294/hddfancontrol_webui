@@ -113,6 +113,7 @@ function renderWizard() {
   steps[name](body);
   $("setup-progress").replaceChildren(progress);
   $("setup-body").replaceChildren(body);
+  updateFanChoices();
 }
 
 function stepTitle(iconName, key) {
@@ -201,20 +202,19 @@ async function identify(path) {
       return;
     }
     await pollHardware();
-    updateFanChoices();
   }, 1000);
 }
 
-// Only the numbers change while a fan runs: building the step again would
-// throw away a name being typed.
+// The speeds in the step of the fans, when it is drawn and at every poll of the hardware, which comes each second while a
+// fan runs. Only the numbers change: building the step again would throw away a name being typed.
 function updateFanChoices() {
-  if (state.tab !== "setup" || STEPS[wizard.step] !== "fans") return;
+  if (STEPS[wizard.step] !== "fans") return;
   for (const pwm of allPwms()) {
     const line = document.querySelector(`#setup-body .choice[data-path="${CSS.escape(pwm.path)}"]`);
     if (!line) continue;
-    line.querySelector(".reading").textContent = `${fmtPct(pwm.value)} · ${fmtRpm(pwm.rpm)}`;
+    setText(line.querySelector(".reading"), `${fmtPct(pwm.value)} · ${fmtRpm(pwm.rpm)}`);
     const busy = wizard.identifying && wizard.identifying.path === pwm.path;
-    if (busy) line.querySelector("button").lastChild.textContent = t("wizard.identify_running", { seconds: wizard.identifying.left });
+    if (busy) setText(line.querySelector("button").lastChild, t("wizard.identify_running", { seconds: wizard.identifying.left }));
   }
 }
 
@@ -255,7 +255,7 @@ function stepFans(body) {
         { class: `choice${busy ? " active" : ""}`, "data-path": pwm.path },
         box,
         icon("fan", busy ? "spin-fast" : spinClass(pwm)),
-        el("span", { class: "choice-text" }, el("strong", { text: pwmLabel(pwm.path) }), el("small", { class: "muted reading", text: `${fmtPct(pwm.value)} · ${fmtRpm(pwm.rpm)}` }), name),
+        el("span", { class: "choice-text" }, el("strong", { text: pwmLabel(pwm.path) }), el("small", { class: "muted reading" }), name),
         button,
       ),
     );

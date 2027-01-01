@@ -93,12 +93,14 @@ The footer shows the running version and, when `status.update` names a newer rel
   another hwmon number, a save from another page), `followSettings` reads the settings, the
   names and the hardware again; for the map (`bays_revision`) `followBays` does.
 - **A page left open shows what one opened now would** ([why](decisions.md#page)). The polls draw
-  the overview, the fans and the list of the PWM test. The rest keeps what it was drawn from
-  (`pageBasis`: the settings in force, the names, the drives and chips that the host has), and
-  is drawn again at the first status that finds something else: the cards of the drives
-  (`renderSmartState`; the SMART data comes again, since it says which drives are gone), the
-  Settings form and the editor of the bays. A form is drawn again only when nothing would be
-  lost. That of the settings stays as it is while a field is in use or has been changed
+  the overview, the fans and the list of the PWM test; in Settings what stands beside the fields
+  (`renderSettingsNow`: how fast each fan turns, how warm each sensor is) and the curve, whose dot
+  is the hottest drive; in the guided setup the speeds of the fans (`updateFanChoices`). The rest
+  keeps what it was drawn from (`pageBasis`: the settings in force, the names, the drives and
+  chips that the host has), and is drawn again at the first status that finds something else: the
+  cards of the drives (`renderSmartState`; the SMART data comes again, since it says which drives
+  are gone), the Settings form and the editor of the bays. A form is drawn again only when nothing
+  would be lost. That of the settings stays as it is while a field is in use or has been changed
   (`settingsTouched`), and its save names the revision it was drawn from (`formRevision`), so
   that the server follows what moved since ([architecture](architecture.md#settings)). The
   editor of the bays waits while it is in use, and keeps the choices that were not saved. The

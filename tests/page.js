@@ -421,7 +421,11 @@ class Page {
         if (node.data.trim()) out.push(node.data.trim());
         return;
       }
-      if (node.hidden || node.id === "host-card" || node.tagName === "OPTION" || node.tagName === "svg") return;
+      if (node.hidden || node.id === "host-card" || node.tagName === "OPTION") return;
+      if (node.tagName === "svg") {  // of a drawing, what it says under the mouse
+        for (const title of node.querySelectorAll("title")) out.push(`{${title.textContent}}`);
+        return;
+      }
       if (node.tagName === "DETAILS" && !node.open) {
         for (const child of node.children) if (child.tagName === "SUMMARY") walk(child);
         return;

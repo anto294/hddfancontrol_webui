@@ -766,6 +766,7 @@ async function pollStatus() {
   if (state.tab === "fans") renders.push(renderFansState);
   if (state.tab === "pwmtest") renders.push(renderPwmTest);
   if (state.tab === "smart") renders.push(renderSmartTemps);
+  if (state.tab === "settings") renders.push(renderCurve);
   draw(...renders, renderSmartState, followBays, wizardOnStatus, followScan);
   await followSettings();
 }
@@ -836,6 +837,8 @@ async function pollHardware() {
   if (state.tab === "overview") draw(renderOverview);
   if (state.tab === "fans") draw(renderFans);
   if (state.tab === "pwmtest") draw(renderPwmTestList);
+  if (state.tab === "settings") draw(renderSettingsNow);
+  if (state.tab === "setup") draw(updateFanChoices);
 }
 
 // The scan runs in the background (202 at once); the status shows it until it is over.
