@@ -1317,6 +1317,29 @@ async def test_pwm_test_stops_when_a_drive_gets_hot(tmp_path: Path, fake_sys: Pa
     await supervisor.stop()
 
 
+async def test_pwm_test_of_a_first_setup_is_watched(tmp_path: Path, fake_sys: Path, make_script: ScriptMaker) -> None:
+    """The settings have no drive yet: those that the guided setup names are measured and watched, and only during its test."""
+    sample: dict[str, Any] = {"time": datetime.now(UTC).isoformat(), "temps": {"sda": 40.0}}
+    supervisor = watched_supervisor(tmp_path, fake_sys, make_script, lambda: sample)
+    supervisor.settings = replace(supervisor.settings, drives=(), interval_s=1)
+    await supervisor.start()
+    assert not supervisor.hddfancontrol.active
+    await supervisor.start_pwm_test([PWM1], ["/dev/sda"])
+    args = supervisor.hddfancontrol.args
+    assert supervisor.hddfancontrol.active and args[args.index("--drives") + 1] == "/dev/sda"
+    await asyncio.sleep(1.2)
+    assert supervisor.test.running and supervisor.settings.drives == ()
+    sample = {"time": datetime.now(UTC).isoformat(), "temps": {"sda": 50.0}}
+    await wait_for(lambda: not supervisor.test.running, 4)
+    assert supervisor.test.stopped_by == "hot"
+    assert not supervisor.hddfancontrol.active and supervisor.settings.drives == ()
+    # The next one names none: nobody watches, and the log says so.
+    await supervisor.start_pwm_test([PWM1])
+    await wait_for(lambda: any("not watched during the test" in line["text"] for line in supervisor.logs.since(0)))
+    assert not supervisor.hddfancontrol.active and supervisor.test.running
+    await supervisor.stop()
+
+
 async def test_the_drives_are_measured_often_while_the_fans_do_not_follow_them(
     tmp_path: Path, fake_sys: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -263,6 +263,7 @@
   "pwmtest.title": "PWM-Test",
   "pwmtest.intro": "Ermittelt für jeden Lüfter den PWM-Wert, bei dem er anläuft, und den, bei dem er stehen bleibt. Wähle die zu testenden Ausgänge aus.",
   "pwmtest.warning": "Während des Tests ruht die Lüftersteuerung, und jeder getestete Lüfter bleibt mehrmals stehen. Pro Lüfter dauert es einige Minuten. Die Lüftersteuerung startet am Ende oder beim Abbrechen wieder. Der Test bricht von selbst ab, wenn ein Laufwerk seine Höchsttemperatur erreicht, und nach 10 Minuten pro Lüfter.",
+  "pwmtest.unwatched": "In den Einstellungen ist kein Laufwerk ausgewählt, daher überwacht während des Tests niemand die Laufwerkstemperaturen. Wähle zuerst die Laufwerke aus und speichere.",
   "pwmtest.results": "Ergebnisse",
   "pwmtest.status": "Status",
   "pwmtest.pending": "Wartet",

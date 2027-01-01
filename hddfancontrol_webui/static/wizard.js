@@ -277,9 +277,10 @@ function stepFans(body) {
 
 // --- measure (PWM test) ----------------------------------------------------
 
+// The drives are not in the settings yet: named here, they are watched during the test.
 async function startMeasure() {
   try {
-    await api("POST", "/api/pwm-test", { paths: [...wizard.pwms] });
+    await api("POST", "/api/pwm-test", { paths: [...wizard.pwms], drives: [...wizard.drives] });
   } catch (error) {
     alertBanner(errorText(error));
   }
@@ -322,6 +323,7 @@ function stepMeasure(body) {
       el("div", { class: "actions" }, el("button", { type: "button", class: "danger", text: t("action.cancel_test"), onclick: cancelPwmTest })),
     );
   } else if (!all) {
+    if (test.stopped_by) body.append(el("p", { class: "error", text: t(`pwmtest.stopped_${test.stopped_by}`) }));
     body.append(
       el("p", { class: "muted small", text: t("wizard.measure_skip", { start: SAFE_START, stop: SAFE_STOP }) }),
       el("div", { class: "actions" }, el("button", { type: "button", "data-icon": "pwmtest", text: t("wizard.measure_start"), onclick: startMeasure })),

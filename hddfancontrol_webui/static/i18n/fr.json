@@ -263,6 +263,7 @@
   "pwmtest.title": "Test PWM",
   "pwmtest.intro": "Trouve, pour chaque ventilateur, la valeur PWM à laquelle il commence à tourner et celle à laquelle il s’arrête. Choisissez les sorties à tester.",
   "pwmtest.warning": "Pendant le test, le pilotage des ventilateurs est suspendu et chaque ventilateur testé s’arrête plusieurs fois. Comptez quelques minutes par ventilateur. Le pilotage reprend à la fin, ou si vous annulez. Le test s’interrompt de lui-même si un disque atteint sa température maximale, et au bout de 10 minutes par ventilateur.",
+  "pwmtest.unwatched": "Aucun disque n’est choisi dans Paramètres : pendant le test, personne ne surveille la température des disques. Choisissez d’abord les disques et enregistrez.",
   "pwmtest.results": "Résultats",
   "pwmtest.status": "État",
   "pwmtest.pending": "En attente",

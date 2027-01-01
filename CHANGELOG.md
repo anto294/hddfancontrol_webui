@@ -146,6 +146,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   start with one of these: after the last step every fan ran at full speed. Now only drives are
   listed, here as in **Settings**, and those on USB are ticked only by you. If your fans always run
   at full speed, look for such a drive in **Settings**.
+- **The PWM test watches the drives also in the guided setup.** It stops when a drive reaches its
+  maximum, but only the drives that were saved were watched, and the guided setup saves at its last
+  step, after the test. Now it watches the ones that you ticked there, and says why a test was
+  stopped. In **PWM test** a warning says when no drive is chosen yet, so that nobody watches, and
+  the README has the drives chosen first.
 - **Fans that Linux only shows are no longer offered.** On many MSI and ASRock motherboards (Nuvoton
   NCT6687D and its like) the driver of the kernel, up to Linux 7.4, shows the speed of the fans and
   cannot set it. The web UI offered them like any other, and whoever chose one read **Permission

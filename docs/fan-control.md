@@ -428,7 +428,11 @@ runs it per output, with the outputs taken in manual mode first (`PwmWriter.take
 some drivers, such as nct6775, refuse a value while the chip drives the output), and
 reads the result from its output (`_THRESHOLDS`). Meanwhile hddfancontrol keeps
 measuring and `_watch_test` cancels the test when a drive reaches its maximum or the
-temperatures stop coming (`test.stopped_by`: `hot`, `stale`). An unexpected error of the
+temperatures stop coming (`test.stopped_by`: `hot`, `stale`). The drives are those of the
+settings, or the ones that the start of the test names (`drives` of `POST /api/pwm-test`):
+the guided setup names those that are ticked in it, since at a first setup none is saved
+yet ([why](decisions.md#fan-control)). With none at all nobody watches: the page and the
+log say so, and only the limit of time holds. An unexpected error of the
 watch itself stops the test too (`error`, `PWM_TEST_STOPPED_ERROR`): without the watch a
 hot drive would go unseen. Whatever ends the test, `_after_test` always runs: an error of
 the watch is logged in the `finally` of `_run_pwm_test`, never raised past it, and a

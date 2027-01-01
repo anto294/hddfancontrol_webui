@@ -263,6 +263,7 @@
   "pwmtest.title": "PWM test",
   "pwmtest.intro": "Finds, for each fan, the PWM value at which it starts turning and the one at which it stops. Choose the outputs to test.",
   "pwmtest.warning": "During the test, fan control stops and each tested fan stops several times. It takes a few minutes per fan. Fan control starts again at the end, or when you cancel. The test stops by itself if a drive reaches its maximum temperature, and after 10 minutes per fan.",
+  "pwmtest.unwatched": "No drive is chosen in Settings, so nobody watches the drive temperatures during the test. Choose and save the drives first.",
   "pwmtest.results": "Results",
   "pwmtest.status": "Status",
   "pwmtest.pending": "Waiting",

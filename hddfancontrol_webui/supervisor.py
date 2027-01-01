@@ -510,6 +510,7 @@ class Supervisor:
         self._manual_watch: asyncio.Task[None] | None = None
         self.test = PwmTestState()
         self._test_task: asyncio.Task[None] | None = None
+        self._test_drives: tuple[str, ...] = ()  # those that the start of the PWM test named (_tested_with)
         self._lock = asyncio.Lock()
         # Whether everything the settings ask for was started since the last stop, and whether start() failed.
         self._up = False
@@ -1440,20 +1441,30 @@ class Supervisor:
         if self.test.running:
             raise Busy("A PWM test is running")
 
-    async def start_pwm_test(self, paths: list[str]) -> None:
-        """Stop everything and test these PWM outputs one after the other."""
+    async def start_pwm_test(self, paths: list[str], drives: Sequence[str] = ()) -> None:
+        """Stop everything and test these PWM outputs one after the other, with an eye on the temperatures of the drives.
+
+        Those are the drives given, else those of the settings. The guided
+        setup gives the ones that are ticked in it: at a first setup the
+        settings have none yet, and nobody would watch the test.
+        """
         if self.read_only:
             raise ReadOnly("/sys is read only")
         async with self._lock:
             self._refuse_during_test()
             await self._stop_daemons()
             await self._look_again()
+            self._test_drives = tuple(drives)
             # hddfancontrol keeps measuring (it never writes a fan this way), so the test can be watched.
-            if self.settings.drives:
-                await self._start_measuring(_watched(self.settings))
+            if (settings := self._tested_with()).drives:
+                await self._start_measuring(settings)
             self._refuse_during_test()  # the web UI may be stopping since: release_fans waits only so long
             self.test = PwmTestState(running=True, paths=list(paths), started_at=datetime.now(UTC).isoformat())
             self._test_task = asyncio.create_task(self._run_pwm_test(list(paths)), name="pwm-test")
+
+    def _tested_with(self) -> Settings:
+        """The settings during a PWM test: with the drives that its start named, when it named any, measured often."""
+        return _watched(replace(self.settings, drives=self._test_drives) if self._test_drives else self.settings)
 
     async def cancel_pwm_test(self) -> None:
         """Stop the PWM test, if one runs. Everything starts again."""
@@ -1549,7 +1560,7 @@ class Supervisor:
         the checks of manual control. Without drives there is nothing to
         watch: only the time limit of each output holds.
         """
-        settings = _watched(self._measured(self.settings))
+        settings = self._measured(self._tested_with())
         if not settings.drives:
             log("WARNING: no drive is set, so the drive temperatures are not watched during the test")
             return

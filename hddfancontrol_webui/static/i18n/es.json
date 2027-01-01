@@ -263,6 +263,7 @@
   "pwmtest.title": "Prueba PWM",
   "pwmtest.intro": "Encuentra, para cada ventilador, el valor PWM al que empieza a girar y al que se detiene. Elige las salidas que quieres probar.",
   "pwmtest.warning": "Durante la prueba, el control de los ventiladores se detiene y cada ventilador probado se para varias veces. Tarda unos minutos por ventilador. El control se reanuda al terminar o al cancelar. La prueba se detiene sola si un disco llega a su temperatura máxima, y tras 10 minutos por ventilador.",
+  "pwmtest.unwatched": "No hay ningún disco elegido en Ajustes, así que durante la prueba nadie vigila la temperatura de los discos. Elige antes los discos y guarda.",
   "pwmtest.results": "Resultados",
   "pwmtest.status": "Estado",
   "pwmtest.pending": "En espera",

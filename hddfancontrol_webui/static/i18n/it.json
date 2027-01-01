@@ -263,6 +263,7 @@
   "pwmtest.title": "Test PWM",
   "pwmtest.intro": "Trova, per ogni ventola, il valore PWM a cui comincia a girare e quello a cui si ferma. Scegli le uscite da provare.",
   "pwmtest.warning": "Durante il test il controllo delle ventole è sospeso e ogni ventola provata si ferma più volte: servono alcuni minuti per ventola. Il controllo riparte alla fine del test o quando lo annulli. Il test si ferma da solo se un disco raggiunge la temperatura massima, e dopo 10 minuti per ventola.",
+  "pwmtest.unwatched": "Nelle Impostazioni non è scelto nessun disco, quindi durante il test nessuno controlla le temperature dei dischi. Prima scegli i dischi e salva.",
   "pwmtest.results": "Risultati",
   "pwmtest.status": "Stato",
   "pwmtest.pending": "In attesa",

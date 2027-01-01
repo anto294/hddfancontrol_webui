@@ -599,6 +599,16 @@ as the page is open, and a PWM test stops each one, for `PWM_TEST_MAX_S` (10 min
 most. With an interval as long as that the watch of the test had not looked once before it
 was over. It costs a start of hddfancontrol that was due anyway. (2026-12-26)
 
+**The PWM test of a first setup watches the drives that are ticked in it.** The test stops when a
+drive reaches its maximum, but the drives were those of the settings, and the guided setup saves
+its own at its last step, after the test: in the first setup, when nearly everybody runs the test,
+nobody watched, and only the log said it. Now the page names the drives with the start of the test
+(`start_pwm_test(paths, drives)`), and hddfancontrol measures them meanwhile, with the limits in
+force. Rejected: to save the drives half way through the guided setup, which promises that nothing
+changes before its last step. A drive that hddfancontrol cannot measure stops the test after
+`PWM_TEST_STALE_MIN_S`, with the reason: better there than with every fan at full speed after
+the last step. By hand, the README has the drives chosen first. (2027-01-01)
+
 **An output that its driver only shows is told, and never offered.** `nct6683`, the driver of
 the kernel for the Nuvoton chips of many MSI and ASRock motherboards, makes its `pwmN` files with
 mode 0444 and no `pwmN_enable`, up to Linux 7.4 (7.5 can set them on many of those boards); so

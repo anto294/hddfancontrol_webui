@@ -263,6 +263,7 @@
   "pwmtest.title": "PWM 测试",
   "pwmtest.intro": "为每个风扇测出它开始转动和停止转动时的 PWM 值。请选择要测试的输出。",
   "pwmtest.warning": "测试期间风扇控制会暂停，每个被测风扇都会多次停转，每个风扇大约需要几分钟。测试结束或取消后，风扇控制会恢复。如果有硬盘达到最高温度，或单个风扇测试超过 10 分钟，测试会自动停止。",
+  "pwmtest.unwatched": "“设置”中没有选择任何硬盘，因此测试期间不会监视硬盘温度。请先选择硬盘并保存。",
   "pwmtest.results": "结果",
   "pwmtest.status": "状态",
   "pwmtest.pending": "等待中",

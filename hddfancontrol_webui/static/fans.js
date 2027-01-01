@@ -190,6 +190,7 @@ function renderPwmTest() {
   const test = state.status.pwm_test;
   $("pwmtest-start").disabled = test.running || state.status.read_only || !pwmChoices().length;
   $("pwmtest-cancel").disabled = !test.running;
+  $("pwmtest-unwatched").hidden = !state.settings || state.settings.drives.length > 0;
   $("pwmtest-results-card").hidden = !test.paths.length; // no test since the start
   const rows = [headRow(t("fans.output"), t("pwmtest.status"), t("settings.start"), t("settings.stop"))];
   for (const path of test.paths) {

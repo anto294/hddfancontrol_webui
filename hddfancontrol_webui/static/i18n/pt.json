@@ -263,6 +263,7 @@
   "pwmtest.title": "Teste PWM",
   "pwmtest.intro": "Descobre, para cada ventoinha, o valor PWM em que ela começa a girar e o valor em que ela para. Escolha as saídas a testar.",
   "pwmtest.warning": "Durante o teste, o controle das ventoinhas é suspenso e cada ventoinha testada para várias vezes. Leva alguns minutos por ventoinha. O controle volta no fim ou quando você cancela. O teste para sozinho se um disco atingir a temperatura máxima, e após 10 minutos por ventoinha.",
+  "pwmtest.unwatched": "Nenhum disco foi escolhido em Configurações, então ninguém vigia a temperatura dos discos durante o teste. Escolha os discos e salve antes.",
   "pwmtest.results": "Resultados",
   "pwmtest.status": "Status",
   "pwmtest.pending": "Aguardando",

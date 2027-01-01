@@ -646,7 +646,8 @@ async def test_fans_that_their_driver_only_shows(windows: Windows) -> None:
     await windows.ask("PUT", "settings", {**now, "pwms": []})
     await windows("open", "three", tab="pwmtest")
     assert (await windows.ask("GET", "status"))["mode"] == "waiting"
-    assert TEXTS["banner.waiting"] not in await windows.shown_by("three")
+    seen = await windows.shown_by("three")
+    assert TEXTS["banner.waiting"] not in seen and TEXTS["pwmtest.unwatched"] not in seen
     assert await windows("run", "three", code="return $('pwmtest-start').disabled;") is True
     shutil.rmtree(chip)
     await windows("open", "four", tab="pwmtest")
@@ -654,6 +655,8 @@ async def test_fans_that_their_driver_only_shows(windows: Windows) -> None:
     await windows.ask("PUT", "settings", {**now, "pwms": [], "drives": []})
     await windows("open", "five", tab="overview")
     assert TEXTS["banner.waiting"] in await windows.shown_by("five")
+    await windows("run", "five", code="showTab('pwmtest');")
+    assert TEXTS["pwmtest.unwatched"] in await windows.shown_by("five")
 
 
 async def test_the_guided_setup_from_its_first_page_to_the_fans(windows: Windows) -> None:
@@ -711,8 +714,13 @@ async def test_the_guided_setup_from_its_first_page_to_the_fans(windows: Windows
     assert await windows("run", "one", code="return document.activeElement.tagName;") == "BUTTON"
     await press("wizard.measure_start")
     assert TEXTS["wizard.measure_running"] in await windows.shown_by("one")
+    # The drives that were ticked are watched, though they are not in the settings yet.
+    supervisor = windows.client.app[SUPERVISOR]
+    assert supervisor._test_drives == (f"{BY_ID}ata-ST4000VN006-3CW104_ZW627CWW", B) and supervisor.settings.drives == ()
     await press("action.cancel_test")
+    supervisor.test.stopped_by = "hot"  # as the watch does
     await windows("advance", "one", ms=4_000)
+    assert TEXTS["pwmtest.stopped_hot"] in await windows.shown_by("one")
     await press("wizard.measure_later")
     await windows("run", "one", code="document.querySelector('#setup-body [value=cool]').click();")
     await press("wizard.next")
