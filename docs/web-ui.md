@@ -260,6 +260,7 @@ drives and has neither; `from_dict` refuses it there too.
 
 A fan that is ticked without values gets `SAFE_START` (200) and `SAFE_STOP` (110), in sight, as
 in the guided setup when the PWM test is skipped (`fillFans`): the server takes no fan without.
+A drive that is ticked for the fans is ticked as monitored too, which can be taken away.
 
 What the server finds wrong stands under its field, or under its table, a line for each
 problem. There `problemPlace` says what it is about, as "Front · Start" for `pwms.0.start`: the

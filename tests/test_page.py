@@ -476,16 +476,28 @@ async def test_what_the_form_says_of_this_moment(windows: Windows) -> None:
     assert await windows("run", "one", code=chart) == dot
 
 
-async def test_the_bay_of_a_drive_that_died_has_its_name(windows: Windows) -> None:
-    """It says by its name which one to pull."""
+async def test_a_drive_takes_the_place_of_one_that_died(windows: Windows) -> None:
+    """The bay says by its name which one to pull. The new one, ticked for the fans, is monitored too; or not, if one wants."""
     await windows.ask("PUT", "labels", {"key": A, "label": "Parity"})
     (windows.root / "dev/sda").unlink()
     for link in (windows.root / "dev/disk/by-id").iterdir():
         if not link.exists():
             link.unlink()
+    write(windows.root / "dev/sdd", "")
+    new = f"{BY_ID}ata-ST8000VN004_NEW"
+    (windows.root / new.removeprefix("/")).symlink_to("../../sdd")
+    write(windows.root / "sys/class/block/sdd/device/model", "ST8000VN004\n")
     await windows("open", "one", tab="overview")
     bay = "return [...document.querySelectorAll('#bay-map .bay')].map((one) => (one.querySelector('.bay-name') || one).textContent);"
     assert (await windows("run", "one", code=bay))[0] == "Parity"
+    await windows("run", "one", code="showTab('settings');")
+    row = '#drive-list tr[data-drive="{}"] [name={}]'
+    for drive, box in ((A, "drive_use"), (A, "drive_monitor"), ("sdd", "drive_use"), ("nvme0n1", "drive_use")):
+        await windows.click("one", row.format(drive, box))
+    await windows.click("one", row.format("nvme0n1", "drive_monitor"))
+    await windows("run", "one", code="$('settings-form').requestSubmit();")
+    saved = (await windows.ask("GET", "settings"))["settings"]
+    assert sorted(saved["drives"]) == sorted([B, N, new]) and sorted(saved["monitor_drives"]) == sorted([B, new])
 
 
 async def test_a_fan_ticked_by_hand_has_safe_values(windows: Windows) -> None:

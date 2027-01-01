@@ -962,6 +962,11 @@ function fillFans() {
 // The groups and the limits follow the drives and fans ticked above.
 document.addEventListener("DOMContentLoaded", () => {
   $("pwm-list").addEventListener("change", fillFans);
+  // A drive that the fans follow is monitored too, as in the guided setup, unless that tick is taken away: what SMART says
+  // of it comes before it fails.
+  $("drive-list").addEventListener("change", ({ target }) => {
+    if (target.name === "drive_use" && target.checked) target.closest("tr").querySelector("[name=drive_monitor]").checked = true;
+  });
   // The browser cannot show a field it refuses (a number out of range) in a folded section.
   $("settings-form").addEventListener(
     "invalid",

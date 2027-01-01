@@ -77,6 +77,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   word, as **Anlau-f** in German, and in Arabic the **Security** tab was wider than the screen.
 - **The bay of a drive that is gone shows the name that you gave it**, so that you know which one to
   pull. It showed its path, such as `wwn-0x5000c500…`.
+- **A drive that you tick for the fans in Settings is monitored too**, as in the guided setup, unless
+  you take that tick away. One that took the place of a dead drive was easily left without SMART data
+  and its alerts.
 - **A screen reader says whether the settings were saved**, or what is wrong with them, and so for the
   test message, the backup, the bay map and the support request. Only the **Security** tab did.
 - **Settings shows the temperatures and the speeds of now.** In a page left open there, the column
