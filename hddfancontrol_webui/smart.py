@@ -197,7 +197,7 @@ def _selftest(data: dict[str, Any]) -> dict[str, Any] | None:
             "hours": entry.get("power_on_hours"),
             "running": _testing(data),
         }
-    scsi = data.get("scsi_self_test_0") or {}
+    scsi = data.get("scsi_self_test_0")
     if scsi:
         result = scsi.get("result", {})
         value = result.get("value")

@@ -465,7 +465,7 @@ async def _try_drivers(report: SensorReport, log: Log, modprobe: str, sys_root: 
         log(f"sensors-detect has no driver for {', '.join(chip.title for chip in chips)}: trying {driver}")
         result = await _load(driver, modprobe, sys_root)
         failed = result.status == STATUS_FAILED
-        if failed and NO_DEVICE in result.error:
+        if NO_DEVICE in result.error:
             continue
         if failed and driver == MODULE_IT87 and BUSY not in result.error:
             log(

@@ -280,6 +280,7 @@ async def test_scan_looks_at_the_chips_after_loading_the_modules(fake_sys: Path,
     [
         (B850_OUTPUT, "Nuvoton NCT6799D", "Nuvoton NCT6799D (ID 0xd806), maybe at 0x290: driver to-be-written"),
         (unknown_chip("d802", WINBOND), "Nuvoton NCT6799D", "Nuvoton NCT6799D (ID 0xd802): driver to-be-written"),
+        (unknown_chip("d807", WINBOND), "Nuvoton NCT6799D", "Nuvoton NCT6799D (ID 0xd807): driver to-be-written"),
         (unknown_chip("d441", WINBOND), "Nuvoton NCT6686D", "Nuvoton NCT6686D (ID 0xd441): driver to-be-written"),
         (unknown_chip("0903", WINBOND), "Fintek F71858AD", "Fintek F71858AD (ID 0x903): driver to-be-written"),
         (unknown_chip("1502", WINBOND), "Fintek F81966", "Fintek F81966 (ID 0x1502): driver to-be-written"),
@@ -380,11 +381,22 @@ async def test_a_driver_that_cannot_look(
     fake_sys: Path, make_script: ScriptMaker, driver: str, error: str, failed: bool
 ) -> None:
     """Its module has to be loaded on the host: a banner says so, and then nobody says that the kernel has no driver."""
-    output = B850_OUTPUT if driver == "nct6775" else known_chip("ITE IT8613E Super IO Sensors", 0xA30)
-    report, lines, notes = await scan_board(fake_sys, make_script, output, driver, error)
-    assert report.failed == ([driver] if failed else []) and bool(notes) is not failed
-    assert any("annot load" in line and error in line and "on the host" in line for line in lines)
-    assert report.chips[0].driver == (driver if failed else "to-be-written")
+    ite = (known_chip("ITE IT8613E Super IO Sensors", 0xA30), unknown_chip("8696"))
+    for output in (B850_OUTPUT,) if driver == "nct6775" else ite:
+        report, lines, notes = await scan_board(fake_sys, make_script, output, driver, error)
+        assert report.failed == ([driver] if failed else []) and bool(notes) is not failed
+        assert any("annot load" in line and error in line and "on the host" in line for line in lines)
+        assert (report.chips[0].driver == driver) is failed
+
+
+async def test_a_driver_that_is_loaded_and_shows_no_chip(fake_sys: Path, make_script: ScriptMaker) -> None:
+    """nct6775 looks at the ID before it loads: it knows the chip, and something else keeps it. it87 may have found another."""
+    report, _, notes = await scan_board(fake_sys, make_script, B850_OUTPUT, "nct6775", ("other", "other.656"))
+    assert [m.status for m in report.modules[1:]] == [STATUS_LOADED] and notes == [] and report.chips[0].driver == "nct6775"
+    shutil.rmtree(fake_sys / "class" / "hwmon" / "hwmon20")
+    output = known_chip("ITE IT8613E Super IO Sensors", 0xA30)
+    report, _, notes = await scan_board(fake_sys, make_script, output, "it87", ("it8628", "it87.656"))
+    assert [m.status for m in report.modules[1:]] == [STATUS_LOADED] and notes == ["ITE IT8613E"]
 
 
 @pytest.mark.parametrize("number", ["5570", "5571", "8528"])
@@ -498,6 +510,10 @@ async def test_a_gigabyte_motherboard_whose_chip_has_no_driver(fake_sys: Path, m
         "cannot load module it87" in line
         for line in board.lines[: board.lines.index("The driver it87 finds no chip it knows")]
     )
+    # A chip that sensors-detect names no driver for: it87 has looked at it already, and is not asked again.
+    board.calls.unlink()
+    board.detect = make_script("sensors-detect", f"print({unknown_chip('8696')!r})")
+    assert board.notes(await board.scan()) == ["ITE (ID 0x8696)"] and board.ran() == ["it87"]
 
 
 @pytest.mark.parametrize(
@@ -584,7 +600,7 @@ async def test_scan_without_programs(tmp_path: Path) -> None:
     report = await scan_sensor_modules(lines.append, str(tmp_path / "none"), str(tmp_path / "none"), tmp_path)
     assert report.modules[0].status == STATUS_FAILED
     assert report.detect_error
-    assert report.state == "done"
+    assert report.state == "done" and lines[-1].startswith("Cannot run sensors-detect (HFC-117): ")
 
 
 async def test_scan_finds_nothing(fake_sys: Path, make_script: ScriptMaker) -> None:

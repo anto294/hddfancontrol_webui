@@ -96,6 +96,7 @@ def test_each_kind_of_error_is_told_by_its_own_name(wrong: int) -> None:
     told = [ERRORS[wrong][1]] if wrong in ERRORS else []
     assert summary["warnings"] == told and summary["status"] == ("warning" if told else "ok")
     assert {key: summary[key] for _, key in ERRORS.values()} == {key: int([key] == told) for _, key in ERRORS.values()}
+    assert None not in summary  # where one that is not watched would go
 
 
 @pytest.mark.parametrize(
@@ -206,6 +207,8 @@ def test_nvme() -> None:
     for used, errors, warnings in ((89, 0, []), (90, 0, ["worn_out"]), (0, 1, ["media_errors"])):
         log = {"percentage_used": used, "media_errors": errors, "critical_warning": 0}
         assert summarize({**data, "nvme_smart_health_information_log": log}, 0)["warnings"] == warnings
+    # A log without one of them: nothing is said of it.
+    assert summarize({**data, "nvme_smart_health_information_log": {"media_errors": 0}}, 0)["warnings"] == []
     # The drive warns by itself (too hot, spare blocks used up, read only), though its self-assessment passes.
     log = {"percentage_used": 3, "media_errors": 0, "critical_warning": 1, "available_spare": 100}
     warned = summarize({**data, "nvme_smart_health_information_log": log}, 0)
@@ -256,6 +259,9 @@ def test_the_counters_of_a_sas_drive() -> None:
     clean = {**SAS, "scsi_grown_defect_list": 0, "scsi_error_counter_log": {"read": {"total_uncorrected_errors": 0}}}
     summary = summarize(clean, 0)
     assert summary["status"] == "ok" and summary["reallocated_sectors"] == summary["reported_uncorrectable"] == 0
+    assert summarize({**clean, "scsi_grown_defect_list": 1}, 0)["warnings"] == ["reallocated_sectors"]
+    for name, value in {"Fibre channel (FCP-2)": 0, "Parallel SCSI (SPI-4)": 1}.items():  # it answers for itself there too
+        assert summarize({**SAS, "scsi_transport_protocol": {"name": name, "value": value}}, 0)["reallocated_sectors"] == 773
     # One that gives no log of its errors: nothing is said of them.
     summary = summarize({key: value for key, value in clean.items() if key != "scsi_error_counter_log"}, 0)
     assert "reported_uncorrectable" not in summary and summary["reallocated_sectors"] == 0
@@ -292,6 +298,7 @@ def test_the_wear_of_a_sas_ssd(rpm: int, used: int, wear: int | None, warnings: 
         (3, "Unknown error, incomplete", False),
         (5, "Failed in first segment", False),
         (7, "Failed in segment", False),
+        (8, "Unknown self test result", None),  # no meaning is given to it
         (15, "Self test in progress ...", None),
     ],
 )
