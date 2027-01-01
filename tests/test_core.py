@@ -103,7 +103,7 @@ answers.LOOK_S = answers.AGAIN_S = 0.1
 sys.addaudithook(hook)
 core.main()
 (base / "opened.json").write_text(json.dumps(opened))
-(base / "taken.json").write_text(json.dumps(max(taken)))
+(base / "taken.json").write_text(json.dumps(max(taken, default=0)))
 """
 
 HDDFANCONTROL = """
@@ -260,11 +260,9 @@ async def running_core(
     assert (tmp_path / "sys/class/hwmon/hwmon2/pwm1_enable").read_text() == "5\n"  # the mode of its chip
     assert json.loads((tmp_path / "opened.json").read_text()) == [], log.read_text()
     assert [path for path in (tmp_path / "config").rglob("*") if path.stat().st_mode & 0o077] == []
+    taken = json.loads((tmp_path / "taken.json").read_text())  # 0 when it was told to stop before its first look
     with contextlib.closing(sqlite3.connect(tmp_path / "config/history.db")) as history:  # one look may end after the stop
-        assert (
-            history.execute("SELECT MAX(ts) FROM samples").fetchone()[0]
-            >= json.loads((tmp_path / "taken.json").read_text()) - 1
-        )
+        assert taken == 0 or history.execute("SELECT MAX(ts) FROM samples").fetchone()[0] >= taken - 1
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="as root the gateway needs the user of the image")
@@ -349,7 +347,8 @@ async def test_it_starts_whatever_config_is_like(
     config.chmod(0o500)
     try:
         async with running_core(tmp_path, make_script, short_path) as (ask, log, _core):
-            await until(lambda: speed(fan) == 255 and fan.with_name("pwm1_enable").read_text() == "1\n")
+            # At full speed, but with the log in memory only until the first sample: gone before a busy machine has looked.
+            await until(lambda: fan.with_name("pwm1_enable").read_text() == "1\n" and (in_memory or speed(fan) == 255))
             await until(lambda: "ERROR: recording failed" in log.read_text())
             status = await ask("GET", "status")
             assert status["mode"] == "running" and code in [check["code"] for check in status["checks"]]

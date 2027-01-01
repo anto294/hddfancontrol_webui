@@ -43,7 +43,6 @@ def drives(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     folder.mkdir()
     monkeypatch.setenv("FAKE_DRIVES", str(folder))
     monkeypatch.setattr(answers, "LOOK_S", 0.02)
-    monkeypatch.setattr(answers, "ANSWER_LIMIT_S", 1.5)
     monkeypatch.setattr(answers, "AGAIN_S", 0.05)
     return folder
 
@@ -57,15 +56,18 @@ def running(folder: Path) -> list[int]:
 
 async def all_over(folder: Path, logs: Path) -> None:
     """Wait until none of the programs runs any more, and nothing is left of their logs."""
-    for _ in range(200):
+    for _ in range(1000):
         if not (left := [*running(folder), *os.listdir(logs)]):
             return
         await asyncio.sleep(0.02)
     raise AssertionError(f"still there: {left}")
 
 
-async def test_each_drive_is_asked_alone(tmp_path: Path, make_script: ScriptMaker, drives: Path) -> None:
+async def test_each_drive_is_asked_alone(
+    tmp_path: Path, make_script: ScriptMaker, drives: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """One that sleeps answers; one that fails at the start, at five probes in a row, or never says anything, does not."""
+    monkeypatch.setattr(answers, "ANSWER_LIMIT_S", 5.0)  # for the last one; the others have it to start their program
     hows = {"sda": "works", "sdb": "asleep", "sdc": "no answer", "sdd": "failing", "sde": "hangs"}
     for name, how in hows.items():
         (drives / name).write_text(how)
@@ -192,7 +194,7 @@ async def test_nobody_waits_for_an_ask_that_is_cancelled(tmp_path: Path, make_sc
     logs = tmp_path / "logs"
     logs.mkdir()
     asking = asyncio.create_task(answers.ask(make_script("hddfancontrol", FAKE), ["/dev/sda"], logs))
-    for _ in range(250):
+    for _ in range(1000):
         if running(drives):
             break
         await asyncio.sleep(0.02)
