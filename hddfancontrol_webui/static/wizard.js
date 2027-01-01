@@ -417,10 +417,11 @@ function stepSummary(body) {
 
 async function saveWizard(result) {
   result.textContent = "";
+  const doc = wizardDocument();
   try {
-    takeSettings(await api("PUT", "/api/settings", { ...wizardDocument(), revision: state.settingsRevision }));
+    takeSettings(await api("PUT", "/api/settings", { ...doc, revision: state.settingsRevision }));
   } catch (error) {
-    const problems = error.data && error.data.problems ? error.data.problems.map((p) => `${p.field}: ${t(`error.${p.code}`, p.params || {})}`) : [];
+    const problems = error.data && error.data.problems ? error.data.problems.map((p) => `${problemPlace(p.field, doc)}: ${t(`error.${p.code}`, p.params || {})}`) : [];
     result.textContent = [errorText(error), ...problems].join(" ");
     return;
   }

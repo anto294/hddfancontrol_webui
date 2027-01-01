@@ -70,6 +70,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **A fan that you tick in Settings without the PWM test can be saved.** The fields of its start and
   stop showed 200 and 75 in grey, and a save answered **Not a number**. They now get 200 and 110, as
   in the guided setup: safe for nearly every fan, until the PWM test finds its own.
+- **An error in Settings names the fan, the sensor or the drive that it is about**, as in `nct6798 ·
+  SYSTIN · Max (°C)`. It said `hwmons.2.temp_max`, and with two errors in a table the second did not
+  say where it was.
 - **A screen reader says whether the settings were saved**, or what is wrong with them, and so for the
   test message, the backup, the bay map and the support request. Only the **Security** tab did.
 - **Settings shows the temperatures and the speeds of now.** In a page left open there, the column

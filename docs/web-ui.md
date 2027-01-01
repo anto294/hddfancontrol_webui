@@ -260,6 +260,11 @@ drives and has neither; `from_dict` refuses it there too.
 A fan that is ticked without values gets `SAFE_START` (200) and `SAFE_STOP` (110), in sight, as
 in the guided setup when the PWM test is skipped (`fillFans`): the server takes no fan without.
 
+What the server finds wrong stands under its field, or under its table, a line for each
+problem. There `problemPlace` says what it is about, as "Front · Start" for `pwms.0.start`: the
+server names the fans and the sensors by their place in the document that was sent, and a
+drive by its path.
+
 The **guided setup** opens by itself while the settings come from the environment with
 no drive and no fan, until it is closed once (`localStorage` `setupSkipped`). It builds
 a settings document from the answers and saves it through `PUT /api/settings`, like the

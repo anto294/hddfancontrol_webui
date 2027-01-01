@@ -495,6 +495,35 @@ async def test_a_fan_ticked_by_hand_has_safe_values(windows: Windows) -> None:
     assert [(pwm["start"], pwm["stop"]) for pwm in saved] == [(200, 75), (200, 110)]
 
 
+async def test_an_error_names_what_it_is_about(windows: Windows) -> None:
+    """Under a table a line for each problem, with the fan, the sensor or the drive; under a field of its own only what is wrong."""
+    await windows("open", "one", tab="settings")
+    sensor = f'#hwmon-list tr[data-path="{CHIP}/temp1_input"]'
+    other = '#hwmon-list tr[data-path="/sys/class/hwmon/hwmon10/temp1_input"]'
+    for row, name, value in ((sensor, "min", 50), (sensor, "max", 40), (other, "min", 20)):
+        await windows.fill("one", f"{row} [name=hwmon_{name}]", value)
+    for row in (sensor, other):
+        await windows.click("one", f"{row} [name=hwmon_use]")
+    await windows.fill("one", "#other-drives", "/dev/mapper/vg-data")
+    await windows.fill("one", "#settings-form [name=drive_temp_max]", 20)
+    limits = "#limit-list tr[data-drive=sda]"
+    await windows.fill("one", f"{limits} [name=limit_min]", 45)
+    await windows.fill("one", f"{limits} [name=limit_max]", 42)
+    await windows("run", "one", code="$('settings-form').requestSubmit();")
+    told = "return Object.fromEntries([...document.querySelectorAll('[data-error]')].filter((one) => one.textContent).map((one) => [one.dataset.error, one.textContent.split('\\n')]));"
+    order, both, drive = (TEXTS[f"error.{code}"] for code in ("range_order", "range_both", "invalid_drive"))
+    assert await windows("run", "one", code=told) == {
+        "drive_temp_max": [order],
+        "target_temp": [TEXTS["error.target_order"]],
+        "drives": [f"/dev/mapper/vg-data: {drive}"],
+        "drive_limits": [f"{A} · {TEXTS['settings.limit_max']}: {order}"],
+        "hwmons": [
+            f"nct6798 · SYSTIN · {TEXTS['settings.temp_max']}: {order}",
+            f"acpitz · temp1 · {TEXTS['settings.temp_max']}: {both}",
+        ],
+    }
+
+
 async def test_a_fan_and_a_sensor_that_are_gone_can_be_taken_out(windows: Windows) -> None:
     """They have a line of their own, ticked, which says that they are not found; those of the host have none of it."""
     sensor = f"{CHIP}/temp1_input"

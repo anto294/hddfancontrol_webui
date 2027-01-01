@@ -213,6 +213,11 @@ a {
   display: none;
 }
 
+/* The problems of a table, one a line. */
+[data-error] {
+  white-space: pre-line;
+}
+
 .warning {
   color: var(--warn);
 }

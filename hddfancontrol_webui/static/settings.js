@@ -449,13 +449,29 @@ function collectSettings() {
   return doc;
 }
 
-function showProblems(problems) {
+// The column of a table that a problem is about, by the last part of its field.
+const PROBLEM_COLUMNS = { start: "settings.start", stop: "settings.stop", temp_min: "settings.temp_min", temp_max: "settings.temp_max", min: "settings.limit_min", target: "settings.limit_target", max: "settings.limit_max" };
+
+// What a problem of a table is about, as "Front · Start" for pwms.0.start: the fan, the sensor or the drive that is there in
+// the document, and the column. A drive with limits or a time of its own is there by its path, which can have dots.
+function problemPlace(field, doc = {}) {
+  const [, list, place, column] = field.match(/^(\w+)\.(\/.*?)(?:\.(min|target|max))?$/) || field.match(/^(\w+)\.(\d+)(?:\.(\w+))?/) || [];
+  const item = place && (place.startsWith("/") ? place : (doc[list] || [])[place]);
+  const path = (item && item.path) || item;
+  if (typeof path !== "string") return field;
+  const name = list === "pwms" ? pwmLabel(path) : list === "hwmons" ? sensorTitle({ path }, ltr(path)) : driveLabelById(path) || ltr(path);
+  return PROBLEM_COLUMNS[column] ? `${name} · ${t(PROBLEM_COLUMNS[column])}` : name;
+}
+
+// doc is the document that was sent, where the problems are.
+function showProblems(problems, doc) {
   for (const node of document.querySelectorAll("[data-error]")) node.textContent = "";
   for (const problem of problems) {
     const exact = document.querySelector(`[data-error="${CSS.escape(problem.field)}"]`);
     const target = exact || document.querySelector(`[data-error="${CSS.escape(problem.field.split(".")[0])}"]`);
     const text = t(`error.${problem.code}`, problem.params || {});
-    if (target) target.textContent = target.textContent ? `${target.textContent} ${text}` : `${problem.field}: ${text}`;
+    // One line each. Under its own field it needs no name.
+    if (target) target.textContent += `${target.textContent && "\n"}${exact ? text : `${problemPlace(problem.field, doc)}: ${text}`}`;
   }
   openFoldsWithErrors();
 }
@@ -505,13 +521,14 @@ async function saveSettings(event) {
   const result = $("save-result");
   result.textContent = "";
   showProblems([]);
+  const doc = collectSettings();
   try {
-    takeSettings(await api("PUT", "/api/settings", { ...collectSettings(), revision: state.formRevision }));
+    takeSettings(await api("PUT", "/api/settings", { ...doc, revision: state.formRevision }));
     renderSettings();
     result.textContent = t("settings.saved");
     result.className = "small ok";
   } catch (error) {
-    if (error.data && error.data.problems) showProblems(error.data.problems);
+    if (error.data && error.data.problems) showProblems(error.data.problems, doc);
     result.textContent = errorText(error);
     result.className = "small error";
   }
@@ -611,7 +628,7 @@ async function importSettings(file) {
     takeSettings(applied);
     state.labels = applied.labels;
   } catch (error) {
-    if (error.data && error.data.problems) showProblems(error.data.problems);
+    if (error.data && error.data.problems) showProblems(error.data.problems, doc.settings);
     result.textContent = errorText(error);
     return;
   }

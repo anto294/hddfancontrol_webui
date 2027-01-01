@@ -742,6 +742,46 @@ process.stdout.write(JSON.stringify([chosenDrives().map((d) => [d.key, d.id, d.n
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_the_place_of_a_problem_in_words() -> None:
+    """Each field as the server names it; a drive by its path, whose name can have dots; and whatever cannot be told, as it is."""
+    columns = re.search(r"^const PROBLEM_COLUMNS = .*;$", (STATIC / "settings.js").read_text(encoding="utf-8"), re.MULTILINE)
+    assert columns is not None
+    fan, sensor = (f"/sys/class/hwmon/hwmon2/{name}" for name in ("pwm1", "temp1_input"))
+    drive = "/dev/disk/by-id/nvme-eui.0025.38"
+    fields = [
+        "pwms.0.start",
+        "pwms.1.stop",
+        "pwms.0.drives.2",
+        "hwmons.0.temp_min",
+        "drives.0",
+        "drives.1",
+        "monitor_drives.0",
+    ]
+    fields += [
+        f"drive_limits.{drive}.max",
+        f"drive_limits.{drive}",
+        f"spin_down_drives.{drive}",
+        "pwms.7.start",
+        "odd",
+        "odd.0",
+    ]
+    program = columns.group(0) + function_source("settings.js", "problemPlace") + f"""
+globalThis.t = (key) => key;
+globalThis.ltr = (text) => text;
+globalThis.pwmLabel = (path) => (path === "{fan}" ? "Front" : path);
+globalThis.sensorTitle = ({{ path }}, name) => (path === "{sensor}" ? "nct6798 · SYSTIN" : name);
+globalThis.driveLabelById = (id) => (id === "{drive}" ? "System" : "");
+const doc = {{ pwms: [{{ path: "{fan}" }}, {{ path: "pwm9" }}], hwmons: [{{ path: "{sensor}" }}], drives: ["ata!", "{drive}"], monitor_drives: ["{drive}"] }};
+process.stdout.write(JSON.stringify({json.dumps(fields)}.map((field) => problemPlace(field, doc)).concat(problemPlace("pwms.0.start"))));
+"""
+    assert run_node(program) == [
+        *("Front · settings.start", "pwm9 · settings.stop", "Front", "nct6798 · SYSTIN · settings.temp_min", "ata!"),
+        *("System", "System", "System · settings.limit_max", "System", "System", "pwms.7.start", "odd", "odd.0"),
+        "pwms.0.start",
+    ]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_a_drive_that_is_gone_can_be_taken_out() -> None:
     """The alert of a drive that is gone says to take it out in Settings: it has a row there, like a fan that is not found."""
     names = ("driveRows", "chosenDrives", "otherDrives", "optionalNumber", "collectSettings")
