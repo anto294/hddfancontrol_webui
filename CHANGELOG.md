@@ -170,9 +170,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   step, after the test. Now it watches the ones that you ticked there, and says why a test was
   stopped. In **PWM test** a warning says when no drive is chosen yet, so that nobody watches, and
   the README has the drives chosen first.
-- **Fans that Linux only shows are no longer offered.** On many MSI and ASRock motherboards (Nuvoton
-  NCT6687D and its like) the driver of the kernel, up to Linux 7.4, shows the speed of the fans and
-  cannot set it. The web UI offered them like any other, and whoever chose one read **Permission
+- **Fans that Linux only shows are no longer offered.** On many MSI motherboards and some of ASRock
+  (Nuvoton NCT6687D and its like) the driver of the kernel, up to Linux 7.4, shows the speed of the
+  fans and cannot set it. The web UI offered them like any other, and whoever chose one read **Permission
   denied**, even with `privileged: true`. Now the **Fans** tab says why, and they are not in the lists
   to choose from. The README has what can be done about it. Nor does the page go on asking to choose
   fans where there is none to choose: the drives are measured and spun down without them.

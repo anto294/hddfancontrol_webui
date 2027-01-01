@@ -610,10 +610,10 @@ changes before its last step. A drive that hddfancontrol cannot measure stops th
 the last step. By hand, the README has the drives chosen first. (2027-01-01)
 
 **An output that its driver only shows is told, and never offered.** `nct6683`, the driver of
-the kernel for the Nuvoton chips of many MSI and ASRock motherboards, makes its `pwmN` files with
-mode 0444 and no `pwmN_enable`, up to Linux 7.4 (7.5 can set them on many of those boards); so
-does `amdgpu` for a card whose fan it cannot set. They stood in every list like any other, and
-whoever chose one got "Permission denied" from the kernel, in a container with all its
+the kernel for the Nuvoton chips of many MSI motherboards and some of ASRock, makes its `pwmN`
+files with mode 0444 and no `pwmN_enable`, up to Linux 7.4 (7.5 can set them on many of those
+boards); so does `amdgpu` for a card whose fan it cannot set. They stood in every list like any
+other, and whoever chose one got "Permission denied" from the kernel, in a container with all its
 privileges. `hwmons()` marks them (`PwmOutput.read_only`): the Fans tab shows them without a
 slider and says why, one note per chip, and the guided setup, the PWM test and Settings leave
 them out with the same note, but for one that is in the settings already, which must be there to
