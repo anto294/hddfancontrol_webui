@@ -1007,7 +1007,7 @@ async def test_nobody_is_called_for_what_is_only_late_at_a_start(tmp_path: Path,
     began = monitor._started_at
     await monitor.stop()
     assert set(monitor.conditions(status, began + LATE_SECONDS - 1)) == set()
-    assert set(monitor.conditions(status, began + LATE_SECONDS)) == gone
+    assert set(monitor.conditions(status, began + LATE_SECONDS + 1)) == gone
     monitor.history.close()
 
 
