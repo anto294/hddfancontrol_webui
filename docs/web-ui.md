@@ -84,6 +84,9 @@ The footer shows the running version and, when `status.update` names a newer rel
   history, the drives) has a key, and stays until it could be read (`clearAlert`) or the
   tab changes. The tab tries again every few seconds, and says the same error once: a new
   banner each time would be read out by a screen reader, and one that was hidden would be back.
+- **What became of an action is read out.** The text beside the button ("Saved and applied", or
+  why not) is in a live region (`role="status"`), for whoever does not see it. A test holds for
+  every such text, by its id (`…-result`).
 - **A late answer draws nothing.** What may change while the page waits for an answer (the
   window of the charts, a schedule that is being typed) is looked at again when it comes
   (`loadHistory`, `previewCron`): that for a year can come after that for a day.

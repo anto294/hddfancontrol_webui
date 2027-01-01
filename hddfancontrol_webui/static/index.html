@@ -139,7 +139,7 @@
           <div class="actions">
             <button type="button" id="support-open" data-i18n="support.open"></button>
             <button type="button" class="secondary" id="support-copy" data-i18n="support.copy"></button>
-            <span class="small" id="support-result"></span>
+            <span class="small" id="support-result" role="status"></span>
           </div>
         </div>
       </article>
@@ -165,7 +165,7 @@
           <div id="bay-editor" class="bays"></div>
           <div class="actions">
             <button type="button" id="bay-save" data-icon="check" data-i18n="bays.save"></button>
-            <span id="bay-result" class="small"></span>
+            <span id="bay-result" class="small" role="status"></span>
           </div>
         </details>
       </article>
@@ -348,7 +348,7 @@
           </div>
           <div class="actions">
             <button type="button" id="notify-test" class="secondary" data-icon="bell" data-i18n="action.notify_test"></button>
-            <span id="notify-result" class="small"></span>
+            <span id="notify-result" class="small" role="status"></span>
           </div>
         </article>
 
@@ -461,18 +461,20 @@
               <button type="button" id="export-settings" class="secondary" data-icon="download" data-i18n="action.export"></button>
               <button type="button" id="import-settings" class="secondary" data-icon="upload" data-i18n="action.import"></button>
               <input type="file" id="import-file" accept="application/json,.json" hidden>
-              <span id="backup-result" class="small"></span>
+              <span id="backup-result" class="small" role="status"></span>
             </div>
           </details>
         </article>
 
         <div class="actions sticky">
           <button type="submit" data-i18n="action.save"></button>
-          <span id="unsaved" class="small" hidden>
-            <span data-i18n="settings.unsaved"></span>
-            <button type="button" id="discard-settings" class="link" data-i18n="action.discard"></button>
+          <span role="status">
+            <span id="unsaved" class="small" hidden>
+              <span data-i18n="settings.unsaved"></span>
+              <button type="button" id="discard-settings" class="link" data-i18n="action.discard"></button>
+            </span>
+            <span id="save-result" class="small"></span>
           </span>
-          <span id="save-result" class="small"></span>
         </div>
       </form>
     </section>

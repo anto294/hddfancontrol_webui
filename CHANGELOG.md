@@ -67,6 +67,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   with nothing chosen.
 - **A drive that is only monitored stays so when it comes back while you change the settings.** The
   page had no line for it, and saving took it out of the monitored ones.
+- **A screen reader says whether the settings were saved**, or what is wrong with them, and so for the
+  test message, the backup, the bay map and the support request. Only the **Security** tab did.
 - **Settings shows the temperatures and the speeds of now.** In a page left open there, the column
   **Now** of the sensors, the speed of each fan and the hottest drive on the curve stayed those of when
   the tab was opened, for hours. So did the speeds of the fans in the guided setup.

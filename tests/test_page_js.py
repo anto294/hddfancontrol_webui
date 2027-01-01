@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 from dataclasses import asdict
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
@@ -260,6 +261,32 @@ def test_every_field_has_a_name() -> None:
             if made and '"aria-label"' not in line:
                 unnamed.append(f"{path.name}:{number}: {line.strip()[:80]}")
     assert unnamed == []
+
+
+def test_what_became_of_an_action_is_read_out() -> None:
+    """The text beside a button, "Saved and applied" or why not, is in a live region: a screen reader says it by itself."""
+
+    class Results(HTMLParser):
+        """The places of these texts, with the roles of what they are in."""
+
+        open: list[str | None] = []
+        found: dict[str, list[str]] = {}
+
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            if tag in ("input", "meta", "link", "img", "br"):
+                return  # no end tag
+            given = dict(attrs)
+            self.open.append(given.get("role"))
+            if (given.get("id") or "").endswith(("-result", "-error")) or given.get("id") == "unsaved":
+                self.found[str(given["id"])] = [role for role in self.open if role]
+
+        def handle_endtag(self, tag: str) -> None:
+            self.open.pop()
+
+    for page in ("index.html", "login.html"):
+        Results().feed((STATIC / page).read_text(encoding="utf-8"))
+    assert {"save-result", "unsaved", "backup-result", "notify-result", "bay-result", "login-error"} <= Results.found.keys()
+    assert {name for name, roles in Results.found.items() if not {"status", "alert"} & set(roles)} == set()
 
 
 def test_every_text_can_be_read_on_its_background() -> None:
