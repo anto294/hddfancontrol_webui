@@ -701,6 +701,14 @@ async def test_what_the_page_says_above_the_tabs(windows: Windows) -> None:
     app[STATE]["checks"] = [{"code": "not_root", "params": {"uid": 1000}}]
     await windows("advance", "one", ms=4_000)
     assert TEXTS["check.not_root"].replace("{uid}", "1000") in await windows.shown_by("one")
+    # Which settings cannot be used: the saved ones, or the variables, and then nothing is controlled.
+    store, said = app[SUPERVISOR].store, [TEXTS[f"banner.{what}_error"] for what in ("settings", "environment")]
+    for text, variables, wrong in (("{", "10s", said[:1]), ("{", "soon", said), (None, "soon", said[1:]), (None, "10s", [])):
+        store._env = {"INTERVAL": variables}
+        store.path.unlink(missing_ok=True) if text is None else store.path.write_text(text)
+        store.load()
+        await windows("advance", "one", ms=4_000)
+        assert [text for text in await windows.shown_by("one") if text in said] == wrong
     # The report for a board that is not known yet: everything is shown before GitHub is opened with it.
     await windows("run", "one", code="showTab('fans');")
     await windows.click("one", "#support-prepare")

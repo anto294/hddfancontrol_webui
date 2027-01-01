@@ -354,11 +354,20 @@ def test_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_store_with_invalid_environment(tmp_path: Path) -> None:
-    """Invalid variables give the defaults and an error, never a crash."""
+    """Invalid variables give the defaults and an error, never a crash. What is wrong is known: the file, the environment, or both."""
     store = SettingsStore(tmp_path, {"INTERVAL": "never"})
     settings, source = store.load()
     assert settings == Settings() and source == SOURCE_ENV
-    assert store.error is not None
+    assert store.error is not None and store.unusable == (SOURCE_ENV,)
+    store.path.write_text("{broken")
+    assert store.load()[0] == Settings() and store.unusable == (SOURCE_FILE, SOURCE_ENV)
+    store.save(Settings())
+    assert store.unusable == ()
+    other = SettingsStore(tmp_path, {})
+    store.path.write_text("{broken")
+    assert other.load()[1] == SOURCE_ENV and other.unusable == (SOURCE_FILE,)
+    other.reset()
+    assert other.unusable == ()
 
 
 def test_pwm_chip() -> None:

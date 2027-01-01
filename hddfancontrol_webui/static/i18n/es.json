@@ -47,6 +47,7 @@
   "banner.truenas_hint": "En TrueNAS SCALE, cárgalo en el host: Sistema → Ajustes avanzados → Scripts de inicio/apagado → Añadir, Tipo «Comando», Comando «modprobe {module}», Cuándo «Post Init». Ejecuta el comando una vez en la shell de TrueNAS (o reinicia) y luego pulsa Buscar de nuevo.",
   "banner.no_pwm": "No se encontró ninguna salida PWM. Probablemente no está cargado el módulo del kernel del chip de los ventiladores.",
   "banner.settings_error": "Los ajustes guardados tienen valores no válidos: se usan las variables de entorno. Consulta Registro.",
+  "banner.environment_error": "Las variables de entorno tienen valores no válidos: se usan los valores predeterminados y no se controla ningún ventilador. Consulta Registro.",
   "banner.waiting": "Elige los discos y los ventiladores: la configuración guiada hace las preguntas de una en una; también puedes usar Ajustes.",
   "banner.read_only": "El contenedor no es privilegiado (/sys es de solo lectura): los ventiladores no se controlan, hddfancontrol y hd-idle no se ejecutan, y el control manual y la prueba PWM están desactivados. Ejecútalo con privileged: true (en TrueNAS SCALE: Privileged en los ajustes de la app).",
   "banner.missing_pwms": "El chip de estos ventiladores no está en el host, así que no se controlan: {paths}. Carga su módulo del kernel (consulta Registro) o vuelve a elegir los ventiladores en Ajustes.",

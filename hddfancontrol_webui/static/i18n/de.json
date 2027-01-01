@@ -47,6 +47,7 @@
   "banner.truenas_hint": "Lade es unter TrueNAS SCALE auf dem Host: System → Erweiterte Einstellungen → Start-/Shutdown-Skripte → Hinzufügen, Typ „Befehl“, Befehl „modprobe {module}“, Wann „Nach der Initialisierung“ (Post Init). Führe den Befehl einmal in der TrueNAS-Shell aus (oder starte neu) und klicke dann auf Erneut suchen.",
   "banner.no_pwm": "Kein PWM-Ausgang gefunden. Wahrscheinlich ist das Kernelmodul des Lüfterchips nicht geladen.",
   "banner.settings_error": "Die gespeicherten Einstellungen enthalten ungültige Werte, daher gelten die Umgebungsvariablen. Siehe Protokoll.",
+  "banner.environment_error": "Die Umgebungsvariablen enthalten ungültige Werte, daher gelten die Standardwerte und es wird kein Lüfter gesteuert. Siehe Protokoll.",
   "banner.waiting": "Wähle die Laufwerke und die Lüfter aus: Die geführte Einrichtung stellt eine Frage nach der anderen, oder nutze die Einstellungen.",
   "banner.read_only": "Der Container ist nicht privilegiert (/sys ist schreibgeschützt): Die Lüfter werden nicht gesteuert, hddfancontrol und hd-idle laufen nicht, manuelle Steuerung und PWM-Test sind aus. Starte ihn mit privileged: true (unter TrueNAS SCALE: „Privileged“ in den App-Einstellungen).",
   "banner.missing_pwms": "Der Chip dieser Lüfter ist auf dem Host nicht vorhanden, daher werden sie nicht gesteuert: {paths}. Lade sein Kernelmodul (siehe Protokoll) oder wähle die Lüfter in den Einstellungen neu aus.",

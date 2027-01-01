@@ -1619,6 +1619,7 @@ class Supervisor:
             "settings_source": self.source,
             "settings_revision": self.revision,
             "settings_error": None if self.store.error is None else self.store.error.problems,
+            "settings_unusable": self.store.unusable,
             "daemons": {
                 SOURCE_HDDFANCONTROL: self.hddfancontrol.status(),
                 SOURCE_HDIDLE: self.hdidle.status(),

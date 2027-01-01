@@ -421,7 +421,8 @@ function fillBanners(box, status) {
     box.append(banner("warning", t(`check.${check.code}`, check.params), el("div", { class: "banner-actions" }, el("button", { class: "link", text: t("action.hide"), onclick: () => hideCheck(check) }))));
   }
   if (status.missing_pwms.length) box.append(banner("error", t("banner.missing_pwms", { paths: status.missing_pwms.map(pwmLabel).join(", ") })));
-  if (status.settings_error) box.append(banner("error", t("banner.settings_error")));
+  if (status.settings_unusable.includes("file")) box.append(banner("error", t("banner.settings_error")));
+  if (status.settings_unusable.includes("environment")) box.append(banner("error", t("banner.environment_error")));
   // Safety and missing fans have their own banners.
   for (const alert of status.alerts.filter((a) => a.kind !== "safety" && a.kind !== "fans_missing")) {
     if (!shown(alert.acknowledged)) continue;

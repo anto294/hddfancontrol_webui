@@ -47,6 +47,7 @@
   "banner.truenas_hint": "On TrueNAS SCALE, load it on the host: System → Advanced Settings → Init/Shutdown Scripts → Add, Type “Command”, Command “modprobe {module}”, When “Post Init”. Run the command once in the TrueNAS shell (or reboot), then press Scan again.",
   "banner.no_pwm": "No PWM output was found. The kernel module of the fan chip is probably not loaded.",
   "banner.settings_error": "The saved settings have invalid values, so the environment variables are used. See Logs.",
+  "banner.environment_error": "The environment variables have invalid values, so the defaults are used and no fan is controlled. See Logs.",
   "banner.waiting": "Choose the drives and the fans: the guided setup asks one question at a time, or use Settings.",
   "banner.read_only": "The container is not privileged (/sys is read only): the fans are not controlled, hddfancontrol and hd-idle do not run, manual control and the PWM test are off. Run it with privileged: true (on TrueNAS SCALE: Privileged in the app settings).",
   "banner.missing_pwms": "The chip of these fans is not on the host, so they are not controlled: {paths}. Load its kernel module (see Logs), or choose the fans again in Settings.",

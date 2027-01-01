@@ -447,9 +447,7 @@ class Monitor:
         self._save_runs(dict(self._runs_unsaved))  # the disk may have room again
         if not self._settings_ok():
             if not self._tidy_held and self._log is not None:
-                self._log(
-                    "WARNING: the saved settings cannot be used: old samples and SMART data are kept until they are fixed"
-                )
+                self._log("WARNING: the settings cannot be used: old samples and SMART data are kept until they are fixed")
             self._tidy_held = True
             return
         self._tidy_held = False

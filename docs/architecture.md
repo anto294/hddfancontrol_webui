@@ -115,8 +115,10 @@ does not count); when it cannot be closed, no gateway runs (see
 container set up the upstream way (`env_document`). The quotes around a value, which a list
 in the YAML leaves there, go at the start of the core (`_plain_environment`), but for the
 username and the password ([why](decisions.md#data)). A broken file falls back to the
-environment and shows an error. Applying settings restarts hddfancontrol and hd-idle;
-names and bays have their own files and never restart anything.
+environment, and variables with an invalid value to the defaults, all of them, with no fan
+controlled; the page says which of the two it is (`SettingsStore.unusable`). Applying
+settings restarts hddfancontrol and hd-idle; names and bays have their own files and never
+restart anything.
 
 The PWM outputs are kept with the `/sys/devices/…` path of their chip. When the hwmon
 numbers change (`hwmon2` becomes `hwmon3`, at a reboot or when a module is loaded again),

@@ -94,6 +94,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **No urgent alert at a boot for what is only late:** a drive, or the chip of the fans, that
   comes after the web UI has two minutes to do so. The log and the page say at once that it is not
   there, as before.
+- **The page says when it is the environment variables that have an invalid value.** It said that the
+  saved settings had, and that the variables were used: none of them was, and no fan was controlled.
 - **Quotes around the value of a variable do not count any more.** In a list of the YAML, such as
   `- ENABLE_TLS="true"`, Docker Compose leaves them there, and the web UI took that for a no: HTTPS
   was off, or the fan chips were not looked for, without a word. Drives, fans, networks and the port

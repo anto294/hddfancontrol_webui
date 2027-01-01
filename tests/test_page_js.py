@@ -416,7 +416,7 @@ const el = (tag, attrs = {}, ...children) => ({ ...attrs, children, childNodes: 
 const banner = (kind, text, ...extra) => ({ ...el("div", {}, ...extra), kind, text });
 const later = [];
 globalThis.setTimeout = (run, ms) => later.push([run, ms]);
-const state = { status: { sensors: { modules: [] }, missing_pwms: [], alerts: [], fans: { auto: { failsafe: true } } }, hardware: { hwmons: [] } };
+const state = { status: { sensors: { modules: [] }, missing_pwms: [], settings_unusable: [], alerts: [], fans: { auto: { failsafe: true } } }, hardware: { hwmons: [] } };
 const shown = () => boxes.errors.children.filter((node) => !node.hidden).map((node) => node.text);
 const out = [];
 alertBanner("busy");

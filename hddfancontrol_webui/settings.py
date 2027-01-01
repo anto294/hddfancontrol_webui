@@ -846,6 +846,8 @@ class SettingsStore:
         self.path = config_dir / SETTINGS_FILE
         self._env = dict(os.environ if env is None else env)
         self.error: SettingsError | None = None
+        # What could not be used: the file, the environment, or the one and then the other.
+        self.unusable: tuple[str, ...] = ()
 
     def load(self) -> tuple[Settings, str]:
         """Return the settings in force and where they come from.
@@ -855,7 +857,7 @@ class SettingsStore:
         environment is used, so a bad file never stops the fans from being
         controlled.
         """
-        self.error = None
+        self._usable()
         try:
             with self.path.open(encoding="utf-8") as handle:
                 data = json.load(handle)
@@ -864,10 +866,10 @@ class SettingsStore:
             pass
         except SettingsError as err:
             _LOGGER.error("Invalid values in %s, using the environment: %s", self.path, err)
-            self.error = err
+            self._refuse(SOURCE_FILE, err)
         except Exception as err:  # not UTF-8, nested too deep, a bug: the fans come first
             _LOGGER.error("Cannot read %s, using the environment: %s", self.path, reason(err))
-            self.error = SettingsError([{"field": "", "code": "unreadable_file", "params": {}}])
+            self._refuse(SOURCE_FILE, SettingsError([{"field": "", "code": "unreadable_file", "params": {}}]))
         return self.from_env(), SOURCE_ENV
 
     def from_env(self) -> Settings:
@@ -876,18 +878,26 @@ class SettingsStore:
             return from_dict(env_document(self._env))
         except SettingsError as err:
             _LOGGER.error("Invalid environment variables, using the defaults: %s", err)
-            self.error = err
+            self._refuse(SOURCE_ENV, err)
         except Exception as err:  # a bug must not stop the start: the defaults control nothing
             _LOGGER.error("Cannot read the environment variables, using the defaults: %s", reason(err))
-            self.error = SettingsError([{"field": "", "code": "unreadable_env", "params": {}}])
+            self._refuse(SOURCE_ENV, SettingsError([{"field": "", "code": "unreadable_env", "params": {}}]))
         return Settings()
+
+    def _refuse(self, source: str, err: SettingsError) -> None:
+        """Keep what is wrong with the file, or with the environment, for the page."""
+        self.error, self.unusable = err, (*self.unusable, source)
+
+    def _usable(self) -> None:
+        """Nothing is wrong, as far as is known."""
+        self.error, self.unusable = None, ()
 
     def save(self, settings: Settings) -> None:
         """Write the file in one step, so a crash never leaves half a file. Blocking."""
         write_atomic(self.path, json.dumps(settings.to_dict(), indent=2) + "\n")
-        self.error = None
+        self._usable()
 
     def reset(self) -> None:
         """Delete the file, so the environment is used again."""
         self.path.unlink(missing_ok=True)
-        self.error = None
+        self._usable()
