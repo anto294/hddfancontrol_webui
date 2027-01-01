@@ -714,6 +714,11 @@ class Hardware:
             return err.strerror or str(err)
         return None
 
+    def rpm(self, path: str) -> int | None:
+        """The speed of now of the fan of a PWM output, by the sensor of the same number; None without one."""
+        folder, name = os.path.split(path.removeprefix("/sys/"))
+        return _read_int(self._sys / folder / f"fan{name.removeprefix('pwm')}_input")
+
     def only_shown(self, path: str) -> bool:
         """Whether the driver of a PWM output takes no value for it (PwmOutput.read_only). No for one that is not here."""
         return _only_shown(str(self._sys / path.removeprefix("/sys/")))

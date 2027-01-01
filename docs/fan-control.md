@@ -431,7 +431,11 @@ some drivers, such as nct6775, refuse a value while the chip drives the output),
 reads the result from its output (`_THRESHOLDS`). Many fans cannot be measured: one without
 a speed wire, one that never stops, a connector without a speed sensor. What hddfancontrol
 says of them has a code (`_TEST_REASONS`, `reason` of the result), and the page explains it,
-with the values that such a fan can be used with. Meanwhile hddfancontrol keeps
+with the values that such a fan can be used with. Where the chip has more than one speed sensor,
+as on nearly every motherboard, it looks for the one that stops and starts with the output, and
+of all these fans it says only that none does: then the speed of the fan itself tells which it is
+(`_why_none_fits`, by the sensor of the same number). Any other error shows with its last words,
+which are the cause. Meanwhile hddfancontrol keeps
 measuring and `_watch_test` cancels the test when a drive reaches its maximum or the
 temperatures stop coming (`test.stopped_by`: `hot`, `stale`). The drives are those of the
 settings, or the ones that the start of the test names (`drives` of `POST /api/pwm-test`):

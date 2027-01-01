@@ -643,6 +643,16 @@ the kernel's own dme1737 on a chip made by `i2c-stub` (Linux 7.3), and tried the
 the fan was driven, tested and given back. The first chip of the simulated host is of such a driver.
 (2027-01-01)
 
+**What is wrong with a fan that the PWM test cannot measure is read from its own sensor.** With a
+single speed sensor hddfancontrol says what it is; with more, as on nearly every motherboard, it
+looks for the one that stops and starts with the output, and ends with "Unable to resolve fan RPM
+sysfs path" for a fan that never stops, for one without a speed wire and for a connector with
+nothing on it. The page then had nothing but `exit code 1`. That error comes with the output just
+at 0 or at full speed, and the sensor of the same number turns at both, or at neither: else it
+would be the one. So its speed at that moment tells. Where a board has its sensors in another order
+it may be another fan's, and the advice is then that of a fan without a speed wire, which does no
+harm. Tried with hddfancontrol 2.1.2 on the same chip. (2027-01-01)
+
 **Read only when `/sys` is read only.** Nothing starts, and a red banner says so. Why:
 an unprivileged container cannot write the fans; pretending it controls them would be
 dangerous. (2026-11-16)

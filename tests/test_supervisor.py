@@ -404,9 +404,15 @@ async def test_pwm_test_cancel(setup: tuple[Supervisor, Path], make_script: Scri
         (
             "Error: Failed to resolve fan rpm filepath\n\nCaused by:\n    Unable to find any fan RPM sysfs path",
             1,
-            {"error": "exit code 1", "reason": "no_speed"},
+            {"error": "Unable to find any fan RPM sysfs path", "reason": "no_speed"},
         ),
         ("ERROR [hddfancontrol] Fan device/1 test failed: Something else", 0, {"error": "Something else"}),
+        (
+            "Error: Failed to resolve fan rpm filepath\n\nCaused by:\n    Fan did not stabilize after 30s",
+            1,
+            {"error": "Fan did not stabilize after 30s"},
+        ),
+        ("Error: something short", 1, {"error": "something short"}),
     ],
 )
 async def test_why_the_test_of_a_fan_failed(
@@ -418,6 +424,26 @@ async def test_why_the_test_of_a_fan_failed(
     await supervisor.start_pwm_test([PWM1])
     await wait_for(lambda: not supervisor.test.running)
     assert supervisor.test.results[PWM1] == {"status": "failed", **result}
+    await supervisor.stop()
+
+
+@pytest.mark.parametrize(("rpm", "reason"), [("812", "never_stops"), ("0", "not_moving"), (None, "no_speed")])
+async def test_why_no_speed_sensor_fits_a_fan(
+    setup: tuple[Supervisor, Path], fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, rpm: str | None, reason: str
+) -> None:
+    """With several sensors, as on nearly every motherboard, hddfancontrol says the same of all of them: that of the fan tells."""
+    supervisor, _ = setup
+    supervisor.hardware = Hardware(fake_dev, fake_sys)
+    sensor = fake_sys / "class/hwmon/hwmon2/fan1_input"
+    sensor.unlink()
+    if rpm is not None:
+        sensor.write_text(rpm + "\n")
+    said = "Error: Failed to resolve fan rpm filepath\n\nCaused by:\n    Unable to resolve fan RPM sysfs path"
+    supervisor.hddfancontrol.binary = make_script("hddfancontrol", f"print({said!r}, flush=True)\nsys.exit(1)")
+    await supervisor.start_pwm_test([PWM1])
+    await wait_for(lambda: not supervisor.test.running)
+    failed = {"status": "failed", "error": "Unable to resolve fan RPM sysfs path", "reason": reason}
+    assert supervisor.test.results[PWM1] == failed
     await supervisor.stop()
 
 

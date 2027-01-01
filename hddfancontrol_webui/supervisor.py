@@ -74,6 +74,9 @@ _TEST_REASONS = {
     "Fan still moves at minimum speed": "never_stops",
     "Unable to find any fan RPM sysfs path": "no_speed",
 }
+# What it says of any of them on a chip with more than one speed sensor, as nearly every motherboard has: none of them stops
+# and starts with the output (Supervisor._why_none_fits).
+_NONE_FITS = "Unable to resolve fan RPM sysfs path"
 _HWMON_NUMBER = re.compile(r"/hwmon([0-9]+)/")
 
 MODE_RUNNING = "running"
@@ -1484,6 +1487,7 @@ class Supervisor:
         log(f"Testing {path}. The fan stops and starts several times; this takes a few minutes.")
         result: dict[str, Any] = {"status": "running"}
         self.test.results[path] = result
+        cause = ""  # the last words of a program that ends with an error
         try:
             # On the event loop, as at every start of the control: in a thread, which no cancel can stop, it could come
             # after the outputs of a test cancelled now were given back.
@@ -1494,7 +1498,10 @@ class Supervisor:
             return
 
         def watch(text: str) -> None:
+            nonlocal cause
             log(text)
+            if text.startswith("Error: ") or (cause and text.strip() not in ("", "Caused by:")):
+                cause = text.removeprefix("Error: ").strip()
             if match := _THRESHOLDS.search(text):
                 result.update(status="done", start=int(match.group(1)), stop=int(match.group(2)))
             elif match := _TEST_FAILED.search(text):
@@ -1502,6 +1509,8 @@ class Supervisor:
             for said, code in _TEST_REASONS.items():
                 if said in text:
                     result["reason"] = code
+            if _NONE_FITS in text:
+                result["reason"] = self._why_none_fits(path)
 
         try:
             proc = await start_program(
@@ -1524,7 +1533,17 @@ class Supervisor:
         finally:
             await asyncio.shield(_terminate(proc))
         if result["status"] == "running":
-            result.update(status="failed", error=f"exit code {code}")
+            result.update(status="failed", error=cause or f"exit code {code}")
+
+    def _why_none_fits(self, path: str) -> str:
+        """Which of _TEST_REASONS it is when no speed sensor of the chip stops and starts with an output.
+
+        hddfancontrol has just had the output at 0 or at full speed. The
+        sensor of the same number turns at both, or at neither: else it
+        would be the one. So its speed of now tells.
+        """
+        rpm = None if self.hardware is None else self.hardware.rpm(path)
+        return "no_speed" if rpm is None else "never_stops" if rpm else "not_moving"
 
     async def _run_pwm_test(self, paths: list[str]) -> None:
         """Test each path, then start everything again however the test ends."""
