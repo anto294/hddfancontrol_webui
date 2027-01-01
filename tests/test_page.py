@@ -1,9 +1,10 @@
-"""The whole page without a browser: index.html with all its scripts in the windows of page.js, and the real gateway and core."""
+"""The whole page, and that of the login, without a browser: in the windows of page.js, with the real gateway and core."""
 
 from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import functools
 import json
 import shutil
@@ -23,7 +24,8 @@ from conftest import Client, ClientMaker, only_shown, page_texts
 
 from hddfancontrol_webui.alerts import Alerts
 from hddfancontrol_webui.auth import AuthStore
-from hddfancontrol_webui.gateway import create_gateway
+from hddfancontrol_webui.const import LOGIN_CODE
+from hddfancontrol_webui.gateway import SETUP, TWO_FACTOR, create_gateway
 from hddfancontrol_webui.smart import summarize
 from hddfancontrol_webui.twofactor import app_code
 from hddfancontrol_webui.web import HISTORY, MONITOR, STATE, SUPERVISOR
@@ -75,7 +77,7 @@ class Windows:
 
     async def text(self, page: str, name: str) -> str:
         """The text of a node, by its id."""
-        said: str = await self("run", page, code=f"return $({json.dumps(name)}).textContent;")
+        said: str = await self("run", page, code=f"return document.getElementById({json.dumps(name)}).textContent;")
         return said
 
     async def ask(self, method: str, path: str, body: Any = None, status: int = 200) -> Any:
@@ -106,6 +108,24 @@ def write(path: Path, text: str) -> None:
     path.write_text(text)
 
 
+@contextlib.asynccontextmanager
+async def browser(gateway: Client, client: Client, root: Path) -> AsyncIterator[Windows]:
+    """A browser on the web UI of this gateway, whose windows share the cookies."""
+    program = await asyncio.create_subprocess_exec(
+        NODE or "node",
+        str(Path(__file__).parent / "page.js"),
+        str(STATIC),
+        f"http://127.0.0.1:{gateway.port}",
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        limit=2**24,
+    )
+    yield Windows(program, client, root)
+    assert program.stdin is not None
+    program.stdin.close()
+    await program.wait()
+
+
 @pytest.fixture
 async def windows(make_client: ClientMaker, aiohttp_client: Any, tmp_path: Path) -> AsyncIterator[Windows]:
     """A host with three drives and a fan chip, all of them in the settings, measured a moment ago."""
@@ -131,33 +151,21 @@ async def windows(make_client: ClientMaker, aiohttp_client: Any, tmp_path: Path)
     await web.UnixSite(client.server.runner, socket).start()
     core = functools.partial(aiohttp.UnixConnector, socket)
     gateway = await aiohttp_client(create_gateway(lambda: aiohttp.ClientSession(connector=core()), auth, lambda _: None))
-    program = await asyncio.create_subprocess_exec(
-        NODE or "node",
-        str(Path(__file__).parent / "page.js"),
-        str(STATIC),
-        f"http://127.0.0.1:{gateway.port}",
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        limit=2**24,
-    )
-    windows = Windows(program, client, tmp_path)
-    windows.smart = smart
-    assert await windows("login", **LOGIN) == 200
-    smart[A] = {"model": "ST4000VN006", "temperature": 44, "temp_limit": 60, "power_on_hours": 21034, "time": 1798736400}
-    smart[N] = {"model": "Samsung 980", "temperature": 49, "temp_limit": 82, "percentage_used": 4, "time": 1798736400}
-    fan = {"path": f"{CHIP}/pwm1", "start": 200, "stop": 75}
-    await windows.ask("PUT", "settings", {"drives": [A, B], "monitor_drives": [A, B, N], "pwms": [fan]})
-    await windows.ask("PUT", "labels", {"key": f"{CHIP}/pwm1", "label": "Front"})
-    await windows.ask("PUT", "bays", {"rows": 1, "cols": 3, "slots": [A, "", N]})
-    await windows.read_smart()
-    for minute in range(50, 0, -5):
-        drives = [("temp", device, 40.0) for device in (A, B, N)]
-        fans = [(kind, f"{CHIP}/pwm1", 50.0) for kind in ("pwm", "rpm")]
-        client.app[HISTORY].record(int(time.time()) - 60 * minute, [*drives, *fans])
-    yield windows
-    assert program.stdin is not None
-    program.stdin.close()
-    await program.wait()
+    async with browser(gateway, client, tmp_path) as windows:
+        windows.smart = smart
+        assert await windows("login", **LOGIN) == 200
+        smart[A] = {"model": "ST4000VN006", "temperature": 44, "temp_limit": 60, "power_on_hours": 21034, "time": 1798736400}
+        smart[N] = {"model": "Samsung 980", "temperature": 49, "temp_limit": 82, "percentage_used": 4, "time": 1798736400}
+        fan = {"path": f"{CHIP}/pwm1", "start": 200, "stop": 75}
+        await windows.ask("PUT", "settings", {"drives": [A, B], "monitor_drives": [A, B, N], "pwms": [fan]})
+        await windows.ask("PUT", "labels", {"key": f"{CHIP}/pwm1", "label": "Front"})
+        await windows.ask("PUT", "bays", {"rows": 1, "cols": 3, "slots": [A, "", N]})
+        await windows.read_smart()
+        for minute in range(50, 0, -5):
+            drives = [("temp", device, 40.0) for device in (A, B, N)]
+            fans = [(kind, f"{CHIP}/pwm1", 50.0) for kind in ("pwm", "rpm")]
+            client.app[HISTORY].record(int(time.time()) - 60 * minute, [*drives, *fans])
+        yield windows
 
 
 Change = Callable[[Windows], Awaitable[Any]]
@@ -1409,3 +1417,89 @@ async def test_the_words_of_a_browser_that_translates_stay(windows: Windows) -> 
         code = f"const range = document.querySelector('#fan-list input[type=range]'); range.value = {value};"
         code += "range.dispatchEvent(new Event('input')); return range.closest('.fan-line').querySelector('.pct').textContent;"
         assert await windows("run", "fans", code=code) == percent
+
+
+async def send(windows: Windows, page: str, **fields: str) -> str:
+    """Fill the form of the login page and press its button; return the error that it shows."""
+    for name, value in fields.items():
+        await windows.fill(page, f"[name={name}]", value)
+    await windows("run", page, code="FIELD('login-button').click();")
+    return await windows.text(page, "login-error")
+
+
+async def test_the_login_page_of_a_first_start(aiohttp_client: Any, tmp_path: Path) -> None:
+    """It asks for the code of the log, and for a username and a password. An error has its code, which leads to what to do."""
+    gateway = await aiohttp_client(create_gateway(aiohttp.ClientSession, AuthStore(tmp_path, {}), lambda _: None))
+    async with browser(gateway, gateway, tmp_path) as windows:
+        await windows("open", "one", file="login.html")
+        seen = await windows.shown_by("one")
+        assert {TEXTS[f"setup.{text}"] for text in ("title", "text", "code", "code_help", "confirm", "create")} <= set(seen)
+        assert not {TEXTS["login.code"], TEXTS["reset.forgot"]} & set(seen)
+        warning = "const link = FIELD('plain-http-link'); return [FIELD('plain-http').hidden, link.href];"
+        assert await windows("run", "one", code=warning) == [False, "https://nas.lan:28462/login"]
+        password = LOGIN["password"]
+        assert await send(windows, "one", code="nope", password=password, confirm="else") == TEXTS["error.password_mismatch"]
+        assert await send(windows, "one", confirm=password) == TEXTS["error.wrong_setup_code"]
+        link = "const link = document.querySelector('#login-error a.code'); return [link.textContent, link.href, link.getAttribute('target')];"
+        page = "https://github.com/anto294/hddfancontrol_webui/blob/main/docs/errors.md#hfc-707"
+        assert await windows("run", "one", code=link) == ["HFC-707", page, "_blank"]
+        await windows("down", "one", on=True)
+        assert await send(windows, "one") == TEXTS["error.network"]
+        await windows("down", "one", on=False)
+        assert await send(windows, "one", code=str(gateway.app[SETUP].code)) == "" and await windows("left", "one") == "/"
+        # From now on it is a login, with the name that the form proposed.
+        await windows("open", "other", file="login.html")
+        assert TEXTS["reset.forgot"] in await windows.shown_by("other")
+        assert await send(windows, "other", username="admin", password="guess") == TEXTS["error.wrong_credentials"]
+        assert await send(windows, "other", password=password) == "" and await windows("left", "other") == "/"
+
+
+async def test_the_login_page_with_the_two_factor_login(aiohttp_client: Any, tmp_path: Path) -> None:
+    """A code of the app or a recovery code, also in a page that was open before it was turned on."""
+    auth = AuthStore(tmp_path, {})
+    auth.replace_credentials(*LOGIN.values())
+    gateway = await aiohttp_client(create_gateway(aiohttp.ClientSession, auth, lambda _: None))
+    async with browser(gateway, gateway, tmp_path) as windows:
+        await windows("open", "before", file="login.html")
+        assert TEXTS["login.code"] not in await windows.shown_by("before")
+        secret = base64.b32decode(gateway.app[TWO_FACTOR].begin())
+        step = int(time.time() // 30)
+        recovery = gateway.app[TWO_FACTOR].confirm(app_code(secret, step))
+        assert await send(windows, "before", **LOGIN) == TEXTS["error.code_required"]
+        assert TEXTS["login.code"] in await windows.shown_by("before")
+        assert await send(windows, "before", otp=app_code(secret, step + 1)) == "" and await windows("left", "before") == "/"
+        await windows("open", "one", file="login.html")
+        assert TEXTS["login.code"] in await windows.shown_by("one")
+        wrong = TEXTS["error.wrong_code_or_credentials"]
+        assert await send(windows, "one", **LOGIN, otp="nonsense") == wrong
+        # The clock of this device is an hour behind: that is why the codes of the app are refused.
+        await windows("run", "one", code="const now = Date.now; Date.now = () => now() - 3600e3;")
+        assert (await send(windows, "one", otp="nonsense")).startswith(f"{wrong} ")
+        assert await windows("run", "one", code="return document.querySelectorAll('#login-error a.code').length;") == 1
+        assert TEXTS["login.recovery"] in await windows.click("one", "#otp-other")
+        assert await send(windows, "one", otp=recovery[0]) == "" and await windows("left", "one") == "/"
+
+
+@pytest.mark.parametrize("from_env", [False, True])
+async def test_the_login_page_when_nobody_can_log_in(aiohttp_client: Any, tmp_path: Path, from_env: bool) -> None:
+    """The code of the log gives a new username and password, or, with those of the environment, ends the second step alone."""
+    lines: list[str] = []
+    auth = AuthStore(tmp_path, {"WEBUI_USERNAME": "anto", "WEBUI_PASSWORD": "a-long-password"} if from_env else {})
+    if not from_env:
+        auth.replace_credentials(*LOGIN.values())
+    gateway = await aiohttp_client(create_gateway(aiohttp.ClientSession, auth, lines.append))
+    second = gateway.app[TWO_FACTOR]
+    second.confirm(app_code(base64.b32decode(second.begin()), int(time.time() // 30)))
+    async with browser(gateway, gateway, tmp_path) as windows:
+        await windows("open", "one", file="login.html")
+        seen = await windows.click("one", "#forgot")
+        text = "reset.text_environment" if from_env else "reset.text"
+        assert {TEXTS[key] for key in ("reset.title", text, "reset.code", "reset.back")} <= set(seen)
+        assert TEXTS["login.code"] not in seen and (TEXTS["security.password"] in seen) is not from_env
+        found = LOGIN_CODE.search(lines[-1])
+        assert lines[-1].startswith("LOGIN RESET") and found is not None
+        new = {} if from_env else {"username": "new", "password": "another-password", "confirm": "another-password"}
+        assert await send(windows, "one", **new, code="0000-0000-0000-0000") == TEXTS["error.wrong_reset_code"]
+        assert await send(windows, "one", code=found.group()) == ""
+        assert await windows("left", "one") == ("reload" if from_env else "/")
+        assert not second.enabled and auth.username == ("anto" if from_env else "new")
