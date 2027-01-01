@@ -1907,10 +1907,9 @@ async def test_requests_that_are_no_http_leave_one_line(
         for _ in range(100):
             with contextlib.suppress(ConnectionRefusedError):
                 reader, writer = await asyncio.open_connection("127.0.0.1", unused_tcp_port)
-                writer.write(request)
-                with contextlib.suppress(ConnectionResetError):
+                with contextlib.closing(writer), contextlib.suppress(ConnectionResetError):
+                    writer.write(request)
                     return await asyncio.wait_for(reader.read(), 5)
-                writer.close()
             await asyncio.sleep(0.02)
         raise AssertionError("no answer")
 
