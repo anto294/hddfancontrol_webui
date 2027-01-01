@@ -10,6 +10,7 @@ import shutil
 import stat
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -1573,6 +1574,111 @@ def test_a_fan_on_an_i2c_bus_whose_number_is_another(fake_sys: Path, tmp_path: P
         after.write(PWM1, 90, saved.replace("002e", "002f"))
 
 
+@pytest.mark.parametrize("with_mode", [True, False])
+@pytest.mark.parametrize("silent", [False, True])
+def test_a_chip_whose_bus_is_busy_for_a_moment(
+    fake_sys: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, silent: bool, with_mode: bool
+) -> None:
+    """Whatever is asked of it just while the BMC of a server has the bus is lost, with an error or without a word.
+
+    One read of its mode, or of its value where the driver has no modes
+    (emc2305), and the fan stayed at full speed for good after the stop; one
+    write at the end, and nobody drove it any more.
+    """
+    monkeypatch.setattr(fancontrol, "PAUSE_S", 0)
+    real = {"read_text": Path.read_text, "write_text": Path.write_text}
+    chip, asked, lost = fake_sys / "class/hwmon/hwmon2", 0, 0
+    device = fake_sys / "devices/pci0000:00/0000:00:1f.4/i2c-0/0-002d"
+    device.mkdir(parents=True)
+    (chip / "device").unlink()
+    (chip / "device").symlink_to(device)
+    if not with_mode:
+        (chip / "pwm1_enable").unlink()
+
+    def asking(what: str) -> Callable[..., Any]:
+        """Path.read_text or Path.write_text, of which one thing that is asked of the chip is lost: number lost."""
+
+        def ask(self: Path, *args: Any, **options: Any) -> Any:
+            nonlocal asked
+            there = self.parent == chip and self.name.startswith("pwm1") and self.exists()
+            if there and not (silent and what == "read_text"):
+                asked += 1
+                if asked == lost:
+                    if silent:
+                        return 0
+                    raise OSError(errno.EBUSY, os.strerror(errno.EBUSY))
+            return real[what](self, *args, **options)
+
+        return ask
+
+    def held() -> list[str]:
+        """The value of the output, and its mode when the driver has one."""
+        return [real["read_text"](file).strip() for file in (chip / "pwm1", chip / "pwm1_enable") if file.exists()]
+
+    def life() -> tuple[int, list[list[str]]]:
+        """Three values by a run of the web UI, which then gives the fan back: how much it asked, and what the chip had after each."""
+        nonlocal asked
+        asked = 0
+        writer, had = PwmWriter(fake_sys, tmp_path / "pwm-state.json", boot(tmp_path, "boot-1")), []
+        for value in (60, 255, 80):
+            assert writer.write(PWM1, value) is False
+            had.append(held())
+        writer.restore()
+        assert not writer.owed
+        return asked, [*had, held()]
+
+    before = held()
+    for what in real:
+        monkeypatch.setattr(Path, what, asking(what))
+    everything, right = life()
+    manual = ["1"] if with_mode else []
+    assert right == [["60", *manual], ["255", *manual], ["80", *manual], ["80", "5"] if with_mode else before]
+    for lost in range(1, everything + 1):
+        assert life()[1] == right, lost
+
+
+@pytest.mark.parametrize(("device", "mode", "value"), [("platform/nct6775.656", 1, 1), ("0000:00:1f.4/i2c-0/0-002d", 3, 2)])
+def test_how_many_times_a_chip_is_told(
+    fake_sys: Path, monkeypatch: pytest.MonkeyPatch, device: str, mode: int, value: int
+) -> None:
+    """Once, but on a bus that others use, where nobody may hear that it did not: most of all what is not said again."""
+    monkeypatch.setattr(fancontrol, "PAUSE_S", 0)
+    chip, told, write_text = fake_sys / "class/hwmon/hwmon2", [], Path.write_text
+    (fake_sys / "devices" / device).mkdir(parents=True, exist_ok=True)
+    (chip / "device").unlink()
+    (chip / "device").symlink_to(fake_sys / "devices" / device)
+
+    def note(self: Path, data: str, *args: Any, **options: Any) -> int:
+        told.append(f"{self.name} {data.strip()}")
+        return write_text(self, data, *args, **options)
+
+    monkeypatch.setattr(Path, "write_text", note)
+    writer = PwmWriter(fake_sys)
+    writer.write(PWM1, 90)
+    writer.write(PWM1, 80)
+    writer.restore()
+    assert told == ["pwm1_enable 1"] * mode + ["pwm1 90"] * value + ["pwm1 80"] * value + ["pwm1_enable 5"] * mode
+
+
+@pytest.mark.parametrize(("error", "tries"), [(errno.EBUSY, 3), (errno.ETIMEDOUT, 3), (errno.EINVAL, 1), (errno.EACCES, 1)])
+def test_a_write_is_tried_again_only_when_that_can_help(
+    fake_sys: Path, monkeypatch: pytest.MonkeyPatch, error: int, tries: int
+) -> None:
+    """One that the driver refuses is refused at once: the other fans wait for it."""
+    asked = 0
+
+    def refuse(_path: Path, *_args: Any, **_options: Any) -> int:
+        nonlocal asked
+        asked += 1
+        raise OSError(error, os.strerror(error))
+
+    monkeypatch.setattr(fancontrol, "PAUSE_S", 0)
+    monkeypatch.setattr(Path, "write_text", refuse)
+    with pytest.raises(OSError, match=os.strerror(error)):
+        PwmWriter(fake_sys)._put(PWM1, 90)
+    assert asked == tries
+
+
 @pytest.mark.parametrize(("value", "left"), [("255", True), ("254", True), ("253", False), ("", False)])
 def test_leftovers_at_full_speed_can_stay_there(fake_sys: Path, tmp_path: Path, value: str, left: bool) -> None:
     """keep_full leaves alone what a stop without restore_fan_settings left: 255, or the 254 that it87 gives back for it."""
@@ -1584,6 +1690,17 @@ def test_leftovers_at_full_speed_can_stay_there(fake_sys: Path, tmp_path: Path, 
     assert read(fake_sys, "pwm1_enable") == ("1" if left else "5") and (PWM1 in writer._original) is left
     chip.rename(tmp_path / "gone")  # nothing to read there: owed, as at a start
     assert writer.restore_leftovers(keep_full=True) == [] and writer.owed is left
+
+
+def test_a_leftover_at_full_speed_on_a_busy_bus(fake_sys: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One read that fails does not make a fan that was left at full speed go back to its chip."""
+    monkeypatch.setattr(fancontrol, "PAUSE_S", 0)
+    state, answers = tmp_path / "pwm-state.json", [None, None, "255"]
+    PwmWriter(fake_sys, state, boot(tmp_path, "boot-1")).write(PWM1, 255)
+    writer = PwmWriter(fake_sys, state, tmp_path / "boot_id")
+    monkeypatch.setattr(writer, "_read", lambda path: answers.pop(0))
+    assert writer.restore_leftovers(keep_full=True) == [] and not answers
+    assert read(fake_sys, "pwm1_enable") == "1" and PWM1 in writer._original
 
 
 def test_writer_leaves_full_speed_when_the_mode_is_refused(

@@ -631,6 +631,23 @@ as the page is open, and a PWM test stops each one, for `PWM_TEST_MAX_S` (10 min
 most. With an interval as long as that the watch of the test had not looked once before it
 was over. It costs a start of hddfancontrol that was due anyway. (2026-12-26)
 
+**What is asked of a chip on a busy bus is asked again.** On an I2C bus the fan chip is not alone:
+the BMC of a server asks things there all the time, and what Linux asks just then fails. `i2c-i801`
+says "SMBus is busy, can't use it!", and the driver of the chip gets `err -16`, again and again in
+[the log of an Unraid server](https://forums.unraid.net/topic/74362-logs-spammed-with-errors-for-w83795-and-i801_smbus).
+nct7904 hands the error over to whoever asked. Most drivers of such chips (13 of the 17 looked at
+in Linux 7.3) say nothing of some of the writes that are lost, or of any: w83795, dme1737, lm85.
+One such moment was enough. While the mode of a fan was read to take it, the fan stayed at full
+speed after every stop of the web UI, until the host started again. While it was given back, it
+stayed in manual mode: at full speed, or without a word at its last one, with nobody to drive it.
+A value for a hot drive waited for the next measure, and an extra sensor counted as gone for a
+minute, with every fan at full speed. Now a write that fails is tried again at once, and on such a
+bus it is made more than once (`PwmWriter._put`). Elsewhere one that worked is done: nobody else
+is on the way to the chip. Rejected: to read back what was written, since w83795 answers what it
+was told and not what the chip has; and more tries, since a chip that is gone would keep the
+control of the others waiting at every step. The simulated host has chips on a bus that is busy
+now and then: with the code of before, ten of twelve half days break a rule. (2027-01-01)
+
 **Only the ceiling stops a PWM test, never the maximum of the settings.** (`_watch_test`:
 `DRIVE_CEILING`, 65 °C, and `NVME_CEILING`, 80 °C.) Why: the maximum is the temperature for full
 speed, 50 °C unless somebody changes it, and the test stopped at once with a drive over it. So

@@ -12,7 +12,17 @@ import pytest
 from conftest import old_driver, only_shown
 
 from hddfancontrol_webui import hardware as hardware_module
-from hddfancontrol_webui.hardware import DriveIo, Hardware, HwmonDevice, PwmOutput, TempInput, _read, _read_int, stable_chip
+from hddfancontrol_webui.hardware import (
+    DriveIo,
+    Hardware,
+    HwmonDevice,
+    PwmOutput,
+    TempInput,
+    _read,
+    _read_int,
+    on_i2c,
+    stable_chip,
+)
 from hddfancontrol_webui.settings import is_chip_path
 
 
@@ -314,6 +324,30 @@ def test_a_chip_on_one_of_several_i2c_buses_is_known_by_its_name(fake_sys: Path,
     shutil.rmtree(controller / "i2c-5")
     assert [hardware.locate(three, chip) for chip in chips] == [None, four]
     assert hardware.chip_of(four) == f"/sys/devices/pci0000:00/{device}/i2c-6/6-002e"  # with one, as ever
+
+
+def test_a_sensor_on_a_busy_bus_is_looked_at_again(fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One error is no sensor that is gone: every fan would go to full speed for it until the next look."""
+    monkeypatch.setattr(hardware_module, "PAUSE_S", 0)
+    hardware, answers = Hardware(fake_dev, fake_sys), [None, "41000", None, None, None, "-3000", "41000"]
+    monkeypatch.setattr(hardware_module, "_read", lambda path: answers.pop(0))
+    assert [hardware.measurable("/sys/class/hwmon/hwmon3/temp1_input") for _ in range(3)] == [True, False, False]
+    assert answers == ["41000"]  # a temperature below zero is an answer
+
+
+@pytest.mark.parametrize(
+    ("chip", "shared"),
+    [
+        ("/sys/devices/pci0000:00/0000:00:1f.4/i2c-1/1-002e", True),
+        ("/sys/devices/pci0000:00/0000:00:14.0/i2c-SMBus_PIIX4_adapter_port_0_at_0b00/002f", True),
+        ("/sys/devices/platform/nct6775.656", False),
+        ("/sys/devices/pci0000:00/0000:00:14.0/usb1/1-9/1-9:1.0/0003:1B1C:0C10", False),
+        (None, False),
+    ],
+)
+def test_which_chips_share_their_bus(chip: str | None, shared: bool) -> None:
+    """Those on I2C, by the number of the bus or by its name."""
+    assert on_i2c(chip) is shared
 
 
 @pytest.mark.parametrize("names", [("", ""), ("DDI A", "DDI/A"), ("SMBus", "")])

@@ -201,6 +201,15 @@ after **Restart**. A drive given by the name of an interface (`ata`) cannot be l
   until the error changes or a write works; `FanController` keeps how long it has
   lasted, over a save or a restart too, and after 120 s the alert `fan_unwritable` is
   raised ([monitoring](monitoring.md#alerts)).
+- A chip on an I2C bus, such as the SMBus of the board, shares it, above all with the BMC of a
+  server. What is asked of it just while something else has the bus is lost, and works a moment
+  later: some drivers answer an error (nct7904), and many say nothing (w83795, dme1737, lm85).
+  So a write that fails for a reason that can pass is tried again at once, whatever the chip
+  (`_put`: `TRIES`, 3, with `PAUSE_S`, 0.02 s, between them). On such a bus (`on_i2c`) a value is
+  also written `BUS_WRITES` (2) times, and all the `TRIES` what no next step writes again: the
+  mode, and what is given back at the end. The mode and the value of an output before it was
+  taken are asked again too when they cannot be read (`_ask`), and so is an extra sensor
+  (`Hardware.measurable`) ([why](decisions.md#fan-control)).
 - Before every value it reads `pwmN_enable`. An output that is not in manual mode any
   more was taken back by its chip (its module was loaded again) or by another program
   (fancontrol gives the fans back when it stops). Many drivers then take a value without

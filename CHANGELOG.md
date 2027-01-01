@@ -207,6 +207,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   up to Linux 6.12 whoever reads its fan or its temperature wakes it up. The web UI did so every 30
   seconds, even if that fan is not among yours: the card used more power, and each wake-up left its
   lines in the log of the kernel. Now a card that sleeps shows without a speed or a temperature.
+- **The fans of server boards are given back every time.** On many boards, such as those of
+  Supermicro, the fan chip is on the SMBus, which the BMC uses too: what the web UI asks of the chip
+  just then is lost. One such moment was enough, and a fan stayed at full speed after the web UI was
+  stopped, until the host started again, or even at its last speed, with nobody to drive it. Now it
+  is asked again. So is an extra temperature sensor there, which counted as gone for a minute, with
+  every fan at full speed.
 - **A drive that comes back under another letter is spun down again.** One that loses its
   connection for a moment, for a bad cable or a reset of its controller, can be `sdh` afterwards
   instead of `sdc`. hd-idle and hddfancontrol look at the names of the drives only when they start:

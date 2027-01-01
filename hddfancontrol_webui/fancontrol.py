@@ -55,7 +55,7 @@ from typing import Any
 
 from .aio import cancel_and_wait
 from .echo import TOLD
-from .hardware import Hardware, stable_chip
+from .hardware import PAUSE_S, TRIES, Hardware, on_i2c, stable_chip
 from .settings import Hwmon, Pwm, Settings, is_pwm_path
 from .storage import DiskThread, reason, write_atomic
 from .templog import split_sample
@@ -82,6 +82,11 @@ _MOVED = "its chip is not at this path any more"
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
 # How long the control waits for the disk while the state of the fans is saved: a busy one may take seconds.
 STATE_PATIENCE_S = 5.0
+# How many times a chip on a bus that others use too (TRIES) is told its value. Its mode, and what is given back at the end,
+# all the TRIES: nobody writes them again, and most of these drivers say nothing of a write that is lost (w83795, dme1737).
+BUS_WRITES = 2
+# Errors that another try does not change: not allowed, refused, or not there.
+_FOR_GOOD = frozenset({errno.EACCES, errno.EPERM, errno.EROFS, errno.EINVAL, errno.EOPNOTSUPP, errno.ENOENT, errno.ENODEV})
 
 # Gains of the PI controller, per °C of error. The proportional part adds 8 %
 # of speed per °C above the target; the integral part adds about 9 % per
@@ -414,6 +419,36 @@ class PwmWriter:
         except (OSError, ValueError):
             return None
 
+    def _ask(self, path: str) -> str | None:
+        """Read a file that is there and whose answer counts for long, as the mode to give back at the end: tried again (TRIES)."""
+        for left in reversed(range(TRIES)):
+            if (text := self._read(path)) is not None:
+                return text
+            if left:
+                time.sleep(PAUSE_S)
+        return None
+
+    def _put(self, path: str, number: int | str, last: bool = False) -> None:
+        """Write a number to a file of a chip, with the patience that one on a bus asks for (TRIES, BUS_WRITES).
+
+        last: nobody writes it again at the next step. A fan that is given
+        back by a write that got lost would stay in manual mode at its last
+        speed, with nobody to drive it. Raises the OSError of the last try
+        when none worked.
+        """
+        wanted = (TRIES if last else BUS_WRITES) if on_i2c(self._host.chip_of(path)) else 1
+        worked = 0
+        for left in reversed(range(TRIES)):
+            try:
+                self._file(path).write_text(f"{number}\n", encoding="utf-8")
+                worked += 1
+            except OSError as err:
+                if err.errno in _FOR_GOOD or not (left or worked):
+                    raise
+            if worked == wanted or not left:
+                return
+            time.sleep(PAUSE_S)
+
     def _where(self, path: str) -> str | None:
         """The path now of an output taken at path: another one when its chip changed hwmon number, None when the chip is gone."""
         chip = self._chips.get(path)
@@ -481,18 +516,18 @@ class PwmWriter:
         if original is None:
             saved = enable
             if enable is None and os.path.lexists(enable_file):
-                # It is there but cannot be read: its mode is unknown, so it is saved as manual, which
-                # restore gives back as full speed (never the old value alone, which would leave the fan
-                # at the speed of that moment for good). One that can only ever be written is another
-                # thing: the BIOS drives the fans, and takes them back with a 2 (dell_smm).
+                # It is there but cannot be read. When it cannot in a moment either, its mode is unknown, so it
+                # is saved as manual, which restore gives back as full speed (never the old value alone, which
+                # would leave the fan at the speed of that moment for good). One that can only ever be written
+                # is another thing: the BIOS drives the fans, and takes them back with a 2 (dell_smm).
                 write_only = not enable_file.stat().st_mode & 0o444
-                saved = str(ENABLE_AUTO if write_only else ENABLE_MANUAL)
-            original = (saved, self._read(path))
+                saved = str(ENABLE_AUTO) if write_only else self._ask(f"{path}_enable") or str(ENABLE_MANUAL)
+            original = (saved, self._ask(path))
             self._original[path] = original
             self._store_state()
         if os.path.lexists(enable_file) and (always or enable != str(ENABLE_MANUAL)):
             try:
-                enable_file.write_text(f"{ENABLE_MANUAL}\n", encoding="utf-8")
+                self._put(f"{path}_enable", ENABLE_MANUAL, last=True)
             except PermissionError:
                 if enable != str(ENABLE_MANUAL):
                     raise
@@ -526,7 +561,7 @@ class PwmWriter:
             self._refused.add(path)  # its mode is written again first
         self._take(path, always=True)
         try:
-            self._file(path).write_text(f"{value}\n", encoding="utf-8")
+            self._put(path, value)
         except OSError:
             self._refused.add(path)
             raise
@@ -650,7 +685,7 @@ class PwmWriter:
     def _at_full_speed(self, path: str) -> bool:
         """Whether an output is at full speed, wherever its chip is now."""
         where = self._where(path)
-        value = None if where is None else self._read(where)
+        value = None if where is None else self._ask(where)
         return value is not None and value.isdecimal() and int(value) >= PWM_FULL
 
     def _give_back(self, path: str, state: tuple[str | None, str | None], again: bool = False) -> str | None:
@@ -677,14 +712,14 @@ class PwmWriter:
             return None
         try:
             if enable is not None and enable != str(ENABLE_MANUAL):
-                self._file(f"{where}_enable").write_text(f"{enable}\n", encoding="utf-8")
+                self._put(f"{where}_enable", enable, last=True)
             elif enable is None and value is not None:
-                self._file(where).write_text(f"{value}\n", encoding="utf-8")
+                self._put(where, value, last=True)
             else:
-                self._file(where).write_text(f"{PWM_MAX}\n", encoding="utf-8")
+                self._put(where, PWM_MAX, last=True)
         except OSError as err:
             try:
-                self._file(where).write_text(f"{PWM_MAX}\n", encoding="utf-8")
+                self._put(where, PWM_MAX, last=True)
             except OSError:
                 self._owed.add(path)
                 _LOGGER.log(level, "Cannot restore %s, left as it is: %s", where, err)

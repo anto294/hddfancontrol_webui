@@ -32,6 +32,9 @@ _PART = re.compile(r"-part\d+$")
 _DRIVE = re.compile(r"(?:sd[a-z]+|nvme[0-9]+n[0-9]+)\Z")
 # The size of each raw read of a sysfs file (a sysfs attribute is at most a page).
 READ_BLOCK = 65536
+# How many times a file of a chip is tried, and the pause between them. What is asked of a chip on a bus while something else
+# has the bus, as the BMC of a server does, fails, and works a moment later: some drivers hand the error over (nct7904).
+TRIES, PAUSE_S = 3, 0.02
 # What a drive is in /dev. The tests, whose /dev holds plain files, accept those too.
 _IS_DRIVE_NODE = stat.S_ISBLK
 # Several names point at the same drive. These say less than the model and
@@ -54,6 +57,8 @@ _NVME = re.compile(r"nvme[0-9]+\Z")
 # The end of the chip path of one on an I2C bus, such as i2c-1/1-002e: the number of the bus, twice, and the address there.
 _I2C_CHIP = re.compile(r"/i2c-([0-9]+)/\1-([0-9a-f]{4})\Z")
 _I2C_BUS = re.compile(r"i2c-[0-9]+\Z")
+# The same with either of the names that a bus can have there (Hardware.chip_of): on_i2c.
+_ON_I2C = re.compile(r"/i2c-[^/]+/(?:[0-9]+-)?[0-9a-f]{4}\Z")
 # What the name of a bus loses in the path of a chip, which has no space in it (settings.is_chip_path, of any release).
 _NOT_IN_A_PATH = re.compile(r"[^A-Za-z0-9_:.-]+")
 # The end of the path of an HID device, such as 0003:1B1C:0C10.0005: on USB, of this vendor and product, and the fifth that
@@ -321,6 +326,14 @@ def i2c_place(chip: str) -> tuple[str, str] | None:
     """The device that an I2C bus is on and the address of a chip there, without the number of the bus; None for any other chip."""
     match = _I2C_CHIP.search(chip)
     return None if match is None else (chip[: match.start()], match.group(2))
+
+
+# ---------------------------
+#   on_i2c
+# ---------------------------
+def on_i2c(chip: str | None) -> bool:
+    """Whether a chip is on an I2C bus: the SMBus of the board, which others use too, such as the BMC of a server."""
+    return chip is not None and _ON_I2C.search(chip) is not None
 
 
 # ---------------------------
@@ -682,10 +695,16 @@ class Hardware:
         """Whether a temperature input gives what hddfancontrol can read: a whole number, not under zero. Reads it.
 
         At any other answer hddfancontrol ends: an error (a graphics card
-        that sleeps, a drive that is gone), or a temperature below zero.
+        that sleeps, a drive that is gone), or a temperature below zero. One
+        error is not enough: the chip may be on a bus that is busy (TRIES).
+        Blocking.
         """
-        text = _read(self._sys / path.removeprefix("/sys/"))
-        return text is not None and text.isascii() and text.isdigit()
+        for left in reversed(range(TRIES)):
+            if (text := _read(self._sys / path.removeprefix("/sys/"))) is not None:
+                return text.isascii() and text.isdigit()
+            if left:
+                time.sleep(PAUSE_S)
+        return False
 
     def temp_paths(self) -> set[str]:
         """Return the paths of every temperature input of the hwmon chips, without reading one.
