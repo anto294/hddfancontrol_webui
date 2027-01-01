@@ -1237,7 +1237,8 @@ async def test_what_waits_behind_the_end_of_its_session_changes_nothing(
     given, phone.secret = token.make(), second.begin()
     if body and "code" in body:
         body = {"code": phone.code()}
-    session = {"Cookie": f"{PLAIN_COOKIE}={auth.new_session()}", **FETCH}
+    cookie = f"{PLAIN_COOKIE}_{client.port}"  # a browser sends it to every port of a host
+    session = {"Cookie": f"{cookie}={auth.new_session()}", **FETCH}
     async with client.app[PASSWORD_CHECKS]:
         change = asyncio.create_task(client.request(method, path, json=body, headers=session))
         await asyncio.sleep(0.1)
@@ -1245,7 +1246,7 @@ async def test_what_waits_behind_the_end_of_its_session_changes_nothing(
         auth.end_all_sessions()
     assert await said(change, 401) == "unauthorized"
     assert auth.check(**GOOD) and token.check(f"Bearer {given}") and not second.enabled
-    session["Cookie"] = f"{PLAIN_COOKIE}={auth.new_session()}"
+    session["Cookie"] = f"{cookie}={auth.new_session()}"
     assert (await client.request(method, path, json=body, headers=session)).status == 200  # with an open one all is well
 
 
@@ -1497,21 +1498,41 @@ async def test_https_and_plain_http_have_a_session_cookie_each(make_gateway: Gat
     secure, other = proxied.headers["Set-Cookie"], plain.headers["Set-Cookie"]
     # A cookie with this prefix is taken only with Secure, for the whole host and with no domain.
     assert (
-        secure.startswith("__Host-hfc_session=") and "; Secure" in secure and "; Path=/;" in secure and "Domain" not in secure
+        secure.startswith(f"__Host-hfc_session_{gw.client.port}=")
+        and "; Secure" in secure
+        and "; Path=/;" in secure
+        and "Domain" not in secure
     )
-    assert other.startswith("hfc_session_http=") and "Secure" not in other
+    assert other.startswith(f"hfc_session_http_{gw.client.port}=") and "Secure" not in other
     both = [cookie.partition(";")[0] for cookie in (secure, other)]
     for cookies in (both[0], both[1], "; ".join(both)):
         assert (await gw.client.get("/api/status", headers={"Cookie": cookies})).status == 200
     out = await gw.client.post("/api/logout", headers={**FETCH, "Cookie": "; ".join(both)})
     ended = out.headers.getall("Set-Cookie")
-    assert [cookie.partition("=")[0] for cookie in ended] == ["__Host-hfc_session", "hfc_session_http"]
+    names = [f"{name}_{gw.client.port}" for name in ("__Host-hfc_session", "hfc_session_http")]
+    assert [cookie.partition("=")[0] for cookie in ended] == names
     assert all("Max-Age=0" in cookie and "Path=/" in cookie for cookie in ended) and ["Secure" in c for c in ended] == [
         True,
         False,
     ]
     for cookie in both:
         assert (await gw.client.get("/api/status", headers={"Cookie": cookie})).status == 401
+
+
+async def test_two_web_uis_at_one_name(make_gateway: GatewayMaker) -> None:
+    """On two ports of it, as two NAS behind SSH tunnels: a login to one does not take the session of the other away."""
+    one, two = [(await make_gateway(CREDENTIALS)).client for _ in range(2)]
+    async with aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar(unsafe=True)) as browser:
+        for client in (one, two):
+            answer = await browser.post(client.make_url("/api/login"), json=GOOD, headers=FETCH)
+            assert answer.status == 200
+        for client in (one, two):
+            assert (await browser.get(client.make_url("/api/status"))).status == 200
+        await browser.post(one.make_url("/api/logout"), headers=FETCH)
+        assert [(await browser.get(client.make_url("/api/status"))).status for client in (one, two)] == [401, 200]
+    # Without a port, as behind a reverse proxy, the names are without it too.
+    answer = await one.post("/api/login", json=GOOD, headers={**FETCH, "Host": "fans.lan"})
+    assert answer.headers["Set-Cookie"].startswith("hfc_session_http=")
 
 
 async def test_web_app_manifest(make_gateway: GatewayMaker) -> None:

@@ -45,7 +45,8 @@ ACCESS_FILE = "token.json"
 ACCESS_PREFIX = "hfc_"
 _ACCESS_TOKEN = re.compile(ACCESS_PREFIX + r"[\w-]{43}", re.ASCII)
 # The cookie of a session over HTTPS, and over plain HTTP. One name would not do for both: a browser that has the first,
-# which is Secure, refuses another of its name from plain HTTP, and a login there would never last.
+# which is Secure, refuses another of its name from plain HTTP, and a login there would never last. The gateway adds the
+# port to them (_session_cookies).
 SECURE_COOKIE = "__Host-hfc_session"
 PLAIN_COOKIE = "hfc_session_http"
 SESSION_LIFETIME = 7 * 86400

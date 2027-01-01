@@ -1182,6 +1182,13 @@ the login page after the right password, without a word, for as long as that coo
 name over HTTPS has the prefix `__Host-`: no other host of the same domain can set it.
 (2026-12-26)
 
+**The name of the session cookie has the port in it** (`_session_cookies`), the one that the browser
+asked for. Why: a browser sends the cookies of a host to every port of it. With two web UIs at one
+name, as two NAS reached through SSH tunnels at `localhost:28462` and `localhost:28463`, or a second
+instance to try a new release, each login took the session of the other away: whoever had both open
+was sent to the login page all the time. Without a port in the address, as behind a reverse proxy,
+the names are as before. (2027-01-01)
+
 **The session is looked at again when the turn of a request comes.** The checks and the changes
 of the login run one at a time, and each request showed its session before it joined the queue.
 One that waited behind a new password, or behind a reset of the login, had its session ended by

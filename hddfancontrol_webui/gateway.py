@@ -160,7 +160,7 @@ DEFAULT_ALLOW = (
 LOCAL_SUFFIXES = (".local", ".lan", ".home.arpa", ".internal", ".localdomain", ".fritz.box", ".home", ".ts.net")
 # A Host header: a name or an IPv6 address in brackets, then maybe a port. A name may have an underscore, against the rules
 # of DNS: those of the containers often do, and nginx puts the one in its proxy_pass there.
-_HOST = re.compile(r"^(?:\[(?P<v6>[0-9A-Fa-f:.]+)\]|(?P<name>[A-Za-z0-9._-]{1,253}))(?::[0-9]{1,5})?$")
+_HOST = re.compile(r"^(?:\[(?P<v6>[0-9A-Fa-f:.]+)\]|(?P<name>[A-Za-z0-9._-]{1,253}))(?::(?P<port>[0-9]{1,5}))?$")
 REFUSED_LOG_PERIOD = 3600.0
 # Lines about refused addresses and host names in all, per REFUSED_LOG_PERIOD: past it they
 # are counted, and the count is logged once the period is over (RefusalLog).
@@ -956,12 +956,28 @@ async def https_only(request: web.Request, handler: Handler) -> web.StreamRespon
 
 
 # ---------------------------
+#   _session_cookies
+# ---------------------------
+def _session_cookies(request: web.Request) -> tuple[str, str]:
+    """The names of the session cookie over HTTPS and over plain HTTP, each with the port that the browser asked for.
+
+    A browser sends the cookies of a host to every port of it. Two web UIs
+    at one name, such as two NAS behind SSH tunnels to localhost, would
+    take the session of each other away at every login.
+    """
+    match = _HOST.match(request.headers.get("Host", "").strip())
+    port = match.group("port") if match is not None else None
+    end = f"_{port}" if port else ""
+    return SECURE_COOKIE + end, PLAIN_COOKIE + end
+
+
+# ---------------------------
 #   _logged_in
 # ---------------------------
 def _logged_in(request: web.Request) -> bool:
     """Whether a request has the cookie of an open session, that of HTTPS or that of plain HTTP; it counts as used now."""
     auth = request.app[AUTH]
-    return any(auth.session_valid(request.cookies.get(name)) for name in (SECURE_COOKIE, PLAIN_COOKIE))
+    return any(auth.session_valid(request.cookies.get(name)) for name in _session_cookies(request))
 
 
 # ---------------------------
@@ -1149,7 +1165,7 @@ def _open_session(request: web.Request, response: web.Response) -> None:
     """Give the client a new session cookie."""
     secure = _is_https(request)
     response.set_cookie(
-        SECURE_COOKIE if secure else PLAIN_COOKIE,
+        _session_cookies(request)[0 if secure else 1],
         request.app[AUTH].new_session(),
         max_age=SESSION_LIFETIME,
         httponly=True,
@@ -1255,7 +1271,7 @@ async def post_login(request: web.Request) -> web.Response:
 async def post_logout(request: web.Request) -> web.Response:
     """Close the session: over HTTPS, which gets both cookies, that of plain HTTP too."""
     response = web.json_response({"ok": True})
-    for name, secure in ((SECURE_COOKIE, True), (PLAIN_COOKIE, False)):
+    for name, secure in zip(_session_cookies(request), (True, False), strict=True):
         if name in request.cookies:
             request.app[AUTH].end_session(request.cookies[name])
             response.del_cookie(name, path="/", secure=secure)

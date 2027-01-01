@@ -94,24 +94,24 @@ The gateway's middlewares run in this order:
    page are served. That page moves the browser to HTTPS from its own `location`, never
    from the `Host` header. Opened over HTTPS already, through a reverse proxy that does not
    send `X-Forwarded-Proto`, it says so and stays where it is.
-5. **`authentication`**: without credentials only the setup works (with the one-time
-   code from the log); then a session cookie (`SECURE_COOKIE` over HTTPS, `PLAIN_COOKIE`
-   over plain HTTP: [why two](decisions.md#security)), the [access token](#the-access-token),
-   which only reads, or HTTP Basic, which the [two-factor login](#the-two-factor-login)
-   turns off. `LoginLimiter` refuses
-   an address after 10 failures in 15 minutes (`LOGIN_MAX_FAILURES`, `LOGIN_WINDOW`) and
-   allows one check at a time per address: the requests that come meanwhile with the
-   same HTTP Basic credentials share it (`_basic_right`), and a few others (`LOGIN_TURNS`,
-   5 with the one that runs) wait for their turn and look at the limit then. A program that goes on with the password
-   of before makes one guess, however often: it counts once (`repeated`,
-   [why](decisions.md#security)). A login forgets the failures of its address; the right password
-   of a program does not. An IPv6 /64 that sent as many is only slowed
-   down (every address of it waits 2 s, doubled for every 10 more failures, at most
-   30 s): a LAN often shares one /64, and a host that takes a new address for each try
-   still cannot guess at full speed. The clients behind one trusted proxy are slowed down
-   together in the same way. Past 100 failures overall it slows down only the
-   clients that failed. Nobody is ever locked out by others, but for those who come through
-   a reverse proxy that is not in `WEBUI_TRUSTED_PROXIES`: its address is the only one that
+5. **`authentication`**: without credentials only the setup works (with the one-time code
+   from the log); then a session cookie (`SECURE_COOKIE` over HTTPS, `PLAIN_COOKIE` over
+   plain HTTP, each with the port: [why](decisions.md#security)), the [access
+   token](#the-access-token), which only reads, or HTTP Basic, which the [two-factor
+   login](#the-two-factor-login) turns off. `LoginLimiter` refuses an address after 10
+   failures in 15 minutes (`LOGIN_MAX_FAILURES`, `LOGIN_WINDOW`) and allows one check at
+   a time per address: the requests that come meanwhile with the same HTTP Basic
+   credentials share it (`_basic_right`), and a few others (`LOGIN_TURNS`, 5 with the one
+   that runs) wait for their turn and look at the limit then. A program that goes on with
+   the password of before makes one guess, however often: it counts once (`repeated`,
+   [why](decisions.md#security)). A login forgets the failures of its address; the right
+   password of a program does not. An IPv6 /64 that sent as many is only slowed down
+   (every address of it waits 2 s, doubled for every 10 more failures, at most 30 s): a
+   LAN often shares one /64, and a host that takes a new address for each try still
+   cannot guess at full speed. The clients behind one trusted proxy are slowed down
+   together in the same way. Past 100 failures overall it slows down only the clients
+   that failed. Nobody is ever locked out by others, but for those who come through a
+   reverse proxy that is not in `WEBUI_TRUSTED_PROXIES`: its address is the only one that
    the gateway sees.
 6. **`csrf`**: every request that is not a GET needs `X-Requested-With: fetch` (a
    header other sites cannot send without a preflight) and, when the browser sends one,

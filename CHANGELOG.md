@@ -95,6 +95,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **No urgent alert at a boot for what is only late:** a drive, or the chip of the fans, that
   comes after the web UI has two minutes to do so. The log and the page say at once that it is not
   there, as before.
+- **Two web UIs at the same address, on two ports, no longer log each other out**, such as two NAS
+  reached through SSH tunnels at `localhost`. Browsers do not tell the cookies of two ports apart.
 - **The page says when it is the environment variables that have an invalid value.** It said that the
   saved settings had, and that the variables were used: none of them was, and no fan was controlled.
 - **Quotes around the value of a variable do not count any more.** In a list of the YAML, such as
