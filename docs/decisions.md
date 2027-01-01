@@ -69,6 +69,14 @@ PWM output.** Why: manual control is how a user finds out which fan is which bef
 choosing them. Each output is restored when manual control ends, and manual control
 ends by itself 2 minutes after the last page closes. (2026-11-16)
 
+**Only the page keeps manual control alive, not whoever reads the status.** It ends by itself two
+minutes after the last page closes, and a page is known by its asking for the status. So is a
+program, and one with the username and password, as Home Assistant reads it every 30 seconds,
+counted as a page that is never closed: a fan set at 20 % stayed there for days, with the safety
+rules alone to watch over it. A request with the access token did not count already. Now none does
+without the header that the page sends with everything it asks for (`X-Requested-With`), which a
+program has no reason to send when it only reads. (2027-01-01)
+
 **Drives have two separate choices: the ones that drive the fans and the monitored
 ones.** Why: an SSD or a boot drive may deserve SMART alerts without having a say on
 the case fans. (2026-11-16)
@@ -122,11 +130,26 @@ that input. Why: the chip of such a sensor is the controller,
 which the drives answer. On a host with two NVMe drives they changed places at 4 boots
 of 128 (its kernel log): found by its whole path, the sensor was missing at those boots
 (an alert, and full speed when it has a range), and choosing it again then made it
-missing at all the others. The PCI address before the controller stays. No other chip is matched by less than its whole path: the number of
-an I2C adapter (`i2c-1`) or of a USB device is the kernel's too, but none was seen to
-change (the same host kept `i2c-1` at all 128 boots), and those chips can drive fans,
-where taking one chip for another is worse than reporting it missing. Such a chip, when
-its number changes, is reported missing until it is chosen again. (2026-12-18)
+missing at all the others. The PCI address before the controller stays. No other chip, but
+one on USB (below), is matched by less than its whole path: the number of an I2C adapter
+(`i2c-1`) is the kernel's too, but was not seen to change (the same host kept `i2c-1` at all
+128 boots), and those chips can drive fans, where taking one chip for another is worse than
+reporting it missing. Such a chip, when its number changes, is reported missing until it is
+chosen again. (2026-12-18)
+
+**A fan controller on USB is known by its port, not by the number of its HID device.**
+`stable_chip` leaves the number out wherever the path of a chip comes in: from `/sys`, from the
+settings, from `pwm-state.json`, from a backup. Why: it was taken to last as that of an I2C
+adapter does, without a look at a USB device. In the kernel log of 136 boots of one host, a
+device that never changed port had four different numbers, and at 30 boots not its usual one;
+another got a new one in the middle of 55, when its hub was reset. A Corsair Commander Pro, an
+NZXT or an Aquacomputer controller whose number changes was gone for the web UI: its fans stayed
+at their last speed, with an urgent alert, until somebody chose them again, and then once more
+at the next such boot. What is left of the path, the port with the vendor and the product, is
+one device: each interface of a USB device has one. Tried with the kernel's own driver
+(`corsair-cpro`) on a pretended Commander Pro made with `uhid`: plugged in again, 0.19.1 leaves
+its fans alone, and this version goes on. One of the chips of the simulated host has such a
+number: with the number kept, every one of its eight half days breaks a rule. (2027-01-01)
 
 **The chip of a sensor, and of a fan, is recorded only from a file that is there.** One
 with no chip recorded whose file is missing stays without one, and is found at its path
@@ -1022,6 +1045,16 @@ the RPM history: that expires after `history_days`, and it is kept by path, whic
 belong to another fan after a boot. A fan taken out of the settings leaves the list, so
 choosing the output again (another fan may be on it) starts afresh. (2026-12-17)
 
+**The quotes around the value of a variable do not count.** `_plain_environment` takes them off
+at the start of the core, for the programs that it starts too (`TZ`). Why: a list in the YAML,
+as that of the example, leaves them in the value (`- ENABLE_TLS="true"`), and many write them
+there. `DRIVES` or `PWM` were refused then, with a banner; but for a flag whatever is no word
+for true is false, so HTTPS was off, the fan chips were not looked for, and nothing said so. Now
+a flag that is neither true nor false is told in the log as well (`env_flag`); it still counts as
+false, since `LOAD_SENSOR_MODULES=never` must not begin to load modules. The username and the
+password keep their quotes, as they may have some: to take them off could keep out who logs in
+with them today. The log warns of them at the start (`QUOTED_VARIABLES`). (2027-01-01)
+
 ## Security
 
 **Privilege separation: a root core on a Unix socket, an unprivileged gateway on the
@@ -1164,6 +1197,60 @@ the login page after the right password, without a word, for as long as that coo
 name over HTTPS has the prefix `__Host-`: no other host of the same domain can set it.
 (2026-12-26)
 
+**The name of the session cookie has the port in it** (`_session_cookies`), the one that the browser
+asked for. Why: a browser sends the cookies of a host to every port of it. With two web UIs at one
+name, as two NAS reached through SSH tunnels at `localhost:28462` and `localhost:28463`, or a second
+instance to try a new release, each login took the session of the other away: whoever had both open
+was sent to the login page all the time. Without a port in the address, as behind a reverse proxy,
+the names are as before. (2027-01-01)
+
+**The session is looked at again when the turn of a request comes.** The checks and the changes
+of the login run one at a time, and each request showed its session before it joined the queue.
+One that waited behind a new password, or behind a reset of the login, had its session ended by
+that and went on all the same: a token could be made, or the two-factor login turned on, just
+after the owner had thrown everybody out. It took some milliseconds of bad luck and, for the
+token, the password too, but "every session ends" is a promise. The access token is deleted in
+the same queue now: beside one that is being made, the file of the new one could stay, and
+count after a restart. Found by sending every pair of 30 requests about the login at once, the
+second at every step of the first. (2027-01-01)
+
+**Requests that come together with the same HTTP Basic credentials share one check.** An address
+has one password check at a time, against a burst of guesses, and its other requests got 429
+meanwhile. A program that asks for the status, the hardware and the SMART data at the same moment
+got only the first of them, every time, with the right password; and a page could not be loaded
+through a proxy that logs in, since its scripts are asked for together. The same credentials need
+one look only, whoever waits for it, and a wrong one counts once: three times the same guess is
+one guess. Rejected: to remember those that were right. It would save the 50 ms of each check too,
+but keep in memory a quick hash of the password, from which it can be guessed. A program that asks
+often has the access token, which needs no such check. (2027-01-01)
+
+**A password check waits for the one before it, of the same address.** It was refused with the same
+429 as an address with too many wrong ones, and the login page said "try again in 15 minutes" to
+whoever logged in, with the right password, just while that of a program at the same address was
+looked at; and a program could fail because of another one. Now a few wait (`LOGIN_TURNS`), one runs,
+and each looks at the limit when its turn comes, after the wrong ones before it were counted: of a
+burst of guesses no more are looked at than the limit lets through. (2027-01-01)
+
+**A program with the token or the password of before keeps nobody from logging in.** The owner makes
+a new token, or changes the password, and forgets one program, which goes on with the old one every
+15 seconds. Each of its requests counted as a wrong password: ten of them, and its address was
+blocked, again and again for as long as it ran. That is the address of the owner too, on the same
+computer, and of everybody behind a reverse proxy that is not in `WEBUI_TRUSTED_PROXIES`. The limit
+is there against guessing, and that is none. Nobody guesses the 256 random bits of a token, so a
+wrong one never counts; the log had called it "HTTP Basic credentials". The same wrong password from
+the same address says nothing new to whoever guesses, so it counts once (`LoginLimiter.repeated`,
+with the last ten of each address, as hashes under a key of the run); it is checked anew every time,
+since it may be right by now. Only for programs: whoever types a password in the login form does not
+do so all day. As the password of HTTP Basic a token is known by its shape, `hfc_` and 43 characters,
+and looked at as a password all the same, should it be one. (2027-01-01)
+
+**The right password of a program forgives no wrong one.** A login forgets the failures of its
+address: whoever made them was let in. So did every request of a program with HTTP Basic, and one
+that reads every ten seconds gave whoever guesses at the same address ten new tries each time.
+Behind a reverse proxy that is not in `WEBUI_TRUSTED_PROXIES` that is everybody, and the limit of
+each address was none: only the one over all of them slowed the guesses down. Now they add up, and
+stop the address, the program too; one with the access token goes on. (2027-01-01)
+
 **The self-signed certificate lasts ten years** (`CERT_DAYS`). Why: with each new one every
 browser warns again. Apple wants 825 days at most, but its systems do not check that of a
 certificate that the user has trusted, and of any other they add it to the reasons of a warning
@@ -1208,6 +1295,15 @@ at its end, not at a link in between. (2026-12-17)
 
 **Default port 28462.** Why: 8080 collides with half the apps of a NAS. (0.9.0,
 2026-11-17)
+
+**The log never tells what is in a file that cannot be read.** Only the type of the error and its
+text (`storage.reason`), for every file of `/config`. Why: the error was written with its `repr`,
+and that of a `UnicodeDecodeError` has all that was read. One damaged byte in `two-factor.json`, and
+its secret was in the log of the container and in the **Logs** tab, which every session and the
+access token can read; the same in `settings.json`, and so was the token of the notification
+server, in the log of the container. The files of the password and of the access token say it too
+now when they cannot be read: the web UI asked for the first setup again, or answered 401 to the
+programs, and nothing told why. (2027-01-01)
 
 ## Page
 
@@ -1259,6 +1355,37 @@ proposed in the issue, because data a few hours old is normal and red would look
 more frequent readings, one more command to every drive for a number that the page already has.
 For the same reason a measure too old for the fans to trust says nothing of now either, where its
 time cannot be told: in the cards, in the bays, in the tiles, in `/metrics`. (2026-12-31)
+
+**A page left open shows what one opened now would.** On a tablet on the wall, or in a tab that
+is never closed, it stays for weeks. It followed the settings that another page saved, but not the
+names, the map of the bays, or the drives and chips that come and go. A drive that had died was
+**OK** in its card until the next SMART reading, up to 6 hours later. After a sensor scan the
+text that there is no fan stood above the fans that it had found. And when two chips had changed
+places, the field for the name of a fan had that of the other one, and whoever changed it there
+named the wrong fan. Now the status counts the changes of the names and of the bays, as those of
+the settings, and each part that the polls do not draw is drawn again when what it was drawn from
+is another (`pageBasis`), a form only when nothing would be lost. Rejected: a connection that stays
+open (WebSocket, server-sent events), one more thing for the gateway to guard and for every proxy to
+let through, when the status is asked for every 3 seconds anyway. Tried in Firefox: after each of
+22 changes made elsewhere, a page left open on each tab was compared with one opened at that
+moment. (2027-01-01)
+
+**A page loads itself again when the web UI has started again.** A session ends with its run, and
+the page goes to the login; behind a proxy that logs in, with the access token for a panel that only
+reads, nothing sent it there. After an update it went on with the scripts of the version before, and
+its Logs tab stood still: it asked for the lines after the last one that it had, a number that the
+new log had not reached. Rejected: numbers that go on from one run to the next, for the log and for
+every count of the status, which would leave the old scripts where they are. What is typed is lost,
+as it is with a session. (2027-01-01)
+
+**The page is tested in a small browser of our own.** Its functions were tested one by one, with
+the rest around them written by hand, and nothing in CI saw the whole: the start, the polls, a page
+left open. `tests/page.js` gives index.html and its scripts a DOM of some 300 lines, in node, which
+the CI machines have, and a clock that the test moves, so that a minute of polls takes a tenth of a
+second and always goes the same way; behind it there are the real gateway and the real core. Rejected: a browser driven by
+Playwright or Selenium in CI, hundreds of megabytes to download, real seconds to wait and tests that
+fail now and then; jsdom, the npm packages of others where the project has none. What only a browser
+shows, the layout and the colours, is looked at in one before a release. (2027-01-01)
 
 **What hddfancontrol repeats at every measure stays out of the log.** With an interval of 20
 seconds it was a line every time, "Fan /bin/true speed set to 33.3%", and one more for each
@@ -1318,6 +1445,18 @@ fan's speed in U/min in German and об/мин in Russian (`unit.rpm`). Why: a p
 with care that says "48.3 °C" still reads as English. There is no thousands sign, since
 "1.250" is a decimal in half of the languages and a thousand in the others. The log, the
 CSV export, `/metrics` and the API keep the point: programs read them. (2026-12-24)
+
+**The log of the page has what the modules log.** Each record of Python's logging is a line of the
+**Logs** tab too, of the source `webui` (`LogHandler`, `LogBuffer.show`), with its error and without
+the traceback, which stays in `docker logs`. Why: the page says "see Logs" when the saved settings
+cannot be used, and that tab had nothing. What the modules log went to stderr alone: which setting
+was wrong, why the history cannot be read, which fan could not be given back, that a file was set
+aside. Whoever uses the page on a NAS may never open a terminal. What has a line of its own there
+already is marked `TOLD` and is not shown twice: an error of the loops, and the tries of a
+notification, whose detail would come again at each of them, for a day. An open page that asks for a
+database that cannot be read wrote the same error every 3 seconds: now it does once an hour
+(`HISTORY_ERROR_S`). The support request leaves out what is said of a certificate, whose path often
+has the name of the host on the Internet. (2027-01-01)
 
 ## Branches and images
 

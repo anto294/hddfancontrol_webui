@@ -161,15 +161,8 @@ function renderSettings() {
   for (const id of ["drive-list", "pwm-list"]) labelCells($(id));
   renderGroups(settings);
   renderLimits(settings);
-  // The hints of the limits need the SMART data, read once.
-  if (!state.smartData) {
-    api("GET", "/api/smart")
-      .then((data) => {
-        state.smartData = data;
-        renderLimits();
-      })
-      .catch(() => {});
-  }
+  // The hints of the limits need the SMART data, and are drawn again when it comes.
+  if (!state.smartData) readSmart().catch(() => {});
 
   // Extra hwmon temperatures.
   const hwmons = $("hwmon-list");
@@ -201,12 +194,13 @@ function renderSettings() {
   $("advanced-summary").textContent = t("settings.advanced_summary", { interval: settings.interval_s, days: fmtUnit(settings.history_days, "day") });
   renderCron();
   state.formRevision = state.settingsRevision;
+  state.formBasis = pageBasis();
   state.formDrawn = formFields();
 }
 
-// Everything that can be typed or ticked in the form, as one text to compare.
+// Everything that can be typed or ticked in the form, as one text to compare. The names are saved on their own.
 function formFields() {
-  return JSON.stringify([...$("settings-form").querySelectorAll("input, select")].map((field) => (field.type === "checkbox" ? field.checked : field.value)));
+  return JSON.stringify([...$("settings-form").querySelectorAll("input:not(.label-input), select")].map((field) => (field.type === "checkbox" ? field.checked : field.value)));
 }
 
 // Whether drawing the form again would lose something: a change not saved, or a field in use.
@@ -297,14 +291,7 @@ function renderLimits(settings) {
     const ownKey = state.settings ? Object.keys(state.settings.drive_limits || {}).find((id) => ids.includes(id)) : undefined;
     const own = ownKey ? state.settings.drive_limits[ownKey] : {};
     const values = !fresh && typed.has(drive.key) ? typed.get(drive.key) : ["min", "target", "max"].map((k) => own[k] ?? "");
-    const smart = state.smartData ? Object.entries(state.smartData).find(([id]) => ids.includes(id)) : undefined;
-    const recommended = smart ? smart[1].temp_limit ?? null : null;
     const top = drive.id.split("/").pop().includes("nvme") ? MAX_DRIVE_TEMP : MAX_SATA_TEMP;
-    const max = numberInput("limit_max", values[2], { step: 0.5, min: 0, max: top, placeholder: form.drive_temp_max.value, "aria-label": `${t("settings.limit_max")} · ${drive.name}` });
-    const hint =
-      recommended === null
-        ? el("span", { class: "muted", text: "–" })
-        : el("button", { type: "button", class: "link", text: t("settings.limit_use", { temp: fmtTemp(recommended) }), title: t("settings.limit_use_help"), onclick: () => (max.value = recommended) });
     table.append(
       el(
         "tr",
@@ -312,13 +299,31 @@ function renderLimits(settings) {
         el("td", {}, el("strong", { text: drive.name }), " ", el("small", { class: "muted", text: drive.kernel })),
         el("td", {}, numberInput("limit_min", values[0], { step: 0.5, min: 0, max: top, placeholder: form.drive_temp_min.value, "aria-label": `${t("settings.limit_min")} · ${drive.name}` })),
         el("td", {}, numberInput("limit_target", values[1], { step: 0.5, min: 0, max: top, placeholder: form.target_temp.value, "aria-label": `${t("settings.limit_target")} · ${drive.name}` })),
-        el("td", {}, max),
-        el("td", {}, hint),
+        el("td", {}, numberInput("limit_max", values[2], { step: 0.5, min: 0, max: top, placeholder: form.drive_temp_max.value, "aria-label": `${t("settings.limit_max")} · ${drive.name}` })),
+        el("td"),
       ),
     );
   }
   if (!table.querySelector("tr[data-drive]")) table.replaceChildren(el("tr", {}, el("td", { class: "muted small", text: t("settings.limits_none") })));
   labelCells(table);
+  renderHints();
+}
+
+// Next to the limits of a drive, the highest temperature that it recommends for itself, to take it as the maximum. By
+// itself, since the SMART data can come at any time (readSmart), and what is typed in the line stays.
+function renderHints() {
+  for (const line of $("limit-list").querySelectorAll("tr[data-drive]")) {
+    const hardware = state.hardware.drives.find((d) => d.name === line.dataset.drive);
+    const ids = hardware ? hardware.ids : [line.dataset.id];
+    const smart = Object.entries(state.smartData || {}).find(([id]) => ids.includes(id));
+    const recommended = smart ? smart[1].temp_limit ?? null : null;
+    const use = () => (line.querySelector("[name=limit_max]").value = recommended);
+    const hint =
+      recommended === null
+        ? el("span", { class: "muted", text: "–" })
+        : el("button", { type: "button", class: "link", text: t("settings.limit_use", { temp: fmtTemp(recommended) }), title: t("settings.limit_use_help"), onclick: use });
+    line.lastChild.replaceChildren(hint);
+  }
 }
 
 // Each cell of a form table gets the title of its column (data-label): on a
@@ -435,19 +440,18 @@ async function loadSettings() {
   takeSettings(await api("GET", "/api/settings"));
 }
 
-// Called at every status. The settings in force changed on the server since the page read them: a fan or
-// a sensor was found under another hwmon number, or another page saved. They are read again, with the
-// names, which follow their fans, and the hardware, which draws the tab shown. An open form is drawn
-// again only when nothing in it would be lost; else it keeps the paths of its revision, which its save
-// names, and the server follows the fans and sensors that moved since.
+// Called at every status. The settings in force or the names changed on the server since the page read them:
+// a fan or a sensor was found under another hwmon number, or another page saved. They are read again, with
+// the hardware, which draws the tab shown. An open form follows them, and the drives and chips of the host.
+// It is drawn again only when nothing in it would be lost; else it keeps the paths of its revision, which its
+// save names, and the server follows the fans and sensors that moved since.
 async function followSettings() {
   if (state.followingSettings) return;
-  if (state.status.settings_revision !== state.settingsRevision) {
+  const { settings_revision: settings, labels_revision: labels } = state.status;
+  if (settings !== state.settingsRevision || labels !== state.labelsRevision) {
     state.followingSettings = true;
     try {
-      const [settings, labels] = await Promise.all([api("GET", "/api/settings"), api("GET", "/api/labels")]);
-      takeSettings(settings);
-      state.labels = labels;
+      await Promise.all([loadSettings(), loadLabels()]);
       await pollHardware();
     } catch {
       return; // the next status tries again
@@ -455,7 +459,7 @@ async function followSettings() {
       state.followingSettings = false;
     }
   }
-  if (state.tab === "settings" && state.formRevision !== state.settingsRevision && !settingsTouched()) renderSettings();
+  if (state.tab === "settings" && state.formBasis !== pageBasis() && !settingsTouched()) renderSettings();
 }
 
 async function saveSettings(event) {

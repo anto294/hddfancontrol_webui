@@ -47,6 +47,7 @@
   "banner.truenas_hint": "Su TrueNAS SCALE caricalo sull'host: Sistema → Impostazioni avanzate → Script di avvio/arresto → Aggiungi, Tipo «Comando», Comando «modprobe {module}», Quando «Post-inizializzazione» (Post Init). Esegui il comando una volta nella shell di TrueNAS (o riavvia), poi premi Cerca di nuovo.",
   "banner.no_pwm": "Nessuna uscita PWM trovata. Probabilmente il modulo del kernel del chip delle ventole non è caricato.",
   "banner.settings_error": "Le impostazioni salvate contengono valori non validi: si usano le variabili d'ambiente. Vedi Log.",
+  "banner.environment_error": "Le variabili d'ambiente contengono valori non validi: si usano i valori predefiniti e nessuna ventola viene comandata. Vedi Log.",
   "banner.waiting": "Scegli dischi e ventole: la configurazione guidata fa una domanda alla volta, oppure usa Impostazioni.",
   "banner.read_only": "Il container non è privilegiato (/sys è in sola lettura): le ventole non vengono comandate, hddfancontrol e hd-idle non partono, il controllo manuale e il test PWM sono disattivati. Avvialo con privileged: true (su TrueNAS SCALE: Privileged nelle impostazioni dell'app).",
   "banner.missing_pwms": "Il chip di queste ventole non c'è sull'host, quindi non vengono comandate: {paths}. Carica il suo modulo del kernel (vedi Log) oppure scegli di nuovo le ventole in Impostazioni.",

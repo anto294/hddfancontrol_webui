@@ -51,7 +51,7 @@ import asyncio, functools, json, signal, sqlite3, stat, sys, threading, time
 from pathlib import Path
 from hddfancontrol_webui import __main__ as core, answers, hardware, history, monitor, supervisor, watchdog
 
-base, opened, watching, taken = Path(sys.argv.pop(1)), [], False, []
+base, opened, watching, over, taken = Path(sys.argv.pop(1)), [], False, False, []
 loop_thread, fine = threading.get_ident(), (f"{base}/sys", f"{base}/dev", "/proc/")
 
 def hook(event, args):
@@ -64,12 +64,12 @@ async def startup(*args, **more):
     global watching
     await start(*args, **more)
     asyncio.get_running_loop().add_signal_handler(signal.SIGUSR1, time.sleep, 1.5)
-    watching = True
+    watching = not over  # told to stop at once, it may still be starting
 
 async def release(self):
-    global watching
+    global watching, over
     await give_back(self)
-    watching = False
+    watching, over = False, True
 
 def look(self):
     if (base / "fails").exists():
@@ -348,6 +348,7 @@ async def test_it_starts_whatever_config_is_like(
             status = await ask("GET", "status")
             assert status["mode"] == "running" and code in [check["code"] for check in status["checks"]]
             assert (await ask("GET", "history?hours=1", status=503))["error"] == "history_unavailable"
+            assert any("ERROR: Cannot read history.db: " in line["text"] for line in (await ask("GET", "logs"))["lines"])
             if in_memory:
                 await until(lambda: 0 < speed(fan) < 255)
             else:
@@ -366,6 +367,21 @@ async def test_it_starts_whatever_config_is_like(
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="as root the gateway needs the user of the image")
+async def test_the_page_says_what_is_wrong_with_the_settings(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, short_path: Path
+) -> None:
+    """It sends to its Logs tab, where the reason must be: what the modules log is not only for docker logs."""
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/settings.json").write_text(json.dumps(SETTINGS | {"interval_s": "soon"}))
+    async with running_core(tmp_path, make_script, short_path) as (ask, log, _core):
+        assert (await ask("GET", "status"))["settings_error"][0]["field"] == "interval_s"
+        said = [line["text"] for line in (await ask("GET", "logs"))["lines"] if line["source"] == "webui"]
+        text = f"Invalid values in {tmp_path}/config/settings.json, using the environment: interval_s: "
+        assert [line for line in said if line.startswith(f"ERROR: {text}")]
+        assert log.read_text().count(text) == 1  # and docker logs has it once
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="as root the gateway needs the user of the image")
 async def test_the_fans_go_on_without_a_dead_drive(
     tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, short_path: Path
 ) -> None:
@@ -375,7 +391,11 @@ async def test_the_fans_go_on_without_a_dead_drive(
     (tmp_path / "config/settings.json").write_text(json.dumps(SETTINGS | {"drives": [DRIVE, "/dev/nvme0n1"]}))
     (tmp_path / "dead").write_text("/dev/nvme0n1")
     fan = fake_sys / "class/hwmon/hwmon2/pwm1"
-    async with running_core(tmp_path, make_script, short_path, LEAVE_OUT_DEAD_DRIVES="true") as (ask, log, _core):
+    async with running_core(tmp_path, make_script, short_path, LEAVE_OUT_DEAD_DRIVES='"true"') as (
+        ask,
+        log,
+        _core,
+    ):  # quoted, as in a list
         await until(lambda: "It is left out: the fans go on with the other drives" in log.read_text())  # the alert
         assert (await ask("GET", "status"))["missing_drives"] == ["/dev/nvme0n1"]
         await until(lambda: 0 < speed(fan) < 255)

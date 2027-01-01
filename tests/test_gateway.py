@@ -21,19 +21,23 @@ import aiohttp
 import pytest
 import yarl
 from aiohttp import web
-from aiohttp.test_utils import TestClient
+from aiohttp.test_utils import TestClient, make_mocked_request
 from multidict import CIMultiDict
 
 from hddfancontrol_webui import auth as auth_module
 from hddfancontrol_webui import gateway as gateway_module
 from hddfancontrol_webui import twofactor
-from hddfancontrol_webui.auth import AuthStore
+from hddfancontrol_webui.auth import PLAIN_COOKIE, AuthStore
 from hddfancontrol_webui.const import HEADER_CLIENT, HEADER_PROGRAM, HEADER_USER, LOGIN_CODE
 from hddfancontrol_webui.gateway import (
     AUTH,
+    BASIC_CHECKS,
+    LOGIN_TURNS,
     LOGINS,
     PASSWORD_CHECKS,
     SETUP,
+    TOKEN,
+    TWO_FACTOR,
     LoginLimiter,
     ResetCode,
     allowed,
@@ -659,15 +663,167 @@ async def test_basic_auth_and_metrics(make_gateway: GatewayMaker, monkeypatch: p
     """Scripts and Prometheus send Basic credentials; wrong ones count as wrong logins."""
     gw = await make_gateway(CREDENTIALS)
     good = "Basic " + base64.b64encode(b"anto:a-long-password").decode()
-    bad = "Basic " + base64.b64encode(b"anto:x").decode()
+    bad, worse, worst = ("Basic " + base64.b64encode(f"anto:{x}".encode()).decode() for x in "xyz")
     assert (await gw.client.get("/metrics")).status == 401
     assert (await gw.client.get("/metrics", headers={"Authorization": good})).status == 200
-    monkeypatch.setattr(gw.client.app[LOGINS], "_max", 2)
-    for header, status in ((bad, 401), (good, 200), (bad, 401), (good, 200)):  # a right one resets the count
+    monkeypatch.setattr(gw.client.app[LOGINS], "_max", 3)
+    # A right one in between forgives nothing: whoever guesses may have the address of a program, behind a proxy.
+    for header, status in ((bad, 401), (good, 200), (worse, 401), (good, 200), ("Basic !", 401), (good, 429), (worst, 429)):
         assert (await gw.client.get("/api/status", headers={"Authorization": header})).status == status
-    for _ in range(2):
-        assert (await gw.client.get("/api/status", headers={"Authorization": bad})).status == 401
-    assert (await gw.client.get("/metrics", headers={"Authorization": good})).status == 429
+    gw.client.app[LOGINS].succeeded("127.0.0.1")  # as a login does
+    assert (await gw.client.get("/metrics", headers={"Authorization": good})).status == 200
+
+
+async def test_only_the_page_is_an_open_page(make_gateway: GatewayMaker) -> None:
+    """A program that read the status with the password kept manual control alive for good, as a page that is never closed."""
+    gw = await make_gateway(CREDENTIALS)
+    client = gw.client
+    await said(client.post("/api/login", json=GOOD, headers=FETCH))
+    token = (await said(client.post("/api/auth/token", json={"current": GOOD["password"]}, headers=FETCH)))["token"]
+    session = client.session.cookie_jar.filter_cookies(client.make_url("/"))
+    client.session.cookie_jar.clear()
+    basic = {"Authorization": "Basic " + base64.b64encode(b"anto:a-long-password").decode()}
+    bearer = {"Authorization": f"Bearer {token}"}
+    gw.seen.clear()
+    for cookies, headers in (
+        (session, FETCH),  # the page
+        ({}, {**basic, **FETCH}),  # the page, behind a proxy that logs in
+        (session, {}),  # the address typed in a browser
+        ({}, basic),
+        ({}, bearer),
+        ({}, {**bearer, **FETCH}),  # a panel that only reads cannot begin manual control, nor keep that of others
+    ):
+        assert (await client.get("/api/status", headers=headers, cookies=cookies)).status == 200
+    assert [HEADER_PROGRAM in record["headers"] for record in gw.seen] == [False, False, True, True, True, True]
+
+
+async def test_an_old_token_keeps_nobody_from_logging_in(make_gateway: GatewayMaker, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A program goes on with the token of before: ten times, and its address, that of a proxy too, was blocked for its owner."""
+    gw = await make_gateway(CREDENTIALS)
+    client, limiter = gw.client, gw.client.app[LOGINS]
+    monkeypatch.setattr(gateway_module, "AUTH_FAILURE_DELAY", 0)
+    monkeypatch.setattr(limiter, "_max", 2)
+    await said(client.post("/api/login", json=GOOD, headers=FETCH))
+    current = {"current": GOOD["password"]}
+    old, new = [(await said(client.post("/api/auth/token", json=current, headers=FETCH)))["token"] for _ in range(2)]
+    client.session.cookie_jar.clear()
+    gw.lines.clear()
+
+    def basic(text: str) -> str:
+        return "Basic " + base64.b64encode(text.encode()).decode()
+
+    assert (await client.get("/metrics", headers={"Authorization": f"Bearer {new}"})).status == 200
+    # As Bearer, as the password of what knows no other, and what a proxy has for itself.
+    for header in (f"Bearer {old}", basic(f"x:{old}"), "Negotiate YII", "Bearer eyJhbGciOiJSUzI1NiJ9.e30.x"):
+        for _ in range(3):
+            assert await said(client.get("/api/status", headers={"Authorization": header}), 401) == "unauthorized"
+    assert limiter._failures == {} and limiter._global == []
+    assert len(gw.lines) == 1 and "Wrong access token" in gw.lines[0]  # once an hour, not at every request
+    # Whatever has another shape is a password, and a wrong one counts.
+    for wrong in (old[:-1], f"{old}x", old.replace("hfc_", "hfd_")):
+        assert await said(client.get("/api/status", headers={"Authorization": basic(f"x:{wrong}")}), 401) == "unauthorized"
+        assert len(limiter._failures["127.0.0.1"]) == 1
+        limiter.succeeded("127.0.0.1")
+    assert await said(client.post("/api/login", json=GOOD, headers=FETCH)) == {"ok": True}
+
+
+async def test_a_program_with_the_old_password_keeps_nobody_from_logging_in(
+    make_gateway: GatewayMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It makes the same guess at every request: once, for whoever counts them. Another one is another guess."""
+    gw = await make_gateway(CREDENTIALS)
+    client, limiter = gw.client, gw.client.app[LOGINS]
+    monkeypatch.setattr(gateway_module, "AUTH_FAILURE_DELAY", 0)
+    monkeypatch.setattr(limiter, "_max", 3)
+    clock = {"now": time.monotonic()}
+    monkeypatch.setattr(gateway_module.time, "monotonic", lambda: clock["now"])
+
+    async def tried(password: str) -> int:
+        header = {"Authorization": "Basic " + base64.b64encode(f"anto:{password}".encode()).decode()}
+        return (await client.get("/api/status", headers=header)).status
+
+    def told() -> int:
+        return sum("Wrong HTTP Basic credentials" in line for line in gw.lines)
+
+    assert [await tried("the-old-one") for _ in range(6)] == [401] * 6
+    assert len(limiter._failures["127.0.0.1"]) == len(limiter._global) == told() == 1
+    await said(client.post("/api/login", json=GOOD, headers=FETCH))  # its owner, from the same address
+    client.session.cookie_jar.clear()
+    clock["now"] += 3601
+    assert [await tried("the-old-one") for _ in range(3)] == [401] * 3
+    assert told() == 2 and not limiter._recent("127.0.0.1", clock["now"])  # still there, and said once an hour
+    # Two programs with a password of before each, one after the other, are no guessers either.
+    assert [await tried(password) for password in ("older", "the-old-one") * 3] == [401] * 6
+    assert len(limiter._failures["127.0.0.1"]) == 1 and told() == 3
+    # Whoever tries other ones is stopped, also at one of them that was tried before.
+    assert [await tried(password) for password in ("a", "b", "c", "a", "a-long-password")] == [401, 401, 429, 429, 429]
+    assert await said(client.post("/api/login", json=GOOD, headers=FETCH), 429) == "too_many_attempts"
+
+
+def test_the_guesses_that_are_remembered_are_few(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Of many clients, and of each: a table that is full starts again, and a guess counts once more at worst."""
+    monkeypatch.setattr(gateway_module, "LOGIN_MAX_ADDRESSES", 2)
+    limiter = LoginLimiter(max_failures=2)
+    assert [limiter.repeated("a", guess) for guess in "xyxyzx"] == [False, False, True, True, False, False]
+    assert limiter.repeated("::ffff:10.0.0.1", "x") is False and limiter.repeated("10.0.0.1", "x") is True
+    assert limiter.repeated("a", "x") is True and limiter.repeated("c", "x") is False
+    assert limiter.repeated("a", "x") is False
+    assert limiter.repeated("a", "the-old-one") is False and "the-old-one" not in repr(vars(limiter))
+
+
+async def test_a_program_asks_for_several_things_at_once(make_gateway: GatewayMaker, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A client has one password check at a time: they share it, or wait for it. They got 429, with the right password too."""
+    gw = await make_gateway(CREDENTIALS)
+    app = gw.client.app
+    good, other = ("Basic " + base64.b64encode(f"anto{space}:a-long-password".encode()).decode() for space in ("", " "))
+    bad = "Basic " + base64.b64encode(b"anto:x").decode()
+    checks: list[str] = []
+    real = app[AUTH].check_basic
+    monkeypatch.setattr(app[AUTH], "check_basic", lambda header: checks.append(header) or real(header))
+    look, barrier = gateway_module._basic_right, asyncio.Barrier(1)
+
+    async def together(request: web.Request, header: str) -> bool | None:
+        await barrier.wait()  # until all of them have come
+        return await look(request, header)
+
+    monkeypatch.setattr(gateway_module, "_basic_right", together)
+
+    async def at_once(*headers: str) -> list[int]:
+        """The answers to requests that come at the same moment."""
+        nonlocal barrier
+        barrier = asyncio.Barrier(len(headers))
+        ask = [gw.client.get("/api/status", headers={"Authorization": header}) for header in headers]
+        return [answer.status for answer in await asyncio.gather(*ask)]
+
+    assert await at_once(good, good, good) == [200] * 3 and checks == [good]
+    assert await at_once(good) == [200] and checks == [good] * 2  # nothing is kept for later
+    # Three times the same guess is one: it is counted, and written in the log, once.
+    assert await at_once(bad, bad, bad) == [401] * 3 and checks[2:] == [bad]
+    assert [len(times) for times in app[LOGINS]._failures.values()] == [1]
+    assert len([line for line in gw.lines if "Wrong HTTP Basic credentials" in line]) == 1
+    # Two different ones are two checks, one after the other.
+    assert await at_once(good, other) == [200, 200] and sorted(checks[3:]) == sorted([good, other]) and app[BASIC_CHECKS] == {}
+    # And whoever logs in from the address of a program waits for its check: "try again in 15 minutes" would be wrong.
+    begun, go_on = threading.Event(), threading.Event()
+
+    def slow(header: str) -> bool:
+        begun.set()
+        return go_on.wait(5) and real(header)
+
+    monkeypatch.setattr(app[AUTH], "check_basic", slow)
+    program = asyncio.create_task(at_once(good))
+    await asyncio.to_thread(begun.wait, 5)
+    login = asyncio.create_task(said(gw.client.post("/api/login", json=GOOD, headers=FETCH)))
+    await asyncio.sleep(0.05)
+    assert not login.done()
+    go_on.set()
+    assert await program == [200] and await login == {"ok": True}
+    monkeypatch.setattr(app[AUTH], "check_basic", lambda header: checks.append(header) or real(header))
+    # Whoever leaves while they are being checked does not end the check of the others.
+    first, second = (asyncio.create_task(look(make_mocked_request("GET", "/", app=app), good)) for _ in range(2))
+    await asyncio.sleep(0)
+    first.cancel()
+    assert await second is True and first.cancelled()
 
 
 async def test_change_credentials(make_gateway: GatewayMaker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -896,13 +1052,17 @@ async def test_programs_and_the_two_factor_login(make_gateway: GatewayMaker, pho
             assert await said(client.request(method, url, json={}, headers={**headers, **FETCH}), 403) == "token_read_only"
         assert (await said(client.get("/api/auth", headers=headers)))["username"] == ""
     gateway.lines.clear()
-    for url in ("/metrics", "/api/status"):
+    for url in ("/metrics", "/api/status", "/api/hardware"):
         assert await said(client.get(url, headers=basic), 401) == "token_required"
     assert (
         await client.get("/", headers=basic, allow_redirects=False)
     ).status == 302  # a proxy may add credentials of its own
     assert len(gateway.lines) == 1 and "need the access token" in gateway.lines[0]
-    assert (await client.get("/metrics", headers={"Authorization": "Bearer nonsense"})).status == 401
+    # A token that is wrong is told so, and not that a token is needed.
+    old = ("Bearer nonsense", "Basic " + base64.b64encode(f"x:hfc_{'A' * 43}".encode()).decode())
+    for header in old:
+        assert await said(client.get("/metrics", headers={"Authorization": header}), 401) == "unauthorized"
+    assert len(gateway.lines) == 2 and "Wrong access token" in gateway.lines[1]
     # The core learns that it is no open page (manual control ends with the last one), and nothing else.
     seen = [record["headers"] for record in gateway.seen]
     assert all((HEADER_PROGRAM in headers) is (n >= pages) for n, headers in enumerate(seen))
@@ -1056,6 +1216,40 @@ async def test_a_new_first_setup_forgets_the_second_step(make_gateway: GatewayMa
     await said(client.post("/api/login", json=GOOD, headers=FETCH))
 
 
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("PUT", "/api/auth", {"username": "thief", "password": "another-password", "current": GOOD["password"]}),
+        ("POST", "/api/auth/token", {"current": GOOD["password"]}),
+        ("DELETE", "/api/auth/token", None),
+        ("POST", "/api/auth/two-factor", {"current": GOOD["password"]}),
+        ("PUT", "/api/auth/two-factor", {"code": ""}),  # that of the app
+    ],
+)
+async def test_what_waits_behind_the_end_of_its_session_changes_nothing(
+    make_gateway: GatewayMaker, phone: Phone, method: str, path: str, body: dict[str, str] | None
+) -> None:
+    """A new password or a reset ends every session: a request that was waiting for its turn just then went on all the same."""
+    client = (await make_gateway()).client
+    assert client.app is not None
+    auth, second, token = client.app[AUTH], client.app[TWO_FACTOR], client.app[TOKEN]
+    auth.set_credentials(GOOD["username"], GOOD["password"], "")
+    given, phone.secret = token.make(), second.begin()
+    if body and "code" in body:
+        body = {"code": phone.code()}
+    cookie = f"{PLAIN_COOKIE}_{client.port}"  # a browser sends it to every port of a host
+    session = {"Cookie": f"{cookie}={auth.new_session()}", **FETCH}
+    async with client.app[PASSWORD_CHECKS]:
+        change = asyncio.create_task(client.request(method, path, json=body, headers=session))
+        await asyncio.sleep(0.1)
+        assert not change.done()  # not even to delete the token while another one may be made
+        auth.end_all_sessions()
+    assert await said(change, 401) == "unauthorized"
+    assert auth.check(**GOOD) and token.check(f"Bearer {given}") and not second.enabled
+    session["Cookie"] = f"{cookie}={auth.new_session()}"
+    assert (await client.request(method, path, json=body, headers=session)).status == 200  # with an open one all is well
+
+
 async def test_wrong_current_password_counts_as_a_wrong_login(
     make_gateway: GatewayMaker, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1100,10 +1294,10 @@ async def test_password_checks_run_one_at_a_time(make_gateway: GatewayMaker, mon
     assert all(answer.status == 200 for answer in answers) and running["most"] == 1
 
 
-async def test_parallel_guesses_of_one_client_get_one_check(
+async def test_parallel_guesses_of_one_client_wait_for_each_other(
     make_gateway: GatewayMaker, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """30 wrong logins sent at once by one client: one password check, the others 429 at once."""
+    """Of 30 wrong logins sent at once by one client a few are looked at, one by one, and never more than its limit."""
     gw = await make_gateway(CREDENTIALS)
     checks: list[str] = []
     real = gw.client.app[AUTH].check
@@ -1117,7 +1311,12 @@ async def test_parallel_guesses_of_one_client_get_one_check(
     bad = {"username": "anto", "password": "nope"}
     answers = await asyncio.gather(*(gw.client.post("/api/login", json=bad, headers=FETCH) for _ in range(30)))
     statuses = sorted(answer.status for answer in answers)
-    assert len(checks) == 1 and statuses == [401] + [429] * 29
+    assert len(checks) == LOGIN_TURNS and statuses == [401] * LOGIN_TURNS + [429] * (30 - LOGIN_TURNS)
+    limiter = gw.client.app[LOGINS]
+    monkeypatch.setattr(limiter, "_max", LOGIN_TURNS + 2)  # those left are two, and each waits with others
+    answers = await asyncio.gather(*(gw.client.post("/api/login", json=bad, headers=FETCH) for _ in range(30)))
+    assert len(checks) == LOGIN_TURNS + 2 and sorted(answer.status for answer in answers) == [401] * 2 + [429] * 28
+    assert not limiter._asking and not limiter._turns  # nothing is kept of who has gone
 
 
 async def test_the_limit_is_checked_again_in_the_queue(make_gateway: GatewayMaker, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1299,21 +1498,41 @@ async def test_https_and_plain_http_have_a_session_cookie_each(make_gateway: Gat
     secure, other = proxied.headers["Set-Cookie"], plain.headers["Set-Cookie"]
     # A cookie with this prefix is taken only with Secure, for the whole host and with no domain.
     assert (
-        secure.startswith("__Host-hfc_session=") and "; Secure" in secure and "; Path=/;" in secure and "Domain" not in secure
+        secure.startswith(f"__Host-hfc_session_{gw.client.port}=")
+        and "; Secure" in secure
+        and "; Path=/;" in secure
+        and "Domain" not in secure
     )
-    assert other.startswith("hfc_session_http=") and "Secure" not in other
+    assert other.startswith(f"hfc_session_http_{gw.client.port}=") and "Secure" not in other
     both = [cookie.partition(";")[0] for cookie in (secure, other)]
     for cookies in (both[0], both[1], "; ".join(both)):
         assert (await gw.client.get("/api/status", headers={"Cookie": cookies})).status == 200
     out = await gw.client.post("/api/logout", headers={**FETCH, "Cookie": "; ".join(both)})
     ended = out.headers.getall("Set-Cookie")
-    assert [cookie.partition("=")[0] for cookie in ended] == ["__Host-hfc_session", "hfc_session_http"]
+    names = [f"{name}_{gw.client.port}" for name in ("__Host-hfc_session", "hfc_session_http")]
+    assert [cookie.partition("=")[0] for cookie in ended] == names
     assert all("Max-Age=0" in cookie and "Path=/" in cookie for cookie in ended) and ["Secure" in c for c in ended] == [
         True,
         False,
     ]
     for cookie in both:
         assert (await gw.client.get("/api/status", headers={"Cookie": cookie})).status == 401
+
+
+async def test_two_web_uis_at_one_name(make_gateway: GatewayMaker) -> None:
+    """On two ports of it, as two NAS behind SSH tunnels: a login to one does not take the session of the other away."""
+    one, two = [(await make_gateway(CREDENTIALS)).client for _ in range(2)]
+    async with aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar(unsafe=True)) as browser:
+        for client in (one, two):
+            answer = await browser.post(client.make_url("/api/login"), json=GOOD, headers=FETCH)
+            assert answer.status == 200
+        for client in (one, two):
+            assert (await browser.get(client.make_url("/api/status"))).status == 200
+        await browser.post(one.make_url("/api/logout"), headers=FETCH)
+        assert [(await browser.get(client.make_url("/api/status"))).status for client in (one, two)] == [401, 200]
+    # Without a port, as behind a reverse proxy, the names are without it too.
+    answer = await one.post("/api/login", json=GOOD, headers={**FETCH, "Host": "fans.lan"})
+    assert answer.headers["Set-Cookie"].startswith("hfc_session_http=")
 
 
 async def test_web_app_manifest(make_gateway: GatewayMaker) -> None:
@@ -1433,6 +1652,19 @@ def test_build_reads_webui_hosts(tmp_path: Path) -> None:
     assert app[gateway_module.HOSTS] == () and any("WEBUI_HOSTS is not valid" in line for line in lines)
 
 
+def test_build_tells_of_quotes_around_the_password(tmp_path: Path) -> None:
+    """They are part of it, as a password may have them; but a login without them fails, and nothing would say why."""
+    lines: list[str] = []
+    env = {"HFC_CORE_SOCKET": str(tmp_path / "s"), "HFC_WEB_DIR": str(tmp_path), "ENABLE_TLS": "false", **CREDENTIALS}
+    gateway_module.build(env, lines.append)
+    assert not any("quotes" in line for line in lines)
+    app, _, _, _ = gateway_module.build({**env, "WEBUI_PASSWORD": '"a-password"'}, lines.append)
+    assert app[gateway_module.AUTH].check(CREDENTIALS["WEBUI_USERNAME"], '"a-password"')
+    assert [line for line in lines if "quotes around WEBUI_PASSWORD are part of it" in line] and not any(
+        "a-pass" in line for line in lines
+    )
+
+
 def test_build_reads_webui_trusted_proxies(tmp_path: Path) -> None:
     """build takes WEBUI_TRUSTED_PROXIES and says it in the log; a bad value is logged and no proxy is trusted."""
     env = {"HFC_CORE_SOCKET": str(tmp_path / "s"), "HFC_WEB_DIR": str(tmp_path), "ENABLE_TLS": "false", **CREDENTIALS}
@@ -1455,6 +1687,7 @@ async def test_force_https(make_gateway: GatewayMaker) -> None:
     page = await client.get("/settings?x=1", headers={"Host": "nas.lan:8080"}, allow_redirects=False)
     assert page.status == 200 and "/static/https.js" in await page.text()
     assert "Location" not in page.headers and "Content-Security-Policy" in page.headers
+    assert (await client.head("/settings")).status == 200  # as some monitors ask whether a page is there
     api = await client.get("/api/status")
     assert api.status == 403 and (await api.json())["error"] == "https_required"
     assert (await client.post("/api/login", json={})).status == 403

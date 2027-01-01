@@ -94,19 +94,24 @@ The gateway's middlewares run in this order:
    page are served. That page moves the browser to HTTPS from its own `location`, never
    from the `Host` header. Opened over HTTPS already, through a reverse proxy that does not
    send `X-Forwarded-Proto`, it says so and stays where it is.
-5. **`authentication`**: without credentials only the setup works (with the one-time
-   code from the log); then a session cookie (`SECURE_COOKIE` over HTTPS, `PLAIN_COOKIE`
-   over plain HTTP: [why two](decisions.md#security)), the [access token](#the-access-token),
-   which only reads, or HTTP Basic, which the [two-factor login](#the-two-factor-login)
-   turns off. `LoginLimiter` refuses
-   an address after 10 failures in 15 minutes (`LOGIN_MAX_FAILURES`, `LOGIN_WINDOW`) and
-   allows one check at a time per address. An IPv6 /64 that sent as many is only slowed
-   down (every address of it waits 2 s, doubled for every 10 more failures, at most
-   30 s): a LAN often shares one /64, and a host that takes a new address for each try
-   still cannot guess at full speed. The clients behind one trusted proxy are slowed down
-   together in the same way. Past 100 failures overall it slows down only the
-   clients that failed. Nobody is ever locked out by others, but for those who come through
-   a reverse proxy that is not in `WEBUI_TRUSTED_PROXIES`: its address is the only one that
+5. **`authentication`**: without credentials only the setup works (with the one-time code
+   from the log); then a session cookie (`SECURE_COOKIE` over HTTPS, `PLAIN_COOKIE` over
+   plain HTTP, each with the port: [why](decisions.md#security)), the [access
+   token](#the-access-token), which only reads, or HTTP Basic, which the [two-factor
+   login](#the-two-factor-login) turns off. `LoginLimiter` refuses an address after 10
+   failures in 15 minutes (`LOGIN_MAX_FAILURES`, `LOGIN_WINDOW`) and allows one check at
+   a time per address: the requests that come meanwhile with the same HTTP Basic
+   credentials share it (`_basic_right`), and a few others (`LOGIN_TURNS`, 5 with the one
+   that runs) wait for their turn and look at the limit then. A program that goes on with
+   the password of before makes one guess, however often: it counts once (`repeated`,
+   [why](decisions.md#security)). A login forgets the failures of its address; the right
+   password of a program does not. An IPv6 /64 that sent as many is only slowed down
+   (every address of it waits 2 s, doubled for every 10 more failures, at most 30 s): a
+   LAN often shares one /64, and a host that takes a new address for each try still
+   cannot guess at full speed. The clients behind one trusted proxy are slowed down
+   together in the same way. Past 100 failures overall it slows down only the clients
+   that failed. Nobody is ever locked out by others, but for those who come through a
+   reverse proxy that is not in `WEBUI_TRUSTED_PROXIES`: its address is the only one that
    the gateway sees.
 6. **`csrf`**: every request that is not a GET needs `X-Requested-With: fetch` (a
    header other sites cannot send without a preflight) and, when the browser sends one,
@@ -123,7 +128,8 @@ Then the gateway answers its own endpoints (`/api/login`, `/api/logout`, `/api/s
 `/api/reset`, `/api/auth` and what is under it) and pages, or forwards `/api/…` and
 `/metrics` to the core with `forward`. It **builds the core's headers from scratch**: only
 `Content-Type`, `Accept`, and its own `X-Webui-User`, `X-Webui-Client` and, on a request
-with the access token, `X-Webui-Program`. A client therefore cannot forge who it is. An
+that is not of the page, `X-Webui-Program`: one with the access token, or without the
+`X-Requested-With: fetch` that the page sends with everything it asks for. A client therefore cannot forge who it is. An
 answer without a length (the CSV of the history) is passed on in
 pieces of `PIECE_BYTES` (64 KB), never held whole; when the core stops in the middle, the
 connection is closed without the end of the answer, so the browser does not take a part
@@ -176,7 +182,10 @@ never be removed: an installation must not go back to "open for setup".
 
 Every change of the login (`_proven`) needs a session, the current password and, with the
 two-factor login on, a code: a session may be stolen, or left open on somebody's desk. No
-program can make one, with a password or with the token (`_session_only`).
+program can make one, with a password or with the token (`_session_only`). The changes come one
+at a time (`PASSWORD_CHECKS`), and the session has to be open still when the turn of each comes
+(`_still_open`, [why](decisions.md#security)): what waits behind a new password, which ends every
+session, is refused.
 
 ### The two-factor login
 
@@ -221,6 +230,11 @@ guesses it, and shown only when it is made. A new password does not end it: a ne
 **Delete it**. The core is told that the request is a program's (`X-Webui-Program`): it is no open
 page, and does not keep manual control alive.
 
+A program that goes on with an old one gets 401, and the log says so, once an hour for each
+address. It is no wrong password, and does not count as one (`AccessToken.tried`,
+[why](decisions.md#security)). An `Authorization` that is neither a token nor HTTP Basic, such as
+the `Negotiate` that a proxy may pass on, is let alone, as if it were not there.
+
 ### A login that nobody can pass
 
 A forgotten password, a phone that is lost with the recovery codes. **Forgot the password** in the
@@ -235,7 +249,10 @@ blocked for its wrong passwords too, and however many wrong codes came before
 
 The page shows the log too, to every session and to the token. So `LogBuffer` keeps the codes of
 the gateway (`LOGIN_CODE`) out of it: they go to stdout alone, which is `docker logs` or the
-journal.
+journal. And of a file that cannot be read no log says more than why (`storage.reason`): the error
+of Python for a byte that is no text has the whole file with it, and `two-factor.json` holds the
+secret of the codes, `settings.json` the token in the address for the notifications
+([why](decisions.md#security)).
 
 ## TLS
 

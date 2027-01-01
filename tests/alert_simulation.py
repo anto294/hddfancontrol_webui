@@ -212,6 +212,7 @@ class World:
         # has the message, and closes the connection without a word).
         self.trouble, self.trouble_ends = "", 0.0
         self.sent: list[Sent] = []
+        self.refused: list[Sent] = []  # nobody tries these again
 
     @property
     def server(self) -> str:
@@ -224,6 +225,7 @@ class World:
         if self.server == "down":
             raise NotifyError("cannot connect", again=True)
         if self.server == "refuses":
+            self.refused.append(Sent(self.host.clock.now, self.host.clock.wall(), text, True))
             raise NotifyError("HTTP 403")
         cut = self.server == "cuts"
         self.sent.append(Sent(self.host.clock.now, self.host.clock.wall(), text, not cut))
@@ -664,7 +666,7 @@ class AlertRules(Rules):
                 yield None if wakes else f"sent in the quiet hours: {message.text[:90]!r}"
 
     def delivered(self) -> Iterator[str | None]:
-        """Every message arrives: at once, after the quiet hours, or when the server is back."""
+        """Every message arrives: at once, after the quiet hours, or when the server is back. One that it refuses did too."""
         asked_for, settings, world = self.core.asked, self.sup.settings, self.world
         self._waiting.update(enumerate(asked_for[self._asked :], self._asked))
         self._asked = len(asked_for)
@@ -676,13 +678,13 @@ class AlertRules(Rules):
             self._stuck = min((asked.at for asked in self._waiting.values()), default=self.now)
         late = 150 + min(RETRY_MAX_S, max(0.0, world.trouble_ends - self._stuck) + RETRY_S)
         for place, asked in list(self._waiting.items()):
-            later = [message.text for message in world.sent[self._first :] if message.at >= asked.at]
+            later = [message.text for message in world.sent[self._first :] + world.refused if message.at >= asked.at]
             # In a message of the quiet hours, which has the first lines and says that there were more; or in parts.
             if all(any(line in text or text.endswith("\n…") for text in later) for line in asked.text.split("\n")):
                 del self._waiting[place]
                 yield None
-            elif self._nowhere >= asked.at or (world.trouble == "refuses" and world.trouble_ends > asked.at):
-                del self._waiting[place]  # it had no address meanwhile, or the server did not want it
+            elif self._nowhere >= asked.at:
+                del self._waiting[place]  # it had no address meanwhile
             elif not silent and min(loud, self.now - max(asked.at, world.trouble_ends), self.now - self._calm) > late:
                 del self._waiting[place]
                 yield f"never delivered: {asked}"

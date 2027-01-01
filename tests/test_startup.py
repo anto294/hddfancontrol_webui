@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 import threading
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -35,13 +37,32 @@ def test_a_question_starts_no_second_copy(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """With anything on the command line the program answers and ends: a second copy would drive the same fans."""
-    monkeypatch.setattr(main_module, "build", lambda: pytest.fail("it started"))
+    monkeypatch.setattr(main_module, "build", lambda logs: pytest.fail("it started"))
     monkeypatch.setattr(sys, "argv", ["hddfancontrol-webui", *arguments])
     with pytest.raises(SystemExit) as ended:
         main_module.main()
     said = capsys.readouterr()
     assert ended.value.code == status
     assert (said.out, said.err) == ((answer, "") if status == 0 else ("", answer))
+
+
+def test_quotes_in_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A list in the YAML leaves them in the value: they go, for the programs that the core starts too. A password may have them."""
+    given = {"DRIVES": '"/dev/sda /dev/sdb"', "ENABLE_TLS": "'true'", "TZ": '"Asia/Tokyo"', "WEBUI_PASSWORD": '"a-password"'}
+    for name, value in given.items():
+        monkeypatch.setenv(name, value)
+    try:
+        main_module._plain_environment()
+        assert {name: os.environ[name] for name in given} == {
+            "DRIVES": "/dev/sda /dev/sdb",
+            "ENABLE_TLS": "true",
+            "TZ": "Asia/Tokyo",
+            "WEBUI_PASSWORD": '"a-password"',
+        }
+        assert time.localtime(0).tm_hour == 9
+    finally:
+        monkeypatch.undo()
+        time.tzset()
 
 
 async def test_hung_checks_never_hold_up_the_fans() -> None:

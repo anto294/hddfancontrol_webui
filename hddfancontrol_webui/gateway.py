@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -41,7 +42,9 @@ import signal
 import ssl
 import sys
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections import Counter, deque
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, TypeVar
 from urllib.parse import urlsplit
@@ -58,9 +61,11 @@ from .const import (
     HEADER_CLIENT,
     HEADER_PROGRAM,
     HEADER_USER,
+    QUOTED_VARIABLES,
     VERSION,
     WEB_DIR_ENV,
     env_flag,
+    unquoted,
 )
 from .echo import write_utf8
 from .httputil import json_error, read_json
@@ -114,6 +119,9 @@ PUBLIC_PREFIXES = ("/static/i18n/",)
 LOGIN_MAX_FAILURES = 10
 LOGIN_WINDOW = 900.0
 LOGIN_MAX_ADDRESSES = 10000
+# How many password checks one client may have at once: one runs, and the others wait for their turn. A program that asks
+# with the password and whoever logs in often have one address, as behind a reverse proxy.
+LOGIN_TURNS = 5
 # After this many wrong passwords from all clients together within
 # LOGIN_WINDOW, the password checks of clients that sent a wrong one
 # lately are slowed down, one at a time, by a delay that grows with the
@@ -152,7 +160,7 @@ DEFAULT_ALLOW = (
 LOCAL_SUFFIXES = (".local", ".lan", ".home.arpa", ".internal", ".localdomain", ".fritz.box", ".home", ".ts.net")
 # A Host header: a name or an IPv6 address in brackets, then maybe a port. A name may have an underscore, against the rules
 # of DNS: those of the containers often do, and nginx puts the one in its proxy_pass there.
-_HOST = re.compile(r"^(?:\[(?P<v6>[0-9A-Fa-f:.]+)\]|(?P<name>[A-Za-z0-9._-]{1,253}))(?::[0-9]{1,5})?$")
+_HOST = re.compile(r"^(?:\[(?P<v6>[0-9A-Fa-f:.]+)\]|(?P<name>[A-Za-z0-9._-]{1,253}))(?::(?P<port>[0-9]{1,5}))?$")
 REFUSED_LOG_PERIOD = 3600.0
 # Lines about refused addresses and host names in all, per REFUSED_LOG_PERIOD: past it they
 # are counted, and the count is logged once the period is over (RefusalLog).
@@ -188,7 +196,7 @@ Network = ipaddress.IPv4Network | ipaddress.IPv6Network
 #   TooManyAttempts
 # ---------------------------
 class TooManyAttempts(Exception):
-    """The client is over the limit of wrong passwords, or already has a check under way: 429."""
+    """The client is over the limit of wrong passwords, or has too many checks waiting: 429."""
 
 
 # ---------------------------
@@ -217,20 +225,34 @@ class LoginLimiter:
         # The failures of each IPv6 /64 and behind each trusted proxy, which only slow down who is there.
         self._networks: dict[str, list[float]] = {}
         self._global: list[float] = []
-        # The clients with a password check waiting or running.
-        self._busy: set[str] = set()
+        # The password checks that each client has waiting or running, and whose turn it is.
+        self._asking: Counter[str] = Counter()
+        self._turns: dict[str, asyncio.Lock] = {}
+        # The last wrong guesses of the programs of each client, as hashes under a key of this run (repeated).
+        self._guesses: dict[str, deque[bytes]] = {}
+        self._key = secrets.token_bytes(32)
 
-    def begin(self, address: str) -> bool:
-        """Start a password check of the client of address; False when it is blocked or has one under way."""
+    @asynccontextmanager
+    async def turn(self, address: str) -> AsyncIterator[None]:
+        """The turn of a password check of the client of address, which has one at a time. Raises TooManyAttempts.
+
+        It looks at the limit once its turn comes, when the wrong ones
+        before it have been counted: of a burst of guesses no more than the
+        limit are looked at. Past LOGIN_TURNS none waits.
+        """
         key = self.client(address)
-        if key in self._busy or self.blocked(address):
-            return False
-        self._busy.add(key)
-        return True
-
-    def end(self, address: str) -> None:
-        """The password check of the client of address is over."""
-        self._busy.discard(self.client(address))
+        if self.blocked(address) or self._asking[key] >= LOGIN_TURNS:
+            raise TooManyAttempts()
+        self._asking[key] += 1
+        try:
+            async with self._turns.setdefault(key, asyncio.Lock()):
+                if self.blocked(address):
+                    raise TooManyAttempts()
+                yield
+        finally:
+            self._asking[key] -= 1
+            if not self._asking[key]:
+                del self._asking[key], self._turns[key]
 
     @staticmethod
     def client(address: str) -> str:
@@ -321,6 +343,24 @@ class LoginLimiter:
             if len(table) >= LOGIN_MAX_ADDRESSES:
                 return
         table.setdefault(key, []).append(now)
+
+    def repeated(self, address: str, guess: str) -> bool:
+        """Whether a wrong guess is one that a program of the client of address made already; it is one of them now.
+
+        A program goes on with the password of before, after a change, for
+        as long as nobody tells it the new one. It makes the same guess at
+        every request, which says nothing new to whoever guesses, and would
+        keep its address from logging in all the time.
+        """
+        client = self.client(address)
+        if client not in self._guesses and len(self._guesses) >= LOGIN_MAX_ADDRESSES:
+            self._guesses.clear()
+        known = self._guesses.setdefault(client, deque(maxlen=self._max))
+        digest = hashlib.blake2b(guess.encode(errors="replace"), key=self._key, digest_size=16).digest()
+        if digest in known:
+            return True
+        known.append(digest)
+        return False
 
     def succeeded(self, address: str) -> None:
         """Forget the failures of address after a right password; not those of its /64, which may hold a guesser."""
@@ -482,6 +522,8 @@ TWO_FACTOR: web.AppKey[TwoFactor] = web.AppKey("two_factor", TwoFactor)
 TOKEN: web.AppKey[AccessToken] = web.AppKey("token", AccessToken)
 PASSWORD_CHECKS: web.AppKey[asyncio.Semaphore] = web.AppKey("password_checks", asyncio.Semaphore)
 SLOW_CHECKS: web.AppKey[asyncio.Lock] = web.AppKey("slow_checks", asyncio.Lock)
+# The checks of HTTP Basic credentials under way, by client and header: requests that come together share one.
+BASIC_CHECKS: web.AppKey[dict[tuple[str, str], asyncio.Task[bool | None]]] = web.AppKey("basic_checks", dict)
 FORCE_HTTPS: web.AppKey[bool] = web.AppKey("force_https", bool)
 ALLOW: web.AppKey[tuple[Network, ...]] = web.AppKey("allow", tuple)
 PROXIES: web.AppKey[tuple[Network, ...]] = web.AppKey("proxies", tuple)
@@ -496,6 +538,8 @@ LISTENING: web.AppKey[str] = web.AppKey("listening", str)
 # On a request that a trusted proxy passed on: the address of its client, and that of the proxy.
 CLIENT: web.RequestKey[str] = web.RequestKey("client", str)
 PROXY: web.RequestKey[str] = web.RequestKey("proxy", str)
+# Whether the request is worth something only while its session is open (_session_only).
+NEEDS_SESSION: web.RequestKey[bool] = web.RequestKey("needs_session", bool)
 # What a proxy adds to the requests that it passes on. X-Forwarded-For is the one with the address of the client.
 PROXY_HEADERS = ("X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host", "X-Real-IP", "Forwarded")
 
@@ -719,15 +763,14 @@ async def _password_work(request: web.Request, address: str, func: Callable[...,
     (no session needed) runs one per worker thread and can push the
     container past its memory limit. One at a time also slows down guessing.
 
-    A client has at most one check waiting or running: a burst of parallel
-    guesses would otherwise all pass the limit before the first failure is
-    counted. The limit is checked again once it is this check's turn.
-    Raises TooManyAttempts for both.
+    Those of one client wait for each other first (LoginLimiter.turn): a
+    burst of parallel guesses would otherwise all pass the limit before the
+    first failure is counted. Raises TooManyAttempts past the limit, and
+    web.HTTPException when the session that the request needs has ended
+    meanwhile (_still_open).
     """
     logins = request.app[LOGINS]
-    if not logins.begin(address):
-        raise TooManyAttempts()
-    try:
+    async with logins.turn(address):
         if wait := logins.delay(address, request.get(PROXY, "")):
             # Past one of the limits: the slowed checks wait one after the other,
             # outside the queue of the checks, so a client without failures goes first.
@@ -736,9 +779,8 @@ async def _password_work(request: web.Request, address: str, func: Callable[...,
         async with request.app[PASSWORD_CHECKS]:
             if logins.blocked(address):
                 raise TooManyAttempts()
+            _still_open(request)
             return await asyncio.to_thread(func, *args)
-    finally:
-        logins.end(address)
 
 
 # ---------------------------
@@ -908,9 +950,25 @@ async def https_only(request: web.Request, handler: Handler) -> web.StreamRespon
     """
     if not request.app[FORCE_HTTPS] or _is_https(request) or request.path in HTTP_PATHS:
         return await handler(request)
-    if request.path.startswith("/api/") or request.path == "/metrics" or request.method != "GET":
+    if request.path.startswith("/api/") or request.path == "/metrics" or request.method not in ("GET", "HEAD"):
         return json_error(403, "https_required")
     return web.FileResponse(STATIC_DIR / "https.html", headers={"Cache-Control": "no-store"})
+
+
+# ---------------------------
+#   _session_cookies
+# ---------------------------
+def _session_cookies(request: web.Request) -> tuple[str, str]:
+    """The names of the session cookie over HTTPS and over plain HTTP, each with the port that the browser asked for.
+
+    A browser sends the cookies of a host to every port of it. Two web UIs
+    at one name, such as two NAS behind SSH tunnels to localhost, would
+    take the session of each other away at every login.
+    """
+    match = _HOST.match(request.headers.get("Host", "").strip())
+    port = match.group("port") if match is not None else None
+    end = f"_{port}" if port else ""
+    return SECURE_COOKIE + end, PLAIN_COOKIE + end
 
 
 # ---------------------------
@@ -919,7 +977,55 @@ async def https_only(request: web.Request, handler: Handler) -> web.StreamRespon
 def _logged_in(request: web.Request) -> bool:
     """Whether a request has the cookie of an open session, that of HTTPS or that of plain HTTP; it counts as used now."""
     auth = request.app[AUTH]
-    return any(auth.session_valid(request.cookies.get(name)) for name in (SECURE_COOKIE, PLAIN_COOKIE))
+    return any(auth.session_valid(request.cookies.get(name)) for name in _session_cookies(request))
+
+
+# ---------------------------
+#   _basic_right
+# ---------------------------
+async def _basic_right(request: web.Request, header: str) -> bool | None:
+    """Whether HTTP Basic credentials are right; None when their client is refused without a look at them.
+
+    A client has one check at a time (_password_work), and a program
+    asks for several things at once. Those that come with the same
+    credentials while they are being checked share that check. It
+    counts once, whoever waits for it, and nothing is kept.
+
+    A program that goes on with the password or the access token of
+    before is no guesser, and would keep its address, behind a reverse
+    proxy that of everybody, from logging in. So the same wrong password
+    counts once (LoginLimiter.repeated), and is told in the log once an
+    hour; a token never does, since nobody guesses 256 bits.
+
+    Nor does a program that is right say anything of who else is at its
+    address: the wrong passwords from there are not forgotten, as they
+    are after a login, or whoever guesses behind the same reverse proxy
+    would have ten new tries at every request of it.
+    """
+    logins, checks = request.app[LOGINS], request.app[BASIC_CHECKS]
+    address = request.remote or ""
+    if logins.blocked(address):
+        return None
+
+    async def check() -> bool | None:
+        """Look at the credentials, and count them."""
+        try:
+            right = await _password_work(request, address, request.app[AUTH].check_basic, header)
+        except TooManyAttempts:
+            return None
+        if not right and not AccessToken.tried(header):
+            new = not logins.repeated(address, header)
+            if new:
+                _failed_login(request, address)
+            if first_this_hour(request.app[REFUSED], f"Basic of {request.remote}") or new:
+                _log(request, "Wrong HTTP Basic credentials")
+        return bool(right)
+
+    key = (logins.client(address), header)
+    if (under_way := checks.get(key)) is None:
+        under_way = checks[key] = asyncio.create_task(check(), name="basic-check")
+        under_way.add_done_callback(lambda _: checks.pop(key, None))
+    return await asyncio.shield(under_way)  # whoever leaves does not end it for the others
 
 
 # ---------------------------
@@ -953,26 +1059,22 @@ async def authentication(request: web.Request, handler: Handler) -> web.StreamRe
         if request.method not in ("GET", "HEAD"):
             return json_error(403, "token_read_only")
         return await handler(request)
-    if header and request.app[TWO_FACTOR].enabled:
+    wrong_token = AccessToken.tried(header)
+    if wrong_token and first_this_hour(request.app[REFUSED], f"token of {request.remote}"):
+        _log(request, "Wrong access token: it was replaced or deleted, or is not written right")
+    basic = header.startswith("Basic ")  # anything else is for somebody else, as what a proxy has for itself
+    if basic and request.app[TWO_FACTOR].enabled:
         # A password alone would be a way around the second step. Whether it is right is not told, nor looked at.
-        if program and first_this_hour(request.app[REFUSED], f"password of {request.remote}"):
-            _log(request, "HTTP Basic credentials refused: with the two-factor login programs need the access token")
-        if program:
+        if program and not wrong_token:
+            if first_this_hour(request.app[REFUSED], f"password of {request.remote}"):
+                _log(request, "HTTP Basic credentials refused: with the two-factor login programs need the access token")
             return json_error(401, "token_required")
-    elif header:
-        logins = request.app[LOGINS]
-        address = request.remote or ""
-        if logins.blocked(address):
-            return json_error(429, "too_many_attempts")
-        try:
-            right = await _password_work(request, address, auth.check_basic, header)
-        except TooManyAttempts:
+    elif basic:
+        right = await _basic_right(request, header)
+        if right is None:
             return json_error(429, "too_many_attempts")
         if right:
-            logins.succeeded(address)
             return await handler(request)
-        _failed_login(request, address)
-        _log(request, "Wrong HTTP Basic credentials")
         await asyncio.sleep(AUTH_FAILURE_DELAY)
     if program:
         return json_error(401, "unauthorized")
@@ -1063,7 +1165,7 @@ def _open_session(request: web.Request, response: web.Response) -> None:
     """Give the client a new session cookie."""
     secure = _is_https(request)
     response.set_cookie(
-        SECURE_COOKIE if secure else PLAIN_COOKIE,
+        _session_cookies(request)[0 if secure else 1],
         request.app[AUTH].new_session(),
         max_age=SESSION_LIFETIME,
         httponly=True,
@@ -1169,7 +1271,7 @@ async def post_login(request: web.Request) -> web.Response:
 async def post_logout(request: web.Request) -> web.Response:
     """Close the session: over HTTPS, which gets both cookies, that of plain HTTP too."""
     response = web.json_response({"ok": True})
-    for name, secure in ((SECURE_COOKIE, True), (PLAIN_COOKIE, False)):
+    for name, secure in zip(_session_cookies(request), (True, False), strict=True):
         if name in request.cookies:
             request.app[AUTH].end_session(request.cookies[name])
             response.del_cookie(name, path="/", secure=secure)
@@ -1387,11 +1489,25 @@ def _session_only(handler: Handler) -> Handler:
     """A handler for a session alone: no program with a password or a token changes how people log in."""
 
     async def checked(request: web.Request) -> web.StreamResponse:
-        if not _logged_in(request):
-            return json_error(401, "unauthorized")
+        request[NEEDS_SESSION] = True
+        _still_open(request)
         return await handler(request)
 
     return checked
+
+
+# ---------------------------
+#   _still_open
+# ---------------------------
+def _still_open(request: web.Request) -> None:
+    """Raise the 401 of a request that needs a session (_session_only) and has none, or none any more.
+
+    A change of the password and a reset of the login end every session. One
+    whose request was waiting for its turn just then, behind that very
+    change, could still have a token made, or the two-factor login turned on.
+    """
+    if request.get(NEEDS_SESSION) and not _logged_in(request):
+        raise _refusal(401, "unauthorized")
 
 
 # ---------------------------
@@ -1478,9 +1594,11 @@ async def post_token(request: web.Request) -> web.Response:
 #   delete_token
 # ---------------------------
 async def delete_token(request: web.Request) -> web.Response:
-    """Drop the access token."""
+    """Drop the access token. Not while one is being made (post_token): the new file could stay, and count after a restart."""
     try:
-        await asyncio.to_thread(request.app[TOKEN].remove)
+        async with request.app[PASSWORD_CHECKS]:
+            _still_open(request)
+            await asyncio.to_thread(request.app[TOKEN].remove)
     except OSError as err:
         _LOGGER.error("Cannot delete the access token: %s", err)
         return json_error(500, "save_failed")
@@ -1536,7 +1654,10 @@ async def forward(request: web.Request) -> web.StreamResponse:
     headers = {name: request.headers[name] for name in FORWARD_HEADERS if name in request.headers}
     headers[HEADER_USER] = auth.username
     headers[HEADER_CLIENT] = request.remote or ""
-    if not _logged_in(request) and request.app[TOKEN].check(request.headers.get("Authorization", "")):
+    # Our page sends CSRF_HEADER with whatever it asks for. A program that reads the status all the time, with a password
+    # or the token, is no open page: manual control would never end by itself. With the token nothing is.
+    token = not _logged_in(request) and request.app[TOKEN].check(request.headers.get("Authorization", ""))
+    if token or request.headers.get(CSRF_HEADER) != "fetch":
         headers[HEADER_PROGRAM] = "yes"
     body = await request.read()
     url = "http://core" + request.rel_url.raw_path_qs
@@ -1606,6 +1727,7 @@ def create_gateway(
     app[TOKEN] = AccessToken(auth.path.parent)
     app[PASSWORD_CHECKS] = asyncio.Semaphore(1)
     app[SLOW_CHECKS] = asyncio.Lock()
+    app[BASIC_CHECKS] = {}
     app[FORCE_HTTPS] = force_https
     app[ALLOW] = parse_allow(None) if allow is None else allow
     app[PROXIES] = proxies
@@ -1741,6 +1863,9 @@ def build(env: dict[str, str], log: Callable[[str], None]) -> tuple[web.Applicat
         log("Trusted proxies: " + ", ".join(str(net) for net in proxies))
     if tls_error:
         log(f"ERROR: HTTPS is off: {tls_error}")
+    for name in QUOTED_VARIABLES:
+        if unquoted(env.get(name, "")) != env.get(name, "").strip():
+            log(f"WARNING: the quotes around {name} are part of it: in a list of the YAML write it without them (- {name}=…)")
     if not auth.enabled:
         log(
             "FIRST SETUP: no username and password are set. Open the web UI and enter this setup code: "

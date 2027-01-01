@@ -236,18 +236,21 @@ The web UI fits a phone screen, and can go on its home screen as an app: in Safa
 
 ## Prometheus and Grafana
 
-`/metrics` gives the state in the Prometheus text format: drive temperatures (and whether each drive sleeps), PWM and RPM of every fan, the speed fan control asks of each chosen fan, SMART state and warnings, alerts in force by kind, and whether the fans run at full speed for safety. Make an access token for it in the **Security** tab: it only reads, and works with the two-factor login too.
+`/metrics` gives the state in the Prometheus text format: drive temperatures (and whether each drive sleeps), PWM and RPM of every fan, the speed fan control asks of each chosen fan, SMART state and warnings, alerts in force by kind, and whether the fans run at full speed for safety. Make an access token for it in the **Security** tab: it only reads, and works with the two-factor login too. A new token ends the one before: the log says `Wrong access token` while a program still uses that one.
 
 ```yaml
 scrape_configs:
   - job_name: hddfancontrol
+    scheme: https
+    tls_config:
+      insecure_skip_verify: true # for the self-signed certificate
     static_configs:
       - targets: ["truenas.lan:28462"]
     authorization:
       credentials: hfc_your-token
 ```
 
-Without the two-factor login, the username and password work too (`basic_auth`). A program that knows no other way can send the token as the password of HTTP Basic, with any username.
+Over plain HTTP whoever is on the network could read the token, and `FORCE_HTTPS` refuses it. Without the two-factor login, the username and password work too (`basic_auth`). A program that knows no other way can send the token as the password of HTTP Basic, with any username.
 
 ## Alerts
 
@@ -269,6 +272,8 @@ Each alert shows as a banner (**Noted, hide** hides it until it gets worse or co
 - **ntfy**: `https://ntfy.sh/your-topic` (pick a topic nobody can guess), or your own ntfy server.
 - **Gotify**: `https://your-server/message?token=APP_TOKEN`, with format `gotify`.
 - **json**: any webhook that takes a POST with `{"title", "message", "level"}` (`level` is `alert` or `ok`).
+
+An `https://` server needs a certificate that everybody trusts, such as one of Let's Encrypt. For a server of your LAN with a self-signed one use its `http://` address; the log says when this is the reason.
 
 A message that cannot be delivered (the router is still starting, the server is down) is tried again for up to a day; one that arrives late begins with the day and time it was written. A webhook has to answer within 10 seconds, with a status of 2xx: without an answer the log warns that the message may not have arrived, and it is not sent again.
 
@@ -342,7 +347,7 @@ The variables of **Web UI and access**, the advanced ones and `TZ` are read only
 | Variable | Default | Meaning |
 |---|---|---|
 | `WEBUI_USERNAME` | `admin` | Username, when `WEBUI_PASSWORD` is set |
-| `WEBUI_PASSWORD` | — | Password of the web UI; without it, the first visit creates the credentials with the setup code of the log |
+| `WEBUI_PASSWORD` | — | Password of the web UI; without it, the first visit creates the credentials with the setup code of the log. In the list of the YAML (`- WEBUI_PASSWORD=…`) write a `$` in it twice (`$$`), since Docker Compose takes what follows a single one for the name of a variable, and no quotes around it, which would be part of it |
 | `WEBUI_PORT` | `28462` | Port of the web UI (8080 before 0.9.0) |
 | `WEBUI_HOST` | `0.0.0.0` | Address to listen on: `0.0.0.0` is every IPv4 address, `::` every address, IPv4 and IPv6 |
 | `WEBUI_ALLOW` | private networks | Networks allowed to connect, as CIDRs separated by commas or spaces; `private` stands for the default networks, `all` for every address; loopback is always allowed. See [Security](#security) |
@@ -419,6 +424,8 @@ The web UI is two Python processes with aiohttp, the core and the gateway, which
 **The log says the gateway could write `/config`.** The settings folder must be writable by root only, since the core trusts what it finds there. The web UI gives it to root and removes the write permission of group and others by itself (also from a folder with the sticky bit, such as mode 1777); when the host refuses (an ACL, NFS with root squash), the web UI does not start at all: the fans are still controlled, but the page is not served until the folder is fixed. Fix the permissions of the dataset (owner root, no write for others) and restart. Where the file system has no permissions at all (a Windows share open to everyone, a FAT or exFAT drive), the page is served, and a yellow banner says that the files are not protected: move `/config` to ext4, XFS, Btrfs or ZFS.
 
 **You cannot log in any more.** Reset the login with a code from the log of the container: see [Two-factor login](#two-factor-login). If the code of your app is refused and the password is right, the clock of the NAS may be wrong: use a recovery code.
+
+**It stays empty inside another page, such as a dashboard of Home Assistant or Organizr.** On purpose: the web UI lets no page show it in a frame, where you could be made to click on its buttons without seeing them. Link to it instead; for its values there are `/metrics` and the API (see [Prometheus and Grafana](#prometheus-and-grafana)).
 
 **It asks for the setup code again after every restart.** `/config` is on a file system without owners (FAT, exFAT, a Windows share), where the web UI cannot keep its credentials: they last until the next start, as the log says. Keep `/config` on ext4, XFS, Btrfs or ZFS, or set `WEBUI_USERNAME` and `WEBUI_PASSWORD`. On a Windows share there is no history either, since SQLite cannot lock its file there.
 

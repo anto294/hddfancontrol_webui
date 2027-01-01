@@ -366,14 +366,36 @@ async function loadTrendOf(device, box) {
   }
 }
 
+// What the SMART data depends on: the readings, which the server counts, since that of one drive may begin and end between
+// two answers of the status; the monitored drives, and whether they are there.
+function smartBasis() {
+  return `${state.status ? state.status.smart_readings : ""} ${pageBasis()}`;
+}
+
+async function readSmart() {
+  const basis = (state.smartBasis = smartBasis());
+  let data;
+  try {
+    data = await api("GET", "/api/smart");
+  } catch (error) {
+    state.smartBasis = null; // renderSmartState asks again at the next status
+    throw error;
+  }
+  if (state.smartBasis === basis || !state.smartData) {
+    state.smartData = data; // else a newer one was asked for
+    renderHints();
+  }
+  return state.smartData;
+}
+
 async function loadSmart() {
   try {
-    const [smart, archived] = await Promise.all([api("GET", "/api/smart"), api("GET", "/api/drives/archived")]);
+    const [smart, archived] = await Promise.all([readSmart(), api("GET", "/api/drives/archived")]);
     clearAlert("smart");
     renderSmart(smart);
     renderArchived(archived);
   } catch (error) {
-    state.smartReadings = -1; // renderSmartState asks again at the next status
+    state.smartBasis = null; // also when only the archived drives did not come
     // Without any answer, pollStatus says so.
     if (error.data !== undefined && state.tab === "smart") alertBanner(errorText(error), "smart");
   }
@@ -421,7 +443,7 @@ async function changeDrive(action, device, button) {
     // The monitored drives changed: the settings form must not save the old list back.
     await loadSettings();
     renderSettings();
-    if (action === "delete") state.labels = await api("GET", "/api/labels");
+    if (action === "delete") await loadLabels();
     if (action === "delete") await loadBays();
     await loadSmart();
   } catch (error) {
@@ -469,12 +491,10 @@ async function refreshSmart() {
   }
 }
 
-// The reading of one drive may begin and end between two answers of the status: the server counts them.
+// Whoever has the SMART data gets it again when it can be another now.
 function renderSmartState() {
-  const { smart_refreshing: refreshing, smart_readings: readings } = state.status;
-  $("smart-refresh").disabled = refreshing;
-  if (state.smartReadings !== null && state.smartReadings !== readings) loadSmart();
-  state.smartReadings = readings;
+  $("smart-refresh").disabled = state.status.smart_refreshing;
+  if (state.smartBasis !== "" && state.smartBasis !== smartBasis()) loadSmart();
 }
 
 // ---------------------------------------------------------------------------
@@ -799,8 +819,10 @@ async function saveBays() {
   const rows = Number($("bay-rows").value) || 0;
   const cols = Number($("bay-cols").value) || 0;
   const slots = [...$("bay-editor").querySelectorAll("select")].map((select) => select.value);
+  const fields = bayFields();
   try {
     state.bays = await api("PUT", "/api/bays", { rows, cols, slots });
+    state.baysDrawn = fields; // saved: what changes from now on is not
     $("bay-result").textContent = t("bays.saved");
     renderBays();
   } catch (error) {
@@ -808,13 +830,53 @@ async function saveBays() {
   }
 }
 
+// Everything that can be typed or chosen in the editor, as one text to compare.
+function bayFields() {
+  return JSON.stringify([...$("bay-edit").querySelectorAll("input, select")].map((field) => field.value));
+}
+
+// What the editor is drawn from: the map, and the drives with their names.
+function bayBasis() {
+  return JSON.stringify([state.bays, pageBasis()]);
+}
+
+// The editor as the map is now; what was changed in it and not saved stays.
+function drawBayEditor() {
+  const changed = state.baysDrawn !== null && state.baysDrawn !== bayFields();
+  if (!changed) {
+    $("bay-rows").value = state.bays.rows || "";
+    $("bay-cols").value = state.bays.cols || "";
+    $("bay-editor").replaceChildren();
+  }
+  if ($("bay-edit").open) renderBayEditor();
+  if (!changed) state.baysDrawn = bayFields();
+  state.baysBasis = bayBasis();
+}
+
+// An editor that has the map of before (a drive was deleted, or another page changed it) would save it. One in use is
+// let alone until it is not: a choice or a bay that is being moved would be lost.
+function followBayEditor() {
+  const active = document.activeElement;
+  const used = bayMove.from || bayMove.picked || (active && active.matches("#bay-edit input, #bay-editor *"));
+  if (!used && state.baysBasis !== bayBasis()) drawBayEditor();
+}
+
+// Called at every status.
+function followBays() {
+  if (state.status.bays_revision !== state.baysRevision) loadBays();
+  else if (state.bays) followBayEditor();
+}
+
 // The map that the server keeps. One that cannot be read now is not an empty one, which a save would put in its place:
-// its editor is hidden until it is there, and pollHardware asks again.
+// its editor is hidden until it is there, and followBays asks again.
 async function loadBays() {
+  const revision = (state.baysRevision = state.status ? state.status.bays_revision : null);
   try {
-    state.bays = await api("GET", "/api/bays");
+    const bays = await api("GET", "/api/bays");
+    if (state.baysRevision !== revision) return; // a newer one was asked for
+    state.bays = bays;
   } catch {
-    state.baysFailed = true;
+    state.baysRevision = null;
     return;
   }
   $("bay-edit").hidden = false;
@@ -822,22 +884,18 @@ async function loadBays() {
   // the bays show the temperature of drives that are only monitored, and SMART problems.
   if (state.bays.slots.some(Boolean) && !state.smartData) {
     try {
-      state.smartData = await api("GET", "/api/smart");
+      await readSmart();
     } catch {
-      state.smartReadings = -1; // the bays show without it, until renderSmartState has it
+      // The bays show without it, until renderSmartState has it.
     }
   }
-  $("bay-rows").value = state.bays.rows || "";
-  $("bay-cols").value = state.bays.cols || "";
   renderBays();
-  // An editor that is open (a drive was deleted) still has the map of before, and would save it.
-  $("bay-editor").replaceChildren();
-  if ($("bay-edit").open) renderBayEditor();
+  followBayEditor();
 }
 
 document.addEventListener("DOMContentLoaded", () => {
   for (const id of ["bay-rows", "bay-cols"]) $(id).addEventListener("input", renderBayEditor);
-  $("bay-edit").addEventListener("toggle", () => $("bay-edit").open && renderBayEditor());
+  $("bay-edit").addEventListener("toggle", () => $("bay-edit").open && drawBayEditor());
   $("bay-save").addEventListener("click", saveBays);
   const editor = $("bay-editor");
   editor.addEventListener("pointerdown", bayPointerDown);

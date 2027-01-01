@@ -115,10 +115,13 @@ does not count); when it cannot be closed, no gateway runs (see
 ## Settings
 
 `settings.json` wins over the environment variables, which keep working for a
-container set up the upstream way (`env_document`). A broken file falls back to the
-environment and shows an error. Applying settings restarts hddfancontrol and hd-idle;
-names, bays and the BMC configuration have their own files and never restart
-anything.
+container set up the upstream way (`env_document`). The quotes around a value, which a list
+in the YAML leaves there, go at the start of the core (`_plain_environment`), but for the
+username and the password ([why](decisions.md#data)). A broken file falls back to the
+environment, and variables with an invalid value to the defaults, all of them, with no fan
+controlled; the page says which of the two it is (`SettingsStore.unusable`). Applying
+settings restarts hddfancontrol and hd-idle; names, bays and the BMC configuration have
+their own files and never restart anything.
 
 The PWM outputs are kept with the `/sys/devices/…` path of their chip. When the hwmon
 numbers change (`hwmon2` becomes `hwmon3`, at a reboot or when a module is loaded again),
@@ -156,7 +159,8 @@ A page may have read the settings long before it saves them, and a chip that com
 or goes meanwhile changes the path of its fans and sensors. So the settings have a
 revision (`Supervisor.revision`), which counts the changes of what is in force. It comes
 with every answer that holds the settings and is in the status (`settings_revision`), so
-a page knows when to read them again; and a save names the revision its document was
+a page knows when to read them again (the names and the bay map are counted there in the
+same way, `labels_revision` and `bays_revision`); and a save names the revision its document was
 made from (`revision`, next to the settings). `apply` then follows the paths of that
 revision through the moves made since (`_moved`, the last `MOVES_KEPT`, 100;
 `_renamed`), under the lock that the moves are made under. A document without a revision

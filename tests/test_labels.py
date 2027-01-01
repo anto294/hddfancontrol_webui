@@ -72,6 +72,9 @@ def test_names_that_can_be_read_later_are_all_there_again(tmp_path: Path, monkey
     monkeypatch.setattr(Path, "read_text", failing)
     labels = Labels(tmp_path)
     assert labels.all() == {}
+    with pytest.raises(LabelError):
+        labels.set("/etc/passwd", "x")
+    assert labels.all() == {DRIVE: "Parity", PWM: "Front"} and labels.revision == 1  # read now, and the pages are told
     assert labels.set(PWM, "Back") == {DRIVE: "Parity", PWM: "Back"}
     assert Labels(tmp_path).all() == {DRIVE: "Parity", PWM: "Back"} and len(list(tmp_path.iterdir())) == 1
     fails = iter([True])
@@ -82,6 +85,25 @@ def test_names_that_can_be_read_later_are_all_there_again(tmp_path: Path, monkey
     labels = Labels(tmp_path)
     labels.remove({DRIVE})
     assert Labels(tmp_path).all() == labels.all() == {PWM.replace("2", "3"): "Back"}
+
+
+def test_the_revision_counts_the_changes(tmp_path: Path) -> None:
+    """A page that is open reads the names again when the status has another one: never for what changed nothing."""
+    labels = Labels(tmp_path)
+    seen = [labels.revision]
+    for change in (
+        lambda: labels.set(PWM, "Front"),
+        lambda: labels.update({DRIVE: "Parity"}),
+        lambda: labels.move({PWM: PWM.replace("2", "3")}),
+        lambda: labels.move({PWM: PWM.replace("2", "3")}),  # nothing is there any more
+        lambda: labels.remove({DRIVE}),
+        lambda: labels.remove({DRIVE}),
+        lambda: labels.check({DRIVE: "New"}),
+        labels.all,
+    ):
+        change()
+        seen.append(labels.revision)
+    assert seen == [0, 1, 2, 3, 3, 4, 4, 4, 4]
 
 
 def test_several_at_once_or_none(tmp_path: Path) -> None:

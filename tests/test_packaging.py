@@ -189,6 +189,8 @@ def test_the_health_check_asks_where_the_web_ui_listens(tmp_path: Path) -> None:
         ({"WEBUI_HOST": "::"}, "http://127.0.0.1:28462/healthz"),
         ({"WEBUI_HOST": "192.168.1.5"}, "http://192.168.1.5:28462/healthz"),
         ({"WEBUI_HOST": "fd00::5"}, "http://[fd00::5]:28462/healthz"),
+        ({"WEBUI_HOST": '"fd00::5"', "WEBUI_PORT": "'8080'"}, "http://[fd00::5]:8080/healthz"),  # from a list in the YAML
+        ({"WEBUI_HOST": '""', "WEBUI_PORT": '"" '}, "http://127.0.0.1:28462/healthz"),
     ):
         env = {"PATH": f"{tmp_path}:/usr/bin:/bin", **environment}
         assert subprocess.run(json.loads(found[1]), env=env, capture_output=True, text=True, check=True).stdout.strip() == url

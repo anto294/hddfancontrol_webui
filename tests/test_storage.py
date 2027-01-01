@@ -8,12 +8,20 @@ import stat
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from hddfancontrol_webui import storage
+from hddfancontrol_webui.auth import AccessToken, AuthStore
+from hddfancontrol_webui.bays import Bays
+from hddfancontrol_webui.fancontrol import PwmWriter
+from hddfancontrol_webui.labels import Labels
+from hddfancontrol_webui.settings import SettingsStore
 from hddfancontrol_webui.storage import DiskThread, memory_dir, write_atomic
+from hddfancontrol_webui.twofactor import TwoFactor
 
 
 def test_a_planted_temporary_name_is_never_followed(tmp_path: Path) -> None:
@@ -60,6 +68,30 @@ def test_a_failed_write_leaves_no_temporary_file(tmp_path: Path, monkeypatch: py
     with pytest.raises(OSError):
         write_atomic(target, "new")
     assert target.read_text() == "old" and sorted(p.name for p in tmp_path.iterdir()) == ["labels.json"]
+
+
+@pytest.mark.parametrize(
+    ("name", "read"),
+    [
+        ("settings.json", lambda folder: SettingsStore(folder, {}).load()),
+        ("labels.json", Labels),
+        ("bays.json", Bays),
+        ("pwm-state.json", lambda folder: PwmWriter(state_file=folder / "pwm-state.json")),
+        ("auth.json", lambda folder: AuthStore(folder, {})),
+        ("token.json", AccessToken),
+        ("two-factor.json", TwoFactor),
+    ],
+)
+def test_what_a_damaged_file_holds_stays_out_of_the_log(
+    name: str, read: Callable[[Path], Any], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The log says that it cannot be read. One byte that is not UTF-8, and the repr of Python's error has all of the file."""
+    read(tmp_path)
+    assert not caplog.records  # no file is no error
+    (tmp_path / name).write_bytes(b'{"secret": "MADE-UP", "x": "\xe8"}')
+    read(tmp_path)
+    assert f"Cannot read {tmp_path / name}" in caplog.text
+    assert "MADE-UP" not in caplog.text
 
 
 def test_a_disk_thread_gives_the_answer_or_the_error(monkeypatch: pytest.MonkeyPatch) -> None:

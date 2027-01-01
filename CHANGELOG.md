@@ -34,10 +34,18 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- **The fans of a USB fan controller stay under control** (Corsair Commander Pro, NZXT,
+  Aquacomputer). Linux gives such a device a number of its own, another one at some boots and each
+  time it is plugged in or reset, and the web UI then took it for gone: its fans stayed at their
+  last speed until you chose them again in **Settings**. Now it is known by its USB port.
 - **Settings can be saved again while a drive does not answer.** hddfancontrol may hang in the kernel
   with a dying drive, where nothing ends it, not even a kill. A save or **Restart** then waited for as
   long as the drive was silent, minutes or for good, and so the drive could not be taken out of the
   settings either. Now the web UI goes on after 20 seconds, and measures the other drives.
+- **Manual control ends by itself also when a program reads the status.** It ends two minutes after
+  the page is closed, but a program with the username and password that asks for `/api/status`, as
+  Home Assistant may do every 30 seconds, counted as an open page: the fans stayed where they had
+  been put, for days, until a drive reached its maximum. With an access token it always ended.
 - **A notification that could not be sent arrives soon after its server is back.** Every new alert
   put the next try off, and made the pause before it longer: after a few of them, a server that had
   been away for some minutes could get all the messages half an hour later, the urgent ones too.
@@ -48,6 +56,39 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **Setting the clock** no longer sends every active alert again at once, as one that had lasted for
   years, nor ends a login: a host without a battery for its clock sets it some seconds after the
   start. And a message that waited while the host slept now says when it was written.
+- **A new password, or a reset of the login, ends what waits too.** A request of another session
+  that was in the queue behind it at that very moment, to make an access token or to turn the
+  two-factor login on, went on after its session had ended.
+- **A program with the username and password can ask for several things at once.** Of the requests
+  that came together only the first was answered, and the others got 429 `too_many_attempts`, with
+  the right password. The access token never had this limit. Nor is a login that comes at that very
+  moment from the same address told to try again in 15 minutes.
+- **A program that still has the old password, or an old access token, no longer blocks the logins
+  from its address.** Each of its requests counted as a guess. Ten of them, and nobody could log in
+  from there, or from anywhere behind the same reverse proxy, for as long as it went on. The log
+  says once an hour that its password, or its token, is wrong.
+- **A program with the right password no longer gives whoever guesses at its address new tries.**
+  Each of its requests forgot the wrong passwords that had come from there. Behind a reverse proxy
+  that is not in `WEBUI_TRUSTED_PROXIES`, where all have one address, nobody was ever stopped then,
+  only slowed down after a hundred wrong ones.
+- **A page left open shows what is there now.** Names given on another page, the bay map, and the
+  drives and fan chips that came, went or changed place showed only once the page was loaded again,
+  or hours later; an access token made elsewhere, once the **Security** tab was opened again. A
+  drive that had failed and vanished went on being **OK** in the **Drives** tab, and after a sensor
+  scan the **Fans** tab said that there was no fan above the fans that it had found.
+- **A page behind a proxy that logs in by itself is loaded again when the web UI starts again**, as
+  at an update. It went on with the scripts of the version before, and its **Logs** tab stood still.
+- **The error that the drives or the history cannot be read is said once**, and stays hidden when
+  you hide it. In the **Drives** tab it came back every 3 seconds, for as long as the disk of
+  `/config` did not answer.
+- **What is selected in the page stays selected**: the version, the speeds in the **Fans** tab and
+  the results of the PWM test were written again every few seconds, before one could copy them.
+  Nor does the guided setup lose the button that the keyboard is on, in the step that measures the
+  fans.
+- **The Logs tab has the errors that it lacked.** Why the saved settings cannot be used, why the
+  history cannot be read, why a test message could not be sent: the page sent you there, but the
+  reason was only in `docker logs`. And a notification server whose certificate is not trusted, as a
+  self-signed one, is told from an address that is wrong.
 - **Settings saved just as a summary is made** no longer lose it, with an error in the log.
 - **With `LEAVE_OUT_DEAD_DRIVES=true`, a drive that works is not taken for dead** when
   hddfancontrol, which could not start for another reason, can again just while the drives are
@@ -73,10 +114,32 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **No urgent alert at a boot for what is only late:** a drive, or the chip of the fans, that
   comes after the web UI has two minutes to do so. The log and the page say at once that it is not
   there, as before.
+- **Two web UIs at the same address, on two ports, no longer log each other out**, such as two NAS
+  reached through SSH tunnels at `localhost`. Browsers do not tell the cookies of two ports apart.
+- **The page says when it is the environment variables that have an invalid value.** It said that the
+  saved settings had, and that the variables were used: none of them was, and no fan was controlled.
+- **Quotes around the value of a variable do not count any more.** In a list of the YAML, such as
+  `- ENABLE_TLS="true"`, Docker Compose leaves them there, and the web UI took that for a no: HTTPS
+  was off, or the fan chips were not looked for, without a word. Drives, fans, networks and the port
+  were refused. What such a variable says counts from this release on: look for one that you left
+  there because it did nothing. Only the username and the password keep their quotes, as they may
+  have some, and the log warns of it. It also tells of a value that is neither true nor false.
+- **A monitor that asks with `HEAD`** gets the answer of a `GET` with `FORCE_HTTPS` too: it was told
+  403 where the page is there.
+- **The log says when the saved password or access token cannot be read**, because its file is
+  damaged. The web UI asked for the first setup again, or refused the token, without a reason.
 - **The label with the version of the Docker image is whole.** `docker inspect` showed `0.19` for
   0.19.0 and for 0.19.1 alike (`org.opencontainers.image.version`); from this release on it shows
   the full version, like the tag. The images already published keep the label they have. The
   version at the bottom of the web UI was always the right one.
+
+### Security
+
+- **What a damaged file holds stays out of the log.** One byte that is no text was enough, as a
+  failing disk may leave one: with it in `/config/web/two-factor.json` the log, in the **Logs** tab
+  too, had the secret of the two-factor login; with it in `/config/settings.json`, `docker logs` had
+  the whole address for the notifications, with its token. If your log has a line with `Cannot read`
+  and `UnicodeDecodeError`, set up the two-factor login again, or change that token.
 
 ## [0.19.1] - 2026-12-31
 

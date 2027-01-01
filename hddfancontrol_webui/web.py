@@ -21,6 +21,7 @@ import io
 import logging
 import os
 import re
+import secrets
 import socket
 import sqlite3
 import struct
@@ -103,6 +104,8 @@ CHANGES: web.AppKey[asyncio.Lock] = web.AppKey("changes", asyncio.Lock)
 # The same change sent again within this many seconds (a slider, a script)
 # is counted instead of logged again.
 AUDIT_REPEAT_S = 60.0
+# The same error of the history is logged again after this long: an open page asks for it every few seconds.
+HISTORY_ERROR_S = 3600.0
 
 
 # ---------------------------
@@ -199,11 +202,15 @@ async def core_guard(request: web.Request, handler: Handler) -> web.StreamRespon
 #   _answer
 # ---------------------------
 async def _answer(request: web.Request, handler: Handler) -> web.StreamResponse:
-    """The answer of the handler, or an error that the page can tell when history.db cannot be read (monitor.py says why)."""
+    """The answer of the handler, or an error that the page can tell when history.db cannot be read: the log says why."""
     try:
         return await handler(request)
     except sqlite3.Error as err:
-        _LOGGER.error("Cannot read history.db: %s", err)
+        state, now = request.app[STATE], time.monotonic()
+        said, at = state.get("history_error", ("", 0.0))
+        if str(err) != said or now - at >= HISTORY_ERROR_S:
+            state["history_error"] = str(err), now
+            _LOGGER.error("Cannot read history.db: %s", err)
         return _json_error(503, "history_unavailable")
 
 
@@ -233,8 +240,8 @@ async def healthz(request: web.Request) -> web.Response:
 async def get_status(request: web.Request) -> web.Response:
     """State of the daemons, the fans, the PWM test and the sensor modules; never the login state (GET /api/auth has it)."""
     app = request.app
-    # The pages ask for the status every few seconds while they are open. A program that does so all the time is not one:
-    # manual control would never end by itself.
+    # The pages ask for the status every few seconds while they are open. A program that does so all the time is not one
+    # (gateway.forward): manual control would never end by itself.
     if HEADER_PROGRAM not in request.headers:
         app[SUPERVISOR].touch_manual()
     data = app[SUPERVISOR].status()
@@ -256,9 +263,13 @@ async def get_status(request: web.Request) -> web.Response:
         latest=latest,
         smart_refreshing=app[MONITOR].smart_refreshing,
         smart_readings=app[MONITOR].smart_readings,
+        run=app[STATE]["run"],
         checks=app[STATE]["checks"],
         alerts=alerts.status() if alerts is not None else [],
         bmc=bmc.status() if bmc is not None else None,
+        # As settings_revision: a page that is open reads the names and the bays again when somebody changed them.
+        labels_revision=app[LABELS].revision,
+        bays_revision=app[BAYS].revision,
         # A newer release ({version, url}) found by updates.py, or None.
         update=updates.available if (updates := app[STATE].get("updates")) is not None else None,
     )
@@ -704,7 +715,9 @@ async def get_support(request: web.Request) -> web.Response:
     in_container = await asyncio.to_thread(lambda: any(mark.exists() for mark in CONTAINER_MARKS))
     runs_in = "Docker image" if in_container else "bare metal"
     lines = [line for line in app[SUPERVISOR].logs.since(0) if line["source"] in SUPPORT_SOURCES]
-    logs = "\n".join(f"[{line['source']}] {line['text']}" for line in lines[-SUPPORT_LOG_LINES:])
+    # What is said of a certificate has its path, often with the name of the host on the Internet.
+    lines = [line for line in lines if "TLS_" not in line["text"]][-SUPPORT_LOG_LINES:]
+    logs = "\n".join(f"[{line['source']}] {line['text']}" for line in lines)
     bmc = app[BMC]
     return web.json_response(
         {
@@ -998,7 +1011,6 @@ async def post_notify_test(request: web.Request) -> web.Response:
     try:
         await alerts.test()
     except NotifyError as err:
-        _LOGGER.warning("Test notification failed: %s", err)
         # A forbidden address is the settings' fault (400); any other failure the server's (502).
         return _json_error(400 if err.code == NOTIFY_FORBIDDEN else 502, err.code)
     return web.json_response({"ok": True})
@@ -1301,8 +1313,9 @@ def create_app(
     app[SENSOR_SCAN] = sensor_scan or default_scan
     app[LOAD_MODULES] = load_modules
     app[CHANGES] = asyncio.Lock()
-    # checks: what the startup checks found (checks.py), filled by the lifecycle of __main__.
-    app[STATE] = {"sensors": SensorReport(), "checks": []}
+    # checks: what the startup checks found (checks.py), filled by the lifecycle of __main__. run: another one at each
+    # start, for the pages that are still open from the run before.
+    app[STATE] = {"sensors": SensorReport(), "checks": [], "run": secrets.token_hex(8)}
     router = app.router
     router.add_get("/healthz", healthz)
     router.add_get("/api/status", get_status)

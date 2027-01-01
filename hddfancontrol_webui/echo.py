@@ -18,8 +18,12 @@ import threading
 from collections.abc import Callable
 from functools import partial
 
+from .storage import reason
+
 # Lines waiting to be written; more than this are dropped.
 ECHO_QUEUE = 1000
+# The extra of a record that the log of the page has already, in a line of its own: LogHandler does not show it there too.
+TOLD = {"told": True}
 
 
 # ---------------------------
@@ -92,15 +96,34 @@ def write_utf8() -> None:
 
 
 # ---------------------------
+#   _page_line
+# ---------------------------
+def _page_line(record: logging.LogRecord) -> str:
+    """A record as a line of the log of the page: its level when something is wrong, its message, the error that came with it."""
+    line = record.getMessage()
+    if record.levelno >= logging.WARNING:
+        line = f"{record.levelname}: {line}"
+    if record.exc_info and record.exc_info[1] is not None:
+        line += f": {reason(record.exc_info[1])}"
+    return line
+
+
+# ---------------------------
 #   LogHandler
 # ---------------------------
 class LogHandler(logging.Handler):
-    """Write the records of logging to stderr through an Echo, which also puts their tracebacks together."""
+    """Write the records of logging to stderr through an Echo, which also puts their tracebacks together.
 
-    def __init__(self) -> None:
+    show gets them too, but for those with TOLD, each as a line for the log
+    of the page: that is where the page sends whoever asks what is wrong.
+    A traceback stays in stderr: the line has the error alone.
+    """
+
+    def __init__(self, show: Callable[[str], None] | None = None) -> None:
         """Nothing is written before the first record."""
         super().__init__()
         self._echo = Echo("stderr")
+        self._show = show
 
     def emit(self, record: logging.LogRecord) -> None:
         """Queue a record, with its message as it is now: its arguments may change before it is written."""
@@ -108,8 +131,11 @@ class LogHandler(logging.Handler):
             record.msg, record.args = record.getMessage(), None
         except Exception:  # arguments that do not fit the message: logging says where
             self.handleError(record)
-        else:
-            self._echo.put(partial(self.format, record))
+            return
+        self._echo.put(partial(self.format, record))
+        if self._show is not None and not hasattr(record, "told"):
+            with contextlib.suppress(Exception):  # as an error whose text cannot be made: stderr has the record
+                self._show(_page_line(record))
 
     def close(self) -> None:
         """Write the last records (logging.shutdown calls it at exit)."""

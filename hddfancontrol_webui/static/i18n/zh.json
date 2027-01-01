@@ -47,6 +47,7 @@
   "banner.truenas_hint": "在 TrueNAS SCALE 上，请在主机上加载它：系统 → 高级设置 → 开机/关机脚本 → 添加，“类型”选“命令”，“命令”填“modprobe {module}”，“什么时候”选“初始化后期”（Post Init）。然后在 TrueNAS 的命令行中运行一次该命令（或重启），再点击“重新扫描”。",
   "banner.no_pwm": "未找到任何 PWM 输出，可能是风扇芯片的内核模块没有加载。",
   "banner.settings_error": "已保存的设置中有无效值，当前使用环境变量。请查看“日志”。",
+  "banner.environment_error": "环境变量中有无效值，当前使用默认值，不会控制任何风扇。请查看“日志”。",
   "banner.waiting": "请选择硬盘和风扇：可以用设置向导逐步完成，也可以直接在“设置”中配置。",
   "banner.read_only": "容器未以特权模式运行（/sys 为只读）：风扇不受控制，hddfancontrol 和 hd-idle 不会运行，手动控制和 PWM 测试不可用。请以 privileged: true 运行（在 TrueNAS SCALE 上：在应用设置中勾选 Privileged）。",
   "banner.missing_pwms": "主机上找不到这些风扇的芯片，因此它们不受控制：{paths}。请加载芯片的内核模块（见“日志”），或在“设置”中重新选择风扇。",

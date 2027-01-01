@@ -55,9 +55,10 @@ from typing import Any, Protocol
 
 from .aio import cancel_and_wait
 from .const import BMC_PWM
-from .hardware import Hardware
+from .echo import TOLD
+from .hardware import Hardware, stable_chip
 from .settings import Hwmon, Pwm, Settings, is_pwm_path
-from .storage import DiskThread, write_atomic
+from .storage import DiskThread, reason, write_atomic
 from .templog import split_sample
 
 _LOGGER = logging.getLogger(__name__)
@@ -398,12 +399,12 @@ class PwmWriter:
                 _LOGGER.error("Ignoring entries of %s that are no PWM output or no number: %r", self._state_file, dropped)
             # Only compared with the chips of the host. A file of 0.16.0 or older has none: found by path, as it did.
             chips = data.get("chips", {})
-            self._chips = {path: str(chips[path]) for path in kept if chips.get(path) is not None}
+            self._chips = {path: stable_chip(str(chips[path])) for path in kept if chips.get(path) is not None}
             outputs = kept
         except FileNotFoundError:
             return {}
         except Exception as err:  # broken or nested too deep: the outputs are taken as they are now
-            _LOGGER.error("Cannot read %s, ignoring it: %r", self._state_file, err)
+            _LOGGER.error("Cannot read %s, ignoring it: %s", self._state_file, reason(err))
             return {}
         if outputs:
             _LOGGER.warning("The last run did not give the fans back: using the state it saved for %s", ", ".join(outputs))
@@ -1016,7 +1017,7 @@ class FanController:
         logged, self.error = self.error, text
         if text != logged:
             self._log(f"ERROR: fan control failed, every fan goes to full speed: {text}")
-            _LOGGER.error("Fan control failed", exc_info=err)
+            _LOGGER.error("Fan control failed", exc_info=err, extra=TOLD)
 
     def _stale(self, latest: dict[str, Any] | None, stale_after: float) -> bool:
         """Whether the newest sample is too old to trust, or there is none: by its own time, and by when it was first seen here.

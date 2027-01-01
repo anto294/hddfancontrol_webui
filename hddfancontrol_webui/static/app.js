@@ -14,7 +14,11 @@ const state = {
   // The revision the Settings form was last drawn from, and its fields as they were then (settingsTouched).
   formRevision: null,
   formDrawn: "",
+  // What the form shows of the rest of the page, as it was then (pageBasis).
+  formBasis: null,
+  // The names; and how many changes they had seen at least when they were read, as settingsRevision.
   labels: {},
+  labelsRevision: null,
   tab: "overview",
   logSeq: 0,
   logLines: [],
@@ -25,20 +29,23 @@ const state = {
   pending: new Map(),
   // Kernel name of a drive (sda) -> change of its temperature over TREND_SECONDS.
   trend: new Map(),
-  // The last SMART data, for the hints of the settings (recommended maximum).
+  // The last SMART data, for the cards, the bays and the hints of the settings (recommended maximum); and what it was
+  // asked for (smartBasis): "" while no tab needs it, null when it could not be read.
   smartData: null,
-  // Where each drive sits in the case (drives.js); and whether that could not be read, and is to be asked for again.
+  smartBasis: "",
+  // Where each drive sits in the case (drives.js); and how many changes the map had seen, as labelsRevision.
   bays: null,
-  baysFailed: false,
+  baysRevision: null,
+  // What the editor of the bays was last drawn from (bayBasis), and its fields as they were then; null: never.
+  baysBasis: null,
+  baysDrawn: null,
   // Rates from the last two hardware snapshots: per kernel name {busy (0-1),
   // read and write (bytes/s)}, and the share of time the processors were busy.
   io: new Map(),
   cpuUsage: null,
   // The counters of the snapshot the rates were taken from.
   counters: null,
-  // How many SMART readings the last status counted (-1: the data could not be loaded since), and whether it showed a
-  // sensor scan under way: both run in the background, and their end is seen in the status.
-  smartReadings: null,
+  // Whether the last status showed a sensor scan under way: it runs in the background, and its end is seen in the status.
   scanning: false,
 };
 
@@ -238,6 +245,12 @@ function driveTitle(logName) {
   return { name: label || model || kernel, sub };
 }
 
+async function loadLabels() {
+  const revision = state.status ? state.status.labels_revision : null;
+  state.labels = await api("GET", "/api/labels");
+  state.labelsRevision = revision;
+}
+
 async function saveLabel(key, label) {
   try {
     state.labels = await api("PUT", "/api/labels", { key, label });
@@ -420,7 +433,8 @@ function fillBanners(box, status) {
     box.append(banner("warning", t(`check.${check.code}`, check.params), el("div", { class: "banner-actions" }, el("button", { class: "link", text: t("action.hide"), onclick: () => hideCheck(check) }))));
   }
   if (status.missing_pwms.length) box.append(banner("error", t("banner.missing_pwms", { paths: status.missing_pwms.map(pwmLabel).join(", ") })));
-  if (status.settings_error) box.append(banner("error", t("banner.settings_error")));
+  if (status.settings_unusable.includes("file")) box.append(banner("error", t("banner.settings_error")));
+  if (status.settings_unusable.includes("environment")) box.append(banner("error", t("banner.environment_error")));
   // Safety and missing fans have their own banners.
   for (const alert of status.alerts.filter((a) => a.kind !== "safety" && a.kind !== "fans_missing")) {
     if (!shown(alert.acknowledged)) continue;
@@ -563,7 +577,7 @@ function renderOverview() {
   const values = [];
   let asleep = 0;
   if (status.latest) {
-    $("latest-time").textContent = t("overview.measured", { time: fmtTime(status.latest.time) });
+    setText($("latest-time"), t("overview.measured", { time: fmtTime(status.latest.time) }));
     const low = state.settings ? state.settings.drive_temp_min : 30;
     const high = state.settings ? state.settings.drive_temp_max : 50;
     // The bar runs from 10 degrees under the minimum to 5 over the maximum.
@@ -583,7 +597,7 @@ function renderOverview() {
     }
     (status.latest.sensors || []).forEach(([name, value], index) => temps.push(sensorLine(index, name, value)));
   } else {
-    $("latest-time").textContent = t("overview.no_temps");
+    setText($("latest-time"), t("overview.no_temps"));
   }
   putNodes($("drive-temps"), temps);
   // The tiles have no time: a sample that is too old says nothing in them.
@@ -695,66 +709,88 @@ function trendMark(kernel) {
 
 // How much each drive changed in TREND_SECONDS, from the history of the server.
 async function loadTrend() {
+  let data;
   try {
-    const data = await api("GET", `/api/history?hours=${(2 * TREND_SECONDS) / 3600}`);
-    const trend = new Map();
-    for (const series of data.series.filter((s) => s.kind === "temp" && s.points.length > 1)) {
-      const drive = state.hardware.drives.find((d) => d.ids.includes(series.name));
-      const kernel = drive ? drive.name : series.name.split(" ")[0];
-      const [lastTs, lastValue] = series.points[series.points.length - 1];
-      // The newest point at least TREND_SECONDS older, or the oldest one there is.
-      const before = [...series.points].reverse().find(([ts]) => ts <= lastTs - TREND_SECONDS) || series.points[0];
-      trend.set(kernel, lastValue - before[1]);
-    }
-    state.trend = trend;
-    renderOverview();
+    data = await api("GET", `/api/history?hours=${(2 * TREND_SECONDS) / 3600}`);
   } catch {
-    // Only the arrows are missing; the next round tries again.
+    return; // only the arrows are missing; the next round tries again
   }
+  const trend = new Map();
+  for (const series of data.series.filter((s) => s.kind === "temp" && s.points.length > 1)) {
+    const drive = state.hardware.drives.find((d) => d.ids.includes(series.name));
+    const kernel = drive ? drive.name : series.name.split(" ")[0];
+    const [lastTs, lastValue] = series.points[series.points.length - 1];
+    // The newest point at least TREND_SECONDS older, or the oldest one there is.
+    const before = [...series.points].reverse().find(([ts]) => ts <= lastTs - TREND_SECONDS) || series.points[0];
+    trend.set(kernel, lastValue - before[1]);
+  }
+  state.trend = trend;
+  draw(renderOverview);
 }
 
 function renderHeader() {
   const status = state.status;
   if (!status) return;
   const pill = $("mode");
-  pill.textContent = pill.title = t(`mode.${status.mode}`);  // cut on a narrow page
+  setText(pill, t(`mode.${status.mode}`));
+  pill.title = t(`mode.${status.mode}`);  // cut on a narrow page
   pill.dataset.mode = status.mode;
   // Releases are numbers (0.3.0); "dev" and "edge-<commit>" are shown as they are.
-  $("version").textContent = /^\d/.test(status.version) ? `v${status.version}` : status.version;
+  setText($("version"), /^\d/.test(status.version) ? `v${status.version}` : status.version);
   // A newer release (updates.py): its link is built by the server from the tag.
   const update = status.update;
   $("update").hidden = !update;
   if (update) {
     const link = $("update-link");
-    link.textContent = t("footer.update", { version: `v${update.version}` });
+    setText(link, t("footer.update", { version: `v${update.version}` }));
     link.href = update.url;
   }
 }
 
-async function pollStatus() {
-  try {
-    state.status = await api("GET", "/api/status", undefined, POLL_LIMIT_MS);
-  } catch (error) {
-    if (error.message !== "unauthorized") putNodes($("banners"), [banner("error", t("error.network"))]);
-    return;
-  }
-  // A bug in one part of the page is no network problem: it goes to the console,
-  // and the other parts (the banners of the safety rules first) still render.
-  // The header, the banners and the followers (a SMART reading or a sensor scan
-  // that ends, the wizard, the IPMI tab button) run always; a tab is drawn only while shown.
-  const renders = [renderHeader, renderBanners];
-  if (state.tab === "overview") renders.push(renderOverview);
-  if (state.tab === "fans") renders.push(renderFansState);
-  if (state.tab === "pwmtest") renders.push(renderPwmTest);
-  if (state.tab === "smart") renders.push(renderSmartTemps);
-  for (const render of [...renders, syncIpmi, renderSmartState, wizardOnStatus, followScan]) {
+// Draw some parts of the page. A bug in one of them is no network problem, which the next poll puts right without a word:
+// it goes to the console, and the other parts are drawn all the same.
+function draw(...renders) {
+  for (const render of renders) {
     try {
       render();
     } catch (error) {
       console.error(error);
     }
   }
+}
+
+async function pollStatus() {
+  const before = state.status;
+  try {
+    state.status = await api("GET", "/api/status", undefined, POLL_LIMIT_MS);
+  } catch (error) {
+    if (error.message !== "unauthorized") putNodes($("banners"), [banner("error", t("error.network"))]);
+    return;
+  }
+  // The web UI has started again, maybe as another version, and this page has the scripts and the counts of the run
+  // before. A session ends with its run, and its page is at the login by now; behind a proxy that logs in it is not.
+  if (before && before.run !== state.status.run) {
+    location.reload();
+    return;
+  }
+  // The header, the banners (those of the safety rules first) and the followers (a SMART reading
+  // or a sensor scan that ends, the wizard, the IPMI tab button) run always; a tab is drawn only while shown.
+  const renders = [renderHeader, renderBanners];
+  if (state.tab === "overview") renders.push(renderOverview);
+  if (state.tab === "fans") renders.push(renderFansState);
+  if (state.tab === "pwmtest") renders.push(renderPwmTest);
+  if (state.tab === "smart") renders.push(renderSmartTemps);
+  draw(...renders, syncIpmi, renderSmartState, followBays, wizardOnStatus, followScan);
   await followSettings();
+}
+
+// What the parts that the polls do not draw show besides their own data, as one text to compare: the settings in force,
+// the names, and the drives and chips of the host, without their values. The Settings form, the cards of the drives and
+// the editor of the bays keep the one they were drawn from, and follow it at the next status.
+function pageBasis() {
+  const drives = state.hardware.drives.map((drive) => [drive.name, drive.ids]);
+  const chips = state.hardware.hwmons.map((chip) => [chip.hwmon, chip.name, [...chip.pwms, ...chip.temps].map((part) => part.path)]);
+  return JSON.stringify([state.settingsRevision, state.labels, drives, chips]);
 }
 
 // A sensor scan just ended: the chips it loaded show up in the hardware.
@@ -798,21 +834,22 @@ function updateRates(hardware) {
   state.cpuUsage = total > 0 ? Math.max(0, Math.min(1, (cpu.busy - old.busy) / total)) : null;
 }
 
+// The rates need every snapshot.
+async function loadHardware() {
+  state.hardware = await api("GET", "/api/hardware", undefined, POLL_LIMIT_MS);
+  updateRates(state.hardware);
+}
+
 async function pollHardware() {
   try {
-    state.hardware = await api("GET", "/api/hardware", undefined, POLL_LIMIT_MS);
-    // The rates need every snapshot; the tabs are drawn only while shown (showTab draws them when opened).
-    updateRates(state.hardware);
-    if (state.tab === "overview") renderOverview();
-    if (state.tab === "fans") renderFans();
-    if (state.tab === "pwmtest") renderPwmTestList();
-    if (state.baysFailed) {
-      state.baysFailed = false;
-      loadBays();
-    }
+    await loadHardware();
   } catch {
-    // The next poll tries again; pollStatus shows network problems.
+    return; // the next poll tries again; pollStatus shows network problems
   }
+  // The tabs are drawn only while shown (showTab draws them when opened).
+  if (state.tab === "overview") draw(renderOverview);
+  if (state.tab === "fans") draw(renderFans);
+  if (state.tab === "pwmtest") draw(renderPwmTestList);
 }
 
 // The scan runs in the background (202 at once); the status shows it until it is over.
@@ -828,11 +865,14 @@ async function rescanSensors() {
 // An error, above the banners of the status: those are drawn again at every poll, and it would go with them.
 // The error of an action goes by itself after ERROR_SHOWN_MS, or when it is hidden. With a key, it is that of
 // something that a tab reads and cannot: it stays until clearAlert(key), when it could be read or the tab changes.
+// The tab tries again every few seconds: said once, it is let alone, or hidden, until then.
 function alertBanner(text, key = "") {
+  if (key && [...$("errors").children].some((node) => node.dataset.key === key && node.dataset.text === text)) return;
   clearAlert(key || text);
-  const hide = el("button", { type: "button", class: "link", text: t("action.hide"), onclick: () => node.remove() });
+  const hide = el("button", { type: "button", class: "link", text: t("action.hide"), onclick: () => (key ? (node.hidden = true) : node.remove()) });
   const node = banner("error", text, el("div", { class: "banner-actions" }, hide));
   node.dataset.key = key || text;
+  node.dataset.text = text;
   $("errors").prepend(node);
   if (!key) setTimeout(() => node.remove(), ERROR_SHOWN_MS);
 }
@@ -928,13 +968,14 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
+  // The status first: it counts the changes of the names and of the bays, and what is read after it is no older.
   try {
-    state.labels = await api("GET", "/api/labels");
-    await loadSettings();
+    state.status = await api("GET", "/api/status", undefined, POLL_LIMIT_MS);
+    await Promise.all([loadLabels(), loadSettings(), loadHardware()]);
   } catch {
     // pollStatus shows the problem.
   }
-  await Promise.all([pollStatus(), pollHardware(), loadBays()]);
+  await Promise.all([pollStatus(), loadBays()]);
   let first;
   try {
     first = localStorage.getItem("tab") || "overview";
@@ -950,6 +991,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   every(() => (state.tab === "fans" || state.tab === "overview" ? POLL_HARDWARE_FAST_MS : POLL_HARDWARE_SLOW_MS), pollHardware);
   every(POLL_LOGS_MS, () => state.tab === "logs" && pollLogs());
   every(POLL_HISTORY_MS, () => state.tab === "history" && loadHistory());
+  every(POLL_HISTORY_MS, () => state.tab === "security" && followAuth());
   every(POLL_HISTORY_MS, () => state.tab === "overview" && loadTrend());
   loadTrend();
 });

@@ -12,35 +12,32 @@ import re
 import sqlite3
 import threading
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 from aiohttp import ClientPayloadError, web
-from aiohttp.test_utils import TestClient, make_mocked_request
-from conftest import HangThreads, ScriptMaker
+from aiohttp.test_utils import make_mocked_request
+from conftest import Client, ClientMaker, HangThreads
 
 from hddfancontrol_webui import web as web_module
 from hddfancontrol_webui.alerts import Alerts
 from hddfancontrol_webui.bays import Bays
 from hddfancontrol_webui.bmc import Bmc
 from hddfancontrol_webui.const import BMC_PWM, HEADER_PROGRAM, HISTORY_MAX_HOURS, VERSION
-from hddfancontrol_webui.fancontrol import FanController, PwmWriter
-from hddfancontrol_webui.hardware import Hardware
 from hddfancontrol_webui.history import History
 from hddfancontrol_webui.labels import Labels
-from hddfancontrol_webui.monitor import Monitor
 from hddfancontrol_webui.notify import NotifyError
 from hddfancontrol_webui.sensors import DetectedChip, SensorReport
 from hddfancontrol_webui.settings import NOTIFY_MASK, Hwmon, SettingsError, SettingsStore
-from hddfancontrol_webui.supervisor import Busy, LogBuffer, SettingsBroken, Supervisor
-from hddfancontrol_webui.templog import TempLog
+from hddfancontrol_webui.supervisor import Busy, SettingsBroken, Supervisor
 from hddfancontrol_webui.updates import RELEASE_PAGE, UpdateCheck
 from hddfancontrol_webui.web import (
     CHANGES,
     HARDWARE,
+    HISTORY,
     LABELS,
     MONITOR,
     STATE,
@@ -55,9 +52,6 @@ PWM1 = "/sys/class/hwmon/hwmon2/pwm1"
 DRIVE = "/dev/disk/by-id/ata-ST4000VN006-3CW104_ZW627CWW"
 FETCH = {"X-Requested-With": "fetch"}
 
-Client = TestClient[Any, Any]
-ClientMaker = Callable[..., Awaitable[Client]]
-
 
 async def settled(client: Client) -> dict[str, Any]:
     """Wait until no SMART reading and no sensor scan runs in the background; return the status."""
@@ -67,79 +61,6 @@ async def settled(client: Client) -> dict[str, Any]:
             return status
         await asyncio.sleep(0.02)
     raise AssertionError("still running")
-
-
-@pytest.fixture
-def make_client(aiohttp_client: Any, tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker) -> ClientMaker:
-    """Build a client on an app with fake hardware and programs."""
-
-    async def make(
-        peers: frozenset[int] | None = None,
-        load_modules: bool = True,
-        bmc: Bmc | None = None,
-        sensor_scan: Any = None,
-        smart_reader: Any = None,
-        env: dict[str, str] | None = None,
-    ) -> Client:
-        config = tmp_path / "config"
-        logs = LogBuffer(echo=False)
-        log_path = config / "templog" / "temps.jsonl"
-        log_path.parent.mkdir(parents=True)
-        log_path.write_text(
-            json.dumps({"time_utc": "2026-11-16T10:00:00Z", "measures": [{"device": "sda", "temp_celcius": 41.0}]}) + "\n"
-        )
-        temp_log = TempLog(log_path)
-        fans = FanController(PwmWriter(fake_sys), temp_log.latest, lambda _: None)
-        supervisor = Supervisor(
-            SettingsStore(config, env or {}),
-            logs,
-            log_path,
-            fans,
-            hddfancontrol=make_script("hddfancontrol", "time.sleep(60)"),
-            hdidle=make_script("hd-idle", "time.sleep(60)"),
-            hardware=Hardware(fake_dev, fake_sys),
-        )
-        hardware = supervisor.hardware
-        assert hardware is not None
-        history = History(config / "history.db")
-
-        async def read(device: str) -> dict[str, Any]:
-            return {"status": "ok", "model": "M"}
-
-        monitor = Monitor(
-            history,
-            temp_log,
-            hardware,
-            lambda: supervisor.settings,
-            smart_reader or read,
-            sensors=lambda: len(supervisor.sensors),
-        )
-
-        async def scan() -> SensorReport:
-            return SensorReport(state="done")
-
-        app = create_app(
-            supervisor,
-            hardware,
-            temp_log,
-            history,
-            monitor,
-            Labels(config),
-            sensor_scan or scan,
-            peers=peers,
-            load_modules=load_modules,
-            bmc=bmc,
-        )
-
-        async def stop(app: web.Application) -> None:
-            await supervisor.stop()
-            history.close()
-
-        app.on_cleanup.append(stop)
-        client: Client = await aiohttp_client(app)
-        return client
-
-    return make
 
 
 async def test_status_and_health(make_client: ClientMaker) -> None:
@@ -723,9 +644,10 @@ async def test_notify_url_never_leaves_the_core_in_clear(make_client: ClientMake
     assert (await reset.json())["settings"]["notify_url"] == f"https://ntfy.sh/{NOTIFY_MASK}"
 
 
-async def test_notify_test_api(make_client: ClientMaker, caplog: pytest.LogCaptureFixture) -> None:
-    """The test message needs a saved address, and says when it cannot be sent."""
+async def test_notify_test_api(make_client: ClientMaker) -> None:
+    """The test message needs a saved address. When it cannot be sent the page says so, and that the log has the reason."""
     client = await make_client()
+    log: list[str] = []
     sent: list[str] = []
     fail = False
 
@@ -735,7 +657,7 @@ async def test_notify_test_api(make_client: ClientMaker, caplog: pytest.LogCaptu
         sent.append(url)
 
     supervisor = client.app[SUPERVISOR]
-    client.app[MONITOR].alerts = Alerts(lambda: supervisor.settings, lambda _: None, sender)
+    client.app[MONITOR].alerts = Alerts(lambda: supervisor.settings, log.append, sender)
     response = await client.post("/api/notify/test", headers=FETCH)
     assert response.status == 409 and (await response.json())["error"] == "no_notify_url"
     saved = await client.put("/api/settings", json={"notify_url": "https://ntfy.sh/x"}, headers=FETCH)
@@ -745,7 +667,7 @@ async def test_notify_test_api(make_client: ClientMaker, caplog: pytest.LogCaptu
     fail = True
     response = await client.post("/api/notify/test", headers=FETCH)
     assert response.status == 502 and (await response.json())["error"] == "notify_failed"
-    assert "Test notification failed: down" in caplog.text
+    assert log == ["WARNING: cannot send the test notification: down"]
     forbidden = NotifyError("forbidden address", "notify_address_forbidden")
 
     async def refusing(url: str, fmt: str, text: str, urgent: bool) -> None:
@@ -963,7 +885,11 @@ async def test_a_database_that_does_not_answer(
     for path in ("history", "history.csv", "smart", f"smart/history?device={DRIVE}", "drives/archived"):
         answer = await client.get(f"/api/{path}")
         assert answer.status == 503 and (await answer.json())["error"] == "history_unavailable", path
-    assert caplog.text.count("Cannot read history.db: the disk does not answer") == 5
+    said = "Cannot read history.db: the disk does not answer"
+    assert caplog.text.count(said) == 1  # a page that is open asks again and again: once an hour will do
+    monkeypatch.setattr(web_module, "HISTORY_ERROR_S", 0.0)
+    await client.get("/api/smart")
+    assert caplog.text.count(said) == 2
     refused = await client.post("/api/drives/archive", json={"device": DRIVE}, headers=FETCH)
     assert refused.status == 503 and (await refused.json())["error"] == "history_unavailable"
     lines = [line["text"] for line in client.app[SUPERVISOR].logs.since(0) if line["source"] == "audit"]
@@ -1003,6 +929,36 @@ async def test_bays_api(make_client: ClientMaker) -> None:
     assert wide.status == 400 and (await wide.json())["problems"][0]["params"] == {"min": 0, "max": 12}
     bad = await client.put("/api/bays", json={"rows": 1, "cols": 1, "slots": ["/tmp/x"]}, headers=FETCH)
     assert bad.status == 400 and (await bad.json())["error"] == "invalid_dev_path"
+
+
+async def test_the_status_names_the_run(make_client: ClientMaker) -> None:
+    """The same at every status and another at every start: a page that is still open from the run before sees it."""
+    client = await make_client()
+    first, again = [(await (await client.get("/api/status")).json())["run"] for _ in range(2)]
+    app = client.app
+    other = create_app(app[SUPERVISOR], app[HARDWARE], app[TEMP_LOG], app[HISTORY], app[MONITOR], app[LABELS])
+    assert first == again != other[STATE]["run"] and len(first) == 16
+
+
+async def test_the_status_tells_the_pages_what_to_read_again(make_client: ClientMaker) -> None:
+    """It counts the changes of the names and of the bays, whoever makes them, as it does those of the settings."""
+    client = await make_client()
+
+    async def revisions() -> tuple[int, int]:
+        """Those of the names and of the bays."""
+        status = await (await client.get("/api/status")).json()
+        return status["labels_revision"], status["bays_revision"]
+
+    labels, bays = await revisions()
+    assert (await client.put("/api/labels", json={"key": DRIVE, "label": "Parity"}, headers=FETCH)).status == 200
+    assert await revisions() == (labels + 1, bays)
+    bay_map = {"rows": 1, "cols": 1, "slots": [DRIVE]}
+    assert (await client.put("/api/bays", json=bay_map, headers=FETCH)).status == 200
+    assert await revisions() == (labels + 1, bays + 1)
+    assert (await client.put("/api/labels", json={"key": "sda", "label": "x"}, headers=FETCH)).status == 400
+    for path in ("/api/labels", "/api/bays"):
+        await client.get(path)
+    assert await revisions() == (labels + 1, bays + 1)
 
 
 async def test_cron_preview(make_client: ClientMaker) -> None:
@@ -1202,6 +1158,7 @@ async def test_support(make_client: ClientMaker, tmp_path: Path, monkeypatch: py
     logs.add("sensors", "Loaded nct6775")
     logs.add("gateway", "Login of admin (from 192.168.1.20)")
     logs.add("webui", "Listening on 10.0.0.5 and fe80::1")
+    logs.add("webui", "ERROR: Cannot copy TLS_CERT and TLS_KEY for the gateway: No such file: '/certs/nas.example.com.pem'")
     for mark, runs_in in ((tmp_path / "none", "bare metal"), (tmp_path, "Docker image")):  # /.dockerenv is there, or not
         monkeypatch.setattr(web_module, "CONTAINER_MARKS", (tmp_path / "none", mark))
         data = await (await client.get("/api/support")).json()
@@ -1218,7 +1175,7 @@ async def test_support(make_client: ClientMaker, tmp_path: Path, monkeypatch: py
         "== sensors-detect\nITE IT8686E at 0xa40: driver to-be-written\nNuvoton (ID 0xd802): unknown chip\n== board\n"
     )
     assert "[sensors] Loaded nct6775" in data["logs"] and "gateway" not in data["logs"]
-    assert "[webui] Listening on <address> and <address>" in data["logs"]
+    assert "[webui] Listening on <address> and <address>" in data["logs"] and "example.com" not in data["logs"]
     assert data["bmc"] == ""  # no BMC on this host
 
 

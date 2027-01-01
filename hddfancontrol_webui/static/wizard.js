@@ -24,6 +24,8 @@ const wizard = {
   drives: new Set(),
   pwms: new Set(),
   measured: {},
+  // What the step of the PWM test was drawn from (wizardTest).
+  tested: "",
   preset: "balanced",
   spinDown: "never",
   identifying: null,
@@ -271,19 +273,26 @@ async function startMeasure() {
   renderWizard();
 }
 
-// Called by pollStatus: follows the PWM test while this step is shown.
+// How far the PWM test is, as one text to compare.
+function wizardTest() {
+  return JSON.stringify([state.status.pwm_test, wizard.measured]);
+}
+
+// Called by pollStatus: follows the PWM test while this step is shown. Drawn again only when there is something new: the
+// focus of the keyboard goes with the button that has it.
 function wizardOnStatus() {
   if (state.tab !== "setup" || STEPS[wizard.step] !== "measure") return;
   const test = state.status.pwm_test;
   for (const [path, result] of Object.entries(test.results)) {
     if (result.status === "done" && wizard.pwms.has(path)) wizard.measured[path] = { start: result.start, stop: result.stop };
   }
-  renderWizard();
+  if (wizard.tested !== wizardTest()) renderWizard();
 }
 
 function stepMeasure(body) {
   body.append(stepTitle("pwmtest", "wizard.measure_title"), el("p", { text: t("wizard.measure_text") }));
   const test = state.status.pwm_test;
+  wizard.tested = wizardTest();
   const table = el("table", { class: "list" }, headRow(t("fans.output"), t("pwmtest.status"), t("settings.start"), t("settings.stop")));
   for (const path of wizard.pwms) {
     const result = test.paths.includes(path) ? test.results[path] || { status: "pending" } : null;

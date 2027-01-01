@@ -16,8 +16,10 @@ import shutil
 import signal
 import sqlite3
 import sys
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +38,7 @@ from .const import (
     HISTORY_DB,
     MODPROBE_BIN,
     PWM_STATE_FILE,
+    QUOTED_VARIABLES,
     SENSORS_DETECT_BIN,
     SMARTCTL_BIN,
     SOURCE_ALERTS,
@@ -50,6 +53,7 @@ from .const import (
     TEMP_LOG_ROOM,
     VERSION,
     env_flag,
+    unquoted,
 )
 from .echo import LogHandler, write_utf8
 from .fancontrol import FanController, PwmWriter
@@ -122,14 +126,13 @@ class Core:
 # ---------------------------
 #   build
 # ---------------------------
-def build() -> Core:
-    """Build the core and its gateway from the environment."""
+def build(logs: LogBuffer) -> Core:
+    """Build the core and its gateway from the environment. What they say goes to logs, for the page."""
     config_dir = Path(os.environ.get("CONFIG_DIR", str(DEFAULT_CONFIG_DIR)))
     if config_dir.is_dir():
         tighten_config(config_dir, logging.getLogger(__name__))
     load_modules = env_flag(os.environ, "LOAD_SENSOR_MODULES", True)
 
-    logs = LogBuffer()
     # hddfancontrol writes its log all the time, and only the last line is read: in memory, where there is a place for it.
     log_on_disk = config_dir / TEMP_LOG_DIR / TEMP_LOG_FILE
     memory = memory_dir("hddfancontrol-temps-")
@@ -494,20 +497,39 @@ def _answer_arguments(arguments: list[str]) -> None:
 
 
 # ---------------------------
+#   _plain_environment
+# ---------------------------
+def _plain_environment() -> None:
+    """Take the quotes off the values of the environment, for this process and for all that it starts.
+
+    A list in the YAML (- DRIVES="/dev/sda") leaves them there, and nobody
+    means them: nothing that is read from the environment can begin and end
+    with a quote, but a password (QUOTED_VARIABLES).
+    """
+    for name, value in list(os.environ.items()):
+        if name not in QUOTED_VARIABLES and unquoted(value) != value.strip():
+            os.environ[name] = unquoted(value)
+    time.tzset()  # one of them may be TZ
+
+
+# ---------------------------
 #   main
 # ---------------------------
 def main() -> None:
     """Run until one of STOP_SIGNALS, which stop the daemons and give the fans back."""
     _answer_arguments(sys.argv[1:])
     write_utf8()
-    logging.basicConfig(level=logging.INFO, format="[webui] %(levelname)s %(name)s: %(message)s", handlers=[LogHandler()])
+    _plain_environment()
+    logs = LogBuffer()
+    handler = LogHandler(partial(logs.show, SOURCE_WEBUI))
+    logging.basicConfig(level=logging.INFO, format="[webui] %(levelname)s %(name)s: %(message)s", handlers=[handler])
     # Everything the core writes in /config (history, settings, labels) is root's alone.
     os.umask(0o077)
-    core = build()
+    core = build(logs)
     try:
         asyncio.run(serve(core))
     finally:
-        core.supervisor.logs.close()  # the last lines (the fans given back) reach docker logs
+        logs.close()  # the last lines (the fans given back) reach docker logs
 
 
 if __name__ == "__main__":

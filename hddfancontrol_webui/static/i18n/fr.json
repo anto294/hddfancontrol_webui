@@ -47,6 +47,7 @@
   "banner.truenas_hint": "Sur TrueNAS SCALE, chargez-le sur l’hôte : Système → Paramètres avancés → Scripts Init/Arrêt → Ajouter, Type « Commande », Commande « modprobe {module} », Quand « Initialisation postérieure » (Post Init). Exécutez la commande une fois dans le shell de TrueNAS (ou redémarrez), puis cliquez sur Relancer la recherche.",
   "banner.no_pwm": "Aucune sortie PWM trouvée. Le module du noyau de la puce des ventilateurs n’est probablement pas chargé.",
   "banner.settings_error": "Les paramètres enregistrés contiennent des valeurs non valides : les variables d’environnement sont utilisées. Voir Journal.",
+  "banner.environment_error": "Les variables d’environnement contiennent des valeurs non valides : les valeurs par défaut sont utilisées et aucun ventilateur n’est piloté. Voir Journal.",
   "banner.waiting": "Choisissez les disques et les ventilateurs : la configuration guidée pose une question à la fois. Vous pouvez aussi passer par Paramètres.",
   "banner.read_only": "Le conteneur n’est pas privilégié (/sys est en lecture seule) : les ventilateurs ne sont pas pilotés, hddfancontrol et hd-idle ne tournent pas, le contrôle manuel et le test PWM sont désactivés. Lancez-le avec privileged: true (sur TrueNAS SCALE : Privileged dans les paramètres de l’app).",
   "banner.missing_pwms": "La puce de ces ventilateurs est absente de l’hôte, ils ne sont donc pas pilotés : {paths}. Chargez son module du noyau (voir Journal), ou choisissez à nouveau les ventilateurs dans Paramètres.",

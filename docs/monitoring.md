@@ -299,7 +299,9 @@ networks (`10/8`, `192.168/16`, `fc00::/7`…) stay allowed.
 
 - `Alerts` queues the messages (at most `QUEUE_SIZE`, 100) for one sender task, so the
   monitor never waits for the notification server. A failed message is logged, never
-  raised.
+  raised, and so is a test message that fails (`Alerts.test`): the page points to its Logs
+  tab. The reason is short there, without the address; a certificate that is not trusted, as
+  that of a server of the LAN often is, is told from a wrong address.
 - **New tries** ([why](decisions.md#data)): a message that did not leave, or that the server
   cannot take now (`NotifyError.again`: no connection, HTTP 408, 425, 429, 502 or 503, and
   what Cloudflare says when the server behind it is not there: `_LATER`), is tried again
@@ -425,7 +427,8 @@ button in the "No PWM output" banner):
   the end of the host part. It adds the system (Docker image or bare metal, version,
   kernel) and the last `SUPPORT_LOG_LINES` (30) log lines of `SUPPORT_SOURCES` (sensors,
   hddfancontrol, fan-control, webui; never the gateway's or the audit's, which name
-  users and addresses). Addresses are masked anyway (`mask_addresses`), and so are the
+  users and addresses, nor what is said of a certificate, whose path often has the name
+  of the host). Addresses are masked anyway (`mask_addresses`), and so are the
   `/dev/disk/by-id` names of the drives, which hold their serial numbers (the
   `hddfancontrol` command line, the own limits of the fan control): each becomes its
   kernel name (`sda`), or `<drive>` when it is not on the host (`mask_drives`).

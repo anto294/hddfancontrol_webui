@@ -54,7 +54,7 @@ The footer shows the running version and, when `status.update` names a newer rel
   temperatures of the Drives tab (`renderSmartTemps`), but always runs `renderHeader`,
   `renderBanners` (the banners of the safety rules), `renderSmartState` (a SMART reading
   that ends reloads the data the bay map and the settings use), `syncIpmi` (the button of
-  the IPMI tab), `wizardOnStatus`, `followScan` and `followSettings`.
+  the IPMI tab), `followBays`, `wizardOnStatus`, `followScan` and `followSettings`.
 - **A temperature is the one of now, on every tab** ([why](decisions.md#page)). `tempNow`
   (`drives.js`) says it for the bays and for the cards of the Drives tab, as the overview does:
   what hddfancontrol measured last, with its colour, or that the drive is asleep. Without a
@@ -70,27 +70,43 @@ The footer shows the running version and, when `status.update` names a newer rel
   the alerts come first.
 - **What did not change is not drawn again.** `renderBanners` works the banners out anew at
   every poll, every 3 seconds, and `putNodes` changes only those that differ; the overview
-  and the list of the PWM test do the same with their lines, and `setText` with a text. An
-  alert put there anew would be read out by a screen reader each time, its button would lose
-  the focus of the keyboard, its text could not be copied, and the icon of a fan would begin
-  to turn again.
+  and the PWM test do the same with their lines, and `setText` with every text that a poll
+  writes. An alert put there anew would be read out by a screen reader each time, its button
+  would lose the focus of the keyboard, its text could not be copied, and the icon of a fan
+  would begin to turn again.
 - **An error has a place of its own.** The banners are those of the status: anything else
   among them is gone at the next poll, right after many actions too. The error of an
   action goes above them, in `#errors` (`alertBanner`), and stays for 20 seconds
   (`ERROR_SHOWN_MS`) or until it is hidden. That of something a tab reads and cannot (the
   history, the drives) has a key, and stays until it could be read (`clearAlert`) or the
-  tab changes.
+  tab changes. The tab tries again every few seconds, and says the same error once: a new
+  banner each time would be read out by a screen reader, and one that was hidden would be back.
 - **A late answer draws nothing.** What may change while the page waits for an answer (the
   window of the charts, a schedule that is being typed) is looked at again when it comes
   (`loadHistory`, `previewCron`): that for a year can come after that for a day.
-- **The settings are the server's.** The page keeps the ones it read, with their revision
-  (`takeSettings`). When the status names another one (`settings_revision`: a fan or a
-  sensor found under another hwmon number, a save from another page), `followSettings`
-  reads them again, with the names, which follow their fans, and the hardware. An open
-  Settings form is drawn again only when nothing would be lost (`settingsTouched`: no
-  field changed since it was drawn, none in use); otherwise it stays, and its save names
-  the revision it was drawn from (`formRevision`), so that the server follows what moved
-  since ([architecture](architecture.md#settings)).
+- **The settings are the server's**, and so are the names and the map of the bays. The page
+  keeps the ones it read, the settings with their revision (`takeSettings`). When the status
+  names another one (`settings_revision`, `labels_revision`: a fan or a sensor found under
+  another hwmon number, a save from another page), `followSettings` reads the settings, the
+  names and the hardware again; for the map (`bays_revision`) `followBays` does.
+- **A page left open shows what one opened now would** ([why](decisions.md#page)). The polls draw
+  the overview, the fans and the list of the PWM test. The rest keeps what it was drawn from
+  (`pageBasis`: the settings in force, the names, the drives and chips that the host has), and
+  is drawn again at the first status that finds something else: the cards of the drives
+  (`renderSmartState`; the SMART data comes again, since it says which drives are gone), the
+  Settings form and the editor of the bays. A form is drawn again only when nothing would be
+  lost. That of the settings stays as it is while a field is in use or has been changed
+  (`settingsTouched`), and its save names the revision it was drawn from (`formRevision`), so
+  that the server follows what moved since ([architecture](architecture.md#settings)). The
+  editor of the bays waits while it is in use, and keeps the choices that were not saved. The
+  charts and the Security tab, which the status says nothing about, are read again every minute
+  (`POLL_HISTORY_MS`), the latter not while something is typed there, or shown that is shown only
+  once (`followAuth`). `tests/test_page.py` compares the two after each change that can be made
+  elsewhere.
+- **A page does not outlive its web UI.** All it knows is of one run: its scripts, the revisions,
+  the last line of the log that it has. A session ends with the run, and the page goes to the
+  login. Where a proxy logs in with a header of its own the page would go on: when the status
+  names another run (`run`), it loads itself again.
 - **Words stay whole.** The label column of a table (`.list.labels`) is as wide as its
   longest word, in every language; only names that are not ours (drives, fans, paths,
   smartctl's attributes: `.code`) may break anywhere.
@@ -116,9 +132,9 @@ The footer shows the running version and, when `status.update` names a newer rel
 - **Errors are codes.** The API answers `{error: code, problems: [{field, code,
   params}]}`; the page translates `error.<code>` and puts each problem under its field.
 - **A network error is only a network error.** `pollStatus` shows "the server does not
-  answer" only when the request fails; each part of the page is then drawn on its own,
-  and a bug in one goes to the console without hiding the others (the banners of the
-  safety rules first).
+  answer" only when the request fails, and the other polls leave it at that; each part of
+  the page is then drawn on its own (`draw`), and a bug in one goes to the console without
+  hiding the others (the banners of the safety rules first).
 - **No request waits for ever.** `api()` gives each one a limit: `POLL_LIMIT_MS` (20 s) for
   the polls of the status, the hardware and the log, `ANSWER_LIMIT_MS` (130 s, more than
   `CORE_TIMEOUT_S` of the gateway) for the others. A NAS that is switched off, or a network
@@ -234,12 +250,14 @@ refuse with the answers: the limits of drives not chosen, and a target over the 
 which goes 5 °C under it.
 
 Names (`labels.json`), the bay map (`bays.json`) and the BMC configuration (`bmc.json`)
-are saved on their own endpoints and never restart fan control.
+are saved on their own endpoints and never restart fan control. A name is saved as soon as
+it is typed, in the Settings form too, so it is no change of that form that a new drawing
+would lose.
 
-What could not be loaded is not empty, nor loaded: the page asks for it again. The settings and
-the names at the next status (`followSettings`), and so the SMART data (`smartReadings` is -1
-then); the bay map with the next snapshot of the hardware (`baysFailed`), and its editor stays
-hidden until it is there, since a save would put an empty map in the place of the real one.
+What could not be loaded is not empty, nor loaded: the page asks for it again at the next
+status, as for what has changed (`followSettings`; `smartBasis` and `baysRevision` are null
+then). The editor of the bays stays hidden until the map is there, since a save would put an
+empty one in the place of the real one.
 
 A tile of the bay map (up to 12 in a row) holds the drawing of its drive and the text beside
 it, or under it where it is too narrow for both: the text wraps by itself (`.bay-text`,

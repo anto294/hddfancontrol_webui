@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import time
@@ -9,18 +10,38 @@ from collections.abc import Mapping
 from importlib import metadata
 from pathlib import Path
 
-# The words a true/false environment variable or setting takes for true.
+_LOGGER = logging.getLogger(__name__)
+
+# The words that a true/false environment variable or setting takes for true, and for false.
 TRUE_WORDS = ("1", "true", "yes", "on")
+FALSE_WORDS = ("0", "false", "no", "off")
+# The variables whose quotes are their own: a password may have them.
+QUOTED_VARIABLES = ("WEBUI_USERNAME", "WEBUI_PASSWORD")
+
+
+# ---------------------------
+#   unquoted
+# ---------------------------
+def unquoted(value: str) -> str:
+    """The value of an environment variable without the quotes around it, which a list in the YAML (- NAME="value") leaves there."""
+    value = value.strip()
+    return value[1:-1].strip() if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'" else value
 
 
 # ---------------------------
 #   env_flag
 # ---------------------------
 def env_flag(env: Mapping[str, str], name: str, default: bool = False) -> bool:
-    """Read a true/false environment variable of env (the core's or the gateway's): missing or empty is default."""
+    """Read a true/false environment variable of env (the core's or the gateway's).
+
+    Missing or empty is default. What is neither is false, and the log says
+    so: HTTPS would be off, or the fan chips not looked for, without a word.
+    """
     value = env.get(name, "").strip().lower()
     if not value:
         return default
+    if value not in TRUE_WORDS + FALSE_WORDS:
+        _LOGGER.error("%s is neither true nor false (%r): taken for false", name, value)
     return value in TRUE_WORDS
 
 
@@ -139,7 +160,7 @@ CORE_SOCKET_ENV = "HFC_CORE_SOCKET"
 WEB_DIR_ENV = "HFC_WEB_DIR"
 HEADER_USER = "X-Webui-User"
 HEADER_CLIENT = "X-Webui-Client"
-# On a request with the access token: from a program, which is no open page (Supervisor.touch_manual).
+# On a request that is not of our page: it must not keep manual control alive (Supervisor.touch_manual).
 HEADER_PROGRAM = "X-Webui-Program"
 
 # EXPERIMENTAL (bmc.py): the fans of a Dell server, driven through its iDRAC,

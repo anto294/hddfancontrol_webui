@@ -47,6 +47,7 @@
   "banner.truenas_hint": "No TrueNAS SCALE, carregue-o no host: System → Advanced Settings → Init/Shutdown Scripts → Add, Type “Command”, Command “modprobe {module}”, When “Post Init”. Execute o comando uma vez no shell do TrueNAS (ou reinicie) e depois clique em Procurar de novo.",
   "banner.no_pwm": "Nenhuma saída PWM foi encontrada. Provavelmente o módulo do kernel do chip das ventoinhas não está carregado.",
   "banner.settings_error": "As configurações salvas têm valores inválidos: as variáveis de ambiente estão em uso. Veja os Logs.",
+  "banner.environment_error": "As variáveis de ambiente têm valores inválidos: os valores padrão estão em uso e nenhuma ventoinha é controlada. Veja os Logs.",
   "banner.waiting": "Escolha os discos e as ventoinhas: a configuração guiada faz uma pergunta de cada vez, ou use Configurações.",
   "banner.read_only": "O contêiner não é privilegiado (/sys é somente leitura): as ventoinhas não são controladas, hddfancontrol e hd-idle não rodam, o controle manual e o teste PWM ficam desativados. Execute-o com privileged: true (no TrueNAS SCALE: Privileged nas configurações do app).",
   "banner.missing_pwms": "O chip destas ventoinhas não está no host, por isso elas não são controladas: {paths}. Carregue o módulo do kernel dele (veja os Logs) ou escolha as ventoinhas de novo em Configurações.",

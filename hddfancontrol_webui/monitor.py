@@ -35,6 +35,7 @@ from .alerts import (
 )
 from .const import AHEAD_MAX_S, PLACE_PERIOD, RECORD_PERIOD
 from .cron import parse
+from .echo import TOLD
 from .fancontrol import NULL_HOLD_INTERVALS, DriveTemps, drive_ceiling
 from .hardware import Drive, Hardware
 from .health import assess
@@ -384,7 +385,7 @@ class Monitor:
         text = f"{type(err).__name__}: {err}"
         if self._errors.get(job) != text:
             self._errors[job] = text
-            _LOGGER.error("Failed: %s", job, exc_info=err)
+            _LOGGER.error("Failed: %s", job, exc_info=err, extra=TOLD)
             if self._log is not None:
                 self._log(f"ERROR: {job} failed, trying again: {text}")
 
@@ -446,9 +447,7 @@ class Monitor:
         self._save_runs(dict(self._runs_unsaved))  # the disk may have room again
         if not self._settings_ok():
             if not self._tidy_held and self._log is not None:
-                self._log(
-                    "WARNING: the saved settings cannot be used: old samples and SMART data are kept until they are fixed"
-                )
+                self._log("WARNING: the settings cannot be used: old samples and SMART data are kept until they are fixed")
             self._tidy_held = True
             return
         self._tidy_held = False

@@ -14,14 +14,22 @@ async function loadAuth() {
     $("security-state").textContent = t(`security.state_${auth.source}`, { username: auth.username });
     form.hidden = auth.source === "environment";
     $("current-field").hidden = !auth.enabled;
-    form.username.value = auth.username || "admin";
+    form.username.defaultValue = form.username.value = auth.username || "admin";
     // The fields of a code are there only when the login asks for one.
     for (const node of document.querySelectorAll("#tab-security .with-code")) node.hidden = !auth.two_factor.enabled;
     drawTwoFactor(auth.two_factor);
     drawToken(auth.token);
   } catch (error) {
-    alertBanner(errorText(error));
+    if (error.data !== undefined) alertBanner(errorText(error)); // without any answer, pollStatus says so
   }
+}
+
+// Another page may have turned the two-factor login off, made new recovery codes, or a token. Not while something here
+// would be lost: what is typed, or what is shown only once.
+function followAuth() {
+  const shown = ["two-factor-confirm", "recovery", "token-new"].some((id) => !$(id).hidden);
+  const typed = [...$("tab-security").querySelectorAll("input")].some((field) => field === document.activeElement || field.value !== field.defaultValue);
+  if (!shown && !typed) return loadAuth();
 }
 
 async function saveCredentials(event) {
@@ -239,25 +247,26 @@ function pollLogs() {
 }
 
 async function readLogs() {
+  let data;
   try {
-    const data = await api("GET", `/api/logs?after=${state.logSeq}`, undefined, POLL_LIMIT_MS);
-    if (!data.lines.length) return;
-    state.logSeq = data.last;
-    state.logLines.push(...data.lines);
-    const trimmed = state.logLines.length > LOG_MAX_LINES;
-    if (trimmed) state.logLines.splice(0, state.logLines.length - LOG_MAX_LINES);
-    if (state.tab !== "logs") return;
-    // Appending only would let the page keep every line ever shown.
-    if (trimmed) {
-      renderLogs();
-      return;
-    }
-    const log = $("log");
-    const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
-    const source = $("log-source").value;
-    log.append(data.lines.filter((line) => !source || line.source === source).map(formatLog).join(""));
-    if (atBottom) log.scrollTop = log.scrollHeight;
+    data = await api("GET", `/api/logs?after=${state.logSeq}`, undefined, POLL_LIMIT_MS);
   } catch {
-    // The next poll tries again.
+    return; // the next poll tries again
   }
+  if (!data.lines.length) return;
+  state.logSeq = data.last;
+  state.logLines.push(...data.lines);
+  const trimmed = state.logLines.length > LOG_MAX_LINES;
+  if (trimmed) state.logLines.splice(0, state.logLines.length - LOG_MAX_LINES);
+  if (state.tab !== "logs") return;
+  // Appending only would let the page keep every line ever shown.
+  if (trimmed) {
+    renderLogs();
+    return;
+  }
+  const log = $("log");
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  const source = $("log-source").value;
+  log.append(data.lines.filter((line) => !source || line.source === source).map(formatLog).join(""));
+  if (atBottom) log.scrollTop = log.scrollHeight;
 }

@@ -126,13 +126,6 @@ class SettingsBroken(RuntimeError):
 
 
 # ---------------------------
-#   NotSelected
-# ---------------------------
-class NotSelected(ValueError):
-    """The PWM output is not one of the fans chosen in the settings."""
-
-
-# ---------------------------
 #   LogBuffer
 # ---------------------------
 class LogBuffer:
@@ -168,12 +161,15 @@ class LogBuffer:
     def add(self, source: str, text: str) -> None:
         """Add a line. Safe from any thread."""
         text = text.rstrip()
-        shown = LOGIN_CODE.sub("(only in the log of the container)", text) if source == SOURCE_GATEWAY else text
-        with self._lock:
-            self._seq += 1
-            self._lines.append({"seq": self._seq, "time": datetime.now(UTC).isoformat(), "source": source, "text": shown})
+        self.show(source, LOGIN_CODE.sub("(only in the log of the container)", text) if source == SOURCE_GATEWAY else text)
         if self._echo is not None:
             self._echo.put(lambda: f"[{source}] {text}")
+
+    def show(self, source: str, text: str) -> None:
+        """Add a line for the page alone, of what somebody else writes in the log of the container (LogHandler). From any thread."""
+        with self._lock:
+            self._seq += 1
+            self._lines.append({"seq": self._seq, "time": datetime.now(UTC).isoformat(), "source": source, "text": text})
 
     def close(self, timeout: float = 2.0) -> None:
         """Let the echo write what is queued, for at most timeout seconds (at exit)."""
@@ -1623,6 +1619,7 @@ class Supervisor:
             "settings_source": self.source,
             "settings_revision": self.revision,
             "settings_error": None if self.store.error is None else self.store.error.problems,
+            "settings_unusable": self.store.unusable,
             "daemons": {
                 SOURCE_HDDFANCONTROL: self.hddfancontrol.status(),
                 SOURCE_HDIDLE: self.hdidle.status(),

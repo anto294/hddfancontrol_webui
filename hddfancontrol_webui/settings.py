@@ -22,10 +22,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from .const import BMC_PWM, FAN_CMD_NOOP, RECORD_PERIOD, SETTINGS_FILE, TEMP_LOG_KEPT, TRUE_WORDS
+from .const import BMC_PWM, FALSE_WORDS, FAN_CMD_NOOP, RECORD_PERIOD, SETTINGS_FILE, TEMP_LOG_KEPT, TRUE_WORDS
 from .cron import CronError, parse
+from .hardware import stable_chip
 from .notify import forbidden_host
-from .storage import write_atomic
+from .storage import reason, write_atomic
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -72,7 +73,7 @@ _NUMBER = re.compile(r"-?[0-9]+(?:\.[0-9]+)?")
 _CHIP_PREFIX = "/sys/devices/"
 _INTERVAL = re.compile(r"\s*([0-9]{1,9})\s*(s|sec|secs|m|min|mins|h|hr|hrs)?\s*")
 _INTERVAL_FACTORS = {"": 1, "s": 1, "sec": 1, "secs": 1, "m": 60, "min": 60, "mins": 60, "h": 3600, "hr": 3600, "hrs": 3600}
-_FALSE = ("0", "false", "no", "off", "")
+_FALSE = (*FALSE_WORDS, "")
 
 # The power condition that hd-idle asks of a SAS drive (-p): STANDBY, from which it wakes up when it is read. Without one
 # hd-idle stops the drive, and behind most controllers Linux does not start it again: every access is an I/O error.
@@ -427,6 +428,8 @@ def from_dict(data: Any) -> Settings:
         # Two chips at one path: up to 0.14.3, a fan that moved to the old path of a missing one was
         # saved so. Supervisor._placed tells them apart by chip, so such a file is not refused.
         chip = item.get("chip")
+        if isinstance(chip, str):
+            chip = stable_chip(chip)  # 0.19.1 and older saved that of a USB fan controller with its number
         if any(p.path == path and (p.chip is None or chip in (None, p.chip)) for p in pwms):
             check.add(prefix + "path", "duplicate")
             continue
@@ -471,6 +474,8 @@ def from_dict(data: Any) -> Settings:
         elif low is not None and high is not None and low >= high:
             check.add(prefix + "temp_max", "range_order")
         chip = item.get("chip")
+        if isinstance(chip, str):
+            chip = stable_chip(chip)  # 0.19.1 and older saved that of a USB fan controller with its number
         if chip is not None and (not isinstance(chip, str) or not is_chip_path(chip)):
             check.add(prefix + "chip", "invalid_chip")
             chip = None
@@ -847,6 +852,8 @@ class SettingsStore:
         self.path = config_dir / SETTINGS_FILE
         self._env = dict(os.environ if env is None else env)
         self.error: SettingsError | None = None
+        # What could not be used: the file, the environment, or the one and then the other.
+        self.unusable: tuple[str, ...] = ()
 
     def load(self) -> tuple[Settings, str]:
         """Return the settings in force and where they come from.
@@ -856,7 +863,7 @@ class SettingsStore:
         environment is used, so a bad file never stops the fans from being
         controlled.
         """
-        self.error = None
+        self._usable()
         try:
             with self.path.open(encoding="utf-8") as handle:
                 data = json.load(handle)
@@ -865,10 +872,10 @@ class SettingsStore:
             pass
         except SettingsError as err:
             _LOGGER.error("Invalid values in %s, using the environment: %s", self.path, err)
-            self.error = err
+            self._refuse(SOURCE_FILE, err)
         except Exception as err:  # not UTF-8, nested too deep, a bug: the fans come first
-            _LOGGER.error("Cannot read %s, using the environment: %r", self.path, err)
-            self.error = SettingsError([{"field": "", "code": "unreadable_file", "params": {}}])
+            _LOGGER.error("Cannot read %s, using the environment: %s", self.path, reason(err))
+            self._refuse(SOURCE_FILE, SettingsError([{"field": "", "code": "unreadable_file", "params": {}}]))
         return self.from_env(), SOURCE_ENV
 
     def from_env(self) -> Settings:
@@ -877,18 +884,26 @@ class SettingsStore:
             return from_dict(env_document(self._env))
         except SettingsError as err:
             _LOGGER.error("Invalid environment variables, using the defaults: %s", err)
-            self.error = err
+            self._refuse(SOURCE_ENV, err)
         except Exception as err:  # a bug must not stop the start: the defaults control nothing
-            _LOGGER.error("Cannot read the environment variables, using the defaults: %r", err)
-            self.error = SettingsError([{"field": "", "code": "unreadable_env", "params": {}}])
+            _LOGGER.error("Cannot read the environment variables, using the defaults: %s", reason(err))
+            self._refuse(SOURCE_ENV, SettingsError([{"field": "", "code": "unreadable_env", "params": {}}]))
         return Settings()
+
+    def _refuse(self, source: str, err: SettingsError) -> None:
+        """Keep what is wrong with the file, or with the environment, for the page."""
+        self.error, self.unusable = err, (*self.unusable, source)
+
+    def _usable(self) -> None:
+        """Nothing is wrong, as far as is known."""
+        self.error, self.unusable = None, ()
 
     def save(self, settings: Settings) -> None:
         """Write the file in one step, so a crash never leaves half a file. Blocking."""
         write_atomic(self.path, json.dumps(settings.to_dict(), indent=2) + "\n")
-        self.error = None
+        self._usable()
 
     def reset(self) -> None:
         """Delete the file, so the environment is used again."""
         self.path.unlink(missing_ok=True)
-        self.error = None
+        self._usable()

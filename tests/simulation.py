@@ -92,7 +92,8 @@ DRIVES = {"sda": "ata-A1", "sdb": "ata-B2", "sdc": "ata-C3", "nvme0n1": "nvme-D4
 BY_ID = {kernel: f"/dev/disk/by-id/{name}" for kernel, name in DRIVES.items()}
 # The chips, by their place in /sys/devices, with their files at a boot. The outputs are in the modes that real ones are
 # found in: automatic (2, 5), manual (1), full speed without control (0), and one whose driver has no pwmN_enable. What
-# their drivers do with a value and with a mode is in DriverFile.
+# their drivers do with a value and with a mode is in DriverFile. The second is on USB, as a fan controller that one adds:
+# the kernel gives it another number each time that it comes (Host.move).
 CHIPS: dict[str, tuple[str, dict[str, str]]] = {
     "nct": (
         "platform/nct6775.656",
@@ -107,7 +108,7 @@ CHIPS: dict[str, tuple[str, dict[str, str]]] = {
         },
     ),
     "it87": (
-        "platform/it87.2624",
+        "pci0000:00/0000:00:14.0/usb1/1-9/1-9:1.0/0003:1B1C:0C10",
         {"name": "it8688", "pwm1": "60", "pwm1_enable": "2", "pwm2": "50", "pwm2_enable": "0", "pwm3": "110"},
     ),
     "core": ("platform/coretemp.0", {"name": "coretemp", "temp1_input": "45000", "temp2_input": "44000"}),
@@ -302,10 +303,9 @@ class Host:
         for kernel, name in DRIVES.items():
             (self.dev / kernel).touch()
             (self.dev / "disk" / "by-id" / name).symlink_to(f"../../{kernel}")
-        for name, (device, files) in CHIPS.items():
-            (self.sys / "devices" / device).mkdir(parents=True)
+        self._met = 0  # how many HID devices the kernel has met
+        for name, (_, files) in CHIPS.items():
             (self._aside / name).mkdir()
-            (self._aside / name / "device").symlink_to(self.sys / "devices" / device)
             for file, value in files.items():
                 (self._aside / name / file).write_text(f"{value}\n")
         self.boot(range(len(CHIPS)), 0.0)
@@ -336,7 +336,18 @@ class Host:
             aside = self.folder(name)
             self.chips[name].number, self.chips[name].since = number, self.clock.now
             if number is not None:
+                self._arrive(name, Path(aside, "device"))
                 os.rename(aside, self.folder(name))
+
+    def _arrive(self, name: str, link: Path) -> None:
+        """Make the device of a chip that comes to the host, and the link to it."""
+        device = self.sys / "devices" / CHIPS[name][0]
+        if "/usb1/" in CHIPS[name][0]:
+            self._met += 1
+            device = device.with_name(f"{device.name}.{self._met:04X}")
+        device.mkdir(parents=True, exist_ok=True)
+        link.unlink(missing_ok=True)
+        link.symlink_to(device)
 
     def reset(self, name: str) -> None:
         """The outputs of a chip as they were at the boot: what some drivers do when they are loaded again."""
@@ -1021,25 +1032,26 @@ class Rules:
 
         A null counts too, for NULL_HOLD_INTERVALS after a hot reading: a
         probe that failed, or a drive that has only just fallen asleep. Only
-        after two such readings in a row, since the code reads the newest
-        sample once per interval, and may have missed one.
+        after two such readings in a row, and from the first of them: the code
+        reads the newest sample once per interval, and may have missed the
+        other, as that between a hang of hddfancontrol and the null.
         """
         samples = [s for s in self.programs.samples if s.pid == self.sup.hddfancontrol.pid and s.at > since]
         begin = max((s.at for s in samples if s.at < self.now - reaction), default=None)
         if begin is None:
             return set()
-        hold = (fancontrol.NULL_HOLD_INTERVALS - 1) * settings.interval_s - 1
+        hold = fancontrol.NULL_HOLD_INTERVALS * settings.interval_s - 1
         cooler: set[str] = set()
-        before: dict[str, bool] = {}
-        held: dict[str, float] = {}  # when each drive was last read hot, for the second time at least
+        last: dict[str, float] = {}  # when each drive was last read, if it was hot
+        held: dict[str, float] = {}  # the same of the reading before that one, if both were
         for sample in samples:
             for kernel, temp in sample.drives.items():
                 if temp is None:
                     hot = held.get(kernel, 0.0) > max(self.host.clock.changed, sample.at - hold)
                 else:
                     hot = temp >= _limit(settings, kernel)
-                    held[kernel] = sample.at if hot and before.get(kernel) else 0.0
-                    before[kernel] = hot
+                    held[kernel] = last.get(kernel, 0.0) if hot else 0.0
+                    last[kernel] = sample.at if hot else 0.0
                 if sample.at >= begin and not hot:
                     cooler.add(kernel)
         return {BY_ID[kernel] for kernel in set(samples[-1].drives) - cooler}

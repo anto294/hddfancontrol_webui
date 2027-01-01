@@ -280,8 +280,15 @@ The chip of an NVMe drive's sensor is its controller (`…/0000:01:00.0/nvme/nvm
 whose number the kernel gives in the order in which the drives answer: with two drives,
 `nvme0` and `nvme1` can change places at a boot. So `Hardware.locate` also takes a
 controller with another number, on the same device and only when it is the only one
-there with that input; the chip recorded stays as it was. Every other chip is found by
-its whole path only. A chip on an I2C adapter or a USB device has a number of the
+there with that input; the chip recorded stays as it was.
+
+A fan controller on USB (Corsair Commander Pro, NZXT, Aquacomputer) is an HID device, whose
+path ends with a number that the kernel counts up for each one that it meets, keyboards
+too: `…/usb1/1-9/1-9:1.0/0003:1B1C:0C10.0005`. It is another one at many boots, and each
+time the device is plugged in or reset. So the chip is kept without it (`stable_chip`): the
+port, the vendor and the product say which one it is ([why](decisions.md#fan-control)).
+
+Every other chip is found by its whole path only. One on an I2C adapter has a number of the
 kernel in its path too (`i2c-1`): should it change, the sensor (or the fan) is reported
 missing until it is chosen again.
 
@@ -309,7 +316,9 @@ A slider per PWM output, for finding out which fan is which. Any output of the h
 be set, not only the configured ones. Manual control is never saved, and it ends by
 itself after `MANUAL_IDLE_TIMEOUT` (120 s) without a sign of the page: every open page
 asks for the status every few seconds, also from a background tab while manual control
-is on. A safety loop watches the drives meanwhile: once it has put the fans at full
+is on. A program that reads the status, Home Assistant for one, is no page and keeps nothing
+alive ([why](decisions.md#fan-control)); one that means to hold the fans asks as the page does,
+with `X-Requested-With: fetch` and the password. A safety loop watches the drives meanwhile: once it has put the fans at full
 speed, it writes 255 again at every check until manual control ends, so a fan whose
 write failed the first time does not stay slow next to a hot drive. With no drive chosen
 nothing is measured, so there is nothing to watch (`drive_danger`): a hot drive in the
@@ -348,7 +357,8 @@ lead to it (`_stop_daemons`, `release_fans`) after an error of a daemon, of a wa
 the PWM test. `LogBuffer` echoes to stdout from a
 thread of its own, through a queue of `ECHO_QUEUE` (1000) lines that drops what does
 not fit, so `add()` never waits on the event loop. What the modules log goes to stderr in
-the same way (`LogHandler`, `echo.py`), with its tracebacks put together in that thread.
+the same way (`LogHandler`, `echo.py`), with its tracebacks put together in that thread, and
+as a line without its traceback to the log of the page ([why](decisions.md#page)).
 
 The settings themselves are capped: drive temperatures up to 80 °C, the limits of one
 SATA/SAS drive up to 70 °C.
@@ -362,9 +372,9 @@ lasts a few seconds. The fan chips do what the drivers of Linux do with a value 
 mode: one is an nct6775, the other an it87 of the older ones, which ignores a value in
 automatic mode and keeps 7 bits of the others (`DriverFile`). Random events follow one
 another: drives that warm up, fall asleep, are not read, go and come back, or stay without an
-answer (with `LEAVE_OUT_DEAD_DRIVES` in half of the lives), chips that go,
-come back and change hwmon number, outputs that refuse a value or a mode or that another
-program takes back, hddfancontrol that ends or hangs with a drive (half of the times in the
+answer (with `LEAVE_OUT_DEAD_DRIVES` in half of the lives), chips that go, come back and change
+hwmon number (one is on USB, where the kernel gives it another number of its own too), outputs
+that refuse a value or a mode or that another program takes back, hddfancontrol that ends or hangs with a drive (half of the times in the
 kernel, where not even SIGKILL ends it before the drive answers), a clock set to another time,
 a host that sleeps for hours, a `/config` that is full or whose disk does not answer (with the
 temperature log there in half of the lives, and in memory in the others), a
