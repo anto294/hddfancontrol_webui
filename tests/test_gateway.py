@@ -262,7 +262,7 @@ async def test_a_trusted_proxy_says_who_the_client_is(make_gateway: GatewayMaker
         assert await _logins(gw, f"10.6.6.{n}, 192.168.1.7") == 401
     assert await _logins(gw, "10.6.6.99, 192.168.1.7", GOOD["password"]) == 429
     assert await _logins(gw, "192.168.1.8", GOOD["password"]) == 200
-    assert sum(line == "Wrong login for 'anto' (from 192.168.1.7)" for line in gw.lines) == 10
+    assert sum(line == "Wrong login for 'anto' (HFC-701) (from 192.168.1.7)" for line in gw.lines) == 10
     assert gw.lines[-1] == "Login of anto (from 192.168.1.8)"
     assert (await gw.client.get("/api/status", headers={"X-Forwarded-For": "192.168.1.8"})).status == 200
     assert gw.seen[-1]["headers"][HEADER_CLIENT] == "192.168.1.8"
@@ -299,7 +299,7 @@ async def test_nobody_else_says_who_the_client_is(make_gateway: GatewayMaker, pr
     for n in range(10):
         assert await _logins(gw, f"192.168.1.{n}") == 401
     assert await _logins(gw, "192.168.1.99", GOOD["password"]) == 429
-    assert set(gw.lines) == {"Wrong login for 'anto' (from 127.0.0.1)"}
+    assert set(gw.lines) == {"Wrong login for 'anto' (HFC-701) (from 127.0.0.1)"}
 
 
 async def test_webui_allow_holds_behind_a_trusted_proxy(make_gateway: GatewayMaker) -> None:
@@ -308,7 +308,7 @@ async def test_webui_allow_holds_behind_a_trusted_proxy(make_gateway: GatewayMak
     for path in ("/login", "/login", "/healthz", "/static/style.css"):
         refused = await gw.client.get(path, headers={"X-Forwarded-For": "192.168.1.5, 203.0.113.9"})
         assert refused.status == 403 and await refused.text() == "Forbidden"
-    assert gw.lines == ["Refused 203.0.113.9, through the proxy 127.0.0.1: not in WEBUI_ALLOW"]
+    assert gw.lines == ["Refused 203.0.113.9, through the proxy 127.0.0.1: not in WEBUI_ALLOW (HFC-722)"]
     assert (await gw.client.get("/login", headers={"X-Forwarded-For": "192.168.1.5"})).status == 200
 
 
@@ -322,7 +322,7 @@ async def test_a_proxy_that_does_not_name_its_clients_is_in_the_log(make_gateway
         assert (await gw.client.get("/login", headers=headers)).status == 200
     assert gw.lines == [
         "WARNING: the proxy 127.0.0.1 does not say whose requests it passes on: they count as its own. "
-        "Let it write the address of the browser in X-Forwarded-For"
+        "Let it write the address of the browser in X-Forwarded-For (HFC-727)"
     ]
 
 
@@ -632,9 +632,9 @@ async def test_a_page_that_is_not_ours_changes_nothing(make_gateway: GatewayMake
     refused = [line for line in gw.lines if line.startswith("Refused")]
     assert refused[0] == (
         "Refused a change: the page is 'http://evil.example', the request came to 'nas.lan:28462' "
-        "(if a reverse proxy is in between, let it pass the Host of the browser, or set WEBUI_HOSTS=evil.example)"
+        "(HFC-721). If a reverse proxy is in between, let it pass the Host of the browser, or set WEBUI_HOSTS=evil.example"
     )
-    assert refused[-1].endswith("let it pass the Host of the browser)")  # no name to set
+    assert refused[-1].endswith("let it pass the Host of the browser")  # no name to set
     # A page without an address of its own, as long as a header may be, leaves a line of the usual length.
     await gw.client.post("/api/login", json=GOOD, headers={**FETCH, "Origin": "https://" + "x" * 7000 + ".example"})
     assert len(gw.lines[-1]) < 400
@@ -1378,7 +1378,8 @@ async def test_dot_segments_never_pass_as_public(make_gateway: GatewayMaker) -> 
     for path in ("/static/i18n/%2e%2e/app.js", "/static/i18n/..%2fapp.js", "/static/i18n/%2e/../app.js", "/static/%2E/app.js"):
         response = await gw.client.get(yarl.URL(path, encoded=True))
         assert response.status == 404, path
-    assert (await gw.client.get("/static/i18n/en.json")).status == 200  # the public files still are
+    for path in ("/static/i18n/en.json", "/static/codes.json"):  # the login page has texts and codes of its own
+        assert (await gw.client.get(path)).status == 200, path
 
 
 def test_login_limiter_refuses_an_address_and_only_slows_its_64() -> None:
@@ -1598,7 +1599,8 @@ async def test_other_host_names_are_refused(make_gateway: GatewayMaker) -> None:
         refused = await gw.client.get("/login", headers={"Host": "rebind.attacker.example:8080"})
         assert refused.status == 403 and await refused.text() == "Forbidden"
     assert [line for line in gw.lines if "rebind.attacker.example" in line] == [
-        "Refused the host name 'rebind.attacker.example': not a name of the LAN (if it is yours, set WEBUI_HOSTS=rebind.attacker.example)"
+        "Refused the host name 'rebind.attacker.example': not a name of the LAN. "
+        "If it is yours, set WEBUI_HOSTS=rebind.attacker.example (HFC-726)"
     ]
     assert (await gw.client.get("/api/login", headers={"Host": "nas.example.org"})).status == 403
     assert (await gw.client.get("/healthz", headers={"Host": "rebind.attacker.example"})).status != 403
@@ -1606,7 +1608,7 @@ async def test_other_host_names_are_refused(make_gateway: GatewayMaker) -> None:
         for _ in range(2):
             assert (await gw.client.get("/login", headers={"Host": bad})).status == 400, bad
     assert [line for line in gw.lines if "not a valid host name" in line] == [
-        f"Refused a request for {bad!r}: not a valid host name" for bad in ("a b", "[zz::1]", "x" * 100, "user@host")
+        f"Refused a request for {bad!r}: not a valid host name (HFC-726)" for bad in ("a b", "[zz::1]", "x" * 100, "user@host")
     ]
 
 
@@ -1746,8 +1748,8 @@ async def test_a_port_that_cannot_be_opened_is_one_line(tmp_path: Path) -> None:
     with socket.create_server(("127.0.0.1", 0)) as taken:
         port = taken.getsockname()[1]
         for host, why in (
-            ("127.0.0.1", "Address already in use (another program has it: set WEBUI_PORT to a free one)"),
-            ("192.0.2.1", "Cannot assign requested address (look at WEBUI_HOST and WEBUI_PORT)"),
+            ("127.0.0.1", "Address already in use. Another program has it: set WEBUI_PORT to a free one (HFC-728)"),
+            ("192.0.2.1", "Cannot assign requested address. Look at WEBUI_HOST and WEBUI_PORT (HFC-728)"),
         ):
             lines: list[str] = []
             app, *where, context = gateway_module.build({**env, "WEBUI_HOST": host, "WEBUI_PORT": str(port)}, lines.append)
@@ -1756,7 +1758,7 @@ async def test_a_port_that_cannot_be_opened_is_one_line(tmp_path: Path) -> None:
             assert str(error.value) == f"cannot listen on {host} port {port}: {why}"
             assert not any("listening" in line for line in lines)
     missing = OSError(-2, "Name or service not known (while attempting to bind on address ('nas', 80))")
-    told = "cannot listen on nas port 80: Name or service not known (look at WEBUI_HOST and WEBUI_PORT)"
+    told = "cannot listen on nas port 80: Name or service not known. Look at WEBUI_HOST and WEBUI_PORT (HFC-728)"
     assert str(gateway_module.CannotListen("nas", 80, missing)) == told
 
 
@@ -1877,8 +1879,8 @@ async def test_serve_lets_in_a_trusted_proxy_for_its_clients(
     await asyncio.wait_for(task, 10)
     assert "Login of anto (from 192.168.1.7)" in lines
     assert [line for line in lines if line.startswith("Refused")] == [
-        "Refused 127.0.0.1: not in WEBUI_ALLOW",
-        "Refused 203.0.113.9, through the proxy 127.0.0.1: not in WEBUI_ALLOW",
+        "Refused 127.0.0.1: not in WEBUI_ALLOW (HFC-722)",
+        "Refused 203.0.113.9, through the proxy 127.0.0.1: not in WEBUI_ALLOW (HFC-722)",
     ]
     written = [record.getMessage() for record in caplog.records if record.name == "aiohttp.access"]
     assert [line.split(" ", 1)[0] for line in written] == ["192.168.1.7", "192.168.1.7", "127.0.0.1", "203.0.113.9"]
@@ -1918,7 +1920,7 @@ async def test_requests_that_are_no_http_leave_one_line(
         assert b" 400 " in text.split(b"\r\n")[0]
         assert b"Server: hddfancontrol-webui\r\n" in text and b"aiohttp/" not in text
     assert "listening on port" in lines[before]
-    assert lines[before + 1 :] == ["Refused a request of 127.0.0.1: it is no valid HTTP (BadStatusLine)"]
+    assert lines[before + 1 :] == ["Refused a request of 127.0.0.1: it is no valid HTTP, BadStatusLine (HFC-725)"]
     assert not [record for record in caplog.records if record.name == "aiohttp.server"]
     logging.getLogger("aiohttp.server").error("Error handling request from %s", "x", exc_info=ValueError("a bug of ours"))
     assert [record.name for record in caplog.records if record.name == "aiohttp.server"] == ["aiohttp.server"]

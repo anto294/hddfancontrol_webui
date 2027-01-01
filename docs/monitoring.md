@@ -451,8 +451,10 @@ button in the "No PWM output" banner):
   (only the DMI fields named in `_REPORT_DMI`, never a `*_serial` or `product_uuid`),
   the kernel, every hwmon chip with its `pwm`, `fan` and `temp` files, the usual sensor
   modules, the drives (name, bus, model) and whether `/dev/ipmi0` is there.
-- `GET /api/support` puts before them the chips of the last sensor scan
-  (`== sensors-detect`: every Super I/O chip with its address and the driver that
+- `GET /api/support` puts before them the codes of what is wrong at that moment
+  (`== problems now`, `_codes_now`: the checks of the start, the alerts and what the
+  banners say, each explained in [errors.md](errors.md)) and the chips of the last sensor
+  scan (`== sensors-detect`: every Super I/O chip with its address and the driver that
   sensors-detect or `_NEWER_CHIPS` names, the unknown ones by their ID, or why there are
   none), which the shell block of the form does not have. They come first because a long
   link is cut from the end of the host part. It adds the system (Docker image or bare

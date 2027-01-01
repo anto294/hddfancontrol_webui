@@ -2015,7 +2015,7 @@ def test_a_host_that_slept_is_no_failure(monkeypatch: pytest.MonkeyPatch, fake_s
     # Again, and hddfancontrol says nothing more.
     clock["wall"] += leap
     assert later(100) == ("255", False) and later(30) == ("255", True)
-    assert lines == ["WARNING: no recent drive temperature, fans at full speed"]
+    assert lines == ["WARNING: no recent drive temperature, fans at full speed (HFC-207)"]
     # A sample that is old already when it comes ends nothing: it was written before the clock was set once more.
     measured()
     clock["wall"] += leap

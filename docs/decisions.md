@@ -1581,6 +1581,24 @@ and log lines cannot inject HTML. See [web-ui.md](web-ui.md). (2026-11-16)
 **Rates are computed by the page from counters.** Why: the server keeps no state per
 client, and the network delay does not skew the rates. (0.10.0, 2026-11-18)
 
+**Every problem has a code, and a page explains each.** (`codes.py`, `static/codes.json`,
+[errors.md](errors.md).) Why: the same problem was told in eleven languages in the page and in
+English in the log, and who asked for help had to describe it. Now `HFC-201` is in the banner, the
+notification, the log and the answer of the API, can be searched for, and leads to what has
+happened and what to do; a support request begins with the codes of that moment. The number of a
+text is kept by its key, in one file that the page and the server read, so the translations know
+nothing of it; a line of the log that is about no text of the page has its code written in it,
+where a search for the number finds the code that wrote it. Two texts about one problem, as a
+banner and its alert, have one code, and so have the values of the settings that are wrong in the
+same way: a code stands for what there is to do, not for a line of the program. Three digits, the
+first for the area, and none of those that HTTP uses (404, 500). A number is never given to
+another problem, since the page explains also an older release. `tests/test_codes.py` fails when a
+problem has no code, or a code has no explanation. Rejected: the code inside each translated text,
+eleven times the same number; the explanations in the page, in eleven languages, since each text
+already says in a sentence what to do, and the rest is better read where it can be corrected
+without a release. A refusal before the login, a bare `403`, stays bare: a code would tell a
+stranger what answers there. (2027-01-01)
+
 **Every text can be read on every background of its theme.** At 4.5 to 1 at least, level AA
 of WCAG 2. In the light theme the links, the badges and the text of the warnings had 3.5 to
 4.4: orange on cream, the one text that must be read, was the hardest to read, more so

@@ -111,7 +111,7 @@ function el(tag, attrs = {}, ...children) {
   for (const [key, value] of Object.entries(attrs)) {
     if (value === undefined || value === null || value === false) continue;
     if (key === "class") node.className = value;
-    else if (key === "text") node.textContent = value;
+    else if (key === "text") say(node, value);
     else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
     else if (value === true) node.setAttribute(key, "");
     else node.setAttribute(key, String(value));
@@ -147,7 +147,7 @@ function putNodes(box, nodes) {
 function setText(node, text) {
   if (pageWrote.texts.get(node) === text) return;
   pageWrote.texts.set(node, text);
-  if (node.textContent !== text) node.textContent = text;
+  if (node.textContent !== text) say(node, text);
 }
 
 function row(...cells) {

@@ -165,7 +165,9 @@ async def send(url: str, fmt: str, message: str, urgent: bool) -> None:
     timeout = aiohttp.ClientTimeout(total=3 * NOTIFY_TIMEOUT, connect=NOTIFY_TIMEOUT, sock_read=NOTIFY_TIMEOUT)
     where = _where(url)
     if forbidden_host(urlsplit(url).hostname or ""):
-        _LOGGER.warning("Not sending the notification to %s: a forbidden address (the NAS itself, or link-local)", where)
+        _LOGGER.warning(
+            "Not sending the notification to %s: a forbidden address, the NAS itself or link-local (HFC-804)", where
+        )
         raise NotifyError("forbidden address", NOTIFY_FORBIDDEN)
     try:
         connector = aiohttp.TCPConnector(resolver=_GuardedResolver(), use_dns_cache=False)
@@ -186,20 +188,24 @@ async def send(url: str, fmt: str, message: str, urgent: bool) -> None:
                 request = session.post(url, json=body, allow_redirects=False)
             async with request as response:
                 if response.status >= 300:
-                    _LOGGER.warning("The notification server %s answered HTTP %d", where, response.status)
+                    _LOGGER.warning("The notification server %s answered HTTP %d (HFC-801)", where, response.status)
                     raise NotifyError(f"HTTP {response.status}", again=response.status in _LATER)
     except aiohttp.ConnectionTimeoutError as err:
-        _LOGGER.warning("Cannot connect to the notification server %s in %g s", where, NOTIFY_TIMEOUT)
+        _LOGGER.warning("Cannot connect to the notification server %s in %g s (HFC-801)", where, NOTIFY_TIMEOUT)
         raise NotifyError("cannot connect", again=True) from err
     except TimeoutError as err:
-        _LOGGER.warning("The notification server %s took the message, and did not answer in %g s", where, NOTIFY_TIMEOUT)
+        _LOGGER.warning(
+            "The notification server %s took the message, and did not answer in %g s (HFC-801)", where, NOTIFY_TIMEOUT
+        )
         raise NotifyError("no answer, it may have arrived all the same") from err
     except aiohttp.ClientError as err:
         if _forbidden_cause(err):
-            _LOGGER.warning("Not sending the notification to %s: it resolves to a forbidden address", where)
+            _LOGGER.warning("Not sending the notification to %s: it resolves to a forbidden address (HFC-804)", where)
             raise NotifyError("forbidden address", NOTIFY_FORBIDDEN) from err
         # The detail (TLS, DNS, refused) only here; the web UI's log and the page get a short reason.
-        _LOGGER.warning("Cannot send the notification to %s: %s", where, type(err).__name__ + ": " + _without_query(str(err)))
+        _LOGGER.warning(
+            "Cannot send the notification to %s (HFC-801): %s", where, type(err).__name__ + ": " + _without_query(str(err))
+        )
         if isinstance(err, aiohttp.ClientConnectorCertificateError):
             # As a server of the LAN with a certificate that it made for itself: the address alone would look wrong.
             raise NotifyError("cannot connect, the certificate of the server is not trusted", again=True) from err

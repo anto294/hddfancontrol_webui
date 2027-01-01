@@ -85,7 +85,7 @@ class Bays:
         except FileNotFoundError:
             return
         except Exception as err:  # unreadable, not UTF-8, nested too deep: never a failed start
-            _LOGGER.error("Cannot read %s, starting without a bay map: %s", self.path, reason(err))
+            _LOGGER.error("Cannot read %s, starting without a bay map (HFC-604): %s", self.path, reason(err))
             self._unread = True
 
     def get(self) -> dict[str, Any]:
@@ -98,7 +98,7 @@ class Bays:
         checked = check_bays(data)
         with self._lock:
             if self._unread:  # whoever made this map saw none
-                _LOGGER.warning("%s could not be read: it is kept as %s", self.path, set_aside(self.path))
+                _LOGGER.warning("%s could not be read (HFC-604): it is kept as %s", self.path, set_aside(self.path))
                 self._unread = False
             write_atomic(self.path, json.dumps(checked, indent=2) + "\n")
             self._map = checked

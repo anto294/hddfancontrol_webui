@@ -1961,7 +1961,7 @@ async def test_a_drive_that_is_gone_is_not_measured(
     await wait_for(lambda: fans.active)
     assert not fans._drive_lost
     lines = [entry["text"] for entry in supervisor.logs.since(0)]
-    assert f"WARNING: these drives are gone, they are not measured: {other}" in lines
+    assert f"WARNING: these drives are gone, they are not measured (HFC-302): {other}" in lines
     assert any(line.startswith("These drives came back") and DRIVE in line for line in lines)
     # None is left.
     await supervisor.apply(replace(supervisor.settings, drives=(DRIVE,)))
@@ -2122,7 +2122,7 @@ async def test_a_drive_that_does_not_answer_is_left_out(muted: Mute, monkeypatch
     assert supervisor.settings.drives == (DRIVE, SECOND)  # they keep it
     status = supervisor.status()
     assert status["missing_drives"] == [DRIVE] and status["leave_out"] and status["mode"] == "running"
-    assert f"WARNING: these drives do not answer any more, they are not measured: {DRIVE}" in muted.lines()
+    assert f"WARNING: these drives do not answer any more, they are not measured (HFC-303): {DRIVE}" in muted.lines()
     await wait_for(
         lambda: any(call.startswith("-v INFO daemon --drives /dev/nvme0n1 ") for call in read(muted.calls).split("\n"))
     )
@@ -2780,7 +2780,10 @@ time.sleep(60)
         await wait_for(lambda: f"--hwmons {back}:40:80" in read(calls))
         assert supervisor.missing_hwmons == []
         told = [line["text"] for line in supervisor.logs.since(0) if "extra sensors" in line["text"]]
-        assert told[0] == f"WARNING: these extra sensors are gone or give no temperature, they are not measured: {SENSOR}"
+        assert (
+            told[0]
+            == f"WARNING: these extra sensors are gone or give no temperature, they are not measured (HFC-306): {SENSOR}"
+        )
         assert told[-1] == f"These extra sensors are back, they are measured again: {back}"
     finally:
         await supervisor.stop()
@@ -3159,7 +3162,7 @@ async def test_recheck_says_which_fans_came_back_and_which_are_gone(
     assert await supervisor.recheck_fans()
     assert supervisor.missing_pwms == [PWM1, pwm_b]
     assert not any("came back" in text for text in lines())
-    assert any(text.endswith("is gone, they are not controlled: " + PWM1) for text in lines())
+    assert any(text.endswith("is gone, they are not controlled (HFC-201): " + PWM1) for text in lines())
 
     (tmp_path / "gone_a").rename(fake_sys / "class/hwmon/hwmon3")
     assert await supervisor.recheck_fans()
@@ -3512,8 +3515,16 @@ async def test_a_pwm_test_cancelled_as_an_output_ends(setup: tuple[Supervisor, P
 @pytest.mark.parametrize(
     ("err", "error", "line"),
     [
-        (RuntimeError("can't start new thread"), 'RuntimeError("can\'t start new thread")', "ERROR: the test of {} failed: "),
-        (OSError(22, "Invalid argument"), "[Errno 22] Invalid argument", "Cannot put {} in manual mode: "),  # its chip refuses
+        (
+            RuntimeError("can't start new thread"),
+            'RuntimeError("can\'t start new thread")',
+            "ERROR: the test of {} failed (HFC-228): ",
+        ),
+        (
+            OSError(22, "Invalid argument"),
+            "[Errno 22] Invalid argument",
+            "Cannot put {} in manual mode (HFC-228): ",
+        ),  # its chip refuses
     ],
 )
 async def test_a_pwm_test_goes_on_after_an_output_that_fails(

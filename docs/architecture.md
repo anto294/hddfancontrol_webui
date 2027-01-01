@@ -53,6 +53,7 @@ and every value that reaches a command line has been checked by `settings.from_d
 | `answers.py` | Asks each drive alone whether hddfancontrol can measure it, to leave out a dead one (`LEAVE_OUT_DEAD_DRIVES`) |
 | `hardware.py` | Reads `/dev/disk/by-id` (the drives alone: no array, volume or optical drive), `/sys/class/hwmon`, `/sys/class/block`, `/proc`; never sends a command to a drive (nor reads a `drivetemp` temperature, which does); the host report of the hardware support request |
 | `settings.py` | The settings and their only validation |
+| `codes.py` | The code of each problem (`HFC-201`), for the alerts, the log and the answers of the API; [errors.md](errors.md) explains them |
 | `monitor.py`, `history.py` | Records temperatures and fan speeds, reads SMART, raises alerts |
 | `alerts.py`, `notify.py` | Alert states, notes, quiet hours, sending to ntfy, Gotify or JSON |
 | `smart.py`, `drivedb.py` | SMART data and self-tests; brand and recording type of a model |

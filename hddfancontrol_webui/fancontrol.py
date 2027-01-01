@@ -380,7 +380,9 @@ class PwmWriter:
             # Root writes these back: only PWM outputs, and numbers a sysfs file of a fan takes.
             kept = {path: state for path, state in outputs.items() if is_pwm_path(path) and all(map(_sysfs_number, state))}
             if dropped := sorted(set(outputs) - set(kept)):
-                _LOGGER.error("Ignoring entries of %s that are no PWM output or no number: %r", self._state_file, dropped)
+                _LOGGER.error(
+                    "Ignoring entries of %s that are no PWM output or no number (HFC-213): %r", self._state_file, dropped
+                )
             # Only compared with the chips of the host. A file of 0.16.0 or older has none: found by path, as it did.
             chips = data.get("chips", {})
             self._chips = {path: stable_chip(str(chips[path])) for path in kept if chips.get(path) is not None}
@@ -388,10 +390,12 @@ class PwmWriter:
         except FileNotFoundError:
             return {}
         except Exception as err:  # broken or nested too deep: the outputs are taken as they are now
-            _LOGGER.error("Cannot read %s, ignoring it: %s", self._state_file, reason(err))
+            _LOGGER.error("Cannot read %s, ignoring it (HFC-213): %s", self._state_file, reason(err))
             return {}
         if outputs:
-            _LOGGER.warning("The last run did not give the fans back: using the state it saved for %s", ", ".join(outputs))
+            _LOGGER.warning(
+                "The last run did not give the fans back (HFC-212): using the state it saved for %s", ", ".join(outputs)
+            )
         return outputs
 
     def _store_state(self) -> None:
@@ -406,7 +410,7 @@ class PwmWriter:
         try:
             self._disk.call(partial(write_atomic, self._state_file, json.dumps(document)))
         except Exception as err:  # what the disk was given and did not take in time, it may still write later
-            _LOGGER.error("Cannot save the state of the fans in %s: %s", self._state_file, err)
+            _LOGGER.error("Cannot save the state of the fans in %s (HFC-103): %s", self._state_file, err)
 
     def _file(self, path: str) -> Path:
         """Map a real /sys path into the tree."""
@@ -702,13 +706,15 @@ class PwmWriter:
         level = logging.DEBUG if again else logging.ERROR
         enable, value = state
         if not is_pwm_path(path):
-            _LOGGER.error("Not restoring %s: it is no PWM output", path)
+            _LOGGER.error("Not restoring %s: it is no PWM output (HFC-211)", path)
             self._original.pop(path, None)
             return None
         where = self._where(path)
         if where is None:
             self._owed.add(path)
-            _LOGGER.log(level, "Cannot restore %s: its chip is not on the host now (%s)", path, self._chips.get(path))
+            _LOGGER.log(
+                level, "Cannot restore %s: its chip is not on the host now (%s) (HFC-211)", path, self._chips.get(path)
+            )
             return None
         try:
             if enable is not None and enable != str(ENABLE_MANUAL):
@@ -722,10 +728,10 @@ class PwmWriter:
                 self._put(where, PWM_MAX, last=True)
             except OSError:
                 self._owed.add(path)
-                _LOGGER.log(level, "Cannot restore %s, left as it is: %s", where, err)
+                _LOGGER.log(level, "Cannot restore %s, left as it is (HFC-211): %s", where, err)
             else:
                 self._owed.discard(path)
-                _LOGGER.error("Cannot restore %s, left at full speed: %s", where, err)
+                _LOGGER.error("Cannot restore %s, left at full speed (HFC-211): %s", where, err)
             return None
         self._owed.discard(path)
         self._original.pop(path, None)
@@ -937,7 +943,7 @@ class FanController:
                 try:
                     self.writer.restore()
                 except OSError as err:
-                    self._log(f"Cannot restore the fans: {err}")
+                    self._log(f"Cannot restore the fans (HFC-211): {err}")
         self.safety = False
         self.safety_reason = None
         self.error = None
@@ -952,7 +958,7 @@ class FanController:
         self._unwritable[path] = _WriteFailure(text, before.first if before else now, now)
         if before is not None and before.error == text:
             return None
-        return f"ERROR: cannot write {path}, trying again at every step: {text}"
+        return f"ERROR: cannot write {path}, trying again at every step (HFC-202): {text}"
 
     def _write_worked(self, path: str) -> None:
         """Note a write that worked, and say so after a failed one."""
@@ -973,7 +979,7 @@ class FanController:
                 self._taken_back.add(pwm.path)
                 self._log(
                     f"WARNING: {pwm.path} was not in manual mode any more: its chip, or another program that drives "
-                    "the fans, had taken it back. The web UI takes it again, every time this happens"
+                    "the fans, had taken it back. The web UI takes it again, every time this happens (HFC-205)"
                 )
 
     def _full_speed(self, paths: list[str]) -> None:
@@ -1011,8 +1017,8 @@ class FanController:
         self._full_speed(paths)
         logged, self.error = self.error, text
         if text != logged:
-            self._log(f"ERROR: fan control failed, every fan goes to full speed: {text}")
-            _LOGGER.error("Fan control failed", exc_info=err, extra=TOLD)
+            self._log(f"ERROR: fan control failed, every fan goes to full speed (HFC-208): {text}")
+            _LOGGER.error("Fan control failed (HFC-208)", exc_info=err, extra=TOLD)
 
     def _stale(self, latest: dict[str, Any] | None, stale_after: float) -> bool:
         """Whether the newest sample is too old to trust, or there is none: by its own time, and by when it was first seen here.
@@ -1110,14 +1116,16 @@ class FanController:
             self._log("Own limits: " + "; ".join(own))
         unranged = [h.path for h in settings.hwmons if h.temp_min is None or h.temp_max is None]
         if unranged:
-            self._log(f"WARNING: fan control uses only the sensors with a range; without one: {', '.join(unranged)}")
+            self._log(f"WARNING: fan control uses only the sensors with a range (HFC-307); without one: {', '.join(unranged)}")
         if self._sensor_lost:
-            self._log("WARNING: an extra sensor with a temperature range is missing: fans at full speed until it is back")
+            self._log(
+                "WARNING: an extra sensor with a temperature range is missing: fans at full speed until it is back (HFC-306)"
+            )
         if self._drive_lost:
-            self._log("WARNING: a drive that the fans follow is missing: fans at full speed until it is back")
+            self._log("WARNING: a drive that the fans follow is missing: fans at full speed until it is back (HFC-302)")
         if self._unguided:
             self._log(
-                "WARNING: every drive that these fans follow was left out: at full speed until one is back: "
+                "WARNING: every drive that these fans follow was left out: at full speed until one is back (HFC-303): "
                 + ", ".join(sorted(self._unguided))
             )
         while True:
@@ -1154,7 +1162,7 @@ class FanController:
                 self._write(pwm, 1.0)
             if failsafe and not self.auto.failsafe:
                 why = "hddfancontrol stopped" if lost else "no recent drive temperature"
-                self._log(f"WARNING: {why}, fans at full speed")
+                self._log(f"WARNING: {why}, fans at full speed (HFC-207)")
             self.auto.failsafe = failsafe
             self.auto.hottest = None
             self.auto.speed = 1.0
@@ -1287,9 +1295,9 @@ class FanController:
                 self._full_speed(list(self.writer.values) + [p.path for p in settings.pwms])
         if began:
             if reason == SAFETY_HOT:
-                self._log(f"WARNING: a drive is at {hottest:g} °C, every fan goes to full speed")
+                self._log(f"WARNING: a drive is at {hottest:g} °C, every fan goes to full speed (HFC-206)")
             else:
-                self._log("WARNING: no recent drive temperature, every fan goes to full speed")
+                self._log("WARNING: no recent drive temperature, every fan goes to full speed (HFC-207)")
 
     def status(self) -> dict[str, Any]:
         """Return the state as JSON-ready data."""

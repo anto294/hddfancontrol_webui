@@ -38,7 +38,7 @@ async function saveCredentials(event) {
   const result = $("auth-result");
   result.className = "small error";
   if (form.password.value !== form.confirm.value) {
-    result.textContent = t("error.password_mismatch");
+    say(result, t("error.password_mismatch"));
     return;
   }
   try {
@@ -48,7 +48,7 @@ async function saveCredentials(event) {
     result.textContent = t("security.saved");
     result.className = "small ok";
   } catch (error) {
-    result.textContent = errorText(error);
+    say(result, errorText(error));
   }
   loadAuth();
   pollStatus();
@@ -65,7 +65,7 @@ function drawTwoFactor(second) {
   const card = $("two-factor");
   card.dataset.on = second.enabled ? "yes" : "";
   const state = second.since ? "two_factor.state_on" : second.enabled ? "two_factor.state_broken" : "two_factor.state_off";
-  $("two-factor-state").textContent = t(state, { date: second.since ? fmtDay(second.since) : "", count: second.recovery });
+  say($("two-factor-state"), t(state, { date: second.since ? fmtDay(second.since) : "", count: second.recovery }));
   $("two-factor-do").textContent = t(second.enabled ? "two_factor.renew" : "two_factor.turn_on");
   $("two-factor-form").hidden = !$("recovery").hidden; // while there are codes to be saved
   $("two-factor-confirm").hidden = true;
@@ -101,7 +101,7 @@ async function changeLogin(result, change) {
   try {
     await change();
   } catch (error) {
-    result.textContent = errorText(error);
+    say(result, errorText(error));
     result.className = "small error";
   }
 }
@@ -232,10 +232,14 @@ function formatLog(line) {
   return `${time} [${line.source}] ${line.text}\n`;
 }
 
-function renderLogs() {
+// Whether the choice above the log asks for a line: all of them, those of a source, or those about a problem, with a code.
+function inLog(line) {
   const source = $("log-source").value;
-  const lines = state.logLines.filter((line) => !source || line.source === source);
-  $("log").textContent = lines.map(formatLog).join("");
+  return !source || (source === "problems" ? /HFC-\d{3}/.test(line.text) : line.source === source);
+}
+
+function renderLogs() {
+  $("log").textContent = state.logLines.filter(inLog).map(formatLog).join("");
   $("log").scrollTop = $("log").scrollHeight;
 }
 
@@ -266,7 +270,6 @@ async function readLogs() {
   }
   const log = $("log");
   const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
-  const source = $("log-source").value;
-  log.append(data.lines.filter((line) => !source || line.source === source).map(formatLog).join(""));
+  log.append(data.lines.filter(inLog).map(formatLog).join(""));
   if (atBottom) log.scrollTop = log.scrollHeight;
 }

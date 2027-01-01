@@ -509,7 +509,7 @@ async function saveWizard(result) {
     takeSettings(await api("PUT", "/api/settings", { ...doc, revision: state.settingsRevision }));
   } catch (error) {
     const problems = error.data && error.data.problems ? error.data.problems.map((p) => `${problemPlace(p.field, doc)}: ${t(`error.${p.code}`, p.params || {})}`) : [];
-    result.textContent = [errorText(error), ...problems].join(" ");
+    say(result, [errorText(error), ...problems].join(" "));
     return;
   }
   closeWizard();

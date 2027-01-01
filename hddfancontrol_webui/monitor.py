@@ -391,9 +391,9 @@ class Monitor:
         text = f"{type(err).__name__}: {err}"
         if self._errors.get(job) != text:
             self._errors[job] = text
-            _LOGGER.error("Failed: %s", job, exc_info=err, extra=TOLD)
+            _LOGGER.error("Failed: %s (HFC-904)", job, exc_info=err, extra=TOLD)
             if self._log is not None:
-                self._log(f"ERROR: {job} failed, trying again: {text}")
+                self._log(f"ERROR: {job} failed, trying again (HFC-904): {text}")
 
     def _worked(self, job: str) -> None:
         """A job worked: say so if it had failed."""
@@ -455,7 +455,9 @@ class Monitor:
         self._save_runs(dict(self._runs_unsaved))  # the disk may have room again
         if not self._settings_ok():
             if not self._tidy_held and self._log is not None:
-                self._log("WARNING: the settings cannot be used: old samples and SMART data are kept until they are fixed")
+                self._log(
+                    "WARNING: the settings cannot be used: old samples and SMART data are kept until they are fixed (HFC-603)"
+                )
             self._tidy_held = True
             return
         self._tidy_held = False
@@ -1017,7 +1019,7 @@ class Monitor:
             await self.refresh_smart()
         except Exception as err:  # reported, never raised: the page sees the reading over
             if self._log is not None:
-                self._log(f"ERROR: cannot read the SMART data: {err!r}")
+                self._log(f"ERROR: cannot read the SMART data (HFC-411): {err!r}")
 
     async def refresh_smart(self) -> dict[str, dict[str, Any]]:
         """Read the monitored drives now. A sleeping drive keeps its previous data, marked as asleep."""
@@ -1212,7 +1214,7 @@ class Monitor:
                 elif self._log is not None:
                     # Not tried again before the next run: a drive that cannot test would be tried for hours.
                     self._log(
-                        f"WARNING: cannot start the SMART {kind} self-test on {name}: {'; '.join(result.get('messages', []))}"
+                        f"WARNING: cannot start the SMART {kind} self-test on {name} (HFC-412): {'; '.join(result.get('messages', []))}"
                     )
                 await self._note_runs(runs)
         if started:

@@ -141,8 +141,13 @@ The footer shows the running version and, when `status.update` names a newer rel
 - **Rates in the page.** The hardware snapshot carries raw counters (I/O sectors, CPU
   ticks) and a monotonic `clock`; `updateRates` turns two snapshots into rates, so the
   server keeps no state per client.
-- **Errors are codes.** The API answers `{error: code, problems: [{field, code,
-  params}]}`; the page translates `error.<code>` and puts each problem under its field.
+- **Errors are words, and each has a code.** The API answers `{error: word, ref: "HFC-510",
+  problems: [{field, code: word, ref: "HFC-513", params}]}`; the page translates
+  `error.<word>` and puts each problem under its field. `t()` adds its code to every text
+  that is about a problem (`static/codes.json`, by the key of the text), and `say`
+  (`i18n.js`; `el`, `setText` and `applyI18n` write with it) makes each code a link to its
+  line in [errors.md](errors.md), in the login page too: nobody writes one in a text or in
+  a script.
 - **A network error is only a network error.** `pollStatus` shows "the server does not
   answer" only when the request fails, and the other polls leave it at that; each part of
   the page is then drawn on its own (`draw`), and a bug in one goes to the console without

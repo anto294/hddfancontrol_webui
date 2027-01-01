@@ -186,14 +186,15 @@ function renderPwmTestList() {
   renderChoiceNotes("pwmtest-notes");
 }
 
-// Why the test of these fans failed, a line each: in words for what happens with many fans (the reason), else as
-// hddfancontrol says it.
+// Why the test of these fans failed, a line each: in words for what happens with many fans (the reason), else with those
+// of hddfancontrol.
 function testFailures(paths) {
   const results = state.status.pwm_test.results;
   const failed = paths.filter((path) => results[path] && results[path].status === "failed");
   return failed.map((path) => {
-    const { reason, error } = results[path];
-    return el("p", { class: "small", text: `${pwmLabel(path)}: ${reason ? t(`pwmtest.reason_${reason}`, { start: SAFE_START, stop: SAFE_STOP }) : error}` });
+    const { reason = "other", error = "" } = results[path];
+    const why = t(`pwmtest.reason_${reason}`, { error: error.replace(/\.$/, ""), start: SAFE_START, stop: SAFE_STOP });
+    return el("p", { class: "small", text: `${pwmLabel(path)}: ${why}` });
   });
 }
 
@@ -295,7 +296,7 @@ async function prepareSupport(fromBanner) {
     support = await api("GET", "/api/support");
   } catch (error) {
     $("support-preview").hidden = false;
-    result.textContent = errorText(error);
+    say(result, errorText(error));
     return;
   }
   // The whole report shows (and is copied); only the link may carry less.

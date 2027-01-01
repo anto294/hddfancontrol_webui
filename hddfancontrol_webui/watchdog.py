@@ -90,5 +90,5 @@ class Watchdog:
                 self._barked_at = self._beat
                 self._log(
                     f"ERROR: the web UI has been hanging for {still:.0f} s, maybe because of a disk that does not answer: "
-                    "the fans it controls are at full speed until it goes on"
+                    "the fans it controls are at full speed until it goes on (HFC-214)"
                 )

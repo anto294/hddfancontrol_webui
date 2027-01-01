@@ -19,7 +19,7 @@ from typing import Any
 import aiohttp
 import pytest
 from aiohttp import web
-from conftest import Client, ClientMaker, only_shown
+from conftest import Client, ClientMaker, only_shown, page_texts
 
 from hddfancontrol_webui.alerts import Alerts
 from hddfancontrol_webui.auth import AuthStore
@@ -30,7 +30,7 @@ from hddfancontrol_webui.web import HISTORY, MONITOR, STATE, SUPERVISOR
 
 NODE = shutil.which("node")
 STATIC = Path(__file__).parent.parent / "hddfancontrol_webui" / "static"
-TEXTS = json.loads((STATIC / "i18n" / "en.json").read_text(encoding="utf-8"))
+TEXTS = page_texts()
 FETCH = {"X-Requested-With": "fetch"}
 LOGIN = {"username": "anto", "password": "a-long-password"}
 BY_ID = "/dev/disk/by-id/"
@@ -481,15 +481,18 @@ async def test_what_the_form_says_of_this_moment(windows: Windows) -> None:
 
 
 async def test_why_the_test_of_a_fan_failed(windows: Windows) -> None:
-    """In words, with what can be done with the fan, in the PWM test and in the guided setup; else as hddfancontrol says it."""
+    """In words, with what can be done with the fan, in the PWM test and in the guided setup; else with those of hddfancontrol."""
     test = windows.client.app[SUPERVISOR].test
     test.paths = [f"{CHIP}/pwm1", f"{CHIP}/pwm2"]
     test.results = {
         test.paths[0]: {"status": "failed", "error": "Fan is not moving at maximum speed", "reason": "not_moving"},
-        test.paths[1]: {"status": "failed", "error": "Something else"},
+        test.paths[1]: {"status": "failed", "error": "Something else."},
     }
-    why = TEXTS["pwmtest.reason_not_moving"].replace("{start}", "200").replace("{stop}", "110")
-    told = {f"Front: {why}", "nct6798 · pwm2: Something else"}
+    why, other = (
+        TEXTS[f"pwmtest.reason_{reason}"].replace("{start}", "200").replace("{stop}", "110")
+        for reason in ("not_moving", "other")
+    )
+    told = {f"Front: {why}", f"nct6798 · pwm2: {other.replace('{error}', 'Something else')}"}
     await windows("open", "one", tab="pwmtest")
     seen = await windows.shown_by("one")
     assert told <= set(seen) and seen.count(TEXTS["pwmtest.failed"]) == 2
@@ -1250,6 +1253,44 @@ async def test_the_login_from_the_security_tab(windows: Windows) -> None:
         await windows("login", username="anto", password=old) == 401
         and await windows("login", username="anto", password=new) == 200
     )
+
+
+async def test_each_code_leads_to_what_it_means(windows: Windows) -> None:
+    """In a banner, beside a field, after a button: a link to its line of docs/errors.md. In the log it can be looked for."""
+    app = windows.client.app
+    app[STATE]["checks"] = [{"code": "time_zone_unknown", "params": {"tz": "Rome"}}]
+    links = "return [...document.querySelectorAll('{}')].map((one) => [one.textContent, one.href, one.getAttribute('rel'), one.getAttribute('target')]);"
+    page = "https://github.com/anto294/hddfancontrol_webui/blob/main/docs/errors.md"
+    outside = ["noopener noreferrer", "_blank"]
+    await windows("open", "one", tab="settings")
+    assert await windows("run", "one", code=links.format("#banners a.code")) == [["HFC-110", f"{page}#hfc-110", *outside]]
+    await windows.fill("one", "#settings-form [name=drive_temp_max]", "20")
+    await windows("run", "one", code="document.querySelector('#settings-form [type=submit]').click();")
+    await windows("advance", "one", ms=1_000)
+    beside = await windows("run", "one", code=links.format("[data-error=drive_temp_max] a.code, #save-result a.code"))
+    assert sorted(beside) == [[f"HFC-{code}", f"{page}#hfc-{code}", *outside] for code in (510, 513)]
+    # In a text that every poll looks at, and that stays as it was when nothing has changed.
+    app[SUPERVISOR].test.stopped_by = "hot"
+    await windows("run", "one", code="showTab('pwmtest');")
+    await windows("advance", "one", ms=4_000)
+    stopped = await windows("run", "one", code=links.format("#pwmtest-stopped a.code"))
+    assert stopped == [["HFC-225", f"{page}#hfc-225", *outside]]
+    await windows("run", "one", code="window.link = document.querySelector('#pwmtest-stopped a.code');")
+    await windows("advance", "one", ms=4_000)
+    assert await windows("run", "one", code="return window.link === document.querySelector('#pwmtest-stopped a.code');")
+    logs = app[SUPERVISOR].logs
+    logs.add("sensors", "Loaded module nct6775")
+    logs.add("sensors", "WARNING: cannot load module it87 (HFC-112)")
+    await windows("run", "one", code="showTab('logs');")
+    await windows("advance", "one", ms=4_000)
+    assert "nct6775" in await windows.text("one", "log")
+    await windows.fill("one", "#log-source", "problems")
+    told = (await windows.text("one", "log")).splitlines()
+    assert told and all("HFC-" in line for line in told) and any("it87 (HFC-112)" in line for line in told)
+    logs.add("sensors", "Nothing to say")
+    logs.add("fan-control", "ERROR: cannot write (HFC-202)")
+    await windows("advance", "one", ms=4_000)
+    assert len((await windows.text("one", "log")).splitlines()) == len(told) + 1
 
 
 async def test_what_the_page_says_above_the_tabs(windows: Windows) -> None:

@@ -527,7 +527,7 @@ async def test_one_drive_never_keeps_the_others_from_being_read(tmp_path: Path, 
     assert {device: data["status"] for device, data in monitor.smart().items()} == {odd: "error", failing: "failing"}
     assert {kind for kind, _ in monitor.conditions({}).values()} == {"smart_error", "smart_failing"}
     assert [line for line in lines if "failed" in line] == [
-        f"ERROR: reading the SMART data of {Path(odd).name} failed, trying again: "
+        f"ERROR: reading the SMART data of {Path(odd).name} failed, trying again (HFC-904): "
         "AttributeError: 'NoneType' object has no attribute 'get'"
     ]
     broken["on"] = False
@@ -1199,7 +1199,7 @@ async def test_what_has_run_does_not_run_again_on_a_full_disk(
     assert [text.splitlines()[0] for text in sent] == [
         f"hddfancontrol: from 2026-11-{day - 1} 09:00 to 2026-11-{day} 09:00" for day in (17, 18)
     ]
-    error = "ERROR: saving the times of the summary and the self-tests failed, trying again: OperationalError: "
+    error = "ERROR: saving the times of the summary and the self-tests failed, trying again (HFC-904): OperationalError: "
     assert lines[:1] == [error + "attempt to write a readonly database"] and sum("ERROR" in line for line in lines) == 1
     # Room again: they are saved within the hour, for the next start of the web UI.
     history._disk.call(lambda: history._db.execute("PRAGMA query_only=OFF"))
@@ -1245,7 +1245,7 @@ async def test_smart_data_that_cannot_be_saved_count(tmp_path: Path, fake_sys: P
     view = monitor.smart_view()
     assert view[DRIVE]["reallocated_sectors"] == 9 and view[DRIVE]["health"]["risk"] == "high"
     assert "missing" not in monitor.smart()[DRIVE] and "health" not in monitor.smart()[DRIVE]
-    assert len(lines) == 1 and lines[0].startswith("ERROR: saving the SMART data failed, trying again: ")
+    assert len(lines) == 1 and lines[0].startswith("ERROR: saving the SMART data failed, trying again (HFC-904): ")
     assert history.smart()[DRIVE]["status"] == "ok" and history.smart_history(DRIVE)["reallocated_sectors"][0][1] == 0
     # Room again: the next reading is saved, with its counters in the trend.
     full("OFF")

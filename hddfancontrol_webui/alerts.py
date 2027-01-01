@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import Any
 
 from .aio import cancel_and_wait
+from .codes import with_code
 from .const import AHEAD_MAX_S, local_time, since_boot
 from .cron import parse
 from .history import History
@@ -157,18 +158,23 @@ def texts(lang: str) -> dict[str, str]:
 #   render
 # ---------------------------
 def render(lang: str, key: str, params: dict[str, Any]) -> str:
-    """Fill the text of key in lang with params; SMART warning codes become {problems}, and a temperature gets its comma."""
+    """Fill the text of key in lang with params, and add its code (codes.py), as the page does.
+
+    SMART warnings become {problems}, each with its own code, and a
+    temperature gets its comma.
+    """
     strings = texts(lang)
     text = strings.get(key, key)
     if "warnings" in params:
-        problems = " ".join(strings.get(f"smart.warn.{code}", code) for code in params["warnings"])
+        warnings = {f"smart.warn.{code}": code for code in params["warnings"]}
+        problems = " ".join(with_code(name, strings.get(name, code)) for name, code in warnings.items())
         text = text.replace("{problems}", problems)
     for name, value in params.items():
         shown = str(value)
         if name in TEMP_PARAMS and lang in DECIMAL_COMMA:
             shown = shown.replace(".", ",")
         text = text.replace("{" + name + "}", shown)
-    return text
+    return with_code(key, text)
 
 
 # ---------------------------
@@ -371,7 +377,7 @@ class Alerts:
             await asyncio.to_thread(write)
         except sqlite3.Error as err:
             if not self._store_failed:
-                self._log(f"WARNING: cannot keep the notes and the count of the alerts: {err}")
+                self._log(f"WARNING: cannot keep the notes and the count of the alerts (HFC-605): {err}")
             self._store_failed = True
         else:
             self._store_failed = False
@@ -441,7 +447,7 @@ class Alerts:
             for part in parts(text):
                 self._queue.put_nowait((self._uptime(), part, urgent, wakes))
         except asyncio.QueueFull:
-            self._log("WARNING: too many notifications waiting, one is dropped")
+            self._log("WARNING: too many notifications waiting, one is dropped (HFC-806)")
         else:
             self._nudge.set()
 
@@ -452,7 +458,7 @@ class Alerts:
             try:
                 await self._deliver(*message)
             except Exception as err:  # the sender must go on
-                self._log(f"WARNING: cannot send the notification: {err!r}")
+                self._log(f"WARNING: cannot send the notification (HFC-801): {err!r}")
             finally:
                 self._undelivered = False
                 self._queue.task_done()
@@ -481,7 +487,7 @@ class Alerts:
                 unsure += err.unsure
                 again = err.again and age < GIVE_UP_S and unsure < UNSURE_TRIES
                 if not failed or not again:
-                    self._log(f"WARNING: cannot send the notification{', trying again' if again else ''}: {err}")
+                    self._log(f"WARNING: cannot send the notification{', trying again' if again else ''} (HFC-801): {err}")
                 if not again:
                     return
             else:
@@ -516,7 +522,7 @@ class Alerts:
         try:
             await self._send(settings.notify_url, settings.notify_format, text, False)
         except NotifyError as err:
-            self._log(f"WARNING: cannot send the test notification: {err}")
+            self._log(f"WARNING: cannot send the test notification (HFC-801): {err}")
             raise
 
     def status(self) -> list[dict[str, Any]]:

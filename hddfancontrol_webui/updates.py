@@ -73,7 +73,7 @@ class UpdateCheck:
             tag = await self._latest_tag()
         except Exception as err:  # whatever it is, it must not end the daily check (nor fail the stop, which waits for it)
             if not self._failing:
-                self._log(f"WARNING: cannot check for a newer release: {type(err).__name__}")
+                self._log(f"WARNING: cannot check for a newer release (HFC-807): {type(err).__name__}")
             self._failing = True
             return
         self._failing = False

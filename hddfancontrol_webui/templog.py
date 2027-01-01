@@ -228,7 +228,7 @@ class TempLog:
         try:
             os.truncate(self.path, 0)
         except OSError as err:
-            _LOGGER.warning("Cannot empty %s: %s", self.path, err)
+            _LOGGER.warning("Cannot empty %s (HFC-310): %s", self.path, err)
             return
         self._fence = (self._fence[0], 0)
 
@@ -239,7 +239,7 @@ class TempLog:
                 handle.seek(max(begin, size - TAIL_BYTES), os.SEEK_SET)
                 tail = handle.read(TAIL_BYTES)
         except OSError as err:
-            _LOGGER.warning("Cannot read %s: %s", self.path, err)
+            _LOGGER.warning("Cannot read %s (HFC-310): %s", self.path, err)
             return None
         # The last piece may be a line that hddfancontrol is still writing.
         for raw in reversed(tail.split(b"\n")):

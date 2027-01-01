@@ -285,7 +285,9 @@ class History:
         try:
             self._connection = self._connect()
         except sqlite3.Error as err:
-            _LOGGER.error("%s cannot be used: %s. The web UI goes on without the history, and tries again", path, err)
+            _LOGGER.error(
+                "%s cannot be used: %s. The web UI goes on without the history, and tries again (HFC-605)", path, err
+            )
 
     @property
     def _db(self) -> sqlite3.Connection:
@@ -331,7 +333,7 @@ class History:
             part = path.with_name(path.name + suffix)
             if part.exists():
                 part.rename(aside.with_name(aside.name + suffix))
-        _LOGGER.error("%s is corrupt (%s): set aside as %s, starting a new history", path, err, aside.name)
+        _LOGGER.error("%s is corrupt (%s): set aside as %s, starting a new history (HFC-606)", path, err, aside.name)
         self._aside, self._take_over_at = aside, -math.inf
         db = self._open(path)
         with contextlib.suppress(sqlite3.Error):  # flush() tries again
@@ -382,7 +384,9 @@ class History:
         try:
             size = self._path.stat().st_size
             if shutil.disk_usage(self._path.parent).free < size:
-                _LOGGER.error("%s is damaged (%s), and there is no room to copy what can be read of it", self._path, err)
+                _LOGGER.error(
+                    "%s is damaged (%s), and there is no room to copy what can be read of it (HFC-606)", self._path, err
+                )
                 return False
             self._connection.close()
             self._connection = None  # opened again at the next use when what follows fails
@@ -416,7 +420,7 @@ class History:
                     taken += self._take_series(old, old_id, self._series_id(kind, name), begin)
         db.execute("DELETE FROM meta WHERE key = ?", (ASIDE_KEY,))
         self._aside = None
-        _LOGGER.warning("%d samples of %s could be read, and are in the new history", taken, aside.name)
+        _LOGGER.warning("%d samples of %s could be read, and are in the new history (HFC-606)", taken, aside.name)
 
     def _take_series(self, old: sqlite3.Connection, old_id: int, new_id: int, begin: int) -> int:
         """Bring the samples of one series from begin on; return how many. After a damaged page it goes on a little later.

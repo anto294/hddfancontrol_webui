@@ -407,7 +407,7 @@ class DualListener:
             try:
                 conn, peer = await loop.sock_accept(sock)
             except OSError as err:  # out of file descriptors, for example: try again
-                _LOGGER.warning("Cannot accept a connection: %s", err)
+                _LOGGER.warning("Cannot accept a connection (HFC-725): %s", err)
                 await asyncio.sleep(1)
                 continue
             address = str(peer[0])

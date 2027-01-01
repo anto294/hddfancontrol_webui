@@ -10,6 +10,13 @@ body:
     validations:
       required: true
 
+  - type: input
+    id: code
+    attributes:
+      label: Error code
+      description: If the web UI or its log shows one. The [list of the codes](https://github.com/anto294/hddfancontrol_webui/blob/main/docs/errors.md) may have the answer already.
+      placeholder: HFC-201
+
   - type: textarea
     id: repro
     attributes:

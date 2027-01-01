@@ -192,6 +192,12 @@ a {
   color: var(--accent);
 }
 
+/* The code of a problem (HFC-201) in its text: the colour of that text, whatever it is on. */
+a.code {
+  color: inherit;
+  white-space: nowrap;
+}
+
 .muted {
   color: var(--muted);
 }

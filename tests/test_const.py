@@ -37,7 +37,7 @@ def test_env_flag(caplog: pytest.LogCaptureFixture) -> None:
     assert const.env_flag(env, "A") is True
     assert const.env_flag(env, "B", True) is False and not caplog.records
     assert const.env_flag(env, "C", True) is False and caplog.messages == [
-        "C is neither true nor false ('maybe'): taken for false"
+        "C is neither true nor false ('maybe'): taken for false (HFC-118)"
     ]
     assert const.env_flag(env, "D", True) is True and const.env_flag(env, "missing") is False
 

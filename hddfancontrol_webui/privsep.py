@@ -117,11 +117,12 @@ def web_user(name: str | None, log: logging.Logger | None = None) -> WebUser | N
     try:
         entry = pwd.getpwnam(wanted)
     except KeyError:
-        log.error("WEBUI_USER %s does not exist: the web UI does not start (the fans are still controlled)", wanted)
+        log.error("WEBUI_USER %s does not exist: the web UI does not start, the fans are still controlled (HFC-903)", wanted)
         return None
     if entry.pw_uid == 0 or entry.pw_gid == 0:
         log.error(
-            "WEBUI_USER %s is root or in root's group: the web UI does not start (the fans are still controlled)", wanted
+            "WEBUI_USER %s is root or in root's group: the web UI does not start, the fans are still controlled (HFC-903)",
+            wanted,
         )
         return None
     return WebUser(entry.pw_name, entry.pw_uid, entry.pw_gid)
@@ -170,7 +171,7 @@ def _give(path: Path, user: WebUser) -> None:
     for item in paths:
         info = item.lstat()
         if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
-            _LOGGER.warning("Not giving %s to %s: it has more than one name", item, user.name)
+            _LOGGER.warning("Not giving %s to %s: it has more than one name (HFC-121)", item, user.name)
             continue
         os.chown(item, user.uid, user.gid, follow_symlinks=False)
 
@@ -197,20 +198,28 @@ def prepare_web_dir(config_dir: Path, user: WebUser, log: logging.Logger | None 
     try:
         return _prepare_web_dir(config_dir, user, log)
     except ConfigOpen as err:
-        log.error("%s; no gateway, so no web UI: the core alone controls the fans. Fix the owner or mode of the folder", err)
+        log.error(
+            "%s; no gateway, so no web UI: the core alone controls the fans. Fix the owner or mode of the folder (HFC-121)",
+            err,
+        )
         return None
     except OSError as err:
         try:
             folder = _temp_dir(TEMP_WEB_PREFIX)
             _give(folder, user)
         except OSError as none:
-            log.error("Cannot prepare the gateway's folder in %s (%s), and %s: no web UI", config_dir, err, none)
+            log.error("Cannot prepare the gateway's folder in %s (%s), and %s: no web UI (HFC-903)", config_dir, err, none)
             return None
         # The folders of earlier failed starts: only this one is in use.
         for stale in folder.parent.glob(TEMP_WEB_PREFIX + "*"):
             if stale != folder and stale.is_dir() and not stale.is_symlink():
                 shutil.rmtree(stale, ignore_errors=True)  # never follows links (fd based on Linux)
-        log.error("Cannot prepare the gateway's folder in %s (%s): it uses %s until the next start", config_dir, err, folder)
+        log.error(
+            "Cannot prepare the gateway's folder in %s (%s): it uses %s until the next start (HFC-120)",
+            config_dir,
+            err,
+            folder,
+        )
         return folder
 
 
@@ -262,7 +271,7 @@ def _prepare_web_dir(config_dir: Path, user: WebUser, log: logging.Logger) -> Pa
         try:
             config_dir.chmod(mode | stat.S_IXOTH)
         except OSError as err:  # an ACL of the host may forbid it: the gateway then says what it cannot open
-            log.warning("Cannot let the gateway into %s: %s", config_dir, err)
+            log.warning("Cannot let the gateway into %s (HFC-120): %s", config_dir, err)
     return web_dir
 
 
@@ -296,7 +305,7 @@ def _close_config(config_dir: Path, user: WebUser, log: logging.Logger) -> None:
     if not _open_to(user, info):
         return
     log.error(
-        "%s: the gateway could write it (owner %d, group %d, mode %o): giving it to root and closing it to writes by others",
+        "%s: the gateway could write it (owner %d, group %d, mode %o): giving it to root and closing it to others (HFC-121)",
         config_dir,
         info.st_uid,
         info.st_gid,
@@ -310,7 +319,8 @@ def _close_config(config_dir: Path, user: WebUser, log: logging.Logger) -> None:
         raise ConfigOpen(f"{config_dir} is writable by the gateway's user and cannot be closed: {err}") from err
     if _open_to(user, config_dir.stat()):
         log.error(
-            "%s: its file system ignored that: the gateway can still write it. Keep it on ext4, XFS, Btrfs or ZFS", config_dir
+            "%s: its file system ignored that: the gateway can still write it. Keep it on ext4, XFS, Btrfs or ZFS (HFC-104)",
+            config_dir,
         )
 
 
@@ -351,7 +361,7 @@ def tighten_config(config_dir: Path, log: logging.Logger | None = None) -> None:
                 path.chmod(stat.S_IMODE(info.st_mode) & wanted)
                 changed += 1
             except OSError as err:
-                log.warning("Cannot close %s to other users: %s", path, err)
+                log.warning("Cannot close %s to other users (HFC-121): %s", path, err)
     if changed:
         log.info("Closed %d files and folders of %s to other users", changed, config_dir)
 
@@ -378,7 +388,7 @@ def _drop_old_copies(tls_dir: Path, log: logging.Logger) -> None:
             except FileNotFoundError:
                 continue
     except OSError as err:
-        log.warning("Cannot remove the old TLS copies in %s: %s", tls_dir, err)
+        log.warning("Cannot remove the old TLS copies in %s (HFC-724): %s", tls_dir, err)
     finally:
         os.close(fd)
 
@@ -517,7 +527,7 @@ def given_tls(config_dir: Path, user: WebUser, cert: str, key: str, log: logging
             folder.chmod(0o750)
     except (OSError, ValueError) as err:
         shutil.rmtree(folder, ignore_errors=True)  # never half a pair
-        log.error("Cannot copy TLS_CERT and TLS_KEY for the gateway: %s", err)
+        log.error("Cannot copy TLS_CERT and TLS_KEY for the gateway (HFC-724): %s", err)
         return cert, key
     return targets[0], targets[1]
 

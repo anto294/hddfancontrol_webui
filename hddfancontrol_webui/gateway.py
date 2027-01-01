@@ -68,7 +68,7 @@ from .const import (
     unquoted,
 )
 from .echo import write_utf8
-from .httputil import json_error, read_json
+from .httputil import error_body, json_error, read_json
 from .qr import matrix
 from .tls import DualListener, TlsError, ssl_context
 from .twofactor import TwoFactor, app_address
@@ -99,6 +99,7 @@ PUBLIC_PATHS = (
     "/static/style.css",
     "/static/login.js",
     "/static/i18n.js",
+    "/static/codes.json",
     "/static/icons.js",
     "/static/https.js",
     "/static/logo.png",
@@ -441,7 +442,7 @@ class MalformedRequests(logging.Filter):
             return True
         address = str(record.args[0]) if isinstance(record.args, tuple) and record.args else "?"
         if first_this_hour(self._seen, address):
-            self._refusals.write(f"Refused a request of {address}: it is no valid HTTP ({type(error).__name__})")
+            self._refusals.write(f"Refused a request of {address}: it is no valid HTTP, {type(error).__name__} (HFC-725)")
         return False
 
 
@@ -799,7 +800,7 @@ def _failed_login(request: web.Request, address: str) -> None:
     if request.app[LOGINS].failed(address, request.get(PROXY, "")):
         request.app[LOG](
             f"{LOGIN_MAX_GLOBAL} wrong passwords in {int(LOGIN_WINDOW // 60)} minutes from all clients: "
-            "the logins of clients that sent a wrong one are slowed down (open sessions go on)"
+            "the logins of clients that sent a wrong one are slowed down, open sessions go on (HFC-702)"
         )
 
 
@@ -824,7 +825,7 @@ async def network_filter(request: web.Request, handler: Handler) -> web.StreamRe
         if first_this_hour(app[REFUSED], f"proxy {peer}"):
             app[LOG](
                 f"WARNING: the proxy {peer} does not say whose requests it passes on: they count as its own. "
-                "Let it write the address of the browser in X-Forwarded-For"
+                "Let it write the address of the browser in X-Forwarded-For (HFC-727)"
             )
     if admit_address(app, client or peer, request.get(PROXY, "")):
         return await handler(request)
@@ -844,7 +845,7 @@ def admit_address(app: web.Application, address: str, proxy: str = "") -> bool:
     address = address or "?"
     if first_this_hour(app[REFUSED], address):
         through = f", through the proxy {proxy}" if proxy else ""
-        app[REFUSAL_LOG].write(f"Refused {address}{through}: not in WEBUI_ALLOW{refused_hint(address)}")
+        app[REFUSAL_LOG].write(f"Refused {address}{through}: not in WEBUI_ALLOW{refused_hint(address)} (HFC-722)")
     return False
 
 
@@ -886,13 +887,13 @@ async def host_check(request: web.Request, handler: Handler) -> web.StreamRespon
     if host is None:
         name = header[:100]
         if name and first_this_hour(request.app[REFUSED_HOSTS], name):
-            request.app[REFUSAL_LOG].write(f"Refused a request for {name!r}: not a valid host name")
+            request.app[REFUSAL_LOG].write(f"Refused a request for {name!r}: not a valid host name (HFC-726)")
         return web.Response(status=400, text="Bad Request")
     if host_allowed(host, request.app[HOSTS]):
         return await handler(request)
     if first_this_hour(request.app[REFUSED_HOSTS], host):
         request.app[REFUSAL_LOG].write(
-            f"Refused the host name {host[:100]!r}: not a name of the LAN (if it is yours, set WEBUI_HOSTS={host[:100]})"
+            f"Refused the host name {host[:100]!r}: not a name of the LAN. If it is yours, set WEBUI_HOSTS={host[:100]} (HFC-726)"
         )
     return web.Response(status=403, text="Forbidden")
 
@@ -1018,7 +1019,7 @@ async def _basic_right(request: web.Request, header: str) -> bool | None:
             if new:
                 _failed_login(request, address)
             if first_this_hour(request.app[REFUSED], f"Basic of {request.remote}") or new:
-                _log(request, "Wrong HTTP Basic credentials")
+                _log(request, "Wrong HTTP Basic credentials (HFC-701)")
         return bool(right)
 
     key = (logins.client(address), header)
@@ -1061,13 +1062,16 @@ async def authentication(request: web.Request, handler: Handler) -> web.StreamRe
         return await handler(request)
     wrong_token = AccessToken.tried(header)
     if wrong_token and first_this_hour(request.app[REFUSED], f"token of {request.remote}"):
-        _log(request, "Wrong access token: it was replaced or deleted, or is not written right")
+        _log(request, "Wrong access token: it was replaced or deleted, or is not written right (HFC-718)")
     basic = header.startswith("Basic ")  # anything else is for somebody else, as what a proxy has for itself
     if basic and request.app[TWO_FACTOR].enabled:
         # A password alone would be a way around the second step. Whether it is right is not told, nor looked at.
         if program and not wrong_token:
             if first_this_hour(request.app[REFUSED], f"password of {request.remote}"):
-                _log(request, "HTTP Basic credentials refused: with the two-factor login programs need the access token")
+                _log(
+                    request,
+                    "HTTP Basic credentials refused: with the two-factor login programs need the access token (HFC-716)",
+                )
             return json_error(401, "token_required")
     elif basic:
         right = await _basic_right(request, header)
@@ -1152,7 +1156,7 @@ async def csrf(request: web.Request, handler: Handler) -> web.StreamResponse:
             hint = f", or set WEBUI_HOSTS={name}" if name else ""
             request.app[REFUSAL_LOG].write(
                 f"Refused a change: the page is {origin!r}, the request came to {request.host[:100]!r} "
-                f"(if a reverse proxy is in between, let it pass the Host of the browser{hint})"
+                f"(HFC-721). If a reverse proxy is in between, let it pass the Host of the browser{hint}"
             )
         return json_error(403, "csrf")
     return await handler(request)
@@ -1247,14 +1251,16 @@ async def post_login(request: web.Request) -> web.Response:
     except TooManyAttempts:
         return json_error(429, "too_many_attempts")
     except AuthError as err:
-        _log(request, "Right password and code, refused after too many wrong codes: only a recovery code is taken")
+        _log(request, "Right password and code, refused after too many wrong codes: only a recovery code is taken (HFC-712)")
         return json_error(403, err.code)
     if not right:
         _failed_login(request, address)
         if known:
-            _log(request, "WARNING: right password with a wrong code: if it was not you, somebody knows the password")
+            _log(
+                request, "WARNING: right password with a wrong code: if it was not you, somebody knows the password (HFC-711)"
+            )
         else:
-            _log(request, f"Wrong login for {username[:64]!r}")
+            _log(request, f"Wrong login for {username[:64]!r} (HFC-701)")
         await asyncio.sleep(AUTH_FAILURE_DELAY)
         return json_error(401, "wrong_code_or_credentials" if second.enabled else "wrong_credentials")
     logins.succeeded(address)
@@ -1332,7 +1338,7 @@ async def post_setup(request: web.Request) -> web.Response:
         return json_error(429, "too_many_attempts")
     if not setup.check(data["code"]):
         _failed_login(request, address)
-        _log(request, "Wrong setup code")
+        _log(request, "Wrong setup code (HFC-707)")
         await asyncio.sleep(AUTH_FAILURE_DELAY)
         return json_error(401, "wrong_setup_code")
 
@@ -1347,7 +1353,7 @@ async def post_setup(request: web.Request) -> web.Response:
     except AuthError as err:
         return json_error(400, err.code)
     except OSError as err:
-        _LOGGER.error("Cannot save the credentials: %s", err)
+        _LOGGER.error("Cannot save the credentials (HFC-103): %s", err)
         return json_error(500, "save_failed")
     auth.end_all_sessions()  # here, on the event loop: never in the thread of set_credentials
     logins.succeeded(address)
@@ -1397,7 +1403,7 @@ async def put_reset(request: web.Request) -> web.Response:
     if not reset.check(data.get("code", "")):
         if not logins.blocked(address):  # or anybody could fill the log
             _failed_login(request, address)
-            _log(request, "Wrong code to reset the login")
+            _log(request, "Wrong code to reset the login (HFC-713)")
         await asyncio.sleep(AUTH_FAILURE_DELAY)
         return json_error(401, "wrong_reset_code")
     logins.succeeded(address)
@@ -1415,7 +1421,7 @@ async def put_reset(request: web.Request) -> web.Response:
     except AuthError as err:  # the code is still good
         return json_error(400, err.code)
     except OSError as err:
-        _LOGGER.error("Cannot save the reset of the login: %s", err)
+        _LOGGER.error("Cannot save the reset of the login (HFC-103): %s", err)
         return json_error(500, "save_failed")
     reset.used()
     auth.end_all_sessions()  # here, on the event loop: never in the thread
@@ -1458,11 +1464,11 @@ async def _proven(request: web.Request, data: Any, func: Callable[[], T]) -> T:
     except AuthError as err:
         raise _refusal(400, err.code) from err
     except OSError as err:
-        _LOGGER.error("Cannot save a change of the login: %s", err)
+        _LOGGER.error("Cannot save a change of the login (HFC-103): %s", err)
         raise _refusal(500, "save_failed") from err
     if result is None:
         _failed_login(request, address)
-        _log(request, f"Wrong {'code' if known else 'current password'} when changing the login")
+        _log(request, "Wrong " + ("code (HFC-711)" if known else "current password (HFC-703)") + " when changing the login")
         await asyncio.sleep(AUTH_FAILURE_DELAY)
         raise _refusal(400, "wrong_code" if known else "wrong_password")
     return result  # type: ignore[no-any-return]  # _password_work gives back whatever func does
@@ -1479,7 +1485,7 @@ def _refusal(status: int, code: str) -> web.HTTPException:
         429: web.HTTPTooManyRequests,
         500: web.HTTPInternalServerError,
     }
-    return kinds[status](text=json.dumps({"error": code, "problems": []}), content_type="application/json")
+    return kinds[status](text=json.dumps(error_body(code)), content_type="application/json")
 
 
 # ---------------------------
@@ -1542,7 +1548,7 @@ async def put_two_factor(request: web.Request) -> web.Response:
     except AuthError as err:
         return json_error(400, err.code)
     except OSError as err:
-        _LOGGER.error("Cannot save the two-factor login: %s", err)
+        _LOGGER.error("Cannot save the two-factor login (HFC-103): %s", err)
         return json_error(500, "save_failed")
     auth.end_all_sessions()  # here, on the event loop: never in the thread
     _log(request, "Two-factor login turned on; every other session ended")
@@ -1600,7 +1606,7 @@ async def delete_token(request: web.Request) -> web.Response:
             _still_open(request)
             await asyncio.to_thread(request.app[TOKEN].remove)
     except OSError as err:
-        _LOGGER.error("Cannot delete the access token: %s", err)
+        _LOGGER.error("Cannot delete the access token (HFC-103): %s", err)
         return json_error(500, "save_failed")
     _log(request, "Access token deleted")
     return web.json_response(_auth_status(request, True))
@@ -1685,10 +1691,10 @@ async def forward(request: web.Request) -> web.StreamResponse:
     except (aiohttp.ClientError, TimeoutError) as err:
         if begun is None:
             # Not the path: it comes from the client, and must not write lines of its own in the log.
-            _LOGGER.warning("The core did not answer a request: %s", err)
+            _LOGGER.warning("The core did not answer a request (HFC-902): %s", err)
             return json_error(502, "core_unavailable")
         if not isinstance(err, aiohttp.ClientConnectionResetError):  # that one is the browser gone, not the core
-            _LOGGER.warning("The core stopped in the middle of an answer: %s", err)
+            _LOGGER.warning("The core stopped in the middle of an answer (HFC-902): %s", err)
         # Too late for another answer. The connection closes without the end of this one, or the
         # browser would take the part of the file that it has for the whole.
         if request.transport is not None:
@@ -1781,10 +1787,10 @@ class CannotListen(OSError):
         code = error.errno or 0  # negative when it was the name that could not be resolved
         reason = os.strerror(code) if code > 0 else (error.strerror or str(error)).split(" (while")[0]
         hint = {
-            errno.EADDRINUSE: "another program has it: set WEBUI_PORT to a free one",
-            errno.EACCES: "the web UI does not run as root: set WEBUI_PORT to 1024 or more",
-        }.get(code, "look at WEBUI_HOST and WEBUI_PORT")
-        super().__init__(f"cannot listen on {host} port {port}: {reason} ({hint})")
+            errno.EADDRINUSE: "Another program has it: set WEBUI_PORT to a free one",
+            errno.EACCES: "The web UI does not run as root: set WEBUI_PORT to 1024 or more",
+        }.get(code, "Look at WEBUI_HOST and WEBUI_PORT")
+        super().__init__(f"cannot listen on {host} port {port}: {reason}. {hint} (HFC-728)")
 
 
 # ---------------------------
@@ -1817,22 +1823,22 @@ def build(env: dict[str, str], log: Callable[[str], None]) -> tuple[web.Applicat
     try:
         port = parse_port(env.get("WEBUI_PORT"))
     except ValueError as err:
-        log(f"ERROR: WEBUI_PORT is not a port ({err}); using {DEFAULT_PORT}")
+        log(f"ERROR: WEBUI_PORT is not a port ({err}); using {DEFAULT_PORT} (HFC-118)")
         port = DEFAULT_PORT
     try:
         allow = parse_allow(env.get("WEBUI_ALLOW"))
     except ValueError as err:
-        log(f"ERROR: WEBUI_ALLOW is not valid ({err}); only the private networks are allowed")
+        log(f"ERROR: WEBUI_ALLOW is not valid ({err}); only the private networks are allowed (HFC-118)")
         allow = parse_allow(None)
     try:
         hosts = parse_hosts(env.get("WEBUI_HOSTS"))
     except ValueError as err:
-        log(f"ERROR: WEBUI_HOSTS is not valid ({err}); only the names of the LAN are allowed")
+        log(f"ERROR: WEBUI_HOSTS is not valid ({err}); only the names of the LAN are allowed (HFC-118)")
         hosts = ()
     try:
         proxies = parse_proxies(env.get("WEBUI_TRUSTED_PROXIES"))
     except ValueError as err:
-        log(f"ERROR: WEBUI_TRUSTED_PROXIES is not valid ({err}); no proxy is trusted")
+        log(f"ERROR: WEBUI_TRUSTED_PROXIES is not valid ({err}); no proxy is trusted (HFC-118)")
         proxies = ()
     context: ssl.SSLContext | None = None
     tls_error = ""
@@ -1862,10 +1868,12 @@ def build(env: dict[str, str], log: Callable[[str], None]) -> tuple[web.Applicat
     if proxies:
         log("Trusted proxies: " + ", ".join(str(net) for net in proxies))
     if tls_error:
-        log(f"ERROR: HTTPS is off: {tls_error}")
+        log(f"ERROR: HTTPS is off (HFC-724): {tls_error}")
     for name in QUOTED_VARIABLES:
         if unquoted(env.get(name, "")) != env.get(name, "").strip():
-            log(f"WARNING: the quotes around {name} are part of it: in a list of the YAML write it without them (- {name}=…)")
+            log(
+                f"WARNING: the quotes around {name} are part of it: in a list of the YAML write it without them, - {name}=… (HFC-118)"
+            )
     if not auth.enabled:
         log(
             "FIRST SETUP: no username and password are set. Open the web UI and enter this setup code: "

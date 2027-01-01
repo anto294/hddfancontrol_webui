@@ -112,7 +112,7 @@ function smartCard(device, data) {
   }
   for (const warning of data.warnings || []) card.append(el("p", { class: "warning small", text: t(`smart.warn.${warning}`) }));
   if (data.failed_past && data.failed_past.length) card.append(el("p", { class: "muted small", text: t("smart.failed_past", { attributes: data.failed_past.join(", ") }) }));
-  for (const message of data.messages || []) card.append(el("p", { class: "error small", text: message }));
+  for (const message of data.messages || []) card.append(el("p", { class: "error small", text: coded("alert.smart_error", message) }));
   // A drive that is gone: archive it (its data kept) or delete it.
   if (data.missing) {
     card.append(el("p", { class: "error small", text: t("drive.gone") }));
@@ -829,7 +829,7 @@ async function saveBays() {
     $("bay-result").textContent = t("bays.saved");
     renderBays();
   } catch (error) {
-    $("bay-result").textContent = errorText(error);
+    say($("bay-result"), errorText(error));
   }
 }
 

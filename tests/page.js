@@ -434,7 +434,11 @@ class Page {
       if (node.tagName === "BUTTON") out.push(node.disabled ? "[button, off]" : "[button]");
       for (const level of ["hot", "warm", "mild", "cool", "asleep", "gone", "error", "warning", "ok"]) if (node.classes.includes(level)) out.push(`<${level}>`);
       if (node.title) out.push(`{${node.title}}`);
-      node.childNodes.forEach(walk);
+      // A sentence with the code of a problem, which is a link, is one text.
+      const code = (child) => child.tagName === "A" && child.classes.includes("code");
+      const parts = [...node.childNodes];
+      if (parts.some(code) && parts.every((child) => child instanceof PageText || code(child))) out.push(node.textContent.trim());
+      else parts.forEach(walk);
     };
     for (const id of ["errors", "banners", "mode"]) walk(this.byId(id));
     for (const tab of this.document.querySelectorAll(".tab")) walk(tab);

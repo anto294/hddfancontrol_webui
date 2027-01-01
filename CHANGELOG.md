@@ -9,6 +9,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- **Every problem has a code**, such as **HFC-201**: the same in the page, in the notifications, in
+  the log and in the answers of the API (`ref`). In the page, that of the login included, it is a
+  link to [the list of the codes](docs/errors.md), which says what has happened and what to do. In
+  the **Logs** tab **Only problems** shows the lines that have one, and a support request begins
+  with the codes of the moment. Some lines of the log are worded a little differently, to make room
+  for the code: whoever looks for a certain one had better look for its code.
 - **The address of the browser behind a reverse proxy.** Every browser behind one has the address
   of the proxy for the web UI: the log cannot tell who logged in, and ten wrong passwords of
   anybody stop the logins of everybody. Write the address of the proxy in the new variable

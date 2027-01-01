@@ -253,7 +253,7 @@ async def test_scan_names_a_chip_without_driver(fake_sys: Path, make_script: Scr
         "family": "",
     }
     assert [line for line in lines if "no driver" in line] == [
-        "This kernel has no driver for the fan chip ITE IT8686E: the fans on its connectors cannot be seen or controlled"
+        "This kernel has no driver for the fan chip ITE IT8686E: the fans on its connectors cannot be seen or controlled (HFC-114)"
     ]
 
 

@@ -352,7 +352,7 @@ def _tell(result: ModuleResult, log: Log) -> ModuleResult:
     else:
         log(
             f"WARNING: cannot load module {result.module}: {result.error}. "
-            "Load it on the host (see the web UI or the README)."
+            "Load it on the host: see the web UI or the README (HFC-112)"
         )
     return result
 
@@ -420,7 +420,7 @@ async def _detect(report: SensorReport, log: Log, sensors_detect: str, modprobe:
     try:
         code, output = await _run(sensors_detect, "--auto")
     except OSError as err:
-        log(f"Cannot run sensors-detect: {err}")
+        log(f"Cannot run sensors-detect (HFC-117): {err}")
         report.detect_error = str(err)
         return
     modules = chip_modules(output)
@@ -457,7 +457,7 @@ async def _try_drivers(report: SensorReport, log: Log, modprobe: str, sys_root: 
             continue
         if failed and driver == MODULE_IT87 and BUSY not in result.error:
             log(
-                f"Cannot load {driver} here: {result.error}. If this kernel is new enough to know the chip, load it on the host"
+                f"Cannot load {driver} here: {result.error}. If this kernel is new enough to know the chip, load it on the host (HFC-114)"
             )
             continue
         report.modules.append(_tell(result, log))
@@ -488,7 +488,7 @@ async def scan_sensor_modules(
     hardware = Hardware(sys_root=sys_root)
     for chip in await asyncio.to_thread(without_driver, report.chips, hardware.hwmon_chips):
         log(
-            f"This kernel has no driver for the fan chip {chip.title}: the fans on its connectors cannot be seen or controlled"
+            f"This kernel has no driver for the fan chip {chip.title}: the fans on its connectors cannot be seen or controlled (HFC-114)"
         )
     report.state = "done"
     report.finished_at = datetime.now(UTC).isoformat()
