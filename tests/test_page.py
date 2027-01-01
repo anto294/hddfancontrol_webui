@@ -19,7 +19,7 @@ from typing import Any
 import aiohttp
 import pytest
 from aiohttp import web
-from conftest import Client, ClientMaker
+from conftest import Client, ClientMaker, only_shown
 
 from hddfancontrol_webui.alerts import Alerts
 from hddfancontrol_webui.auth import AuthStore
@@ -248,7 +248,7 @@ async def chip_asleep(windows: Windows) -> None:
 
 async def chip_only_shown(windows: Windows) -> None:
     """Another driver has it now, which takes no value for its fans."""
-    (windows.root / "sys/class/hwmon/hwmon1/pwm1").chmod(0o444)
+    only_shown(windows.root / "sys/class/hwmon/hwmon1/pwm1")
 
 
 async def no_chip_at_all(windows: Windows) -> None:
@@ -661,7 +661,7 @@ async def test_fans_that_their_driver_only_shows(windows: Windows) -> None:
         f"{CHIP}/pwm1",
         f"{CHIP}/pwm2",
     ]
-    (chip / "pwm2").chmod(0o444)
+    only_shown(chip / "pwm2")
     await windows("open", "one", tab="fans")
     assert note in await windows.shown_by("one")
     await windows.click("one", "#manual-toggle")
@@ -673,7 +673,7 @@ async def test_fans_that_their_driver_only_shows(windows: Windows) -> None:
         assert await windows("run", "one", code=offered.format(where=where)) == [f"{CHIP}/pwm1"]
         assert note in await windows.shown_by("one")
     # One that is in the settings, as from the PWM variable, is there to be taken out.
-    (chip / "pwm1").chmod(0o444)
+    only_shown(chip / "pwm1")
     await windows("open", "two", tab="settings")
     assert await windows("run", "two", code=offered.format(where="#pwm-list tr[data-path]")) == [f"{CHIP}/pwm1"]
     # With no other fan the guided setup says so, and not that a module may be missing.

@@ -618,9 +618,11 @@ privileges. `hwmons()` marks them (`PwmOutput.read_only`): the Fans tab shows th
 slider and says why, one note per chip, and the guided setup, the PWM test and Settings leave
 them out with the same note, but for one that is in the settings already, which must be there to
 be taken out. Where no fan can be chosen, the banner that asks for one goes once the drives are
-chosen: they are measured and spun down without fans too. Found by the mode of the file, not by
+chosen: they are measured and spun down without fans too. Found by the modes of the files, not by
 the name of the driver: an `nct6687` of a newer kernel, or of the driver from outside it, can be
-written and is offered. And not by `os.access`, which says yes to root: it goes by the
+written and is offered. Both files count: `dme1737` and `f71805f` let `pwmN` be written only once
+`pwmN_enable` says manual mode, so while the motherboard drives the fan `pwmN` alone would say
+that it cannot be set. And not by `os.access`, which says yes to root: it goes by the
 capabilities, while sysfs goes by the mode (tried on Linux 7.3, in a privileged container too).
 Read in the source: we have no such motherboard. (2027-01-01)
 

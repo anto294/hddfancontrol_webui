@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import only_shown
 
 from hddfancontrol_webui import hardware as hardware_module
 from hddfancontrol_webui.hardware import DriveIo, Hardware, HwmonDevice, PwmOutput, TempInput, _read, _read_int, stable_chip
@@ -550,7 +551,7 @@ def test_drivetemp_is_listed_never_read(fake_sys: Path, fake_dev: Path, monkeypa
 def test_an_output_that_its_driver_only_shows(fake_sys: Path, fake_dev: Path) -> None:
     """Nobody may write it, by the mode of its file: what nct6683 does on most motherboards, and sysfs tells root so too."""
     chip, hardware = fake_sys / "class/hwmon/hwmon2", Hardware(fake_dev, fake_sys)
-    (chip / "pwm1").chmod(0o444)
+    only_shown(chip / "pwm1")
     [device] = [device for device in hardware.hwmons() if device.pwms]
     assert [(pwm.path, pwm.value, pwm.read_only) for pwm in device.pwms] == [
         ("/sys/class/hwmon/hwmon2/pwm1", 128, True),
@@ -559,6 +560,18 @@ def test_an_output_that_its_driver_only_shows(fake_sys: Path, fake_dev: Path) ->
     assert hardware.pwm_paths() == {"/sys/class/hwmon/hwmon2/pwm1", "/sys/class/hwmon/hwmon2/pwm2"}
     shown = [hardware.only_shown(f"/sys/class/hwmon/{output}") for output in ("hwmon2/pwm1", "hwmon2/pwm2", "hwmon9/pwm1")]
     assert shown == [True, False, False]
+
+
+@pytest.mark.parametrize("locked", [False, True])
+def test_an_output_that_takes_a_value_only_in_manual_mode(fake_sys: Path, fake_dev: Path, locked: bool) -> None:
+    """dme1737 and f71805f open pwmN once pwmN_enable says manual: the fan can be set. Not on a chip that the BIOS has locked."""
+    chip, hardware = fake_sys / "class/hwmon/hwmon2", Hardware(fake_dev, fake_sys)
+    (chip / "pwm1").chmod(0o444)
+    if locked:
+        (chip / "pwm1_enable").chmod(0o444)
+    [device] = [device for device in hardware.hwmons() if device.pwms]
+    assert [pwm.read_only for pwm in device.pwms] == [locked, False]
+    assert hardware.only_shown("/sys/class/hwmon/hwmon2/pwm1") is locked
 
 
 @pytest.mark.parametrize("status", ["suspended", "suspending", "active", "unsupported"])

@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 import pytest
-from conftest import ScriptMaker
+from conftest import ScriptMaker, only_shown
 
 from hddfancontrol_webui import checks
 from hddfancontrol_webui.checks import CAP_SYS_ADMIN, CAP_SYS_MODULE, CAP_SYS_RAWIO, message, run_checks, startup_checks
@@ -64,7 +64,7 @@ def test_every_problem_is_found(tmp_path: Path, fake_dev: Path, fake_sys: Path) 
     )
     (fake_dev / "sda").chmod(0)
     (fake_sys / "class" / "hwmon" / "hwmon2" / "pwm1").chmod(0o422)  # not by its owner, who runs the tests
-    (fake_sys / "class" / "hwmon" / "hwmon2" / "pwm2").chmod(0o444)  # by nobody: its driver only shows it
+    only_shown(fake_sys / "class" / "hwmon" / "hwmon2" / "pwm2")
     config = tmp_path / "config"
     config.mkdir()
     config.chmod(0o500)
@@ -149,7 +149,7 @@ def test_unreadable_capabilities_and_sys(
     """No /proc/self/status: capabilities are not judged; /sys read only: the fans are its own banner's."""
     hardware = Hardware(fake_dev, fake_sys, tmp_path / "noproc")
     monkeypatch.setattr(hardware, "read_only", lambda: True)
-    (fake_sys / "class" / "hwmon" / "hwmon2" / "pwm1").chmod(0o444)
+    only_shown(fake_sys / "class" / "hwmon" / "hwmon2" / "pwm1")
     settings = from_dict({"pwms": [{"path": PWM1, "start": 80, "stop": 40}]})
     assert startup_checks(tmp_path / "config", hardware, settings, {}, load_modules=True, euid=0) == []
     assert hardware.writable("/sys/class/hwmon/hwmon9/pwm1") is None

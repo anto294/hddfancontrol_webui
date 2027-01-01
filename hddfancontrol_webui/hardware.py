@@ -197,19 +197,32 @@ def _read(path: str | os.PathLike[str]) -> str | None:
 
 
 # ---------------------------
-#   _only_shown
+#   _may_be_written
 # ---------------------------
-def _only_shown(path: str | os.PathLike[str]) -> bool:
-    """Whether nobody may write a sysfs file, by its mode: that is how a driver shows a value that it cannot set.
+def _may_be_written(path: str) -> bool | None:
+    """Whether the mode of a sysfs file lets anybody write it: None when it is not there.
 
-    sysfs refuses it then to root too, whatever its capabilities (and
-    os.access, which goes by those, says that root may). Where /sys is
-    mounted read only the mode says nothing of it (Hardware.read_only).
+    Where it does not, sysfs refuses root too, whatever its capabilities
+    (and os.access, which goes by those, says that root may).
     """
     try:
-        return not os.stat(path).st_mode & 0o222
+        return bool(os.stat(path).st_mode & 0o222)
     except OSError:
-        return False
+        return None
+
+
+# ---------------------------
+#   _only_shown
+# ---------------------------
+def _only_shown(output: str) -> bool:
+    """Whether nobody may set a PWM output, by the modes of its files: that is how a driver shows a fan that it cannot control.
+
+    Its pwmN_enable counts too: some drivers (dme1737, f71805f) let pwmN be
+    written only once that says manual mode, and it is read only while the
+    motherboard drives the fan. Where /sys is mounted read only the modes
+    of the files say nothing of it (Hardware.read_only).
+    """
+    return _may_be_written(output) is False and not _may_be_written(f"{output}_enable")
 
 
 # ---------------------------
@@ -676,7 +689,7 @@ class Hardware:
 
     def only_shown(self, path: str) -> bool:
         """Whether the driver of a PWM output takes no value for it (PwmOutput.read_only). No for one that is not here."""
-        return _only_shown(self._sys / path.removeprefix("/sys/"))
+        return _only_shown(str(self._sys / path.removeprefix("/sys/")))
 
     def writable(self, path: str) -> bool | None:
         """Whether a /sys file can be written by this process: None when it is not here."""

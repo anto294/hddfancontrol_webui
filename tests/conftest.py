@@ -70,6 +70,12 @@ def fake_sys(tmp_path: Path) -> Path:
     return root
 
 
+def only_shown(output: Path) -> None:
+    """Have a fan of the fake tree be one that its driver only shows, as nct6683 up to Linux 7.4: nothing of it can be written."""
+    output.chmod(0o444)
+    output.with_name(f"{output.name}_enable").unlink()
+
+
 @pytest.fixture
 def fake_dev(tmp_path: Path) -> Path:
     """A /dev with stable names for two drives and a partition."""
