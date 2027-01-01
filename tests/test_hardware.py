@@ -328,11 +328,13 @@ def test_a_chip_on_one_of_several_i2c_buses_is_known_by_its_name(fake_sys: Path,
 
 def test_a_sensor_on_a_busy_bus_is_looked_at_again(fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """One error is no sensor that is gone: every fan would go to full speed for it until the next look."""
-    monkeypatch.setattr(hardware_module, "PAUSE_S", 0)
+    waits: list[float] = []
+    monkeypatch.setattr(hardware_module.time, "sleep", waits.append)
     hardware, answers = Hardware(fake_dev, fake_sys), [None, "41000", None, None, None, "-3000", "41000"]
     monkeypatch.setattr(hardware_module, "_read", lambda path: answers.pop(0))
     assert [hardware.measurable("/sys/class/hwmon/hwmon3/temp1_input") for _ in range(3)] == [True, False, False]
     assert answers == ["41000"]  # a temperature below zero is an answer
+    assert waits == [hardware_module.PAUSE_S] * 3  # one before the second try that worked, two between the three that did not
 
 
 @pytest.mark.parametrize(

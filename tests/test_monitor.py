@@ -244,12 +244,20 @@ async def test_a_drive_that_sleeps_at_every_run_is_read_once_it_works(
     used(500)
     await monitor.read_woken_drives()
     assert read == 7
+    # Nobody knows what it had read by then: it is read as soon as the kernel counts.
+    stat.unlink()
+    await monitor.refresh_smart()
+    await monitor.read_woken_drives()
+    assert read == 8
+    used(1)
+    await monitor.read_woken_drives()
+    assert read == 9
     used(9000)
     monitored["now"] = ()
     await monitor.read_woken_drives()
     monitored["now"] = (DRIVE,)
     await monitor.read_woken_drives()
-    assert read == 7
+    assert read == 9
     # The loop looks every minute.
     await monitor.refresh_smart()
     looks: list[int] = []
@@ -263,7 +271,7 @@ async def test_a_drive_that_sleeps_at_every_run_is_read_once_it_works(
     monkeypatch.setattr(monitor_module.asyncio, "sleep", next_look)
     with pytest.raises(asyncio.CancelledError):
         await monitor._smart_loop()
-    assert looks == [8, 9, 10, 11]
+    assert looks == [10, 11, 12, 13]
     monitor.history.close()
 
 
@@ -292,6 +300,14 @@ async def test_smart_reading_in_the_background(tmp_path: Path, fake_sys: Path, f
     await asyncio.sleep(0)
     await monitor.stop()
     assert monitor._smart_task is not None and monitor._smart_task.cancelled()
+
+    async def broken() -> None:
+        raise RuntimeError("no history")
+
+    monitor.refresh_smart = broken
+    monitor.refresh_smart_soon()
+    await monitor._smart_task
+    assert lines[-1] == "ERROR: cannot read the SMART data (HFC-411): RuntimeError('no history')"
     monitor.history.close()
 
 
