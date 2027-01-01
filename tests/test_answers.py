@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import ScriptMaker
@@ -135,6 +136,26 @@ if number >= {worked}:
     asked = [f"/dev/{name}" for name in ("sda", "sdb", "sdc")]
     answer, left_out = await answers.ask(make_script("hddfancontrol", ends + FAKE), asked, tmp_path)
     assert answer >= {"/dev/sda", "/dev/sdb"} and left_out == silent
+
+
+async def test_a_drive_is_not_dead_for_a_question_that_could_not_be_asked(
+    tmp_path: Path, make_script: ScriptMaker, drives: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one that answered cannot be asked again, for want of room for its log: nothing tells that the other is to blame."""
+    for name, how in {"sda": "works", "sdb": "no answer"}.items():
+        (drives / name).write_text(how)
+    full, mkdir = True, Path.mkdir
+
+    def no_room(self: Path, *args: Any, **options: Any) -> None:
+        if full and self.name.endswith("-again"):
+            raise OSError(28, "No space left on device")
+        mkdir(self, *args, **options)
+
+    monkeypatch.setattr(Path, "mkdir", no_room)
+    binary, asked = make_script("hddfancontrol", FAKE), ["/dev/sda", "/dev/sdb"]
+    assert await answers.ask(binary, asked, tmp_path) == ({"/dev/sda"}, set())
+    full = False
+    assert await answers.ask(binary, asked, tmp_path) == ({"/dev/sda"}, {"/dev/sdb"})
 
 
 async def test_not_too_many_at_once(

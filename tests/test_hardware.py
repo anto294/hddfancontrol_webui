@@ -261,6 +261,8 @@ def add_i2c(sys_root: Path, number: int, bus: int, device: str = "0000:00:1f.4",
 def test_a_chip_on_an_i2c_bus_is_found_under_another_number(fake_sys: Path, fake_dev: Path) -> None:
     """The kernel counts the buses in the order in which their drivers come: one more graphics card, and it is another."""
     hardware = Hardware(fake_dev, fake_sys)
+    (fake_sys / "class/hwmon/hwmon1").mkdir()  # one of no device at all comes first
+    (fake_sys / "class/hwmon/hwmon1/pwm1").write_text("90\n")
     chip = add_i2c(fake_sys, 3, 7)
     device = chip.removesuffix("/i2c-7/7-002e")
     before, path = f"{device}/i2c-0/0-002e", "/sys/class/hwmon/hwmon3/pwm1"

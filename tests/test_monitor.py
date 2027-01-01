@@ -1577,9 +1577,12 @@ async def test_the_trend_is_of_a_drive_and_not_of_its_name(tmp_path: Path, fake_
     await monitor.refresh_smart()
     assert counts("/dev/sda") == [8] and counts("/dev/sdb") == [0]
     assert [monitor.smart_view()[device]["health"]["growing"] for device in answers] == [[], []]
-    # A reading without a number says nothing of whose it is.
+    # A reading without a number says nothing of whose it is: the trend goes on, before it and after it.
     monitor.history.record_smart("/dev/sdb", {"reallocated_sectors": 0}, before, "")
     assert counts("/dev/sdb") == [0, 0]
+    answers["/dev/sdb"] = {name: value for name, value in clean.items() if name != "serial"}
+    await monitor.refresh_smart()
+    assert counts("/dev/sdb") == [0, 0] and monitor.history.get_meta("smart_serial:/dev/sdb") == "NEW"
     monitor.history.forget_drive("/dev/sdb", set())
     assert (
         monitor.history.get_meta("smart_serial:/dev/sdb") is None
