@@ -94,6 +94,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **No urgent alert at a boot for what is only late:** a drive, or the chip of the fans, that
   comes after the web UI has two minutes to do so. The log and the page say at once that it is not
   there, as before.
+- **Quotes around the value of a variable do not count any more.** In a list of the YAML, such as
+  `- ENABLE_TLS="true"`, Docker Compose leaves them there, and the web UI took that for a no: HTTPS
+  was off, or the fan chips were not looked for, without a word. Drives, fans, networks and the port
+  were refused. What such a variable says counts from this release on: look for one that you left
+  there because it did nothing. Only the username and the password keep their quotes, as they may
+  have some, and the log warns of it. It also tells of a value that is neither true nor false.
 - **A monitor that asks with `HEAD`** gets the answer of a `GET` with `FORCE_HTTPS` too: it was told
   403 where the page is there.
 - **The log says when the saved password or access token cannot be read**, because its file is

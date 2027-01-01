@@ -391,7 +391,11 @@ async def test_the_fans_go_on_without_a_dead_drive(
     (tmp_path / "config/settings.json").write_text(json.dumps(SETTINGS | {"drives": [DRIVE, "/dev/nvme0n1"]}))
     (tmp_path / "dead").write_text("/dev/nvme0n1")
     fan = fake_sys / "class/hwmon/hwmon2/pwm1"
-    async with running_core(tmp_path, make_script, short_path, LEAVE_OUT_DEAD_DRIVES="true") as (ask, log, _core):
+    async with running_core(tmp_path, make_script, short_path, LEAVE_OUT_DEAD_DRIVES='"true"') as (
+        ask,
+        log,
+        _core,
+    ):  # quoted, as in a list
         await until(lambda: "It is left out: the fans go on with the other drives" in log.read_text())  # the alert
         assert (await ask("GET", "status"))["missing_drives"] == ["/dev/nvme0n1"]
         await until(lambda: 0 < speed(fan) < 255)

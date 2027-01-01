@@ -1030,6 +1030,16 @@ the RPM history: that expires after `history_days`, and it is kept by path, whic
 belong to another fan after a boot. A fan taken out of the settings leaves the list, so
 choosing the output again (another fan may be on it) starts afresh. (2026-12-17)
 
+**The quotes around the value of a variable do not count.** `_plain_environment` takes them off
+at the start of the core, for the programs that it starts too (`TZ`). Why: a list in the YAML,
+as that of the example, leaves them in the value (`- ENABLE_TLS="true"`), and many write them
+there. `DRIVES` or `PWM` were refused then, with a banner; but for a flag whatever is no word
+for true is false, so HTTPS was off, the fan chips were not looked for, and nothing said so. Now
+a flag that is neither true nor false is told in the log as well (`env_flag`); it still counts as
+false, since `LOAD_SENSOR_MODULES=never` must not begin to load modules. The username and the
+password keep their quotes, as they may have some: to take them off could keep out who logs in
+with them today. The log warns of them at the start (`QUOTED_VARIABLES`). (2027-01-01)
+
 ## Security
 
 **Privilege separation: a root core on a Unix socket, an unprivileged gateway on the

@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from .const import FAN_CMD_NOOP, RECORD_PERIOD, SETTINGS_FILE, TEMP_LOG_KEPT, TRUE_WORDS
+from .const import FALSE_WORDS, FAN_CMD_NOOP, RECORD_PERIOD, SETTINGS_FILE, TEMP_LOG_KEPT, TRUE_WORDS
 from .cron import CronError, parse
 from .notify import forbidden_host
 from .storage import reason, write_atomic
@@ -72,7 +72,7 @@ _NUMBER = re.compile(r"-?[0-9]+(?:\.[0-9]+)?")
 _CHIP_PREFIX = "/sys/devices/"
 _INTERVAL = re.compile(r"\s*([0-9]{1,9})\s*(s|sec|secs|m|min|mins|h|hr|hrs)?\s*")
 _INTERVAL_FACTORS = {"": 1, "s": 1, "sec": 1, "secs": 1, "m": 60, "min": 60, "mins": 60, "h": 3600, "hr": 3600, "hrs": 3600}
-_FALSE = ("0", "false", "no", "off", "")
+_FALSE = (*FALSE_WORDS, "")
 
 # The power condition that hd-idle asks of a SAS drive (-p): STANDBY, from which it wakes up when it is read. Without one
 # hd-idle stops the drive, and behind most controllers Linux does not start it again: every access is an I/O error.

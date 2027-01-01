@@ -60,9 +60,11 @@ from .const import (
     HEADER_CLIENT,
     HEADER_PROGRAM,
     HEADER_USER,
+    QUOTED_VARIABLES,
     VERSION,
     WEB_DIR_ENV,
     env_flag,
+    unquoted,
 )
 from .echo import write_utf8
 from .httputil import json_error, read_json
@@ -1835,6 +1837,9 @@ def build(env: dict[str, str], log: Callable[[str], None]) -> tuple[web.Applicat
         log("Trusted proxies: " + ", ".join(str(net) for net in proxies))
     if tls_error:
         log(f"ERROR: HTTPS is off: {tls_error}")
+    for name in QUOTED_VARIABLES:
+        if unquoted(env.get(name, "")) != env.get(name, "").strip():
+            log(f"WARNING: the quotes around {name} are part of it: in a list of the YAML write it without them (- {name}=…)")
     if not auth.enabled:
         log(
             "FIRST SETUP: no username and password are set. Open the web UI and enter this setup code: "

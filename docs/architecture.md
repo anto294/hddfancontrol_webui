@@ -112,7 +112,9 @@ does not count); when it cannot be closed, no gateway runs (see
 ## Settings
 
 `settings.json` wins over the environment variables, which keep working for a
-container set up the upstream way (`env_document`). A broken file falls back to the
+container set up the upstream way (`env_document`). The quotes around a value, which a list
+in the YAML leaves there, go at the start of the core (`_plain_environment`), but for the
+username and the password ([why](decisions.md#data)). A broken file falls back to the
 environment and shows an error. Applying settings restarts hddfancontrol and hd-idle;
 names and bays have their own files and never restart anything.
 

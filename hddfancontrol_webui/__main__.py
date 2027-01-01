@@ -16,6 +16,7 @@ import shutil
 import signal
 import sqlite3
 import sys
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from functools import partial
@@ -35,6 +36,7 @@ from .const import (
     HISTORY_DB,
     MODPROBE_BIN,
     PWM_STATE_FILE,
+    QUOTED_VARIABLES,
     SENSORS_DETECT_BIN,
     SMARTCTL_BIN,
     SOURCE_ALERTS,
@@ -48,6 +50,7 @@ from .const import (
     TEMP_LOG_ROOM,
     VERSION,
     env_flag,
+    unquoted,
 )
 from .echo import LogHandler, write_utf8
 from .fancontrol import FanController, PwmWriter
@@ -462,12 +465,29 @@ def _answer_arguments(arguments: list[str]) -> None:
 
 
 # ---------------------------
+#   _plain_environment
+# ---------------------------
+def _plain_environment() -> None:
+    """Take the quotes off the values of the environment, for this process and for all that it starts.
+
+    A list in the YAML (- DRIVES="/dev/sda") leaves them there, and nobody
+    means them: nothing that is read from the environment can begin and end
+    with a quote, but a password (QUOTED_VARIABLES).
+    """
+    for name, value in list(os.environ.items()):
+        if name not in QUOTED_VARIABLES and unquoted(value) != value.strip():
+            os.environ[name] = unquoted(value)
+    time.tzset()  # one of them may be TZ
+
+
+# ---------------------------
 #   main
 # ---------------------------
 def main() -> None:
     """Run until one of STOP_SIGNALS, which stop the daemons and give the fans back."""
     _answer_arguments(sys.argv[1:])
     write_utf8()
+    _plain_environment()
     logs = LogBuffer()
     handler = LogHandler(partial(logs.show, SOURCE_WEBUI))
     logging.basicConfig(level=logging.INFO, format="[webui] %(levelname)s %(name)s: %(message)s", handlers=[handler])

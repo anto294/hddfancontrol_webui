@@ -1609,6 +1609,19 @@ def test_build_reads_webui_hosts(tmp_path: Path) -> None:
     assert app[gateway_module.HOSTS] == () and any("WEBUI_HOSTS is not valid" in line for line in lines)
 
 
+def test_build_tells_of_quotes_around_the_password(tmp_path: Path) -> None:
+    """They are part of it, as a password may have them; but a login without them fails, and nothing would say why."""
+    lines: list[str] = []
+    env = {"HFC_CORE_SOCKET": str(tmp_path / "s"), "HFC_WEB_DIR": str(tmp_path), "ENABLE_TLS": "false", **CREDENTIALS}
+    gateway_module.build(env, lines.append)
+    assert not any("quotes" in line for line in lines)
+    app, _, _, _ = gateway_module.build({**env, "WEBUI_PASSWORD": '"a-password"'}, lines.append)
+    assert app[gateway_module.AUTH].check(CREDENTIALS["WEBUI_USERNAME"], '"a-password"')
+    assert [line for line in lines if "quotes around WEBUI_PASSWORD are part of it" in line] and not any(
+        "a-pass" in line for line in lines
+    )
+
+
 def test_build_reads_webui_trusted_proxies(tmp_path: Path) -> None:
     """build takes WEBUI_TRUSTED_PROXIES and says it in the log; a bad value is logged and no proxy is trusted."""
     env = {"HFC_CORE_SOCKET": str(tmp_path / "s"), "HFC_WEB_DIR": str(tmp_path), "ENABLE_TLS": "false", **CREDENTIALS}
