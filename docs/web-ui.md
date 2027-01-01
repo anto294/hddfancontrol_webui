@@ -119,8 +119,9 @@ The footer shows the running version and, when `status.update` names a newer rel
   login. Where a proxy logs in with a header of its own the page would go on: when the status
   names another run (`run`), it loads itself again.
 - **Words stay whole.** The label column of a table (`.list.labels`) is as wide as its
-  longest word, in every language; only names that are not ours (drives, fans, paths,
-  smartctl's attributes: `.code`) may break anywhere.
+  longest word, in every language, and so are the columns beside the fans in the tables of the
+  PWM test (`.fan-values`); only names that are not ours (drives, fans, paths, smartctl's
+  attributes: `.code`) may break anywhere.
 - **The page never slides sideways**, from 320 pixels up, in the engines of Firefox, Chrome
   and Safari. They do not agree: WebKit counts the longest option of a menu (`contain` on
   `select`), and Chrome stretches a tick over its cell. A change of the layout is tried in

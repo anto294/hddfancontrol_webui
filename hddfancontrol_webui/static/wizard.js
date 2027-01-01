@@ -324,7 +324,7 @@ function stepMeasure(body) {
   body.append(stepTitle("pwmtest", "wizard.measure_title"), el("p", { text: t("wizard.measure_text") }));
   const test = state.status.pwm_test;
   wizard.tested = wizardTest();
-  const table = el("table", { class: "list" }, headRow(t("fans.output"), t("pwmtest.status"), t("settings.start"), t("settings.stop")));
+  const table = el("table", { class: "list fan-values" }, headRow(t("fans.output"), t("pwmtest.status"), t("settings.start"), t("settings.stop")));
   for (const path of wizard.pwms) {
     const result = test.paths.includes(path) ? test.results[path] || { status: "pending" } : null;
     const measured = wizard.measured[path];
@@ -344,7 +344,7 @@ function stepMeasure(body) {
     if (test.stopped_by) body.append(el("p", { class: "error", text: t(`pwmtest.stopped_${test.stopped_by}`) }));
     body.append(
       safe ? el("p", { class: "muted small", text: t("wizard.measure_skip", { start: SAFE_START, stop: SAFE_STOP }) }) : "",
-      el("div", { class: "actions" }, el("button", { type: "button", "data-icon": "pwmtest", text: t("wizard.measure_start"), onclick: startMeasure })),
+      el("div", { class: "actions" }, el("button", { type: "button", class: safe ? "" : "secondary", "data-icon": "pwmtest", text: t("wizard.measure_start"), onclick: startMeasure })),
     );
   }
   const nav = wizardNav(!test.running, safe ? t("wizard.measure_later") : t("wizard.next"));

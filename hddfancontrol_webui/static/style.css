@@ -677,6 +677,11 @@ table.list {
   font-size: 0.85rem;
 }
 
+/* The start and stop of fans: our words stay whole, and the column with the names of the fans gives way. */
+.list.fan-values :is(th, td):not(:first-child) {
+  overflow-wrap: break-word;
+}
+
 .list tr:last-child td {
   border-bottom: none;
 }
