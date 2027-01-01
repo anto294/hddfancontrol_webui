@@ -162,8 +162,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   mdadm arrays, LVM and encrypted volumes and optical drives too, and the guided setup ticked them
   by itself as hard drives, like the memory stick that Unraid starts from. hddfancontrol does not
   start with one of these: after the last step every fan ran at full speed. Now only drives are
-  listed, here as in **Settings**, and those on USB are ticked only by you. If your fans always run
-  at full speed, look for such a drive in **Settings**.
+  listed, here as in **Settings**, and those on USB, the volumes of a RAID controller and those of
+  iSCSI are ticked only by you. If your fans always run at full speed, look for such a drive in
+  **Settings**.
 - **The guided setup can be done again without losing anything.** It began from nothing each time:
   the start and stop that the PWM test had found became the safe ones, the fan groups were gone, and
   so were the drives that are only monitored, with their SMART history an hour later. Now it begins

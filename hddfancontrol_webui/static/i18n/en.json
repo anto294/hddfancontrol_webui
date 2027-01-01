@@ -392,7 +392,7 @@
   "wizard.read_only": "The container cannot write the fan settings (/sys is read only): it is not privileged. Set privileged: true in the app's YAML, deploy it again, then come back here.",
   "wizard.no_pwm": "No fan output was found. The sensor chip module may be missing: see the message above, load it, then open the guided setup again.",
   "wizard.drives_title": "Which drives should stay cool?",
-  "wizard.drives_text": "Their temperature sets the fan speed: the hottest of them wins. Hard drives are already ticked, except those on USB, which often give no temperature; SSDs and NVMe drives usually do not need it.",
+  "wizard.drives_text": "Their temperature sets the fan speed: the hottest of them wins. Hard drives are already ticked, except those on USB or behind a RAID controller, which often give no temperature; SSDs and NVMe drives usually do not need it.",
   "wizard.drives_hint": "Only these drives are read, and a sleeping drive is never woken up to read its temperature.",
   "wizard.no_drives": "No drive found. Is /dev mounted in the container?",
   "wizard.hdd": "hard drive",

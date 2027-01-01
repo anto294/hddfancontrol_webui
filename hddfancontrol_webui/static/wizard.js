@@ -67,9 +67,11 @@ function wizardName(id) {
 }
 
 // The drives that are ticked at a first setup: the hard ones, but on USB. The kernel takes every memory stick there for a
-// hard drive, such as the one that Unraid starts from, and hddfancontrol ends at a drive that gives no temperature.
+// hard drive, such as the one that Unraid starts from, and hddfancontrol ends at a drive that gives no temperature. So does
+// it at a volume of a RAID controller, or at one of another host (iSCSI): they are on no bus that the kernel names, and do
+// not say that they are an ATA drive.
 function wizardTicks(drive) {
-  return drive.rotational !== false && drive.bus !== "usb";
+  return drive.rotational !== false && drive.bus !== "usb" && (drive.bus !== "" || !drive.scsi);
 }
 
 // First start: nothing chosen yet and nothing saved from the web UI.

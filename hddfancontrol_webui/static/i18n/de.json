@@ -392,7 +392,7 @@
   "wizard.read_only": "Der Container kann die Lüftereinstellungen nicht schreiben (/sys ist schreibgeschützt): Er ist nicht privilegiert. Setze privileged: true im YAML der App, stelle sie neu bereit und komm dann hierher zurück.",
   "wizard.no_pwm": "Kein Lüfterausgang gefunden. Vielleicht fehlt das Modul des Sensorchips: Siehe die Meldung oben, lade es und öffne dann die geführte Einrichtung erneut.",
   "wizard.drives_title": "Welche Laufwerke sollen kühl bleiben?",
-  "wizard.drives_text": "Ihre Temperatur bestimmt die Lüfterdrehzahl: Das wärmste gibt den Ausschlag. Festplatten sind schon angehakt, außer den über USB angeschlossenen, die oft keine Temperatur liefern; SSDs und NVMe-Laufwerke brauchen das meist nicht.",
+  "wizard.drives_text": "Ihre Temperatur bestimmt die Lüfterdrehzahl: Das wärmste gibt den Ausschlag. Festplatten sind schon angehakt, außer denen an USB oder an einem RAID-Controller, die oft keine Temperatur liefern; SSDs und NVMe-Laufwerke brauchen das meist nicht.",
   "wizard.drives_hint": "Nur diese Laufwerke werden ausgelesen, und ein Laufwerk im Standby wird nie geweckt, um seine Temperatur zu lesen.",
   "wizard.no_drives": "Kein Laufwerk gefunden. Ist /dev im Container eingebunden?",
   "wizard.hdd": "Festplatte",

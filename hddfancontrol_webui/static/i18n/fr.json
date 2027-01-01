@@ -392,7 +392,7 @@
   "wizard.read_only": "Le conteneur ne peut pas écrire les réglages des ventilateurs (/sys est en lecture seule) : il n’est pas privilégié. Ajoutez privileged: true dans le YAML de l’app, redéployez-la, puis revenez ici.",
   "wizard.no_pwm": "Aucune sortie de ventilateur trouvée. Le module de la puce des capteurs manque peut-être : voyez le message ci-dessus, chargez-le, puis rouvrez la configuration guidée.",
   "wizard.drives_title": "Quels disques garder au frais ?",
-  "wizard.drives_text": "Leur température règle la vitesse des ventilateurs : c’est le plus chaud qui décide. Les disques durs sont déjà cochés, sauf ceux en USB, qui ne donnent souvent pas leur température ; les SSD et NVMe n’en ont généralement pas besoin.",
+  "wizard.drives_text": "Leur température règle la vitesse des ventilateurs : c’est le plus chaud qui décide. Les disques durs sont déjà cochés, sauf ceux en USB ou derrière un contrôleur RAID, qui ne donnent souvent pas leur température ; les SSD et NVMe n’en ont généralement pas besoin.",
   "wizard.drives_hint": "Seuls ces disques sont lus, et un disque en veille n’est jamais réveillé pour lire sa température.",
   "wizard.no_drives": "Aucun disque trouvé. /dev est-il monté dans le conteneur ?",
   "wizard.hdd": "disque dur",

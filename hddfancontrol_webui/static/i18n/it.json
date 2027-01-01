@@ -392,7 +392,7 @@
   "wizard.read_only": "Il container non può scrivere le impostazioni delle ventole (/sys è in sola lettura): non è privilegiato. Metti privileged: true nello YAML dell'app, rifai il deploy e torna qui.",
   "wizard.no_pwm": "Nessuna uscita per ventole trovata. Forse manca il modulo del chip dei sensori: guarda il messaggio qui sopra, caricalo e riapri la configurazione guidata.",
   "wizard.drives_title": "Quali dischi vanno tenuti freschi?",
-  "wizard.drives_text": "La loro temperatura decide la velocità delle ventole: conta il più caldo. I dischi rigidi sono già spuntati, tranne quelli USB, che spesso non danno la temperatura; SSD e NVMe di solito non ne hanno bisogno.",
+  "wizard.drives_text": "La loro temperatura decide la velocità delle ventole: conta il più caldo. I dischi rigidi sono già spuntati, tranne quelli USB o dietro un controller RAID, che spesso non danno la temperatura; SSD e NVMe di solito non ne hanno bisogno.",
   "wizard.drives_hint": "Vengono letti solo questi dischi, e un disco in standby non viene mai svegliato per leggerne la temperatura.",
   "wizard.no_drives": "Nessun disco trovato. /dev è montato nel container?",
   "wizard.hdd": "disco rigido",

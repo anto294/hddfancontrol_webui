@@ -392,7 +392,7 @@
   "wizard.read_only": "El contenedor no puede escribir la configuración de los ventiladores (/sys es de solo lectura): no es privilegiado. Pon privileged: true en el YAML de la app, vuelve a desplegarla y regresa aquí.",
   "wizard.no_pwm": "No se encontró ninguna salida de ventilador. Puede que falte el módulo del chip de sensores: lee el mensaje de arriba, cárgalo y vuelve a abrir la configuración guiada.",
   "wizard.drives_title": "¿Qué discos hay que mantener frescos?",
-  "wizard.drives_text": "Su temperatura fija la velocidad de los ventiladores: manda el más caliente. Los discos duros ya están marcados, salvo los USB, que a menudo no indican su temperatura; los SSD y NVMe no suelen necesitarlo.",
+  "wizard.drives_text": "Su temperatura fija la velocidad de los ventiladores: manda el más caliente. Los discos duros ya están marcados, salvo los USB y los conectados a una controladora RAID, que a menudo no indican su temperatura; los SSD y NVMe no suelen necesitarlo.",
   "wizard.drives_hint": "Solo se leen estos discos, y un disco en reposo nunca se despierta para leer su temperatura.",
   "wizard.no_drives": "No se encontró ningún disco. ¿Está /dev montado en el contenedor?",
   "wizard.hdd": "disco duro",

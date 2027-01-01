@@ -896,7 +896,24 @@ async def test_the_guided_setup_from_its_first_page_to_the_fans(windows: Windows
     for name, text in {"device/model": "Ultra Fit\n", "queue/rotational": "1\n", "size": "60062500\n"}.items():
         write(stick / name, text)
     (windows.root / "sys/class/block/sdc").symlink_to(stick)
-    for link, name in {"usb-SanDisk_Ultra_Fit_4C53-0:0": "sdc", "md-name-nas:0": "md0"}.items():
+    # Two on a RAID controller: one of its volumes, and a SATA drive that it only passes on.
+    for number, name, vendor, model in ((0, "sdd", "AVAGO", "MR9361-8i"), (1, "sde", "ATA", "WDC WD40EFRX")):
+        drive = windows.root / f"sys/devices/pci0000:00/0000:05:00.0/host8/target8:2:{number}/8:2:{number}:0/block/{name}"
+        for file, text in {
+            "device/model": model,
+            "device/vendor": vendor,
+            "queue/rotational": "1",
+            "size": "60062500",
+        }.items():
+            write(drive / file, text + "\n")
+        (windows.root / f"sys/class/block/{name}").symlink_to(drive)
+    links = {
+        "usb-SanDisk_Ultra_Fit_4C53-0:0": "sdc",
+        "scsi-3600605b0": "sdd",
+        "ata-WDC_WD40EFRX_1": "sde",
+        "md-name-nas:0": "md0",
+    }
+    for link, name in links.items():
         write(windows.root / "dev" / name, "")
         (windows.root / "dev/disk/by-id" / link).symlink_to(f"../../{name}")
 
@@ -915,6 +932,7 @@ async def test_the_guided_setup_from_its_first_page_to_the_fans(windows: Windows
     assert TEXTS["wizard.drives_title"] in seen and any(text.startswith("sdc") and text.endswith("USB") for text in seen)
     ticks = "return Object.fromEntries([...document.querySelectorAll('#setup-body .choice')].map((one) => [one.querySelector('small').textContent.replace(/ .* · /, ' '), one.querySelector('input').checked]));"
     ticked = {"sda hard drive": True, "sdb hard drive": True, "nvme0n1 SSD": False, "sdc USB": False}
+    ticked |= {"sdd hard drive": False, "sde hard drive": True}
     assert await windows("run", "one", code=ticks) == ticked
     seen = await press("wizard.next")
     assert TEXTS["wizard.fans_title"] in seen and "[button, off]" in seen  # no fan was chosen yet
@@ -945,7 +963,8 @@ async def test_the_guided_setup_from_its_first_page_to_the_fans(windows: Windows
     assert TEXTS["wizard.measure_running"] in await windows.shown_by("one")
     # The drives that were ticked are watched, though they are not in the settings yet.
     supervisor = windows.client.app[SUPERVISOR]
-    assert supervisor._test_drives == (f"{BY_ID}ata-ST4000VN006-3CW104_ZW627CWW", B) and supervisor.settings.drives == ()
+    hard = (f"{BY_ID}ata-ST4000VN006-3CW104_ZW627CWW", B, f"{BY_ID}ata-WDC_WD40EFRX_1")
+    assert supervisor._test_drives == hard and supervisor.settings.drives == ()
     await press("action.cancel_test")
     supervisor.test.stopped_by = "hot"  # as the watch does
     await windows("advance", "one", ms=4_000)
@@ -958,7 +977,7 @@ async def test_the_guided_setup_from_its_first_page_to_the_fans(windows: Windows
     assert TEXTS["wizard.summary_title"] not in seen and TEXTS["overview.mode"] in seen
     saved = (await windows.ask("GET", "settings"))["settings"]
     assert [drive["path"] if isinstance(drive, dict) else drive for drive in saved["pwms"]] == [f"{CHIP}/pwm1"]
-    assert len(saved["drives"]) == 2 and (saved["drive_temp_min"], saved["drive_temp_max"]) == (30, 45)
+    assert saved["drives"] == [*hard] and (saved["drive_temp_min"], saved["drive_temp_max"]) == (30, 45)
     assert (await windows.ask("GET", "status"))["mode"] == "running"
     assert TEXTS["wizard.welcome_title"] in await windows.click("one", ".open-wizard")  # saved: it begins again
     await press("wizard.start")

@@ -392,7 +392,7 @@
   "wizard.read_only": "O contêiner não consegue escrever as configurações das ventoinhas (/sys é somente leitura): ele não é privilegiado. Defina privileged: true no YAML do app, faça o deploy de novo e depois volte aqui.",
   "wizard.no_pwm": "Nenhuma saída de ventoinha foi encontrada. Talvez falte o módulo do chip de sensores: veja a mensagem acima, carregue-o e depois abra a configuração guiada de novo.",
   "wizard.drives_title": "Quais discos devem ficar frios?",
-  "wizard.drives_text": "A temperatura deles define a velocidade das ventoinhas: vale a do mais quente. Os HDs já vêm marcados, menos os USB, que muitas vezes não informam a temperatura; SSDs e NVMe normalmente não precisam.",
+  "wizard.drives_text": "A temperatura deles define a velocidade das ventoinhas: vale a do mais quente. Os HDs já vêm marcados, menos os USB e os ligados a uma controladora RAID, que muitas vezes não informam a temperatura; SSDs e NVMe normalmente não precisam.",
   "wizard.drives_hint": "Só estes discos são lidos, e um disco em repouso nunca é acordado para ler a temperatura.",
   "wizard.no_drives": "Nenhum disco encontrado. O /dev está montado no contêiner?",
   "wizard.hdd": "HD",

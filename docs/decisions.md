@@ -691,7 +691,11 @@ stick that Unraid starts from, since a stick on USB is rotational for the kernel
 temperature. hddfancontrol ends at the first drive without one, so whoever went through the
 guided setup without a second look had every fan at full speed. A stick cannot be told from a
 hard drive in an enclosure, which may give its temperature: both are listed, and the user ticks
-what is right. Rejected: to ask each drive for its temperature in that step, as `answers.py`
+what is right. So it is for the volumes of a RAID controller, those of another host (iSCSI) and the
+drives of a virtual machine, which are hard drives for the kernel too. They are on no bus that it
+names, and their vendor is not `ATA`, which it gives to every SATA drive, also to one that such a
+controller only passes on. A SAS drive that it passes on looks like a volume: it is ticked by hand.
+Rejected: to ask each drive for its temperature in that step, as `answers.py`
 does: with many drives it takes a minute, and a drive that sleeps does not say whether it has
 one; to go by what `smartctl` says, which is another program than the one that measures. A drive
 under multipath has only names that lead to its `dm-` device, which hddfancontrol never could

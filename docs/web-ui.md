@@ -282,7 +282,8 @@ drive that is only monitored too, and the name of each drive, which its SMART da
 marked and ticked, as in the Settings tab (`wizardDrives`, `wizardFans`); with none of the others
 there it is another host, and it is not ticked. At a first setup
 the hard drives are ticked, but not those on USB (`wizardTicks`): a memory stick, which is a hard
-drive for the kernel, gives no temperature. No fan is ticked, and wherever fans are chosen (here,
+drive for the kernel, gives no temperature. Nor does a volume of a RAID controller or an iSCSI
+target, a drive on no bus that the kernel names whose vendor is not `ATA`. No fan is ticked, and wherever fans are chosen (here,
 in the PWM test and in Settings) one text says which to leave out: those of the processor or of a
 graphics card, and pumps (`fans.only_drives`). Left for another tab, it goes on where it was, with
 what was chosen, until it is closed or saved (`wizard.open`).
