@@ -24,6 +24,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from .const import FALSE_WORDS, FAN_CMD_NOOP, RECORD_PERIOD, SETTINGS_FILE, TEMP_LOG_KEPT, TRUE_WORDS
 from .cron import CronError, parse
+from .hardware import stable_chip
 from .notify import forbidden_host
 from .storage import reason, write_atomic
 
@@ -427,6 +428,8 @@ def from_dict(data: Any) -> Settings:
         # Two chips at one path: up to 0.14.3, a fan that moved to the old path of a missing one was
         # saved so. Supervisor._placed tells them apart by chip, so such a file is not refused.
         chip = item.get("chip")
+        if isinstance(chip, str):
+            chip = stable_chip(chip)  # 0.19.1 and older saved that of a USB fan controller with its number
         if any(p.path == path and (p.chip is None or chip in (None, p.chip)) for p in pwms):
             check.add(prefix + "path", "duplicate")
             continue
@@ -471,6 +474,8 @@ def from_dict(data: Any) -> Settings:
         elif low is not None and high is not None and low >= high:
             check.add(prefix + "temp_max", "range_order")
         chip = item.get("chip")
+        if isinstance(chip, str):
+            chip = stable_chip(chip)  # 0.19.1 and older saved that of a USB fan controller with its number
         if chip is not None and (not isinstance(chip, str) or not is_chip_path(chip)):
             check.add(prefix + "chip", "invalid_chip")
             chip = None

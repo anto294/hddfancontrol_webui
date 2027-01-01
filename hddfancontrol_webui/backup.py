@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from .hardware import Hardware
+from .hardware import Hardware, stable_chip
 from .settings import NOTIFY_MASK, Hwmon, Pwm, Settings, from_dict, is_chip_path, is_pwm_path
 
 BACKUP_KIND = "hddfancontrol-webui-backup"
@@ -84,7 +84,7 @@ def read_backup(data: Any, current: Settings) -> Backup:
     known: dict[str, set[str]] = {}
     for folder, chip in chips.items() if isinstance(chips, dict) else ():
         if isinstance(chip, str) and is_chip_path(chip):
-            known.setdefault(folder, set()).add(chip)
+            known.setdefault(folder, set()).add(stable_chip(chip))
     items: list[Pwm | Hwmon] = [*settings.pwms, *settings.hwmons]
     for item in items:
         if item.chip is not None:

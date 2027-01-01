@@ -55,7 +55,7 @@ from typing import Any
 
 from .aio import cancel_and_wait
 from .echo import TOLD
-from .hardware import Hardware
+from .hardware import Hardware, stable_chip
 from .settings import Hwmon, Pwm, Settings, is_pwm_path
 from .storage import DiskThread, reason, write_atomic
 from .templog import split_sample
@@ -378,7 +378,7 @@ class PwmWriter:
                 _LOGGER.error("Ignoring entries of %s that are no PWM output or no number: %r", self._state_file, dropped)
             # Only compared with the chips of the host. A file of 0.16.0 or older has none: found by path, as it did.
             chips = data.get("chips", {})
-            self._chips = {path: str(chips[path]) for path in kept if chips.get(path) is not None}
+            self._chips = {path: stable_chip(str(chips[path])) for path in kept if chips.get(path) is not None}
             outputs = kept
         except FileNotFoundError:
             return {}

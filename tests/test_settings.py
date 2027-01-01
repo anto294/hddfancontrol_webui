@@ -382,6 +382,16 @@ def test_pwm_chip() -> None:
         assert problems({"pwms": [{"path": PWM, "start": 200, "stop": 75, "chip": chip}]}) == {"pwms.0.chip": "invalid_chip"}
 
 
+def test_the_number_of_a_usb_fan_controller_is_not_kept() -> None:
+    """Saved by 0.19.1 or older with it, its fans and sensors would be missing at a boot that counts otherwise."""
+    place = "/sys/devices/pci0000:00/0000:00:14.0/usb1/1-9/1-9:1.0/0003:1B1C:0C10"
+    fan = {"path": PWM, "start": 200, "stop": 75}
+    settings = from_dict({"pwms": [fan | {"chip": f"{place}.0005"}], "hwmons": [{"path": TEMP_A, "chip": f"{place}.00FF"}]})
+    assert settings.pwms[0].chip == place and settings.hwmons[0].chip == place
+    twice = {"pwms": [fan | {"chip": f"{place}.0005"}, fan | {"chip": f"{place}.0006"}]}
+    assert problems(twice) == {"pwms.1.path": "duplicate"}
+
+
 def test_notifications() -> None:
     """The notify address is empty or http(s); format and language are from a fixed set; env names."""
     settings = from_dict({"notify_url": " https://ntfy.sh/x ", "notify_format": "gotify", "notify_language": "it"})

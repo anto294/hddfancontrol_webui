@@ -89,6 +89,13 @@ def test_the_names_follow_their_chip_without_a_chosen_fan(fake_sys: Path, fake_d
     }
 
 
+def test_a_backup_of_a_usb_fan_controller() -> None:
+    """One of an older release has its chip with the number that the kernel counts up, for the names too."""
+    place = "/sys/devices/pci0000:00/0000:00:14.0/usb1/1-9/1-9:1.0/0003:1B1C:0C10"
+    data = {"kind": BACKUP_KIND, "settings": {}, "labels": LABELS, "chips": {f"{HWMON}/hwmon2": f"{place}.0005"}}
+    assert read_backup(data, Settings()).chips == {f"{HWMON}/hwmon2": place}
+
+
 def test_a_folder_of_two_chips_tells_nothing(fake_sys: Path, fake_dev: Path) -> None:
     """A missing fan can be at a path that is another chip's: then the path does not say whose a name is, and it stays."""
     pwms = [

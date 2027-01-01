@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from hddfancontrol_webui import hardware as hardware_module
-from hddfancontrol_webui.hardware import DriveIo, Hardware, HwmonDevice, PwmOutput, TempInput, _read, _read_int
+from hddfancontrol_webui.hardware import DriveIo, Hardware, HwmonDevice, PwmOutput, TempInput, _read, _read_int, stable_chip
 
 
 def test_drives(fake_sys: Path, fake_dev: Path) -> None:
@@ -162,6 +163,57 @@ def test_locate_finds_an_nvme_controller_under_another_number(fake_sys: Path, fa
     twin = add_nvme(fake_sys, 4, "0000:01:00.0", "nvme7")
     assert hardware.locate(first, one) is None
     assert hardware.locate(first, twin) == "/sys/class/hwmon/hwmon4/temp1_input"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/sys/devices/platform/nct6775.656",
+        "/sys/devices/pci0000:00/0000:00:18.3",
+        "/sys/devices/pci0000:00/0000:00:14.0/i2c-1/1-002e",
+        "/sys/devices/pci0000:00/0000:01:00.0/nvme/nvme0",
+        "/sys/devices/pci0000:00/0000:00:14.0/usb1/1-9/1-9:1.0",
+        "/sys/devices/pci0000:00/0000:00:14.0/usb1/1-9/1-9:1.0/0003:1B1C:0C10.0005/power_supply",
+    ],
+)
+def test_only_an_hid_device_has_a_number_to_leave_out(path: str) -> None:
+    """Every other chip, on which the fans of most hosts are, is known by its whole path."""
+    assert stable_chip(path) == path
+
+
+def test_a_fan_controller_on_usb_is_known_by_its_port(fake_sys: Path, fake_dev: Path, tmp_path: Path) -> None:
+    """The kernel counts its HID devices, keyboards too, in the order in which they come: the number is another at many boots.
+
+    The fans of such a controller were missing then, and ran without control until they were chosen again.
+    """
+    hardware = Hardware(fake_dev, fake_sys)
+    hwmon, usb = fake_sys / "class" / "hwmon", fake_sys / "devices/pci0000:00/0000:00:14.0/usb1"
+
+    def plug(number: int, port: str, device: str) -> None:
+        """A controller on this port, with this name and the files of the fake chip, under a hwmon number."""
+        folder = hwmon / f"hwmon{number}"
+        shutil.copytree(hwmon / "hwmon2", folder, symlinks=True)
+        (folder / "device").unlink()
+        (usb / port / f"{port}:1.0" / device).mkdir(parents=True)
+        (folder / "device").symlink_to(usb / port / f"{port}:1.0" / device)
+
+    def chip(port: str, name: str = "0003:1B1C:0C10") -> str:
+        """What is kept of it."""
+        return f"/sys/devices/pci0000:00/0000:00:14.0/usb1/{port}/{port}:1.0/{name}"
+
+    plug(3, "1-9", "0003:1B1C:0C10.0005")
+    plug(4, "1-4", "0003:1B1C:0C10.0006")
+    three, four = (f"/sys/class/hwmon/hwmon{number}/pwm1" for number in (3, 4))
+    assert [hardware.chip_of(path) for path in (three, four)] == [chip("1-9"), chip("1-4")]
+    # Another boot: the two answer the other way round, after a keyboard.
+    for number in (3, 4):
+        shutil.rmtree(hwmon / f"hwmon{number}")
+    shutil.rmtree(usb)
+    plug(3, "1-4", "0003:1B1C:0C10.0002")
+    plug(4, "1-9", "0003:1B1C:0C10.10003")  # past 65535 it is longer
+    assert hardware.locate(three, chip("1-9")) == four and hardware.locate(four, chip("1-4")) == three
+    # Another product at that port, or the same one at another, is not that chip.
+    assert hardware.locate(three, chip("1-9", "0003:1E71:2019")) is None and hardware.locate(three, chip("1-2")) is None
 
 
 def test_drive_connection(tmp_path: Path) -> None:

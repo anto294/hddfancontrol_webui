@@ -130,11 +130,26 @@ that input. Why: the chip of such a sensor is the controller,
 which the drives answer. On a host with two NVMe drives they changed places at 4 boots
 of 128 (its kernel log): found by its whole path, the sensor was missing at those boots
 (an alert, and full speed when it has a range), and choosing it again then made it
-missing at all the others. The PCI address before the controller stays. No other chip is matched by less than its whole path: the number of
-an I2C adapter (`i2c-1`) or of a USB device is the kernel's too, but none was seen to
-change (the same host kept `i2c-1` at all 128 boots), and those chips can drive fans,
-where taking one chip for another is worse than reporting it missing. Such a chip, when
-its number changes, is reported missing until it is chosen again. (2026-12-18)
+missing at all the others. The PCI address before the controller stays. No other chip, but
+one on USB (below), is matched by less than its whole path: the number of an I2C adapter
+(`i2c-1`) is the kernel's too, but was not seen to change (the same host kept `i2c-1` at all
+128 boots), and those chips can drive fans, where taking one chip for another is worse than
+reporting it missing. Such a chip, when its number changes, is reported missing until it is
+chosen again. (2026-12-18)
+
+**A fan controller on USB is known by its port, not by the number of its HID device.**
+`stable_chip` leaves the number out wherever the path of a chip comes in: from `/sys`, from the
+settings, from `pwm-state.json`, from a backup. Why: it was taken to last as that of an I2C
+adapter does, without a look at a USB device. In the kernel log of 136 boots of one host, a
+device that never changed port had four different numbers, and at 30 boots not its usual one;
+another got a new one in the middle of 55, when its hub was reset. A Corsair Commander Pro, an
+NZXT or an Aquacomputer controller whose number changes was gone for the web UI: its fans stayed
+at their last speed, with an urgent alert, until somebody chose them again, and then once more
+at the next such boot. What is left of the path, the port with the vendor and the product, is
+one device: each interface of a USB device has one. Tried with the kernel's own driver
+(`corsair-cpro`) on a pretended Commander Pro made with `uhid`: plugged in again, 0.19.1 leaves
+its fans alone, and this version goes on. One of the chips of the simulated host has such a
+number: with the number kept, every one of its eight half days breaks a rule. (2027-01-01)
 
 **The chip of a sensor, and of a fan, is recorded only from a file that is there.** One
 with no chip recorded whose file is missing stays without one, and is found at its path

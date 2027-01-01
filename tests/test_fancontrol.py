@@ -1498,6 +1498,22 @@ def test_leftovers_are_given_back_where_their_chip_is(fake_sys: Path, tmp_path: 
     assert json.loads(state.read_text()) == {"boot": "boot-1", "outputs": {}, "chips": {}}
 
 
+def test_the_state_of_a_usb_fan_controller_is_found_after_an_update(fake_sys: Path, tmp_path: Path) -> None:
+    """0.19.1 kept its chip with the number that the kernel counts up: the next run gives the fans back all the same."""
+    place = "pci0000:00/0000:00:14.0/usb1/1-9/1-9:1.0/0003:1B1C:0C10"
+    device = fake_sys / "devices" / f"{place}.0007"
+    device.mkdir(parents=True)
+    link = fake_sys / "class/hwmon/hwmon2/device"
+    link.unlink()
+    link.symlink_to(device)
+    state = tmp_path / "pwm-state.json"
+    saved = {"boot": "boot-1", "outputs": {PWM1: ["5", "128"]}, "chips": {PWM1: f"/sys/devices/{place}.0005"}}
+    state.write_text(json.dumps(saved))
+    writer = PwmWriter(fake_sys, state, boot(tmp_path, "boot-1"))
+    (fake_sys / "class/hwmon/hwmon2/pwm1_enable").write_text("1\n")
+    assert writer.restore_leftovers() == [PWM1] and read(fake_sys, "pwm1_enable") == "5"
+
+
 @pytest.mark.parametrize(("value", "left"), [("255", True), ("254", True), ("253", False), ("", False)])
 def test_leftovers_at_full_speed_can_stay_there(fake_sys: Path, tmp_path: Path, value: str, left: bool) -> None:
     """keep_full leaves alone what a stop without restore_fan_settings left: 255, or the 254 that it87 gives back for it."""

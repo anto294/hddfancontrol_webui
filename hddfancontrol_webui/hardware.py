@@ -42,6 +42,9 @@ _BRIDGE_PORT = re.compile(r"^(usb|fw)\d")
 _PCI_ADDRESS = re.compile(r"^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-9a-f]$")
 # The end of the chip path of an NVMe drive's sensor: the number of the controller (Hardware.locate).
 _NVME_CONTROLLER = re.compile(r"/nvme/nvme[0-9]+\Z")
+# The end of the path of an HID device, such as 0003:1B1C:0C10.0005: on USB, of this vendor and product, and the fifth that
+# the kernel has met since its start (stable_chip).
+_HID_DEVICE = re.compile(r"(/[0-9A-F]{4}:[0-9A-F]{4}:[0-9A-F]{4})\.[0-9A-F]{4,}\Z")
 # hwmon drivers whose temperature inputs reach the drive itself: listed, never read.
 _NO_READ_CHIPS = frozenset({"drivetemp"})
 # The hwmon drivers of processors, and the input of each that stands for the
@@ -212,6 +215,21 @@ def _natural_key(text: str) -> list[Any]:
 def _drive_key(name: str) -> tuple[Any, ...]:
     """Sort drives in the order the kernel names them: sdb, sdz, then sdaa; nvme2n1 before nvme10n1."""
     return name[:2], len(name) if name.startswith("sd") else 0, _natural_key(name)
+
+
+# ---------------------------
+#   stable_chip
+# ---------------------------
+def stable_chip(path: str) -> str:
+    """The path of a chip under /sys/devices, without the number that the kernel counts up for it.
+
+    A fan controller on USB (Corsair, NZXT, Aquacomputer) is an HID device:
+    .../usb1/1-9/1-9:1.0/0003:1B1C:0C10.0005. The last number is that of
+    every keyboard and mouse too, in the order in which they answer, and
+    another one each time the device is plugged in or reset. What is before
+    it stays: the port, the vendor and the product.
+    """
+    return _HID_DEVICE.sub(r"\1", path)
 
 
 # ---------------------------
@@ -449,12 +467,13 @@ class Hardware:
 
         /sys/class/hwmon/hwmonN numbers follow the order in which drivers
         appear and can change at a reboot; the device link of the hwmon folder
-        (/sys/devices/platform/nct6775.656 for example) does not.
+        (/sys/devices/platform/nct6775.656 for example) does not, but for the
+        number of an HID device, which is left out (stable_chip).
         """
         folder = self._sys / os.path.dirname(path.removeprefix("/sys/"))
         try:
             real = (folder / "device").resolve(strict=True)
-            return "/sys/" + str(real.relative_to(self._sys.resolve()))
+            return stable_chip("/sys/" + str(real.relative_to(self._sys.resolve())))
         except (OSError, ValueError):
             return None
 
