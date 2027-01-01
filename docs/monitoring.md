@@ -42,7 +42,10 @@ Every hour `purge` drops samples older than `history_days` and empty series, and
 `forget_smart` drops the SMART data of drives no longer monitored; while `settings.json`
 is broken (the environment stands in) neither runs, and the log says so once. With months
 to drop, because `history_days` was made shorter, `purge` takes a day of samples at a
-time, and nobody waits for the end of it.
+time, and nobody waits for the end of it. In the first hour of the host nothing is deleted:
+after a boot the date may be wrong until the network sets it (an empty battery on the
+motherboard), and with one that is far ahead the whole history would be too old. A host that
+is never on for an hour keeps its old samples, but it records few.
 
 At the start a file that is no history (damaged, no database, or with other tables:
 `_NOT_A_HISTORY`) is set aside as `history.db.corrupt-<time>`, and a new one is started, with

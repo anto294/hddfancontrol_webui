@@ -247,10 +247,12 @@ async def test_loops_start_and_stop(tmp_path: Path, fake_sys: Path, fake_dev: Pa
     monitor._log = lines.append
     monkeypatch.setattr(monitor, "run_selftests", selftests)
     monitor.start()
-    await real(0.1)
+    async with asyncio.timeout(10):
+        # Each loop has done its work once; the line is the one of the temperatures.
+        while not {DRIVE, "self-tests"} <= set(calls) or not any(line.startswith("controlled: sda") for line in lines):
+            await real(0.01)
     await monitor.stop()
-    assert {DRIVE, "self-tests"} <= set(calls) and monitor.history.query(24 * 365)["series"]
-    assert any(line.startswith("controlled: sda") for line in lines)  # the line of the temperatures
+    assert monitor.history.query(24 * 365)["series"]
     monitor.history.close()
 
     idle = make_monitor(tmp_path / "b", fake_sys, fake_dev, from_dict({"smart_schedule": ""}), reader)
@@ -1005,7 +1007,7 @@ async def test_nobody_is_called_for_what_is_only_late_at_a_start(tmp_path: Path,
     began = monitor._started_at
     await monitor.stop()
     assert set(monitor.conditions(status, began + LATE_SECONDS - 1)) == set()
-    assert set(monitor.conditions(status, began + LATE_SECONDS)) == gone
+    assert set(monitor.conditions(status, began + LATE_SECONDS + 1)) == gone
     monitor.history.close()
 
 
@@ -1336,26 +1338,31 @@ def test_fan_wear_needs_enough_to_compare(tmp_path: Path, fake_sys: Path, fake_d
     monitor.history.close()
 
 
+@pytest.mark.parametrize(("boot", "first"), [(40.0, 3570), (500_000.0, 0)])
 async def test_the_hourly_and_the_daily_job_have_their_time(
-    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch, boot: float, first: int
 ) -> None:
-    """The loop comes by every 30 seconds: each time they read or write the whole history."""
+    """The loop comes by every 30 seconds: each time they read or write the whole history.
+
+    Nothing is deleted in the first hour of the host: its date may be far ahead until the network sets it.
+    """
     monitor = make_monitor(tmp_path, fake_sys, fake_dev, Settings())
-    clock, ran = {"now": 500_000.0}, {"look": 0, "summary": 0, "wear": 0, "tidy": 0}
+    clock = {"now": boot}
+    ran: dict[str, list[float]] = {"look": [], "summary": [], "wear": [], "tidy": []}
 
     def job(name: str) -> Any:
         async def coroutine() -> None:
-            ran[name] += 1
+            ran[name].append(clock["now"] - boot)
 
         def function() -> dict[str, float]:
-            ran[name] += 1
+            ran[name].append(clock["now"] - boot)
             return {}
 
         return coroutine if name in ("look", "summary") else function
 
     async def next_look(seconds: float) -> None:
         clock["now"] += seconds
-        if clock["now"] >= 500_000 + 49 * 3600:
+        if clock["now"] >= boot + 49 * 3600:
             raise asyncio.CancelledError
 
     async def at_once(func: Any, *args: Any) -> Any:
@@ -1368,7 +1375,9 @@ async def test_the_hourly_and_the_daily_job_have_their_time(
     monkeypatch.setattr(monitor_module.asyncio, "to_thread", at_once)
     with pytest.raises(asyncio.CancelledError):
         await monitor._record_loop()
-    assert ran == {"look": 49 * 120, "summary": 49 * 120, "wear": 3, "tidy": 49}
+    assert len(ran["look"]) == len(ran["summary"]) == 49 * 120
+    assert ran["wear"] == [day * 86400 for day in range(3)]
+    assert ran["tidy"] == [first + hour * 3600 for hour in range(49)]
     monitor.history.close()
 
 

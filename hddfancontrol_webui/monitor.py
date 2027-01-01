@@ -403,6 +403,8 @@ class Monitor:
         must never stop for good, and the purge must not stop either, or
         history.db grows without limit.
         """
+        # 0 is the boot of the host, so that nothing is deleted in its first hour: the date may be wrong until the
+        # network sets it, and were it far ahead, the whole history would be too old.
         last_purge = 0.0
         while True:
             try:
