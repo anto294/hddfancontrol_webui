@@ -247,10 +247,12 @@ async def test_loops_start_and_stop(tmp_path: Path, fake_sys: Path, fake_dev: Pa
     monitor._log = lines.append
     monkeypatch.setattr(monitor, "run_selftests", selftests)
     monitor.start()
-    await real(0.1)
+    async with asyncio.timeout(10):
+        # Each loop has done its work once; the line is the one of the temperatures.
+        while not {DRIVE, "self-tests"} <= set(calls) or not any(line.startswith("controlled: sda") for line in lines):
+            await real(0.01)
     await monitor.stop()
-    assert {DRIVE, "self-tests"} <= set(calls) and monitor.history.query(24 * 365)["series"]
-    assert any(line.startswith("controlled: sda") for line in lines)  # the line of the temperatures
+    assert monitor.history.query(24 * 365)["series"]
     monitor.history.close()
 
     idle = make_monitor(tmp_path / "b", fake_sys, fake_dev, from_dict({"smart_schedule": ""}), reader)
