@@ -26,6 +26,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   does for the NCT6686D of MSI and ASRock, for three chips of Fintek, and for the ITE IT8613E of
   small NAS such as the UGREEN DXP4800 and the TerraMaster F4-424 Pro, which Linux drives since
   version 7.4.
+- **No SMART warnings for nothing with some SSDs and some old drives.** A Crucial MX500 shows one
+  pending sector now and then, and none a moment later: a quirk of the drive, and each time an alert
+  came and went. The OCZ Vector and Vertex 450 keep the gigabytes that they have read and written
+  where other drives count errors: the page said thousands of CRC errors, more every day. And of some
+  old drives of Fujitsu and Hitachi it gave a number of reallocated sectors with thirteen digits,
+  where `smartctl` says 0.
 - **The fans of a USB fan controller stay under control** (Corsair Commander Pro, NZXT,
   Aquacomputer). Linux gives such a device a number of its own, another one at some boots and each
   time it is plugged in or reset, and the web UI then took it for gone: its fans stayed at their

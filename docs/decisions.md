@@ -1085,6 +1085,22 @@ hddfancontrol 2.1.2). With one file it renames nothing. The option is as old as 
 **SMART with `-n standby`.** Why: reading SMART must never be the reason a drive spins
 up. A sleeping drive keeps its previous data. (2026-11-16)
 
+**An attribute is what smartctl calls it, not its number.** (`_counted` of `smart.py`.) The
+numbers of the SMART attributes have no standard, and the web UI went by them alone: 199 was
+always the CRC errors. Read with the outputs of about 300 models of drives that other projects
+publish, three kinds of drives got warnings for nothing. The OCZ Vector and Vertex 450 keep the
+gigabytes that they have read and written in 198 and 199: thousands of errors, more at each
+reading, so the alert came back every day. Old drives of Fujitsu and Hitachi keep other
+numbers in the upper bytes of 5 and 196: smartctl prints `0 (2000 0)` and the page said
+8589934592000 reallocated sectors. The Crucial MX500 shows one pending sector now and then, and
+none a moment later: smartmontools knows (`MX500: May flip 0 <> 1` in its
+[drive database](https://github.com/smartmontools/smartmontools/blob/v8.0/drivedb/drivedb.h)),
+and has called the attribute `Current_Pending_ECC_Cnt`, or `Bogus_Current_Pend_Sect`. So the
+name given by that database decides (`_OTHER_MEANING`, from every name that it gives to the
+numbers we watch), and the count is the number that smartctl prints. A name that we do not
+know still counts: a false alarm is better than a silence. Rejected: a list of models of our
+own, since smartctl has one that grows. (2027-01-01)
+
 **sdparm says whether a SAS drive that is not ready only sleeps.** Of a SAS drive that
 was stopped, or a USB enclosure without ATA commands, smartctl gives up with "device is
 NOT READY (e.g. spun down, busy)", in its text and in no message of its JSON: every

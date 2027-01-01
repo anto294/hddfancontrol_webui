@@ -98,6 +98,48 @@ def test_each_kind_of_error_is_told_by_its_own_name(wrong: int) -> None:
     assert {key: summary[key] for _, key in ERRORS.values()} == {key: int([key] == told) for _, key in ERRORS.values()}
 
 
+@pytest.mark.parametrize(
+    ("number", "name", "value", "printed", "count"),
+    [
+        # Other numbers in the upper bytes: a Fujitsu MHV2060AT, a Hitachi IC25N060ATMR04, and a load cycle count with two.
+        (5, "Reallocated_Sector_Ct", 8589934592000, "0 (2000 0)", 0),
+        (196, "Reallocated_Event_Count", 434044928, "0 (0 6623)", 0),
+        (5, "Reallocated_Sector_Ct", 1704074, "138 (0 26)", 138),
+        (193, "Load_Cycle_Count", 281474976711890, "1234/65536", 1234),
+        # Another meaning: an OCZ Vector 150, a Swissbit, a Phison, an SSD that smartctl does not know.
+        (198, "Host_Reads_GiB", 4321, "4321", None),
+        (199, "Host_Writes_GiB", 5432, "5432", None),
+        (199, "Write_Sectors_Tot_Ct", 987654321, "987654321", None),
+        (196, "Total_Spare_Block_Cnt", 430, "430", None),
+        (197, "Not_In_Use", 3, "3", None),
+        (10, "Unknown_SSD_Attribute", 7, "7", None),
+        (193, "Power_Fail_Uncompl_Cnt", 2, "2", None),
+        # The same one by another name.
+        (5, "Reallocate_NAND_Blk_Cnt", 5, "5", 5),
+        (5, "Retired_Block_Count", 6, "6", 6),
+        (187, "Uncorrectable_Error_Cnt", 92, "92", 92),
+        (199, "SATA_CRC_Error_Count", 2, "2", 2),
+        # A Crucial MX500, whose 1 comes and goes; a BX500 or any other with more; and as an older smartctl called it.
+        (197, "Current_Pending_ECC_Cnt", 1, "1", 0),
+        (197, "Current_Pending_ECC_Cnt", 2, "2", 2),
+        (197, "Bogus_Current_Pend_Sect", 1, "1", None),
+        # Nothing printed, or not in digits: the value.
+        (5, "Reallocated_Sector_Ct", 12, "", 12),
+        (5, "Reallocated_Sector_Ct", 12, "0x00000000000c", 12),
+    ],
+)
+def test_an_attribute_counts_what_smartctl_says(number: int, name: str, value: int, printed: str, count: int | None) -> None:
+    """Drives use the numbers of the attributes as they like: smartctl knows many of them, by its drive database."""
+    raw = {"value": value, "string": printed} if printed else {"value": value}
+    summary = summarize(
+        {"smart_status": {"passed": True}, "ata_smart_attributes": {"table": [{"id": number, "name": name, "raw": raw}]}}, 0
+    )
+    key = {193: "load_cycle_count"}.get(number) or ERRORS[number][1]
+    assert summary.get(key) == count and (key in summary) is (count is not None)
+    assert summary["warnings"] == ([key] if count and number != 193 else [])
+    assert summary["attributes"][0]["raw"] == (printed or value)  # the table shows what smartctl prints, as ever
+
+
 @pytest.mark.parametrize(("passed", "code"), [(False, 0), (True, 8), (None, 8)])
 def test_a_drive_fails_when_it_says_so_or_smartctl_does(passed: bool | None, code: int) -> None:
     """Either is enough: the answer of the drive, or the bit of the exit status."""
@@ -224,7 +266,8 @@ def test_standby_and_errors() -> None:
     unknown = {"smartctl": {"messages": [{"string": "/dev/sdb: Unknown USB bridge [0x1234:0x5678]", "severity": "error"}]}}
     assert summarize(unknown, 1) == {"status": "error", "messages": ["/dev/sdb: Unknown USB bridge [0x1234:0x5678]"]}
     # A SAS drive in a low power condition says so in its own words, and what fails on one is in the text alone.
-    for mode in ("LOW POWER", "STANDBY_Y BY TIMER", "STANDBY BY COMMAND"):
+    # "STANDBY (OS)" is one that Linux has suspended (smartctl 8.0).
+    for mode in ("LOW POWER", "STANDBY_Y BY TIMER", "STANDBY BY COMMAND", "STANDBY (OS)"):
         assert summarize({"smartctl": {"messages": [{"string": f"Device is in {mode} mode, exit(2)"}]}}, 2) == {
             "status": "standby"
         }

@@ -131,7 +131,10 @@ an empty `smart_schedule` nothing is read but on demand, new drives included.
   tells which (`_not_ready`): "initializing command required" is a drive that was
   stopped, any other reason is an error, and the alert names it.
 - `summarize` keeps what the page shows and the attribute table; warnings are codes
-  translated by the page (`smart.warn.<code>`).
+  translated by the page (`smart.warn.<code>`). An attribute counts for what smartctl says
+  that it is (`_counted`, [why](decisions.md#data)): not when its name is of something else
+  (`_OTHER_MEANING`), and with the number that smartctl prints, not the raw value, where
+  some drives keep other numbers too.
 - `-l scttemp` gives the temperature limits the drive itself recommends, shown as a
   hint, never applied by itself (some drives report limits well under their
   datasheet).

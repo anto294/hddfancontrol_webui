@@ -28,6 +28,13 @@ WATCHED_ATTRIBUTES = {
     199: "crc_errors",
 }
 COUNTERS = {4: "start_stop_count", 193: "load_cycle_count"}
+# What smartctl calls one of these where the drive uses its number for something else, or for nothing: the names of its drive
+# database (drivedb.h of smartmontools 8.0). The gigabytes that some SSDs have read and written are no CRC errors.
+_OTHER_MEANING = re.compile(
+    r"Not_In_Use|Unknown_|Bogus_|Host_|_Sectors_Tot_|Spare_Block|ECC_Error_Count|Dynamic_Remaps|Power_Fail"
+)
+# The pending sectors of the SSDs of Crucial. Of an MX500 they go from 0 to 1 and back by themselves, as drivedb.h says.
+_FLIPS = "Current_Pending_ECC_Cnt"
 NVME_WEAR_WARNING = 90
 # The fields of a summary kept day by day in the trend (History.record_smart).
 TREND_KEYS = (
@@ -189,6 +196,26 @@ def _selftest(data: dict[str, Any]) -> dict[str, Any] | None:
 
 
 # ---------------------------
+#   _counted
+# ---------------------------
+def _counted(attribute: dict[str, Any]) -> int | None:
+    """What an attribute of WATCHED_ATTRIBUTES or COUNTERS counts; None when it is something else for this drive.
+
+    It is the number that smartctl prints, not the raw value: some drives
+    keep other numbers in its upper bytes, and smartctl, which knows, prints
+    "0 (2000 0)" for 8589934592000.
+    """
+    name, raw = str(attribute.get("name", "")), attribute.get("raw", {})
+    if _OTHER_MEANING.search(name):
+        return None
+    printed = re.match(r"\d+(?![\dx])", str(raw.get("string", "")))
+    number = int(printed.group()) if printed else raw.get("value")
+    if name == _FLIPS and number == 1:
+        return 0
+    return number if isinstance(number, int) else None
+
+
+# ---------------------------
 #   summarize
 # ---------------------------
 def summarize(data: dict[str, Any], exit_code: int) -> dict[str, Any]:
@@ -230,7 +257,7 @@ def summarize(data: dict[str, Any], exit_code: int) -> dict[str, Any]:
     )
     for attribute in data.get("ata_smart_attributes", {}).get("table", []):
         attr_id = attribute.get("id")
-        raw = attribute.get("raw", {}).get("value")
+        raw = attribute.get("raw", {})
         summary["attributes"].append(
             {
                 "id": attr_id,
@@ -238,17 +265,16 @@ def summarize(data: dict[str, Any], exit_code: int) -> dict[str, Any]:
                 "value": attribute.get("value"),
                 "worst": attribute.get("worst"),
                 "thresh": attribute.get("thresh"),
-                "raw": attribute.get("raw", {}).get("string", raw),
+                "raw": raw.get("string", raw.get("value")),
                 "failed": attribute.get("when_failed", ""),
                 "failed_now": failed_now(attribute.get("when_failed")),
             }
         )
-        if attr_id in WATCHED_ATTRIBUTES:
-            summary[WATCHED_ATTRIBUTES[attr_id]] = raw
-            if isinstance(raw, int) and raw > 0:
-                summary["warnings"].append(WATCHED_ATTRIBUTES[attr_id])
-        elif attr_id in COUNTERS:
-            summary[COUNTERS[attr_id]] = raw
+        key = WATCHED_ATTRIBUTES.get(attr_id) or COUNTERS.get(attr_id)
+        if key and (count := _counted(attribute)) is not None:
+            summary[key] = count
+            if count > 0 and attr_id in WATCHED_ATTRIBUTES:
+                summary["warnings"].append(key)
         if failed_now(attribute.get("when_failed")):
             summary["warnings"].append("attribute_failed")
         elif attribute.get("when_failed"):
