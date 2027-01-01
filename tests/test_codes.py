@@ -33,6 +33,11 @@ ROOT = Path(__file__).parents[1]
 PACKAGE = ROOT / "hddfancontrol_webui"
 TEXTS = json.loads((PACKAGE / "static/i18n/en.json").read_text(encoding="utf-8"))
 ERRORS = (ROOT / "docs/errors.md").read_text(encoding="utf-8")
+# What it says of each code: a section with two paragraphs, what has happened and what to do.
+SECTIONS = [
+    (int(code), said.strip().split("\n\n"))
+    for code, said in re.findall(r"^### HFC-(\d{3})$(.*?)(?=^#|\Z)", ERRORS, re.MULTILINE | re.DOTALL)
+]
 # The texts of these groups are all about a problem, but for those named here.
 PROBLEMS = ("error.", "check.", "smart.warn.", "pwmtest.reason_", "pwmtest.stopped_", "alert.", "banner.", "fans.safety")
 NO_PROBLEMS = {
@@ -117,10 +122,8 @@ def test_every_line_of_the_log_about_a_problem_has_a_code() -> None:
 
 
 def test_every_code_is_explained_once() -> None:
-    """With an anchor that the links of the page lead to; a code that nobody uses any more is explained no more."""
-    explained = [
-        int(number) for number in re.findall(r'^\| <a name="hfc-(\d{3})"></a>\*\*HFC-\1\*\* \|', ERRORS, re.MULTILINE)
-    ]
+    """With a title that the links of the page lead to; a code that nobody uses any more is explained no more."""
+    explained = [code for code, _ in SECTIONS]
     written = {int(number) for path in PACKAGE.glob("*.py") for number in re.findall(r"HFC-(\d{3})", path.read_text("utf-8"))}
     example = int(re.findall(r"HFC-(\d{3})", (PACKAGE / "codes.py").read_text("utf-8"))[0])
     used = written | set(CODES.values())
@@ -128,25 +131,28 @@ def test_every_code_is_explained_once() -> None:
     assert {int(number) for number in re.findall(r"HFC-(\d{3})", ERRORS)} == set(explained)  # and it names no other
     # One that looks like an answer of HTTP would be taken for it.
     assert not {400, 401, 403, 404, 405, 409, 429, 500, 502, 503, 504} & set(explained)
-    for row in re.findall(r"^\| <a name.*$", ERRORS, re.MULTILINE):
-        assert len(re.split(r"(?<!\\) \| ", row.strip("| "))) == 3, row  # the code, what has happened, what to do
+    for code, said in SECTIONS:
+        assert len(said) == 2 and said[1].startswith("**What to do:** ") and "What to do" not in said[0], code
 
 
 @pytest.mark.parametrize(("code", "said", "constant", "value"), NUMBERS)
 def test_the_page_of_the_codes_says_the_numbers_of_the_program(code: int, said: str, constant: float, value: float) -> None:
     """When a constant changes, its words there are to change with it."""
-    (row,) = re.findall(rf'^\| <a name="hfc-{code}">.*$', ERRORS, re.MULTILINE)
-    assert said in row and constant == value
+    assert said in " ".join(" ".join(dict(SECTIONS)[code]).split()) and constant == value
 
 
 def test_the_page_of_the_codes_names_what_is_there() -> None:
     """The buttons and the tabs have the names of the page, and every link leads somewhere."""
-    rows = "\n".join(re.findall(r"^\| <a name.*$", ERRORS, re.MULTILINE))
-    named = {name for bold in re.findall(r"\*\*([^*]+)\*\*", rows) for name in bold.split(" → ")}
-    app = {"Privileged"}  # a field of the TrueNAS app
-    assert {name for name in named if not name.startswith("HFC-")} - app <= set(TEXTS.values())
+    sections = " ".join(" ".join(paragraph for _, said in SECTIONS for paragraph in said).split())
+    named = {name for bold in re.findall(r"\*\*([^*]+)\*\*", sections) for name in bold.split(" → ")}
+    others = {"What to do:", "Privileged"}  # the second paragraph, and a field of the TrueNAS app
+    assert named - others <= set(TEXTS.values())
     safe = dict(re.findall(r"^const SAFE_(START|STOP) = (\d+);", (PACKAGE / "static/app.js").read_text("utf-8"), re.MULTILINE))
-    assert set(re.findall(r"start (\d+), stop (\d+)", rows)) == {(safe["START"], safe["STOP"])}
+    assert set(re.findall(r"start (\d+), stop (\d+)", sections)) == {(safe["START"], safe["STOP"])}
+    # A code that a section names is a link to the section of that one.
+    codes = re.findall(r"\[(?:HFC-)?(\d{3})\]\(#hfc-(\d{3})\)", sections)
+    assert codes and all(shown == target for shown, target in codes)
+    assert "HFC-" not in re.sub(r"\[HFC-\d{3}\]", "", sections)
     for link in re.findall(r"\]\((?!https:)([^)#]*)#([^)]+)\)", ERRORS):
         text = ((ROOT / "docs" / link[0]) if link[0] else ROOT / "docs/errors.md").read_text(encoding="utf-8")
         titles = [

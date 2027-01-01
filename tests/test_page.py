@@ -1293,7 +1293,7 @@ async def test_the_login_from_the_security_tab(windows: Windows) -> None:
 
 
 async def test_each_code_leads_to_what_it_means(windows: Windows) -> None:
-    """In a banner, beside a field, after a button: a link to its line of docs/errors.md. In the log it can be looked for."""
+    """In a banner, beside a field, after a button: a link to its section of docs/errors.md. In the log it can be looked for."""
     app = windows.client.app
     app[STATE]["checks"] = [{"code": "time_zone_unknown", "params": {"tz": "Rome"}}]
     links = "return [...document.querySelectorAll('{}')].map((one) => [one.textContent, one.href, one.getAttribute('rel'), one.getAttribute('target')]);"

@@ -1610,8 +1610,9 @@ another problem, since the page explains also an older release. `tests/test_code
 problem has no code, or a code has no explanation. Rejected: the code inside each translated text,
 eleven times the same number; the explanations in the page, in eleven languages, since each text
 already says in a sentence what to do, and the rest is better read where it can be corrected
-without a release. A refusal before the login, a bare `403`, stays bare: a code would tell a
-stranger what answers there. (2027-01-01)
+without a release; a table there, as at first, since on a phone, where the link of a code is often
+opened, the column of what to do was out of the screen. A refusal before the login, a bare `403`,
+stays bare: a code would tell a stranger what answers there. (2027-01-01)
 
 **Every text can be read on every background of its theme.** At 4.5 to 1 at least, level AA
 of WCAG 2. In the light theme the links, the badges and the text of the warnings had 3.5 to
