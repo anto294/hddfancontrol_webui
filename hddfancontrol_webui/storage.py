@@ -79,6 +79,19 @@ def set_aside(path: Path) -> str:
 
 
 # ---------------------------
+#   reason
+# ---------------------------
+def reason(err: Exception) -> str:
+    """What an error says of a file that could not be read, for the log.
+
+    Never its repr: that of a UnicodeDecodeError has all that was read, and
+    the files of /config hold the address of the notifications with its
+    token, and the secret of the two-factor login.
+    """
+    return f"{type(err).__name__}: {err}"
+
+
+# ---------------------------
 #   _in_memory
 # ---------------------------
 def _in_memory(folder: str) -> bool:

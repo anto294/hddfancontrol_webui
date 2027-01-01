@@ -18,7 +18,7 @@ from collections.abc import Set as AbstractSet
 from pathlib import Path
 
 from .settings import is_dev_path, is_sys_path
-from .storage import set_aside, write_atomic
+from .storage import reason, set_aside, write_atomic
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -57,7 +57,7 @@ class Labels:
         try:
             self._labels = self._read()
         except Exception as err:  # unreadable, not UTF-8, nested too deep: never a failed start
-            _LOGGER.error("Cannot read %s, starting without labels: %r", self.path, err)
+            _LOGGER.error("Cannot read %s, starting without labels: %s", self.path, reason(err))
             self._unread = True
 
     def _read(self) -> dict[str, str]:

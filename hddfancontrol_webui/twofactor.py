@@ -30,7 +30,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .auth import AuthError, hash_password
-from .storage import DiskThread, write_atomic
+from .storage import DiskThread, reason, write_atomic
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -113,7 +113,7 @@ class TwoFactor:
             return None
         except (OSError, ValueError, KeyError, TypeError, AttributeError, binascii.Error) as err:
             self.broken = True
-            _LOGGER.error("Cannot read %s, so nobody can log in until the login is reset: %r", self.path, err)
+            _LOGGER.error("Cannot read %s, so nobody can log in until the login is reset: %s", self.path, reason(err))
             return None
         return dict(data)
 

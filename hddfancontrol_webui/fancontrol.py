@@ -56,7 +56,7 @@ from typing import Any
 from .aio import cancel_and_wait
 from .hardware import Hardware
 from .settings import Hwmon, Pwm, Settings, is_pwm_path
-from .storage import DiskThread, write_atomic
+from .storage import DiskThread, reason, write_atomic
 from .templog import split_sample
 
 _LOGGER = logging.getLogger(__name__)
@@ -382,7 +382,7 @@ class PwmWriter:
         except FileNotFoundError:
             return {}
         except Exception as err:  # broken or nested too deep: the outputs are taken as they are now
-            _LOGGER.error("Cannot read %s, ignoring it: %r", self._state_file, err)
+            _LOGGER.error("Cannot read %s, ignoring it: %s", self._state_file, reason(err))
             return {}
         if outputs:
             _LOGGER.warning("The last run did not give the fans back: using the state it saved for %s", ", ".join(outputs))

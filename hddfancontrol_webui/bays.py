@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .settings import is_dev_path
-from .storage import set_aside, write_atomic
+from .storage import reason, set_aside, write_atomic
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -85,7 +85,7 @@ class Bays:
         except FileNotFoundError:
             return
         except Exception as err:  # unreadable, not UTF-8, nested too deep: never a failed start
-            _LOGGER.error("Cannot read %s, starting without a bay map: %r", self.path, err)
+            _LOGGER.error("Cannot read %s, starting without a bay map: %s", self.path, reason(err))
             self._unread = True
 
     def get(self) -> dict[str, Any]:

@@ -93,10 +93,20 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **No urgent alert at a boot for what is only late:** a drive, or the chip of the fans, that
   comes after the web UI has two minutes to do so. The log and the page say at once that it is not
   there, as before.
+- **The log says when the saved password or access token cannot be read**, because its file is
+  damaged. The web UI asked for the first setup again, or refused the token, without a reason.
 - **The label with the version of the Docker image is whole.** `docker inspect` showed `0.19` for
   0.19.0 and for 0.19.1 alike (`org.opencontainers.image.version`); from this release on it shows
   the full version, like the tag. The images already published keep the label they have. The
   version at the bottom of the web UI was always the right one.
+
+### Security
+
+- **What a damaged file holds stays out of the log.** One byte that is no text was enough, as a
+  failing disk may leave one: with it in `/config/web/two-factor.json` the log, in the **Logs** tab
+  too, had the secret of the two-factor login; with it in `/config/settings.json`, `docker logs` had
+  the whole address for the notifications, with its token. If your log has a line with `Cannot read`
+  and `UnicodeDecodeError`, set up the two-factor login again, or change that token.
 
 ## [0.19.1] - 2026-12-31
 

@@ -25,6 +25,7 @@ import binascii
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -34,7 +35,9 @@ from pathlib import Path
 from typing import Any
 
 from .const import since_boot
-from .storage import write_atomic
+from .storage import reason, write_atomic
+
+_LOGGER = logging.getLogger(__name__)
 
 AUTH_FILE = "auth.json"
 ACCESS_FILE = "token.json"
@@ -112,7 +115,10 @@ class AccessToken:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             return {"hash": str(data["hash"]), "created": int(data["created"])}
-        except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError, KeyError, TypeError, OverflowError) as err:
+            _LOGGER.error("Cannot read %s, so the access token does not work, make a new one: %s", self.path, reason(err))
             return None
 
     @property
@@ -177,9 +183,12 @@ class AuthStore:
         """Read auth.json, or None when it is missing or broken."""
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            if not isinstance(data, dict) or not all(isinstance(data.get(k), str) for k in ("username", "salt", "hash")):
+                raise ValueError("no username and password in it")
+        except FileNotFoundError:
             return None
-        if not isinstance(data, dict) or not all(isinstance(data.get(k), str) for k in ("username", "salt", "hash")):
+        except (OSError, ValueError) as err:
+            _LOGGER.error("Cannot read %s, so the username and password in it do not count: %s", self.path, reason(err))
             return None
         return data
 

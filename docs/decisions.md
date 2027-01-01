@@ -1258,6 +1258,15 @@ at its end, not at a link in between. (2026-12-17)
 **Default port 28462.** Why: 8080 collides with half the apps of a NAS. (0.9.0,
 2026-11-17)
 
+**The log never tells what is in a file that cannot be read.** Only the type of the error and its
+text (`storage.reason`), for every file of `/config`. Why: the error was written with its `repr`,
+and that of a `UnicodeDecodeError` has all that was read. One damaged byte in `two-factor.json`, and
+its secret was in the log of the container and in the **Logs** tab, which every session and the
+access token can read; the same in `settings.json`, and so was the token of the notification
+server, in the log of the container. The files of the password and of the access token say it too
+now when they cannot be read: the web UI asked for the first setup again, or answered 401 to the
+programs, and nothing told why. (2027-01-01)
+
 ## Page
 
 **No build step, no framework, no external resource; DOM from `textContent` only.**

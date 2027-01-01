@@ -25,7 +25,7 @@ from urllib.parse import urlsplit, urlunsplit
 from .const import FAN_CMD_NOOP, RECORD_PERIOD, SETTINGS_FILE, TEMP_LOG_KEPT, TRUE_WORDS
 from .cron import CronError, parse
 from .notify import forbidden_host
-from .storage import write_atomic
+from .storage import reason, write_atomic
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -866,7 +866,7 @@ class SettingsStore:
             _LOGGER.error("Invalid values in %s, using the environment: %s", self.path, err)
             self.error = err
         except Exception as err:  # not UTF-8, nested too deep, a bug: the fans come first
-            _LOGGER.error("Cannot read %s, using the environment: %r", self.path, err)
+            _LOGGER.error("Cannot read %s, using the environment: %s", self.path, reason(err))
             self.error = SettingsError([{"field": "", "code": "unreadable_file", "params": {}}])
         return self.from_env(), SOURCE_ENV
 
@@ -878,7 +878,7 @@ class SettingsStore:
             _LOGGER.error("Invalid environment variables, using the defaults: %s", err)
             self.error = err
         except Exception as err:  # a bug must not stop the start: the defaults control nothing
-            _LOGGER.error("Cannot read the environment variables, using the defaults: %r", err)
+            _LOGGER.error("Cannot read the environment variables, using the defaults: %s", reason(err))
             self.error = SettingsError([{"field": "", "code": "unreadable_env", "params": {}}])
         return Settings()
 

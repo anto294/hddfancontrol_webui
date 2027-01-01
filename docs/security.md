@@ -248,7 +248,10 @@ blocked for its wrong passwords too, and however many wrong codes came before
 
 The page shows the log too, to every session and to the token. So `LogBuffer` keeps the codes of
 the gateway (`LOGIN_CODE`) out of it: they go to stdout alone, which is `docker logs` or the
-journal.
+journal. And of a file that cannot be read no log says more than why (`storage.reason`): the error
+of Python for a byte that is no text has the whole file with it, and `two-factor.json` holds the
+secret of the codes, `settings.json` the token in the address for the notifications
+([why](decisions.md#security)).
 
 ## TLS
 
