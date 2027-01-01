@@ -430,8 +430,8 @@ more (iDRAC 8 from 3.30.30.30, iDRAC 9 from 3.34.34.34): leave the fans to it in
 
 The fans could not be given back to the BMC: they stay at their last speed.
 
-**What to do:** It is tried again while the web UI runs. By hand, on the host of a Dell: `ipmitool
-raw 0x30 0x30 0x01 0x01`.
+**What to do:** It is tried again while the web UI runs. By hand, on the host of a Dell:
+`ipmitool raw 0x30 0x30 0x01 0x01`.
 
 ### HFC-247
 
@@ -498,8 +498,8 @@ in **Settings**.
 A drive that the fans follow says 0 °C and nothing else: a RAID card or a USB enclosure hides its
 temperature, or it has no sensor. The fans take it for cold, however hot it gets.
 
-**What to do:** Take it out of the drives that control the fans, or also choose a temperature
-sensor near it, with a range.
+**What to do:** Take it out of the drives that control the fans. Or also choose a temperature sensor
+near it, with a range, and press **Noted, hide**.
 
 ### HFC-306
 
@@ -752,8 +752,8 @@ The file is not a backup made by this web UI.
 `settings.json` cannot be read, or has values that are not valid. The variables of the container
 are used in its place, and the file is left as it is.
 
-**What to do:** The log says which value. Correct the file, import a backup, or save or reset the
-settings in the page.
+**What to do:** The log says which value. Correct the file and restart the container: it is read only
+at the start. Or import a backup, save, or reset the settings in the page, which needs no restart.
 
 ### HFC-602
 
@@ -776,7 +776,8 @@ been written over.
 the fans of the variables) cannot be read, and the web UI goes on without it. A file of names or
 bays is kept as `….unreadable-…` before a new one is written.
 
-**What to do:** Give the names again, or put the file right and restart.
+**What to do:** Give the names again, or put the file right and restart. `environment-places.json` is
+made again by itself: look whether the fans of the page are still those that you meant.
 
 ### HFC-605
 
@@ -849,8 +850,8 @@ No username and password are set yet.
 
 The setup code is wrong: there is a new one at every start.
 
-**What to do:** Copy it from the last line with `FIRST SETUP` in the log of the container (`docker
-logs hddfancontrol`).
+**What to do:** Copy it from the last line with `FIRST SETUP` in the log of the container
+(`docker logs hddfancontrol`).
 
 ### HFC-708
 
@@ -924,7 +925,9 @@ program.
 The file of the credentials (`auth.json`) or of the two-factor login (`two-factor.json`) cannot be
 read. In the first case the web UI asks for the setup code again, in the second nobody can log in.
 
-**What to do:** Reset the login with a code from the log ([how](../README.md#two-factor-login)).
+**What to do:** In the first case open the web UI and enter the setup code of the log
+([HFC-707](#hfc-707)). In the second reset the login with a code from the log
+([how](../README.md#two-factor-login)).
 
 ### HFC-721
 
