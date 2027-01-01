@@ -313,9 +313,9 @@ function stopIdentify() {
 function stepFans(body) {
   body.append(stepTitle("fan", "wizard.fans_title"), el("p", { text: t("wizard.fans_text") }), banner("warning", t("fans.only_drives")));
   const list = el("div", { class: "choice-list" });
-  for (const pwm of wizardFans()) {
+  for (const [index, pwm] of wizardFans().entries()) {
     const busy = wizard.identifying && wizard.identifying.path === pwm.path;
-    const box = el("input", { type: "checkbox", checked: wizard.pwms.has(pwm.path) });
+    const box = el("input", { type: "checkbox", id: `wizard-fan-${index}`, checked: wizard.pwms.has(pwm.path) });
     box.addEventListener("change", () => {
       if (box.checked) wizard.pwms.add(pwm.path);
       else wizard.pwms.delete(pwm.path);
@@ -341,7 +341,7 @@ function stepFans(body) {
         { class: `choice${busy ? " active" : ""}`, "data-path": pwm.path },
         box,
         icon("fan", busy ? "spin-fast" : spinClass(pwm)),
-        el("span", { class: "choice-text" }, el("strong", { text: pwmLabel(pwm.path) }), el("small", { class: "muted reading" }), name),
+        el("span", { class: "choice-text" }, el("label", { class: "choice-text", for: box.id }, el("strong", { text: pwmLabel(pwm.path) }), el("small", { class: "muted reading" })), name),
         button,
       ),
     );

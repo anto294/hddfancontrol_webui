@@ -88,7 +88,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   all the same. The page had the words of hddfancontrol, in English, or only `exit code 1`, and the
   guided setup nothing.
 - **A screen reader says whether the settings were saved**, or what is wrong with them, and so for the
-  test message, the backup, the bay map and the support request. Only the **Security** tab did.
+  test message, the backup, the bay map and the support request. Only the **Security** tab did. In the
+  guided setup it also says which fan a tick is for, and pressing the name of a fan ticks it, as for
+  the drives.
 - **Settings shows the temperatures and the speeds of now.** In a page left open there, the column
   **Now** of the sensors, the speed of each fan and the hottest drive on the curve stayed those of when
   the tab was opened, for hours. So did the speeds of the fans in the guided setup.

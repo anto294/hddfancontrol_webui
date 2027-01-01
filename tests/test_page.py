@@ -700,6 +700,31 @@ async def test_fans_that_their_driver_only_shows(windows: Windows) -> None:
     assert TEXTS["pwmtest.unwatched"] in await windows.shown_by("five")
 
 
+# The fields and the buttons in sight that have no name for a screen reader.
+NAMELESS = """
+const text = (node) => (node ? node.textContent.trim() : "");
+const label = (one) => one.closest("label") || [...document.querySelectorAll("label[for]")].find((other) => other.getAttribute("for") === one.id);
+const name = (one) => one.getAttribute("aria-label") || one.title || text(label(one)) || (["BUTTON", "A", "SUMMARY"].includes(one.tagName) && text(one));
+const fields = [...document.querySelectorAll("input, select, button, a, summary")].filter((one) => !one.closest("[hidden]"));
+return fields.filter((one) => !name(one)).map((one) => `${one.tagName} ${one.id || one.name || one.type} in ${one.parentElement.id || one.parentElement.className}`);
+"""
+
+
+async def test_everything_that_can_be_used_has_a_name(windows: Windows) -> None:
+    """On every tab, with the schedules open, and in every step of the guided setup."""
+    await windows("open", "one", tab="overview")
+    for tab in (*TABS, "security", "logs"):
+        await windows("run", "one", code=f"showTab('{tab}');")
+        if tab == "settings":
+            await windows("run", "one", code="document.querySelectorAll('.cron-compose').forEach((button) => button.click());")
+        await windows("advance", "one", ms=4_000)
+        assert await windows("run", "one", code=NAMELESS) == [], tab
+    await windows("run", "one", code="startWizard();")
+    for step in range(7):
+        await windows("run", "one", code=f"goTo({step});")
+        assert await windows("run", "one", code=NAMELESS) == [], step
+
+
 OWN_TEMPS = {"control_mode": "auto", "drive_temp_min": 36, "drive_temp_max": 48, "target_temp": 41.5}
 OWN_SLEEP = {"spin_down_time_s": 900, "spin_down_drives": {A: 0}}
 
@@ -889,7 +914,7 @@ async def test_the_guided_setup_from_its_first_page_to_the_fans(windows: Windows
     # A look at another tab: it goes on from here. Closed, it would begin again.
     before = await windows.shown_by("one")
     await windows("run", "one", code="showTab('smart');")
-    assert await windows.click("one", ".open-wizard") == before and "[null: true]" in before
+    assert await windows.click("one", ".open-wizard") == before and "[wizard-fan-0: true]" in before
     seen = await press("wizard.next")
     assert TEXTS["wizard.measure_title"] in seen
     # Nothing new, nothing drawn again: the button that the keyboard is on stays where it is.
