@@ -643,9 +643,10 @@ async def test_notify_url_never_leaves_the_core_in_clear(make_client: ClientMake
     assert (await reset.json())["settings"]["notify_url"] == f"https://ntfy.sh/{NOTIFY_MASK}"
 
 
-async def test_notify_test_api(make_client: ClientMaker, caplog: pytest.LogCaptureFixture) -> None:
-    """The test message needs a saved address, and says when it cannot be sent."""
+async def test_notify_test_api(make_client: ClientMaker) -> None:
+    """The test message needs a saved address. When it cannot be sent the page says so, and that the log has the reason."""
     client = await make_client()
+    log: list[str] = []
     sent: list[str] = []
     fail = False
 
@@ -655,7 +656,7 @@ async def test_notify_test_api(make_client: ClientMaker, caplog: pytest.LogCaptu
         sent.append(url)
 
     supervisor = client.app[SUPERVISOR]
-    client.app[MONITOR].alerts = Alerts(lambda: supervisor.settings, lambda _: None, sender)
+    client.app[MONITOR].alerts = Alerts(lambda: supervisor.settings, log.append, sender)
     response = await client.post("/api/notify/test", headers=FETCH)
     assert response.status == 409 and (await response.json())["error"] == "no_notify_url"
     saved = await client.put("/api/settings", json={"notify_url": "https://ntfy.sh/x"}, headers=FETCH)
@@ -665,7 +666,7 @@ async def test_notify_test_api(make_client: ClientMaker, caplog: pytest.LogCaptu
     fail = True
     response = await client.post("/api/notify/test", headers=FETCH)
     assert response.status == 502 and (await response.json())["error"] == "notify_failed"
-    assert "Test notification failed: down" in caplog.text
+    assert log == ["WARNING: cannot send the test notification: down"]
     forbidden = NotifyError("forbidden address", "notify_address_forbidden")
 
     async def refusing(url: str, fmt: str, text: str, urgent: bool) -> None:

@@ -273,6 +273,8 @@ Each alert shows as a banner (**Noted, hide** hides it until it gets worse or co
 - **Gotify**: `https://your-server/message?token=APP_TOKEN`, with format `gotify`.
 - **json**: any webhook that takes a POST with `{"title", "message", "level"}` (`level` is `alert` or `ok`).
 
+An `https://` server needs a certificate that everybody trusts, such as one of Let's Encrypt. For a server of your LAN with a self-signed one use its `http://` address; the log says when this is the reason.
+
 A message that cannot be delivered (the router is still starting, the server is down) is tried again for up to a day; one that arrives late begins with the day and time it was written. A webhook has to answer within 10 seconds, with a status of 2xx: without an answer the log warns that the message may not have arrived, and it is not sent again.
 
 Messages are never sent to the NAS itself (`localhost`, `127.0.0.1`) or to link-local addresses (`169.254.…`, `fe80::…`): for a server on the LAN, even one running on this NAS, use its LAN address (`http://192.168.1.10:2586/…`).

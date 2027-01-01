@@ -960,7 +960,6 @@ async def post_notify_test(request: web.Request) -> web.Response:
     try:
         await alerts.test()
     except NotifyError as err:
-        _LOGGER.warning("Test notification failed: %s", err)
         # A forbidden address is the settings' fault (400); any other failure the server's (502).
         return _json_error(400 if err.code == NOTIFY_FORBIDDEN else 502, err.code)
     return web.json_response({"ok": True})

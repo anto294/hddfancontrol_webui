@@ -679,7 +679,7 @@ async def test_the_login_from_the_security_tab(windows: Windows) -> None:
 async def test_what_the_page_says_above_the_tabs(windows: Windows) -> None:
     """An alert that is taken note of, a check that is hidden until it says something else, a newer release, and the report."""
     app = windows.client.app
-    alerts = Alerts(lambda: app[SUPERVISOR].settings, lambda _: None, app[HISTORY])
+    alerts = Alerts(lambda: app[SUPERVISOR].settings, lambda _: None, store=app[HISTORY])
     app[MONITOR].alerts = alerts
     await alerts.update({f"hot:{A}": ("drive_hot", {"drive": "sda", "temp": "52.5", "max": "50"})})
     app[STATE]["checks"] = [{"code": "no_drives", "params": {}}]

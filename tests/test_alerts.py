@@ -6,6 +6,7 @@ import asyncio
 import ipaddress
 import json
 import math
+import shutil
 import socket
 import sqlite3
 import threading
@@ -39,6 +40,7 @@ from hddfancontrol_webui.history import History
 from hddfancontrol_webui.monitor import FAN_STALL_SECONDS, FAN_WRITE_SECONDS, SPUN_KEY, ZERO_SECONDS, Monitor
 from hddfancontrol_webui.notify import NotifyError, send
 from hddfancontrol_webui.settings import NOTIFY_LANGUAGES, Settings, from_dict
+from hddfancontrol_webui.tls import ssl_context
 
 from .simulation import Clock, SimulatedLoop
 from .test_monitor import DRIVE, RECENT, make_monitor
@@ -85,6 +87,15 @@ async def test_send_formats(receiver: tuple[TestServer, list[dict[str, Any]]]) -
         await send(str(server.make_url("/fail")), "ntfy", "x", True)
     with pytest.raises(NotifyError):
         await send("http://127.0.0.1:1/", "ntfy", "x", True)
+
+
+@pytest.mark.skipif(shutil.which("openssl") is None, reason="openssl is not installed")
+async def test_a_certificate_that_is_not_trusted_is_told(aiohttp_server: Any, allow_loopback: None, tmp_path: Path) -> None:
+    """A server of the LAN with a certificate of its own: whoever reads "cannot connect" would look for a wrong address."""
+    server = await aiohttp_server(web.Application(), ssl=ssl_context(tmp_path))
+    with pytest.raises(NotifyError, match="the certificate of the server is not trusted") as failed:
+        await send(str(server.make_url("/topic")), "ntfy", "x", True)
+    assert failed.value.again and not failed.value.unsure
 
 
 @pytest.mark.parametrize("fmt", ["ntfy", "gotify", "json"])

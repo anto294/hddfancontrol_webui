@@ -508,13 +508,16 @@ class Alerts:
             self._worker = None
 
     async def test(self) -> None:
-        """Send a test message with the settings in force. Raise NotifyError."""
+        """Send a test message with the settings in force. Raise NotifyError, and say why in the log that the page shows."""
         settings = self._settings()
         if not settings.notify_url:
             raise NotifyError("no address")
-        await self._send(
-            settings.notify_url, settings.notify_format, render(settings.notify_language, "alert.test", {}), False
-        )
+        text = render(settings.notify_language, "alert.test", {})
+        try:
+            await self._send(settings.notify_url, settings.notify_format, text, False)
+        except NotifyError as err:
+            self._log(f"WARNING: cannot send the test notification: {err}")
+            raise
 
     def status(self) -> list[dict[str, Any]]:
         """The alerts in force, oldest first, as JSON-ready data."""

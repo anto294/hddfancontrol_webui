@@ -197,6 +197,9 @@ async def send(url: str, fmt: str, message: str, urgent: bool) -> None:
             raise NotifyError("forbidden address", NOTIFY_FORBIDDEN) from err
         # The detail (TLS, DNS, refused) only here; the web UI's log and the page get a short reason.
         _LOGGER.warning("Cannot send the notification to %s: %s", where, type(err).__name__ + ": " + _without_query(str(err)))
+        if isinstance(err, aiohttp.ClientConnectorCertificateError):
+            # As a server of the LAN with a certificate that it made for itself: the address alone would look wrong.
+            raise NotifyError("cannot connect, the certificate of the server is not trusted", again=True) from err
         if isinstance(err, aiohttp.ClientConnectorError):
             raise NotifyError("cannot connect", again=True) from err
         if isinstance(err, aiohttp.ClientConnectionError):
