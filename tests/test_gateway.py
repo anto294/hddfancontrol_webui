@@ -32,6 +32,7 @@ from hddfancontrol_webui.const import HEADER_CLIENT, HEADER_PROGRAM, HEADER_USER
 from hddfancontrol_webui.gateway import (
     AUTH,
     BASIC_CHECKS,
+    LOGIN_TURNS,
     LOGINS,
     PASSWORD_CHECKS,
     SETUP,
@@ -771,7 +772,7 @@ def test_the_guesses_that_are_remembered_are_few(monkeypatch: pytest.MonkeyPatch
 
 
 async def test_a_program_asks_for_several_things_at_once(make_gateway: GatewayMaker, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A client has one password check at a time: with the right one it was let in for the first request, and got 429 for the rest."""
+    """A client has one password check at a time: they share it, or wait for it. They got 429, with the right password too."""
     gw = await make_gateway(CREDENTIALS)
     app = gw.client.app
     good, other = ("Basic " + base64.b64encode(f"anto{space}:a-long-password".encode()).decode() for space in ("", " "))
@@ -800,8 +801,24 @@ async def test_a_program_asks_for_several_things_at_once(make_gateway: GatewayMa
     assert await at_once(bad, bad, bad) == [401] * 3 and checks[2:] == [bad]
     assert [len(times) for times in app[LOGINS]._failures.values()] == [1]
     assert len([line for line in gw.lines if "Wrong HTTP Basic credentials" in line]) == 1
-    # Two different ones are two checks, and a client has one at a time.
-    assert sorted(await at_once(good, other)) == [200, 429] and len(checks) == 4 and app[BASIC_CHECKS] == {}
+    # Two different ones are two checks, one after the other.
+    assert await at_once(good, other) == [200, 200] and sorted(checks[3:]) == sorted([good, other]) and app[BASIC_CHECKS] == {}
+    # And whoever logs in from the address of a program waits for its check: "try again in 15 minutes" would be wrong.
+    begun, go_on = threading.Event(), threading.Event()
+
+    def slow(header: str) -> bool:
+        begun.set()
+        return go_on.wait(5) and real(header)
+
+    monkeypatch.setattr(app[AUTH], "check_basic", slow)
+    program = asyncio.create_task(at_once(good))
+    await asyncio.to_thread(begun.wait, 5)
+    login = asyncio.create_task(said(gw.client.post("/api/login", json=GOOD, headers=FETCH)))
+    await asyncio.sleep(0.05)
+    assert not login.done()
+    go_on.set()
+    assert await program == [200] and await login == {"ok": True}
+    monkeypatch.setattr(app[AUTH], "check_basic", lambda header: checks.append(header) or real(header))
     # Whoever leaves while they are being checked does not end the check of the others.
     first, second = (asyncio.create_task(look(make_mocked_request("GET", "/", app=app), good)) for _ in range(2))
     await asyncio.sleep(0)
@@ -1276,10 +1293,10 @@ async def test_password_checks_run_one_at_a_time(make_gateway: GatewayMaker, mon
     assert all(answer.status == 200 for answer in answers) and running["most"] == 1
 
 
-async def test_parallel_guesses_of_one_client_get_one_check(
+async def test_parallel_guesses_of_one_client_wait_for_each_other(
     make_gateway: GatewayMaker, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """30 wrong logins sent at once by one client: one password check, the others 429 at once."""
+    """Of 30 wrong logins sent at once by one client a few are looked at, one by one, and never more than its limit."""
     gw = await make_gateway(CREDENTIALS)
     checks: list[str] = []
     real = gw.client.app[AUTH].check
@@ -1293,7 +1310,12 @@ async def test_parallel_guesses_of_one_client_get_one_check(
     bad = {"username": "anto", "password": "nope"}
     answers = await asyncio.gather(*(gw.client.post("/api/login", json=bad, headers=FETCH) for _ in range(30)))
     statuses = sorted(answer.status for answer in answers)
-    assert len(checks) == 1 and statuses == [401] + [429] * 29
+    assert len(checks) == LOGIN_TURNS and statuses == [401] * LOGIN_TURNS + [429] * (30 - LOGIN_TURNS)
+    limiter = gw.client.app[LOGINS]
+    monkeypatch.setattr(limiter, "_max", LOGIN_TURNS + 2)  # those left are two, and each waits with others
+    answers = await asyncio.gather(*(gw.client.post("/api/login", json=bad, headers=FETCH) for _ in range(30)))
+    assert len(checks) == LOGIN_TURNS + 2 and sorted(answer.status for answer in answers) == [401] * 2 + [429] * 28
+    assert not limiter._asking and not limiter._turns  # nothing is kept of who has gone
 
 
 async def test_the_limit_is_checked_again_in_the_queue(make_gateway: GatewayMaker, monkeypatch: pytest.MonkeyPatch) -> None:

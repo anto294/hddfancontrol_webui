@@ -1198,10 +1198,16 @@ meanwhile. A program that asks for the status, the hardware and the SMART data a
 got only the first of them, every time, with the right password; and a page could not be loaded
 through a proxy that logs in, since its scripts are asked for together. The same credentials need
 one look only, whoever waits for it, and a wrong one counts once: three times the same guess is
-one guess. Other credentials are refused meanwhile, as before. Rejected: to remember those that
-were right. It would save the 50 ms of each check too, but keep in memory a quick hash of the
-password, from which it can be guessed. A program that asks often has the access token, which
-needs no such check. (2027-01-01)
+one guess. Rejected: to remember those that were right. It would save the 50 ms of each check too,
+but keep in memory a quick hash of the password, from which it can be guessed. A program that asks
+often has the access token, which needs no such check. (2027-01-01)
+
+**A password check waits for the one before it, of the same address.** It was refused with the same
+429 as an address with too many wrong ones, and the login page said "try again in 15 minutes" to
+whoever logged in, with the right password, just while that of a program at the same address was
+looked at; and a program could fail because of another one. Now a few wait (`LOGIN_TURNS`), one runs,
+and each looks at the limit when its turn comes, after the wrong ones before it were counted: of a
+burst of guesses no more are looked at than the limit lets through. (2027-01-01)
 
 **A program with the token or the password of before keeps nobody from logging in.** The owner makes
 a new token, or changes the password, and forgets one program, which goes on with the old one every

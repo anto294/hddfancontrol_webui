@@ -42,7 +42,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   two-factor login on, went on after its session had ended.
 - **A program with the username and password can ask for several things at once.** Of the requests
   that came together only the first was answered, and the others got 429 `too_many_attempts`, with
-  the right password. The access token never had this limit.
+  the right password. The access token never had this limit. Nor is a login that comes at that very
+  moment from the same address told to try again in 15 minutes.
 - **A program that still has the old password, or an old access token, no longer blocks the logins
   from its address.** Each of its requests counted as a guess. Ten of them, and nobody could log in
   from there, or from anywhere behind the same reverse proxy, for as long as it went on. The log

@@ -100,8 +100,9 @@ The gateway's middlewares run in this order:
    which only reads, or HTTP Basic, which the [two-factor login](#the-two-factor-login)
    turns off. `LoginLimiter` refuses
    an address after 10 failures in 15 minutes (`LOGIN_MAX_FAILURES`, `LOGIN_WINDOW`) and
-   allows one check at a time per address, which the requests that come meanwhile with the
-   same HTTP Basic credentials share (`_basic_right`). A program that goes on with the password
+   allows one check at a time per address: the requests that come meanwhile with the
+   same HTTP Basic credentials share it (`_basic_right`), and a few others (`LOGIN_TURNS`,
+   5 with the one that runs) wait for their turn and look at the limit then. A program that goes on with the password
    of before makes one guess, however often: it counts once (`repeated`,
    [why](decisions.md#security)). A login forgets the failures of its address; the right password
    of a program does not. An IPv6 /64 that sent as many is only slowed

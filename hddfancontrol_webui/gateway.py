@@ -42,8 +42,9 @@ import signal
 import ssl
 import sys
 import time
-from collections import deque
-from collections.abc import Awaitable, Callable, Sequence
+from collections import Counter, deque
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, TypeVar
 from urllib.parse import urlsplit
@@ -118,6 +119,9 @@ PUBLIC_PREFIXES = ("/static/i18n/",)
 LOGIN_MAX_FAILURES = 10
 LOGIN_WINDOW = 900.0
 LOGIN_MAX_ADDRESSES = 10000
+# How many password checks one client may have at once: one runs, and the others wait for their turn. A program that asks
+# with the password and whoever logs in often have one address, as behind a reverse proxy.
+LOGIN_TURNS = 5
 # After this many wrong passwords from all clients together within
 # LOGIN_WINDOW, the password checks of clients that sent a wrong one
 # lately are slowed down, one at a time, by a delay that grows with the
@@ -192,7 +196,7 @@ Network = ipaddress.IPv4Network | ipaddress.IPv6Network
 #   TooManyAttempts
 # ---------------------------
 class TooManyAttempts(Exception):
-    """The client is over the limit of wrong passwords, or already has a check under way: 429."""
+    """The client is over the limit of wrong passwords, or has too many checks waiting: 429."""
 
 
 # ---------------------------
@@ -221,23 +225,34 @@ class LoginLimiter:
         # The failures of each IPv6 /64 and behind each trusted proxy, which only slow down who is there.
         self._networks: dict[str, list[float]] = {}
         self._global: list[float] = []
-        # The clients with a password check waiting or running.
-        self._busy: set[str] = set()
+        # The password checks that each client has waiting or running, and whose turn it is.
+        self._asking: Counter[str] = Counter()
+        self._turns: dict[str, asyncio.Lock] = {}
         # The last wrong guesses of the programs of each client, as hashes under a key of this run (repeated).
         self._guesses: dict[str, deque[bytes]] = {}
         self._key = secrets.token_bytes(32)
 
-    def begin(self, address: str) -> bool:
-        """Start a password check of the client of address; False when it is blocked or has one under way."""
-        key = self.client(address)
-        if key in self._busy or self.blocked(address):
-            return False
-        self._busy.add(key)
-        return True
+    @asynccontextmanager
+    async def turn(self, address: str) -> AsyncIterator[None]:
+        """The turn of a password check of the client of address, which has one at a time. Raises TooManyAttempts.
 
-    def end(self, address: str) -> None:
-        """The password check of the client of address is over."""
-        self._busy.discard(self.client(address))
+        It looks at the limit once its turn comes, when the wrong ones
+        before it have been counted: of a burst of guesses no more than the
+        limit are looked at. Past LOGIN_TURNS none waits.
+        """
+        key = self.client(address)
+        if self.blocked(address) or self._asking[key] >= LOGIN_TURNS:
+            raise TooManyAttempts()
+        self._asking[key] += 1
+        try:
+            async with self._turns.setdefault(key, asyncio.Lock()):
+                if self.blocked(address):
+                    raise TooManyAttempts()
+                yield
+        finally:
+            self._asking[key] -= 1
+            if not self._asking[key]:
+                del self._asking[key], self._turns[key]
 
     @staticmethod
     def client(address: str) -> str:
@@ -748,16 +763,14 @@ async def _password_work(request: web.Request, address: str, func: Callable[...,
     (no session needed) runs one per worker thread and can push the
     container past its memory limit. One at a time also slows down guessing.
 
-    A client has at most one check waiting or running: a burst of parallel
-    guesses would otherwise all pass the limit before the first failure is
-    counted. The limit is checked again once it is this check's turn.
-    Raises TooManyAttempts for both, and web.HTTPException when the session
-    that the request needs has ended meanwhile (_still_open).
+    Those of one client wait for each other first (LoginLimiter.turn): a
+    burst of parallel guesses would otherwise all pass the limit before the
+    first failure is counted. Raises TooManyAttempts past the limit, and
+    web.HTTPException when the session that the request needs has ended
+    meanwhile (_still_open).
     """
     logins = request.app[LOGINS]
-    if not logins.begin(address):
-        raise TooManyAttempts()
-    try:
+    async with logins.turn(address):
         if wait := logins.delay(address, request.get(PROXY, "")):
             # Past one of the limits: the slowed checks wait one after the other,
             # outside the queue of the checks, so a client without failures goes first.
@@ -768,8 +781,6 @@ async def _password_work(request: web.Request, address: str, func: Callable[...,
                 raise TooManyAttempts()
             _still_open(request)
             return await asyncio.to_thread(func, *args)
-    finally:
-        logins.end(address)
 
 
 # ---------------------------
@@ -960,10 +971,9 @@ async def _basic_right(request: web.Request, header: str) -> bool | None:
     """Whether HTTP Basic credentials are right; None when their client is refused without a look at them.
 
     A client has one check at a time (_password_work), and a program
-    asks for several things at once: with the right password it was let
-    in for the first and refused for the others. Those that come with
-    the same credentials while they are being checked wait for that
-    check. It counts once, whoever waits for it, and nothing is kept.
+    asks for several things at once. Those that come with the same
+    credentials while they are being checked share that check. It
+    counts once, whoever waits for it, and nothing is kept.
 
     A program that goes on with the password or the access token of
     before is no guesser, and would keep its address, behind a reverse
