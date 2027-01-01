@@ -611,6 +611,7 @@
   "error.two_factor_off": "两步验证未启用。",
   "error.token_required": "启用两步验证后，程序需要使用访问令牌：仅凭密码会被拒绝。",
   "error.token_read_only": "访问令牌只能读取。",
+  "error.wrong_token": "访问令牌错误：它已被替换或删除。",
   "error.already_set_up": "用户名和密码已设置：请登录。",
   "error.core_unavailable": "风扇控制服务没有响应。请稍后重试；如果问题持续，请查看容器日志。",
   "error.history_unavailable": "无法读取 /config 中的历史和 SMART 数据：所在的硬盘可能已满或没有响应。详情请查看日志。",

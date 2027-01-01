@@ -832,10 +832,11 @@ twice.
 
 ### HFC-705
 
-The session is over: after 7 days, after 12 hours without use, or because the password was
-changed.
+There is no session, or it is over: after 7 days, after 12 hours without use, or because the
+password was changed.
 
-**What to do:** Log in again.
+**What to do:** Log in again. A program has to send the username and password, or better an access
+token, which is made in the **Security** tab.
 
 ### HFC-706
 

@@ -1081,7 +1081,8 @@ async def authentication(request: web.Request, handler: Handler) -> web.StreamRe
             return await handler(request)
         await asyncio.sleep(AUTH_FAILURE_DELAY)
     if program:
-        return json_error(401, "unauthorized")
+        # Whoever looks after a program learns what is wrong with what it sends. A page has a session, or none any more.
+        return json_error(401, "wrong_token" if wrong_token else "wrong_credentials" if basic else "unauthorized")
     raise web.HTTPFound("/login")
 
 

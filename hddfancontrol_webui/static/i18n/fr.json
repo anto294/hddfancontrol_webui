@@ -611,6 +611,7 @@
   "error.two_factor_off": "La double authentification est désactivée.",
   "error.token_required": "Avec la double authentification, un programme a besoin du jeton d’accès : un mot de passe seul est refusé.",
   "error.token_read_only": "Le jeton d’accès permet seulement de lire.",
+  "error.wrong_token": "Jeton d’accès incorrect : il a été remplacé ou supprimé.",
   "error.already_set_up": "Le nom d’utilisateur et le mot de passe sont déjà définis : connectez-vous.",
   "error.core_unavailable": "Le service de pilotage des ventilateurs n’a pas répondu. Réessayez dans un instant ; si le problème persiste, consultez les journaux du conteneur.",
   "error.history_unavailable": "Impossible de lire l’historique et les données SMART dans /config : le disque est peut-être plein ou ne répond plus. Plus de détails dans le journal.",

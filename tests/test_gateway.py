@@ -714,14 +714,21 @@ async def test_an_old_token_keeps_nobody_from_logging_in(make_gateway: GatewayMa
 
     assert (await client.get("/metrics", headers={"Authorization": f"Bearer {new}"})).status == 200
     # As Bearer, as the password of what knows no other, and what a proxy has for itself.
-    for header in (f"Bearer {old}", basic(f"x:{old}"), "Negotiate YII", "Bearer eyJhbGciOiJSUzI1NiJ9.e30.x"):
+    for header, told in (
+        (f"Bearer {old}", "wrong_token"),
+        (basic(f"x:{old}"), "wrong_token"),
+        ("Negotiate YII", "unauthorized"),
+        ("Bearer eyJhbGciOiJSUzI1NiJ9.e30.x", "wrong_token"),
+    ):
         for _ in range(3):
-            assert await said(client.get("/api/status", headers={"Authorization": header}), 401) == "unauthorized"
+            assert await said(client.get("/api/status", headers={"Authorization": header}), 401) == told
     assert limiter._failures == {} and limiter._global == []
     assert len(gw.lines) == 1 and "Wrong access token" in gw.lines[0]  # once an hour, not at every request
     # Whatever has another shape is a password, and a wrong one counts.
     for wrong in (old[:-1], f"{old}x", old.replace("hfc_", "hfd_")):
-        assert await said(client.get("/api/status", headers={"Authorization": basic(f"x:{wrong}")}), 401) == "unauthorized"
+        assert (
+            await said(client.get("/api/status", headers={"Authorization": basic(f"x:{wrong}")}), 401) == "wrong_credentials"
+        )
         assert len(limiter._failures["127.0.0.1"]) == 1
         limiter.succeeded("127.0.0.1")
     assert await said(client.post("/api/login", json=GOOD, headers=FETCH)) == {"ok": True}
@@ -1061,7 +1068,7 @@ async def test_programs_and_the_two_factor_login(make_gateway: GatewayMaker, pho
     # A token that is wrong is told so, and not that a token is needed.
     old = ("Bearer nonsense", "Basic " + base64.b64encode(f"x:hfc_{'A' * 43}".encode()).decode())
     for header in old:
-        assert await said(client.get("/metrics", headers={"Authorization": header}), 401) == "unauthorized"
+        assert await said(client.get("/metrics", headers={"Authorization": header}), 401) == "wrong_token"
     assert len(gateway.lines) == 2 and "Wrong access token" in gateway.lines[1]
     # The core learns that it is no open page (manual control ends with the last one), and nothing else.
     seen = [record["headers"] for record in gateway.seen]

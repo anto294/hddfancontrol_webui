@@ -611,6 +611,7 @@
   "error.two_factor_off": "El inicio de sesión en dos pasos está desactivado.",
   "error.token_required": "Con el inicio de sesión en dos pasos un programa necesita el token de acceso: la contraseña sola se rechaza.",
   "error.token_read_only": "El token de acceso solo puede leer.",
+  "error.wrong_token": "Token de acceso incorrecto: se ha sustituido o eliminado.",
   "error.already_set_up": "El usuario y la contraseña ya están definidos: inicia sesión.",
   "error.core_unavailable": "El servicio de control de ventiladores no respondió. Vuelve a intentarlo en un momento; si sigue pasando, revisa el registro del contenedor.",
   "error.history_unavailable": "No se pueden leer el historial ni los datos SMART de /config: puede que el disco esté lleno o no responda. Más detalles en el registro.",

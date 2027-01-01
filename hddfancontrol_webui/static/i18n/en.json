@@ -611,6 +611,7 @@
   "error.two_factor_off": "The two-factor login is off.",
   "error.token_required": "With the two-factor login a program needs the access token: a password alone is refused.",
   "error.token_read_only": "The access token can only read.",
+  "error.wrong_token": "Wrong access token: it was replaced or deleted.",
   "error.already_set_up": "The username and password are already set: log in.",
   "error.core_unavailable": "The fan control service did not answer. Try again in a moment; if it persists, look at the logs of the container.",
   "error.history_unavailable": "The history and the SMART data in /config cannot be read: its disk may be full or may not be answering. The logs say more.",

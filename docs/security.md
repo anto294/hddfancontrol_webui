@@ -230,8 +230,8 @@ guesses it, and shown only when it is made. A new password does not end it: a ne
 **Delete it**. The core is told that the request is a program's (`X-Webui-Program`): it is no open
 page, and does not keep manual control alive.
 
-A program that goes on with an old one gets 401, and the log says so, once an hour for each
-address. It is no wrong password, and does not count as one (`AccessToken.tried`,
+A program that goes on with an old one gets 401 `wrong_token`, and the log says so, once an hour
+for each address. It is no wrong password, and does not count as one (`AccessToken.tried`,
 [why](decisions.md#security)). An `Authorization` that is neither a token nor HTTP Basic, such as
 the `Negotiate` that a proxy may pass on, is let alone, as if it were not there.
 

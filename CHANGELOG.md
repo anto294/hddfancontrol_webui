@@ -14,7 +14,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   link to [the list of the codes](docs/errors.md), which says what has happened and what to do. In
   the **Logs** tab **Only problems** shows the lines that have one, and a support request begins
   with the codes of the moment. Some lines of the log are worded a little differently, to make room
-  for the code: whoever looks for a certain one had better look for its code.
+  for the code: whoever looks for a certain one had better look for its code. A program that sends a
+  wrong password, or an access token that is gone, is told which (`wrong_credentials` or
+  `wrong_token`, and no more `unauthorized`).
 - **The address of the browser behind a reverse proxy.** Every browser behind one has the address
   of the proxy for the web UI: the log cannot tell who logged in, and ten wrong passwords of
   anybody stop the logins of everybody. Write the address of the proxy in the new variable
