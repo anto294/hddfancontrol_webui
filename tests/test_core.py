@@ -51,7 +51,7 @@ import asyncio, functools, json, signal, sqlite3, stat, sys, threading, time
 from pathlib import Path
 from hddfancontrol_webui import __main__ as core, answers, hardware, history, monitor, supervisor, watchdog
 
-base, opened, watching, taken = Path(sys.argv.pop(1)), [], False, []
+base, opened, watching, over, taken = Path(sys.argv.pop(1)), [], False, False, []
 loop_thread, fine = threading.get_ident(), (f"{base}/sys", f"{base}/dev", "/proc/")
 
 def hook(event, args):
@@ -64,12 +64,12 @@ async def startup(*args, **more):
     global watching
     await start(*args, **more)
     asyncio.get_running_loop().add_signal_handler(signal.SIGUSR1, time.sleep, 1.5)
-    watching = True
+    watching = not over  # told to stop at once, it may still be starting
 
 async def release(self):
-    global watching
+    global watching, over
     await give_back(self)
-    watching = False
+    watching, over = False, True
 
 def look(self):
     if (base / "fails").exists():
