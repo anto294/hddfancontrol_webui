@@ -1131,7 +1131,7 @@ async def test_bmc_configuration(make_client: ClientMaker, tmp_path: Path, monke
     monkeypatch.setattr(bmc, "vendor", "dell")
     client = await make_client(bmc=bmc)
     status = await (await client.get("/api/status")).json()
-    assert status["bmc"]["name"] == "iDRAC" and not status["bmc"]["drives_fans"]
+    assert status["bmc"]["name"] == "iDRAC" and not status["bmc"]["drives_fans"] and status["bmc"]["revision"] == 0
     data = await (await client.get("/api/bmc")).json()
     assert data["config"]["control"] == "bmc" and data["profiles"]["normal"]
     response = await client.put("/api/bmc", json={"model": "dell-r730", "control": "webui", "min_percent": 15}, headers=FETCH)
@@ -1142,6 +1142,8 @@ async def test_bmc_configuration(make_client: ClientMaker, tmp_path: Path, monke
     response = await client.put("/api/bmc", json={"min_percent": 1}, headers=FETCH)
     body = await response.json()
     assert response.status == 400 and body["problems"][0]["field"] == "min_percent"
+    status = await (await client.get("/api/status")).json()
+    assert status["bmc"]["revision"] == 1  # an open page reads it again for what was saved, not for what was refused
 
     def broken(_data: Any) -> None:
         raise OSError("disk full")

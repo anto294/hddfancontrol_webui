@@ -23,9 +23,10 @@ from conftest import Client, ClientMaker
 
 from hddfancontrol_webui.alerts import Alerts
 from hddfancontrol_webui.auth import AuthStore
+from hddfancontrol_webui.bmc import Bmc
 from hddfancontrol_webui.gateway import create_gateway
 from hddfancontrol_webui.twofactor import app_code
-from hddfancontrol_webui.web import HISTORY, MONITOR, STATE, SUPERVISOR
+from hddfancontrol_webui.web import BMC, HISTORY, MONITOR, STATE, SUPERVISOR
 
 NODE = shutil.which("node")
 STATIC = Path(__file__).parent.parent / "hddfancontrol_webui" / "static"
@@ -117,7 +118,7 @@ async def windows(make_client: ClientMaker, aiohttp_client: Any, tmp_path: Path)
     async def read(device: str) -> dict[str, Any]:
         return {"status": "ok", "warnings": [], "attributes": [], **smart.get(device, {})}
 
-    client = await make_client(smart_reader=read)
+    client = await make_client(smart_reader=read, bmc=Bmc(config_dir=tmp_path / "config"))
     measures = [("sda ST4000VN006", 41.0), ("sdb WDC WD40EFRX-68N32N0", 36.0), ("nvme0n1 Samsung 980", 47.0)]
     sample = {
         "time_utc": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -769,3 +770,50 @@ async def test_the_page_in_another_language(windows: Windows, lang: str) -> None
         await windows("run", "one", code=f"showTab('{tab}'); if ('{tab}' === 'setup') openWizard();")
         seen = await windows.shown_by("one")
         assert len(seen) >= 5 and not TEXTS.keys() & set(seen), (tab, TEXTS.keys() & set(seen))
+
+
+async def test_the_ipmi_tab_left_open_follows_too(windows: Windows, monkeypatch: pytest.MonkeyPatch) -> None:
+    """EXPERIMENTAL (bmc.py). What another page saved shows; what was changed here and not saved stays, and can be saved."""
+    bmc = windows.client.app[BMC]
+    monkeypatch.setattr(bmc, "present", True)
+    monkeypatch.setattr(bmc, "vendor", "dell")
+    ticked = """return [...document.querySelectorAll("#tab-ipmi input[type=radio]:checked")]
+        .filter((one) => !one.closest("[hidden]")).map((one) => one.value);"""
+
+    async def shown(page: str) -> list[str]:
+        """The tab, and what is chosen on it."""
+        return [*await windows.shown_by(page), *await windows("run", page, code=ticked)]
+
+    with monkeypatch.context() as failing:  # the first time that it is read
+        failing.setattr(bmc, "describe", lambda: 1 / 0)
+        await windows("open", "left", tab="ipmi")
+        assert await windows.text("left", "ipmi-result")
+    own = {"model": "dell-r730", "control": "webui", "profile": "custom", "curve": [[30, 20], [80, 100]]}
+    seen = []
+    for config in ({}, {"model": "dell-r730", "control": "webui", "min_percent": 15}, own, {}):
+        await windows.ask("PUT", "bmc", config)
+        await windows("advance", "left", ms=4_000)
+        await windows("open", "new", tab="ipmi")
+        seen.append(await shown("left"))
+        assert seen[-1] == await shown("new")
+        await windows("close", "new")
+    assert seen[0] == seen[-1] and len({tuple(one) for one in seen}) == 3
+    # It is read once for each change, not at every status.
+    await windows("asked", "left")
+    await windows("advance", "left", ms=10_000)
+    assert "GET /api/bmc" not in await windows("asked", "left")
+    # Changed here while the answer is on its way, and then while another page saves: it stays until it is undone.
+    change, value = "$('ipmi-min').dispatchEvent(new Event('input'));", "return $('ipmi-min').value;"
+    await windows.ask("PUT", "bmc", own)
+    await windows("run", "left", code=f"loadIpmi(); $('ipmi-min').value = '33'; {change}")
+    await windows.ask("PUT", "bmc", {**own, "min_percent": 40})
+    await windows("advance", "left", ms=10_000)
+    assert await windows("run", "left", code=value) == "33"
+    await windows.fill("left", "#ipmi-min", 20)
+    await windows("advance", "left", ms=4_000)
+    assert await windows("run", "left", code=value) == "40"
+    await windows.fill("left", "#ipmi-min", 33)
+    assert TEXTS["settings.saved"] in await windows.click("left", "#ipmi-save")
+    assert (await windows.ask("GET", "bmc"))["config"] == {**own, "min_percent": 33}
+    await windows("advance", "left", ms=4_000)
+    assert await windows("run", "left", code=value) == "33" and TEXTS["settings.saved"] in await windows.shown_by("left")

@@ -485,6 +485,8 @@ class Bmc:
         self.present = False
         self.state = _State()
         self.config = self._load()
+        # Counts the changes of the configuration, for the pages that are open: another one may have made them.
+        self.revision = 0
         # The fan controller writes from the event loop or from a worker
         # thread; the loop of this class sends what it asked.
         self._lock = threading.Lock()
@@ -534,6 +536,7 @@ class Bmc:
             write_atomic(self._path, json.dumps(config.to_dict(), indent=2) + "\n")
         with self._lock:
             self.config = config
+            self.revision += 1
         return config
 
     async def _run(self, *args: str) -> str:
@@ -836,6 +839,7 @@ class Bmc:
             "cpu_percent": None if self.state.cpu_percent is None else round(self.state.cpu_percent),
             "drives_percent": None if desired is None else percent_of(desired),
             "handback": self.state.handback,
+            "revision": self.revision,
             "error": self.state.error,
             "readings": [
                 {"name": r.name, "kind": r.kind, "value": r.value, "status": r.status, "limit": r.limit}

@@ -39,7 +39,9 @@ Everything is in the **IPMI** tab, which shows only on a host with a BMC:
 - **BMC sensors**: every temperature and fan, with its limit.
 
 The configuration lives in `/config/bmc.json`, apart from the settings: saving it
-never restarts fan control. The overview has a short card with the state of the BMC.
+never restarts fan control. A tab that is open reads it again when another page has saved
+another one (the `revision` of the BMC in the status), unless something was changed there
+and not saved yet. The overview has a short card with the state of the BMC.
 
 ### Dell
 

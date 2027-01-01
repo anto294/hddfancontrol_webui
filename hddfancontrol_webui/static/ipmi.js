@@ -6,8 +6,9 @@
 // from the settings (PUT /api/bmc): saving it never restarts fan control.
 
 const ipmi = {
-  // GET /api/bmc: {config, detected, vendor, models, profiles, limits}.
+  // GET /api/bmc: {config, detected, vendor, models, profiles, limits}; and how many changes the configuration had seen.
   data: null,
+  revision: null,
   // The configuration being edited.
   draft: null,
   // The user's own curve, kept while another profile is chosen.
@@ -85,13 +86,23 @@ function syncIpmi() {
     return;
   }
   renderIpmiLive();
+  // Another page saved another configuration. What was changed here and not saved stays.
+  const changed = ipmi.data && JSON.stringify(ipmi.draft) !== JSON.stringify(ipmi.data.config);
+  if (bmc.revision !== ipmi.revision && !changed) loadIpmi();
 }
 
 async function loadIpmi() {
+  const revision = state.status && state.status.bmc ? state.status.bmc.revision : null;
+  const draft = JSON.stringify(ipmi.draft);
   try {
-    ipmi.data = await api("GET", "/api/bmc");
+    const data = await api("GET", "/api/bmc");
+    if (JSON.stringify(ipmi.draft) !== draft) return; // changed here while the answer was on its way
+    if (!ipmi.data) $("ipmi-result").textContent = ""; // the error of a first try that failed
+    ipmi.data = data;
+    ipmi.revision = revision;
   } catch (error) {
-    $("ipmi-result").textContent = errorText(error);
+    // The next status tries again. What was read before stands on the page meanwhile.
+    if (!ipmi.data) $("ipmi-result").textContent = errorText(error);
     return;
   }
   ipmi.draft = structuredClone(ipmi.data.config);
@@ -270,17 +281,16 @@ function renderIpmiChart() {
 function renderIpmiLive() {
   const bmc = state.status && state.status.bmc;
   if (!bmc) return;
-  const facts = $("ipmi-facts");
-  facts.replaceChildren();
-  const fact = (box, label, value) => box.append(el("div", { class: "fact" }, el("span", { class: "muted small", text: label }), el("strong", { text: value })));
+  const facts = [];
+  const fact = (list, label, value) => list.push(el("div", { class: "fact" }, el("span", { class: "muted small", text: label }), el("strong", { text: value })));
   fact(facts, "BMC", [bmc.name, bmc.firmware].filter(Boolean).join(" "));
   if (bmc.product) fact(facts, t("ipmi.product"), bmc.product);
   fact(facts, t("ipmi.fans_control"), t(bmc.can_drive ? "ipmi.fans_driveable" : "ipmi.fans_read_only"));
+  putNodes($("ipmi-facts"), facts);
 
-  $("ipmi-state").textContent = bmcStateText(bmc);
-  $("ipmi-error").textContent = bmc.error ? t("bmc.error", { error: bmc.error }) : "";
-  const live = $("ipmi-live");
-  live.replaceChildren();
+  setText($("ipmi-state"), bmcStateText(bmc));
+  setText($("ipmi-error"), bmc.error ? t("bmc.error", { error: bmc.error }) : "");
+  const live = [];
   const pct = (value) => (value === null || value === undefined ? "–" : ltr(`${value} %`));
   fact(live, t("overview.cpu_temp"), fmtTemp(bmc.cpu_temp));
   if (bmc.drives_fans) {
@@ -290,16 +300,12 @@ function renderIpmiLive() {
   if (bmc.can_drive) fact(live, t("ipmi.fans_speed"), bmc.manual ? pct(bmc.percent) : bmc.name);
   const rpms = bmc.readings.filter((r) => r.kind === "fan" && r.value !== null).map((r) => r.value);
   if (rpms.length) fact(live, t("ipmi.fans_rpm"), fmtRpm(Math.round(rpms.reduce((a, b) => a + b, 0) / rpms.length)));
+  putNodes($("ipmi-live"), live);
 
-  const drives = $("ipmi-drives");
-  if (bmc.in_group) drives.replaceChildren(t("ipmi.drives_group"));
-  else {
-    const open = el("button", { type: "button", class: "link", text: t("ipmi.drives_open") });
-    open.addEventListener("click", () => showTab("settings"));
-    drives.replaceChildren(t("ipmi.drives_none"), " ", open);
-  }
+  const open = el("button", { type: "button", class: "link", text: t("ipmi.drives_open"), onclick: () => showTab("settings") });
+  putNodes($("ipmi-drives"), bmc.in_group ? [el("span", { text: t("ipmi.drives_group") })] : [el("span", { text: `${t("ipmi.drives_none")} ` }), open]);
 
-  $("ipmi-readings").replaceChildren(
+  putNodes($("ipmi-readings"), [
     headRow(t("ipmi.sensor"), t("ipmi.value"), t("ipmi.limit")),
     ...bmc.readings
       .filter((reading) => reading.value !== null)
@@ -308,7 +314,7 @@ function renderIpmiLive() {
         const hot = reading.kind === "temp" && !["ok", "na", "ns", ""].includes(reading.status);
         return row(reading.name, el("span", { class: hot ? "error" : "", text: value }), reading.limit !== null ? fmtTemp(reading.limit) : "–");
       }),
-  );
+  ]);
   if (ipmi.data && ipmiCanDrive() && ipmi.draft.control === "webui") renderIpmiChart();
 }
 
