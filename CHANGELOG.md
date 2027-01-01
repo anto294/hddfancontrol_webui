@@ -129,6 +129,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   start with one of these: after the last step every fan ran at full speed. Now only drives are
   listed, here as in **Settings**, and those on USB are ticked only by you. If your fans always run
   at full speed, look for such a drive in **Settings**.
+- **Wherever fans are chosen, the page says which to leave out**: that of the processor or of a
+  graphics card, and pumps. Only the guided setup said so, and of the processor alone, while the PWM
+  test stops each fan that is ticked, for minutes, and the README said to tick every output with one.
 - **The advice for drives that are not found is right.** It said that `privileged: true` was enough,
   but the names of the drives are there only with the volume `/dev:/dev:ro`, as in the example. The
   README now lists what a container made by hand needs, as on Unraid.

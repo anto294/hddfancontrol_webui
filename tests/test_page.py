@@ -469,6 +469,7 @@ async def test_the_guided_setup_from_its_first_page_to_the_fans(windows: Windows
     assert any(text.startswith("sdc") and text.endswith("USB") for text in seen) and not any("md0" in text for text in seen)
     seen = await press("wizard.next")
     assert TEXTS["wizard.fans_title"] in seen and "[button, off]" in seen  # no fan was chosen yet
+    assert TEXTS["fans.only_drives"] in seen
     pwm = windows.root / "sys/class/hwmon/hwmon2/pwm1"
     await press("wizard.identify")
     assert pwm.read_text().strip() == "255" and (await windows.ask("GET", "status"))["manual"] is True
@@ -508,6 +509,7 @@ async def test_the_fans_are_tested_and_the_results_go_in_the_settings(windows: W
     await windows("open", "one", tab="pwmtest")
     buttons = "return ['start', 'cancel', 'use'].map((name) => !$(`pwmtest-${name}`).disabled);"
     assert await windows("run", "one", code=buttons) == [True, False, False]
+    assert TEXTS["fans.only_drives"] in await windows.shown_by("one")
     await windows.click("one", "#pwmtest-start")  # nothing is ticked: nothing starts
     assert (await windows.ask("GET", "status"))["pwm_test"]["paths"] == []
     await windows.click("one", "#pwmtest-list input")
@@ -522,7 +524,7 @@ async def test_the_fans_are_tested_and_the_results_go_in_the_settings(windows: W
     seen = await windows.shown_by("one")
     assert [TEXTS["pwmtest.done"], "120", "60"] == seen[seen.index(TEXTS["pwmtest.done"]) :][:3]
     await windows.click("one", "#pwmtest-use")
-    assert TEXTS["pwmtest.review"] in await windows.shown_by("one")
+    assert {TEXTS["pwmtest.review"], TEXTS["fans.only_drives"]} <= set(await windows.shown_by("one"))
     await windows("run", "one", code="$('settings-form').requestSubmit();")
     [pwm] = (await windows.ask("GET", "settings"))["settings"]["pwms"]
     assert (pwm["start"], pwm["stop"]) == (120, 60)

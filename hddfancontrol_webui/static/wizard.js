@@ -230,7 +230,7 @@ function stopIdentify() {
 }
 
 function stepFans(body) {
-  body.append(stepTitle("fan", "wizard.fans_title"), el("p", { text: t("wizard.fans_text") }), banner("warning", t("wizard.fans_cpu")));
+  body.append(stepTitle("fan", "wizard.fans_title"), el("p", { text: t("wizard.fans_text") }), banner("warning", t("fans.only_drives")));
   const list = el("div", { class: "choice-list" });
   for (const pwm of allPwms()) {
     const busy = wizard.identifying && wizard.identifying.path === pwm.path;
