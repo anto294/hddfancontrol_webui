@@ -411,6 +411,8 @@
   "wizard.temps_title": "Quão frios os discos devem ficar?",
   "wizard.temps_text": "Abaixo do valor menor, as ventoinhas giram no mínimo; no maior, no máximo; entre os dois, a velocidade acompanha a temperatura.",
   "wizard.temps_hint": "A maioria dos HDs é especificada até 55–60 °C; abaixo de 45 °C eles duram mais.",
+  "wizard.as_now": "Como está agora",
+  "wizard.as_now_text": "O que está em Configurações continua igual.",
   "wizard.preset_quiet": "Silencioso",
   "wizard.preset_quiet_text": "As ventoinhas ficam lentas até {min} °C: menos ruído, discos mais quentes.",
   "wizard.preset_balanced": "Equilibrado (recomendado)",

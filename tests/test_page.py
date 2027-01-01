@@ -700,12 +700,26 @@ async def test_fans_that_their_driver_only_shows(windows: Windows) -> None:
     assert TEXTS["pwmtest.unwatched"] in await windows.shown_by("five")
 
 
-async def test_the_guided_setup_a_second_time(windows: Windows) -> None:
-    """It begins with what is in force, and with nothing changed in it nothing changes: names, groups, values, monitored drives."""
-    now = (await windows.ask("GET", "settings"))["settings"]
+OWN_TEMPS = {"control_mode": "auto", "drive_temp_min": 36, "drive_temp_max": 48, "target_temp": 41.5}
+OWN_SLEEP = {"spin_down_time_s": 900, "spin_down_drives": {A: 0}}
+
+
+@pytest.mark.parametrize(
+    ("more", "now"),
+    [
+        ({"spin_down_time_s": 3600, "drive_temp_min": 30, "drive_temp_max": 45, "target_temp": 40}, []),
+        ({**OWN_TEMPS, **OWN_SLEEP}, ["Auto (target temperature) · 41.5 °C", "15 minutes"]),
+        ({"drive_temp_min": 36, "drive_temp_max": 48, "spin_down_time_s": 0}, ["36 – 48 °C"]),
+    ],
+)
+async def test_the_guided_setup_a_second_time(windows: Windows, more: dict[str, Any], now: list[str]) -> None:
+    """It begins with what is in force, and with nothing changed in it nothing changes: names, groups, values, monitored drives.
+
+    So do temperatures and a sleep that are none of its choices: they are one more.
+    """
+    first = (await windows.ask("GET", "settings"))["settings"]
     fans = [{"path": f"{CHIP}/pwm{n}", "start": 90 + n, "stop": 60 + n, "drives": [drive]} for n, drive in ((1, A), (2, B))]
-    sleep = {"spin_down_time_s": 3600, "drive_temp_min": 30, "drive_temp_max": 45, "target_temp": 40}
-    await windows.ask("PUT", "settings", {**now, **sleep, "drives": [A, B], "monitor_drives": [A, B, N], "pwms": fans})
+    await windows.ask("PUT", "settings", {**first, **more, "drives": [A, B], "monitor_drives": [A, B, N], "pwms": fans})
     before = (await windows.ask("GET", "settings"))["settings"]
     await windows("open", "one", tab="overview")
     await windows.click("one", ".open-wizard")
@@ -717,7 +731,8 @@ async def test_the_guided_setup_a_second_time(windows: Windows) -> None:
     # The fans have values, so the test can be left out without others in their place.
     assert TEXTS["wizard.measure_title"] in words and TEXTS["fans.configured"] in words
     assert TEXTS["wizard.measure_later"] not in words and TEXTS["wizard.not_measured"] not in words
-    assert TEXTS["wizard.summary_title"] in words
+    assert TEXTS["wizard.summary_title"] in words and words.count(TEXTS["wizard.as_now"]) == len(now)
+    assert all(words.count(one) == 1 and f"{TEXTS['wizard.as_now']} · {one}" in words for one in now)
     await windows("run", "one", code=f"{step}.click();")
     assert (await windows.ask("GET", "settings"))["settings"] == before
     # A drive that is left out is still monitored, and no group names it; a fan that is new has safe values.

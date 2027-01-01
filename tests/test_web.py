@@ -309,7 +309,7 @@ async def test_pwm_test_api(make_client: ClientMaker) -> None:
     assert response.status == 400
     unknown = await client.post("/api/pwm-test", json={"paths": ["/sys/power/state"]}, headers=FETCH)
     assert unknown.status == 400 and (await unknown.json())["error"] == "unknown_pwm"
-    for drives in ("/dev/sda", [1], ["/dev/mem"], ["ata"]):
+    for drives in ("/dev/sda", 5, None, [1], ["/dev/mem"], ["ata"]):
         wrong = await client.post("/api/pwm-test", json={"paths": [PWM1], "drives": drives}, headers=FETCH)
         assert wrong.status == 400 and (await wrong.json())["error"] == "invalid_dev_path"
     named = [DRIVE, DRIVE, "/dev/disk/by-id/ata-GONE"]

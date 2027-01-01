@@ -24,6 +24,7 @@ const wizard = {
   measured: {},
   // What the step of the PWM test was drawn from (wizardTest).
   tested: "",
+  // The choices for the temperatures and the sleep: one of PRESETS and of SPIN_DOWN, or "now", what is in force.
   preset: "balanced",
   spinDown: "never",
   identifying: null,
@@ -58,17 +59,49 @@ function wizardWanted() {
   }
 }
 
+// Whether the fans were set up before: what is in force was chosen then, and is no default.
+function wizardDone() {
+  return Boolean(state.settings && state.settings.drives.length && state.settings.pwms.length);
+}
+
+// The choice for the temperatures (preset) or the sleep (spinDown) that is in force, if it is one of ours.
+function wizardSame(what) {
+  const { control_mode: mode, drive_temp_min: min, drive_temp_max: max, spin_down_time_s: sleep, spin_down_drives: own } = state.settings || {};
+  if (what === "preset") return Object.keys(PRESETS).find((name) => mode === "curve" && PRESETS[name].min === min && PRESETS[name].max === max);
+  return Object.keys(SPIN_DOWN).find((name) => SPIN_DOWN[name] === sleep && !Object.keys(own || {}).length);
+}
+
+// The temperatures in force, as the cards of the choices have theirs: of the mode too, when it is not the curve.
+function tempsInForce() {
+  const { control_mode: mode, drive_temp_min: min, drive_temp_max: max, target_temp: target } = state.settings;
+  return mode === "auto" ? `${t("mode.auto")} · ${ltr(`${fmtNumber(target)} °C`)}` : ltr(`${fmtNumber(min)} – ${fmtNumber(max)} °C`);
+}
+
+// How long a drive is idle before it sleeps, as it is in force.
+function sleepInForce() {
+  const seconds = state.settings.spin_down_time_s;
+  return seconds % 60 ? fmtUnit(seconds, "second") : fmtUnit(seconds / 60, "minute");
+}
+
+// One of the choices of a step: a radio button on a card.
+function wizardChoice(what, name, title, range, text) {
+  const radio = el("input", { type: "radio", name: what, value: name, checked: wizard[what] === name });
+  radio.addEventListener("change", () => (wizard[what] = name));
+  return el("label", { class: "preset" }, radio, el("strong", { text: title }), range ? el("span", { class: "preset-range", text: range }) : "", el("small", { class: "muted", text }));
+}
+
 // It begins with what is in force, or with what suits most when nothing is.
 function openWizard() {
   const settings = state.settings || {};
   const chosen = state.hardware.drives.filter((drive) => (settings.drives || []).some((id) => drive.ids.includes(id) || id === `/dev/${drive.name}`));
   wizard.open = true;
   wizard.step = 0;
+  wizard.drives = new Set();
   wizard.drives = new Set((chosen.length ? chosen : state.hardware.drives.filter(wizardTicks)).map(wizardDriveId));
   wizard.pwms = new Set(pwmChoices().map((pwm) => pwm.path).filter(fanInForce));
   wizard.measured = {};
-  wizard.preset = Object.keys(PRESETS).find((name) => PRESETS[name].min === settings.drive_temp_min && PRESETS[name].max === settings.drive_temp_max) || "balanced";
-  wizard.spinDown = Object.keys(SPIN_DOWN).find((name) => SPIN_DOWN[name] === settings.spin_down_time_s) || "never";
+  wizard.preset = wizardSame("preset") || (wizardDone() ? "now" : "balanced");
+  wizard.spinDown = wizardSame("spinDown") || (wizardDone() ? "now" : "never");
   showTab("setup");
   renderBanners();
   renderWizard();
@@ -359,19 +392,9 @@ function stepMeasure(body) {
 function stepTemps(body) {
   body.append(stepTitle("thermometer", "wizard.temps_title"), el("p", { text: t("wizard.temps_text") }));
   const list = el("div", { class: "preset-list", role: "radiogroup" });
-  for (const [name, preset] of Object.entries(PRESETS)) {
-    const radio = el("input", { type: "radio", name: "preset", value: name, checked: wizard.preset === name });
-    radio.addEventListener("change", () => (wizard.preset = name));
-    list.append(
-      el(
-        "label",
-        { class: "preset" },
-        radio,
-        el("strong", { text: t(`wizard.preset_${name}`) }),
-        el("span", { class: "preset-range", text: ltr(`${preset.min} – ${preset.max} °C`) }),
-        el("small", { class: "muted", text: t(`wizard.preset_${name}_text`, { min: preset.min, max: preset.max }) }),
-      ),
-    );
+  if (wizardDone() && !wizardSame("preset")) list.append(wizardChoice("preset", "now", t("wizard.as_now"), tempsInForce(), t("wizard.as_now_text")));
+  for (const [name, { min, max }] of Object.entries(PRESETS)) {
+    list.append(wizardChoice("preset", name, t(`wizard.preset_${name}`), ltr(`${min} – ${max} °C`), t(`wizard.preset_${name}_text`, { min, max })));
   }
   body.append(list, el("p", { class: "muted small", text: t("wizard.temps_hint") }), wizardNav(true));
   finish(body);
@@ -382,11 +405,8 @@ function stepTemps(body) {
 function stepSpinDown(body) {
   body.append(stepTitle("moon", "wizard.spindown_title"), el("p", { text: t("wizard.spindown_text") }));
   const list = el("div", { class: "preset-list", role: "radiogroup" });
-  for (const name of Object.keys(SPIN_DOWN)) {
-    const radio = el("input", { type: "radio", name: "spindown", value: name, checked: wizard.spinDown === name });
-    radio.addEventListener("change", () => (wizard.spinDown = name));
-    list.append(el("label", { class: "preset" }, radio, el("strong", { text: t(`wizard.spindown_${name}`) }), el("small", { class: "muted", text: t(`wizard.spindown_${name}_text`) })));
-  }
+  if (wizardDone() && !wizardSame("spinDown")) list.append(wizardChoice("spinDown", "now", t("wizard.as_now"), sleepInForce(), t("wizard.as_now_text")));
+  for (const name of Object.keys(SPIN_DOWN)) list.append(wizardChoice("spinDown", name, t(`wizard.spindown_${name}`), "", t(`wizard.spindown_${name}_text`)));
   body.append(list, el("p", { class: "muted small", text: t("settings.spin_down_config") }), wizardNav(true));
   finish(body);
 }
@@ -406,7 +426,10 @@ function wizardMonitored(chosen) {
 // maximum. The limits move to the name the guided setup gives the drive. A SAS drive does
 // not know the command that is usual, ata: with auto each drive gets the one it knows.
 function wizardDocument() {
-  const preset = PRESETS[wizard.preset];
+  const { min, max } = PRESETS[wizard.preset] || {};
+  const temps = wizard.preset === "now" ? {} : { control_mode: "curve", drive_temp_min: min, drive_temp_max: max, target_temp: Math.min(state.settings.target_temp, max - 5) };
+  const own = Object.entries(state.settings.spin_down_drives || {}).filter(([id]) => wizard.drives.has(id));
+  const sleep = wizard.spinDown === "now" ? { spin_down_drives: Object.fromEntries(own) } : { spin_down_time_s: SPIN_DOWN[wizard.spinDown], spin_down_drives: {} };
   const limits = {};
   for (const [id, own] of Object.entries(state.settings.drive_limits || {})) {
     const drive = state.hardware.drives.find((d) => d.ids.includes(id));
@@ -416,10 +439,8 @@ function wizardDocument() {
   const scsi = chosen.some((drive) => drive.scsi);
   return {
     ...state.settings,
-    control_mode: "curve",
-    drive_temp_min: preset.min,
-    drive_temp_max: preset.max,
-    target_temp: Math.min(state.settings.target_temp, preset.max - 5),
+    ...temps,
+    ...sleep,
     drive_limits: limits,
     drives: [...wizard.drives],
     monitor_drives: wizardMonitored(chosen),
@@ -427,21 +448,19 @@ function wizardDocument() {
       const { start, stop } = wizardValues(path);
       return { path, start, stop, drives: ((fanInForce(path) || {}).drives || []).filter((id) => wizard.drives.has(id)) };
     }),
-    spin_down_time_s: SPIN_DOWN[wizard.spinDown],
     spin_down_command: scsi && state.settings.spin_down_command === "ata" ? "auto" : state.settings.spin_down_command,
-    spin_down_drives: {},
   };
 }
 
 function stepSummary(body) {
-  const preset = PRESETS[wizard.preset];
+  const { min, max } = PRESETS[wizard.preset] || {};
   body.append(stepTitle("check", "wizard.summary_title"), el("p", { text: t("wizard.summary_text") }));
   const table = el("table", { class: "list labels" });
   const drives = state.hardware.drives.filter((d) => wizard.drives.has(wizardDriveId(d)));
   table.append(row(t("wizard.summary_drives"), drives.map((d) => driveLabelById(wizardDriveId(d)) || `${d.model} (${d.name})`).join(", ")));
   table.append(row(t("wizard.summary_fans"), [...wizard.pwms].map(pwmLabel).join(", ")));
-  table.append(row(t("wizard.summary_temps"), `${t(`wizard.preset_${wizard.preset}`)} · ${ltr(`${preset.min} – ${preset.max} °C`)}`));
-  table.append(row(t("wizard.summary_spindown"), t(`wizard.spindown_${wizard.spinDown}`)));
+  table.append(row(t("wizard.summary_temps"), wizard.preset === "now" ? `${t("wizard.as_now")} · ${tempsInForce()}` : `${t(`wizard.preset_${wizard.preset}`)} · ${ltr(`${min} – ${max} °C`)}`));
+  table.append(row(t("wizard.summary_spindown"), wizard.spinDown === "now" ? `${t("wizard.as_now")} · ${sleepInForce()}` : t(`wizard.spindown_${wizard.spinDown}`)));
   const result = el("p", { class: "error" });
   body.append(table, result, wizardNav(true, t("wizard.save"), () => saveWizard(result)));
   finish(body);

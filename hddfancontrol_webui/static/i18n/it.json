@@ -411,6 +411,8 @@
   "wizard.temps_title": "Quanto devono stare freschi i dischi?",
   "wizard.temps_text": "Sotto il valore più basso le ventole girano al minimo; a quello più alto, al massimo; in mezzo la velocità segue la temperatura.",
   "wizard.temps_hint": "La maggior parte dei dischi rigidi regge fino a 55–60 °C; sotto i 45 °C durano di più.",
+  "wizard.as_now": "Com'è adesso",
+  "wizard.as_now_text": "Resta quello che c'è nelle Impostazioni.",
   "wizard.preset_quiet": "Silenzioso",
   "wizard.preset_quiet_text": "Le ventole restano lente fino a {min} °C: meno rumore, dischi più caldi.",
   "wizard.preset_balanced": "Bilanciato (consigliato)",

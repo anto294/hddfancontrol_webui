@@ -411,6 +411,8 @@
   "wizard.temps_title": "硬盘要保持在多少度？",
   "wizard.temps_text": "低于下限时，风扇以最低转速运行；达到上限时全速运转；介于两者之间时，转速随温度变化。",
   "wizard.temps_hint": "大多数机械硬盘的额定温度上限为 55–60 °C；保持在 45 °C 以下寿命更长。",
+  "wizard.as_now": "保持现状",
+  "wizard.as_now_text": "沿用“设置”中的内容。",
   "wizard.preset_quiet": "安静",
   "wizard.preset_quiet_text": "{min} °C 以下风扇保持低速：噪音更小，硬盘温度更高。",
   "wizard.preset_balanced": "均衡（推荐）",

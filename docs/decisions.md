@@ -1463,6 +1463,15 @@ fields: an open schedule has some that are not saved, and a value put back as it
 Rejected: a question of the browser when the page is closed, which would stop the one that loads
 itself again after an update too. (2027-01-01)
 
+**The guided setup begins with what is in force.** It was made for the first setup, and began from
+the defaults each time; but it says that it can be opened again at any time, and who wants to change
+one fan does so. Its last step then put the defaults in the place of all the rest: the values found
+by the PWM test, the fan groups, the drives that are only monitored, whose SMART data nobody claimed
+any more, the mode. Now each step has what is in force selected, also when that is none of its
+choices ("As it is now"), and the test of the page compares the settings before and after: with
+nothing changed they are the same. Rejected: to offer it at a first setup only, since nothing else
+in the page explains the choices as it does. (2027-01-01)
+
 **A page loads itself again when the web UI has started again.** A session ends with its run, and
 the page goes to the login; behind a proxy that logs in, with the access token for a panel that only
 reads, nothing sent it there. After an update it went on with the scripts of the version before, and

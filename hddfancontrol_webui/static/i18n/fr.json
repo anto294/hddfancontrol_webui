@@ -411,6 +411,8 @@
   "wizard.temps_title": "À quelle température garder les disques ?",
   "wizard.temps_text": "Sous la valeur basse, les ventilateurs tournent au minimum ; à la valeur haute, à plein régime ; entre les deux, la vitesse suit la température.",
   "wizard.temps_hint": "La plupart des disques durs sont prévus pour 55–60 °C au maximum ; ils durent plus longtemps sous 45 °C.",
+  "wizard.as_now": "Comme actuellement",
+  "wizard.as_now_text": "Ce qui est dans Paramètres ne change pas.",
   "wizard.preset_quiet": "Silencieux",
   "wizard.preset_quiet_text": "Les ventilateurs restent lents jusqu’à {min} °C : moins de bruit, disques plus chauds.",
   "wizard.preset_balanced": "Équilibré (recommandé)",

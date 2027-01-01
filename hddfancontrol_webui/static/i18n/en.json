@@ -411,6 +411,8 @@
   "wizard.temps_title": "How cool should the drives be?",
   "wizard.temps_text": "Under the lower value the fans run at their minimum; at the upper one, at full speed; in between, the speed follows the temperature.",
   "wizard.temps_hint": "Most hard drives are rated up to 55–60 °C; they last longer under 45 °C.",
+  "wizard.as_now": "As it is now",
+  "wizard.as_now_text": "What is in Settings stays.",
   "wizard.preset_quiet": "Quiet",
   "wizard.preset_quiet_text": "The fans stay slow until {min} °C: less noise, warmer drives.",
   "wizard.preset_balanced": "Balanced (recommended)",

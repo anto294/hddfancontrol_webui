@@ -411,6 +411,8 @@
   "wizard.temps_title": "Wie kühl sollen die Laufwerke sein?",
   "wizard.temps_text": "Unter dem unteren Wert laufen die Lüfter mit Mindestdrehzahl, beim oberen mit voller Drehzahl, dazwischen folgt die Drehzahl der Temperatur.",
   "wizard.temps_hint": "Die meisten Festplatten sind bis 55–60 °C spezifiziert; unter 45 °C halten sie länger.",
+  "wizard.as_now": "Wie bisher",
+  "wizard.as_now_text": "Es bleibt bei dem, was in den Einstellungen steht.",
   "wizard.preset_quiet": "Leise",
   "wizard.preset_quiet_text": "Die Lüfter bleiben bis {min} °C langsam: weniger Lärm, wärmere Laufwerke.",
   "wizard.preset_balanced": "Ausgewogen (empfohlen)",

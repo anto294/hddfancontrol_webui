@@ -163,7 +163,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **The guided setup can be done again without losing anything.** It began from nothing each time:
   the start and stop that the PWM test had found became the safe ones, the fan groups were gone, and
   so were the drives that are only monitored, with their SMART history an hour later. Now it begins
-  with what is in force, and what you do not change stays.
+  with what is in force, and what you do not change stays: temperatures, mode and sleep that are none
+  of its choices are one more, **As it is now**.
 - **The PWM test watches the drives also in the guided setup.** It stops when a drive reaches its
   maximum, but only the drives that were saved were watched, and the guided setup saves at its last
   step, after the test. Now it watches the ones that you ticked there, and says why a test was

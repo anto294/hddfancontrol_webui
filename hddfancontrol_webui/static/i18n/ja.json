@@ -411,6 +411,8 @@
   "wizard.temps_title": "ドライブをどのくらい冷やしますか？",
   "wizard.temps_text": "低い方の値より下ではファンは最低速度、高い方の値では全速、その間は温度に合わせて回転数が変わります。",
   "wizard.temps_hint": "ほとんどのHDDは55～60 °Cまでが動作保証範囲で、45 °C未満の方が長持ちします。",
+  "wizard.as_now": "現在のまま",
+  "wizard.as_now_text": "「設定」の内容をそのまま使います。",
   "wizard.preset_quiet": "静音",
   "wizard.preset_quiet_text": "{min} °Cまではファンをゆっくり回します。音は静かですが、ドライブは温かめです。",
   "wizard.preset_balanced": "バランス（おすすめ）",

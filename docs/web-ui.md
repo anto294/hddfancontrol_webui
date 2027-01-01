@@ -273,8 +273,9 @@ a settings document from the answers and saves it through `PUT /api/settings`, l
 Settings tab. The settings it does not ask about stay, except the ones the server would
 refuse with the answers: the limits of drives not chosen, and a target over the maximum,
 which goes 5 °C under it. It begins with what is in force (`openWizard`): the drives, the fans
-with their values and groups, the temperatures and the sleep that are one of its choices. So it
-can be done again, and what is not changed in it stays: a drive that is only monitored too, and
+with their values and groups, the temperatures and the sleep. Where these are none of its choices
+there is one more, "As it is now" (`wizardSame`), which keeps the mode and the times of the single
+drives too. So it can be done again, and what is not changed in it stays: a drive that is only monitored too, and
 the name of each drive, which its SMART data is kept under (`wizardMonitored`). At a first setup
 the hard drives are ticked, but not those on USB (`wizardTicks`): a memory stick, which is a hard
 drive for the kernel, gives no temperature. No fan is ticked, and wherever fans are chosen (here,

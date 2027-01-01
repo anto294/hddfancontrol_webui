@@ -411,6 +411,8 @@
   "wizard.temps_title": "¿A qué temperatura quieres los discos?",
   "wizard.temps_text": "Por debajo del valor inferior, los ventiladores van al mínimo; en el superior, a máxima velocidad; entre ambos, la velocidad sigue a la temperatura.",
   "wizard.temps_hint": "La mayoría de los discos duros admiten hasta 55–60 °C; duran más por debajo de 45 °C.",
+  "wizard.as_now": "Como está ahora",
+  "wizard.as_now_text": "Se mantiene lo que hay en Ajustes.",
   "wizard.preset_quiet": "Silencioso",
   "wizard.preset_quiet_text": "Los ventiladores van despacio hasta {min} °C: menos ruido, discos más calientes.",
   "wizard.preset_balanced": "Equilibrado (recomendado)",
