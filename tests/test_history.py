@@ -748,6 +748,22 @@ def test_smart_history(tmp_path: Path) -> None:
         "pending_sectors": [[day + 3600, 2.0], [day + 86400 + 5, 8.0]],
         "power_on_hours": [[day + 3600, 104.0], [day + 86400 + 5, 130.0]],
     }
+    # Another name of a drive gets what this one has, but for what it has already.
+    history.record_smart("/dev/c", {"pending_sectors": 9}, ts=day + 86400 + 5, serial="S")
+    history.record_smart("/dev/c", {"pending_sectors": 7}, ts=day, serial="S")
+    history.save_smart("/dev/c", {"status": "warning"}, ts=day)
+    history.remember_ids("/dev/c", ["/dev/c", "/dev/d"])
+    history.record_smart("/dev/d", {"pending_sectors": 10}, ts=day + 86400 + 5)
+    history.set_meta("selftest_short_/dev/c", "1")
+    history.set_meta("selftest_short_/dev/d", "2")
+    history.rename_smart("/dev/c", "/dev/d")
+    assert [history.get_meta(f"selftest_short_/dev/{name}") for name in "cd"] == [None, "2"]
+    assert history.smart_history("/dev/d") == {"pending_sectors": [[day, 7.0], [day + 86400 + 5, 10.0]]}
+    assert history.smart()["/dev/d"] == {"time": day, "status": "warning"} and "/dev/c" not in history.smart()
+    assert history.drive_ids("/dev/d") == ["/dev/c", "/dev/d"] and history.drive_ids("/dev/c") == []
+    assert history.get_meta("smart_serial:/dev/d") == "S" and history.get_meta("smart_serial:/dev/c") is None
+    history.forget_drive("/dev/d", set())
+    assert history.forget_smart({"/dev/a", "/dev/b"}) == 0 and history.smart_history("/dev/c") == {}
     history.record_smart("/dev/a", {}, ts=day + 2 * 86400)  # nothing to keep: nothing changes
     assert len(history.smart_history("/dev/a")["pending_sectors"]) == 2
     history.save_smart("/dev/b", {"status": "ok"})

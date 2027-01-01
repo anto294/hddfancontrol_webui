@@ -9,6 +9,7 @@ from pathlib import Path
 from hddfancontrol_webui import drivedb
 from hddfancontrol_webui.alerts import KINDS
 from hddfancontrol_webui.settings import NOTIFY_LANGUAGES
+from hddfancontrol_webui.supervisor import _TEST_REASONS
 
 STATIC = Path(__file__).parent.parent / "hddfancontrol_webui" / "static"
 PLACEHOLDER = re.compile(r"\{(\w+)\}")
@@ -87,7 +88,10 @@ def test_codes_of_the_server_are_translated() -> None:
         "mode": ["running", "waiting", "pwm_test", "stopped", "manual", "read_only", "fans_missing", "curve", "auto"],
         "daemon": ["running", "stopped", "restarting", "failed"],
         "smart.status": ["ok", "warning", "failing", "standby", "error"],
-        "pwmtest": ["pending", "running", "done", "failed", "cancelled", "stopped_hot", "stopped_stale", "stopped_error"],
+        "pwmtest": [
+            *("pending", "running", "done", "failed", "cancelled", "stopped_hot", "stopped_stale", "stopped_error"),
+            *(f"reason_{code}" for code in (*_TEST_REASONS.values(), "timeout")),
+        ],
         "security": ["state_none", "state_environment", "state_file"],
         "settings": ["source_file", "source_environment", "mode_help_curve", "mode_help_auto"],
     }.items():

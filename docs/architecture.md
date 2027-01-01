@@ -52,7 +52,7 @@ and every value that reaches a command line has been checked by `settings.from_d
 | `fancontrol.py` | Writes the PWM files: curve and auto modes, manual control, the safety rules |
 | `templog.py` | Reads the last line of hddfancontrol's temperature log, and empties it before it gets large in memory |
 | `answers.py` | Asks each drive alone whether hddfancontrol can measure it, to leave out a dead one (`LEAVE_OUT_DEAD_DRIVES`) |
-| `hardware.py` | Reads `/dev/disk/by-id`, `/sys/class/hwmon`, `/sys/class/block`, `/proc`; never sends a command to a drive (nor reads a `drivetemp` temperature, which does); the host report of the hardware support request |
+| `hardware.py` | Reads `/dev/disk/by-id` (the drives alone: no array, volume or optical drive), `/sys/class/hwmon`, `/sys/class/block`, `/proc`; never sends a command to a drive (nor reads a `drivetemp` temperature, which does); the host report of the hardware support request |
 | `settings.py` | The settings and their only validation |
 | `monitor.py`, `history.py` | Records temperatures and fan speeds, reads SMART, raises alerts |
 | `alerts.py`, `notify.py` | Alert states, notes, quiet hours, sending to ntfy, Gotify or JSON |
@@ -98,6 +98,7 @@ cut never leaves an empty file. The core runs with umask 077.
 | Path | Owner | What |
 | --- | --- | --- |
 | `settings.json` | core | The settings; wins over the environment |
+| `environment-places.json` | core | The chip, and the place of now, of each fan and extra sensor that the environment names by its path ([Chips](fan-control.md#extra-sensors)) |
 | `labels.json`, `bays.json` | core | Names of drives and fans, the bay map. One that cannot be read at the start is kept as `….unreadable-<time>` when a change needs a new one (`set_aside`) |
 | `bmc.json` | core | EXPERIMENTAL: who drives the fans of a server and how |
 | `pwm-state.json` | core | The original mode of each PWM output and its chip, with the boot id |
@@ -218,18 +219,21 @@ cancelled at the stop; `checks` in the status is empty until they end.
    temperature log is there too, because then the fans are at full speed), `/config` that the
    gateway can write too, on a file system without permissions (`config_open`,
    [security.md](security.md#the-trust-boundary)), no drive in `/dev/disk/by-id`
-   (`no_drives`), a drive of the settings that is here but does not open
-   (`drive_not_readable`, an open with `O_NONBLOCK`, nothing read), a chosen PWM file not
-   writable (`pwm_not_writable`), root without `CAP_SYS_RAWIO`, `CAP_SYS_ADMIN` or, with
-   `LOAD_SENSOR_MODULES`, `CAP_SYS_MODULE` (`missing_capabilities`, from `CapEff` of
-   `/proc/self/status`), a program not in `PATH` (`program_missing`), a `TZ` that is no
-   time zone (`time_zone_unknown`: the system takes it for UTC). It changes nothing, and a
-   check that breaks is logged, never raised. `/sys` read only is left to its own mode and
-   banner, a drive that is gone to the `drive_missing` alert. They run once: a fix needs a
-   restart anyway. Only `/config` is tried again (`watch_config`), every `CONFIG_CHECK_S`
-   (10 min) and every `CONFIG_RETRY_S` (60 s) while it cannot be written: its disk can
-   fill up at any time, and have room again without a restart. Before that, what older
-   releases logged in `/config/templog` is deleted (`tidy`).
+   (`no_drives`: its names are links that udev makes on the host, and a container has them
+   only from the volume `/dev`, privileged or not), a drive of the settings that is here
+   but does not open (`drive_not_readable`, an open with `O_NONBLOCK`, nothing read), a
+   chosen PWM file not writable (`pwm_not_writable`) or that its driver only shows
+   (`pwm_read_only`, [why](decisions.md#fan-control)), root without `CAP_SYS_RAWIO`,
+   `CAP_SYS_ADMIN` or, with `LOAD_SENSOR_MODULES`, `CAP_SYS_MODULE`
+   (`missing_capabilities`, from `CapEff` of `/proc/self/status`), a program not in
+   `PATH` (`program_missing`), a `TZ` that is no time zone (`time_zone_unknown`: the
+   system takes it for UTC). It changes nothing, and a check that breaks is logged, never
+   raised. `/sys` read only is left to its own mode and banner, a drive that is gone to
+   the `drive_missing` alert. They run once: a fix needs a restart anyway. Only `/config`
+   is tried again (`watch_config`), every `CONFIG_CHECK_S` (10 min) and every
+   `CONFIG_RETRY_S` (60 s) while it cannot be written: its disk can fill up at any time,
+   and have room again without a restart. Before that, what older releases logged in
+   `/config/templog` is deleted (`tidy`).
 3. The sensor modules (`scan_sensor_modules`), unless `LOAD_SENSOR_MODULES=false`:
    `sensors-detect --auto` names the drivers of the chips, and the missing ones are loaded.
    On a Gigabyte motherboard it can block the second fan chip, so the driver `it87` is

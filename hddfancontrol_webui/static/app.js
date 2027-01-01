@@ -11,9 +11,11 @@ const state = {
   // How many changes the settings had seen when they were read: the status tells of newer ones (followSettings).
   settingsRevision: null,
   followingSettings: false,
-  // The revision the Settings form was last drawn from, and its fields as they were then (settingsTouched).
+  // The revision the Settings form was last drawn from, its fields as they were then (settingsTouched), and what a save
+  // would have sent (renderUnsaved).
   formRevision: null,
   formDrawn: "",
+  formSaved: "",
   // What the form shows of the rest of the page, as it was then (pageBasis).
   formBasis: null,
   // The names; and how many changes they had seen at least when they were read, as settingsRevision.
@@ -50,6 +52,10 @@ const state = {
 };
 
 const POLL_STATUS_MS = 3000;
+// The start and stop of a fan that nobody has measured with the PWM test. One that stops above 110 is rare, and with the
+// minimum speed of 20 % it never gets less than about 140.
+const SAFE_START = 200;
+const SAFE_STOP = 110;
 const POLL_HARDWARE_FAST_MS = 2000;
 const POLL_HARDWARE_SLOW_MS = 15000;
 const POLL_LOGS_MS = 2000;
@@ -121,13 +127,19 @@ function el(tag, attrs = {}, ...children) {
   return node;
 }
 
+// What the page wrote: the text of a node, and the nodes of a box as they were. A browser that translates the page puts its
+// own words in their place, and compared with those every text would be another one, and come back every 3 seconds.
+const pageWrote = { texts: new WeakMap(), nodes: new WeakMap() };
+
 // Put these nodes in a box, and leave alone those that are in it already, with the same text and attributes. Drawn anew
 // at every poll, they would be read out by a screen reader every 3 seconds, and lose the focus and a selected text.
 function putNodes(box, nodes) {
   const old = [...box.childNodes];
   const kept = nodes.map((node) => {
-    const index = old.findIndex((one) => one.isEqualNode(node));
-    return index < 0 ? node : old.splice(index, 1)[0];
+    const index = old.findIndex((one) => one.isEqualNode(node) || (pageWrote.nodes.has(one) && pageWrote.nodes.get(one).isEqualNode(node)));
+    if (index >= 0) return old.splice(index, 1)[0];
+    pageWrote.nodes.set(node, node.cloneNode(true));
+    return node;
   });
   for (const node of old) node.remove();
   kept.forEach((node, index) => {
@@ -135,8 +147,11 @@ function putNodes(box, nodes) {
   });
 }
 
-// Write a text only when it is another one: writing the same again takes away what was selected of it.
+// Write a text only when it is another one: writing the same again takes away what was selected of it. Nothing else may
+// write the text of such a node.
 function setText(node, text) {
+  if (pageWrote.texts.get(node) === text) return;
+  pageWrote.texts.set(node, text);
   if (node.textContent !== text) node.textContent = text;
 }
 
@@ -277,6 +292,24 @@ function allPwms() {
   return state.hardware.hwmons.flatMap((device) => device.pwms.map((pwm) => ({ ...pwm, chip: device.name || device.hwmon })));
 }
 
+// Those that can be chosen. The driver of some chips only shows its fans (read_only, as nct6683 on most motherboards).
+function pwmChoices() {
+  return allPwms().filter((pwm) => !pwm.read_only);
+}
+
+// One text for each of those chips: why its fans cannot be chosen.
+function readOnlyNotes() {
+  const chips = new Set(allPwms().filter((pwm) => pwm.read_only).map((pwm) => pwm.chip));
+  return [...chips].map((chip) => t("fans.read_only", { chip }));
+}
+
+// Under a list of fans to choose from: why some are not in it, or why it is empty.
+function renderChoiceNotes(id) {
+  const notes = readOnlyNotes();
+  if (!notes.length && !pwmChoices().length) notes.push(t("banner.no_pwm"));
+  putNodes($(id), notes.map((text) => el("p", { class: "muted small", text })));
+}
+
 // Copy a text, that of a node if no other is given, and say so in result. Over plain HTTP the clipboard is not
 // available: what the node shows is selected instead.
 async function copyText(node, result, text = node.innerText) {
@@ -332,7 +365,7 @@ function showTab(name) {
   }
   for (const other of ["history", "smart"]) if (other !== name) clearAlert(other);
   if (name === "history") loadHistory();
-  if (name === "settings") renderSettings();
+  if (name === "settings") openSettings();
   // The log is polled only while its tab is open: catch up first (after=), then draw it whole.
   if (name === "logs") pollLogs().then(renderLogs);
   if (name === "security") loadAuth();
@@ -458,7 +491,9 @@ function fillBanners(box, status) {
       ),
     );
   }
-  if (status.mode === "waiting" && state.tab !== "setup") {
+  // With the drives chosen and no fan to choose, there is nothing left to ask for: they are measured all the same.
+  const done = () => state.settings && state.settings.drives.length && !pwmChoices().length;
+  if (status.mode === "waiting" && state.tab !== "setup" && !done()) {
     box.append(banner("info", t("banner.waiting"), el("button", { class: "link", text: t("wizard.open"), onclick: startWizard })));
   }
   if (status.fans.auto.failsafe) box.append(banner("error", t("banner.failsafe")));
@@ -695,7 +730,7 @@ function renderBmc() {
   if (!bmc) return;
   $("bmc-title").textContent = [bmc.name, bmc.product].filter(Boolean).join(" · ");
   $("bmc-state").textContent = bmcStateText(bmc);
-  $("bmc-error").textContent = bmc.error ? t("bmc.error", { error: bmc.error }) : "";
+  setText($("bmc-error"), bmc.error ? t("bmc.error", { error: bmc.error }) : "");
 }
 
 // An arrow when a drive got warmer or cooler by TREND_MIN_DELTA in TREND_SECONDS.
@@ -780,6 +815,7 @@ async function pollStatus() {
   if (state.tab === "fans") renders.push(renderFansState);
   if (state.tab === "pwmtest") renders.push(renderPwmTest);
   if (state.tab === "smart") renders.push(renderSmartTemps);
+  if (state.tab === "settings") renders.push(renderCurve, renderUnsaved);
   draw(...renders, syncIpmi, renderSmartState, followBays, wizardOnStatus, followScan);
   await followSettings();
 }
@@ -789,7 +825,7 @@ async function pollStatus() {
 // the editor of the bays keep the one they were drawn from, and follow it at the next status.
 function pageBasis() {
   const drives = state.hardware.drives.map((drive) => [drive.name, drive.ids]);
-  const chips = state.hardware.hwmons.map((chip) => [chip.hwmon, chip.name, [...chip.pwms, ...chip.temps].map((part) => part.path)]);
+  const chips = state.hardware.hwmons.map((chip) => [chip.hwmon, chip.name, [...chip.pwms, ...chip.temps].map((part) => [part.path, part.read_only])]);
   return JSON.stringify([state.settingsRevision, state.labels, drives, chips]);
 }
 
@@ -850,6 +886,8 @@ async function pollHardware() {
   if (state.tab === "overview") draw(renderOverview);
   if (state.tab === "fans") draw(renderFans);
   if (state.tab === "pwmtest") draw(renderPwmTestList);
+  if (state.tab === "settings") draw(renderSettingsNow);
+  if (state.tab === "setup") draw(updateFanChoices);
 }
 
 // The scan runs in the background (202 at once); the status shows it until it is over.
@@ -922,6 +960,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("smart-refresh").addEventListener("click", refreshSmart);
   $("history-hours").addEventListener("change", loadHistory);
   $("settings-form").addEventListener("submit", saveSettings);
+  for (const type of ["input", "change"]) $("settings-form").addEventListener(type, renderUnsaved);
+  $("discard-settings").addEventListener("click", discardSettings);
   $("settings-form").control_mode.addEventListener("change", renderModeHelp);
   for (const name of ["drive_temp_min", "drive_temp_max", "target_temp", "min_fan_speed_prct"]) {
     $("settings-form")[name].addEventListener("input", renderCurve);

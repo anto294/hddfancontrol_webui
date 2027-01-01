@@ -7,6 +7,7 @@ import contextlib
 import json
 import math
 import os
+import shutil
 import signal
 import threading
 import time
@@ -18,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import HangThreads, ScriptMaker
+from conftest import HangThreads, ScriptMaker, old_driver
 
 from hddfancontrol_webui import aio as aio_module
 from hddfancontrol_webui import answers
@@ -27,7 +28,7 @@ from hddfancontrol_webui.const import RESTART_RESET_AFTER
 from hddfancontrol_webui.fancontrol import FanController, PwmWriter
 from hddfancontrol_webui.hardware import Hardware
 from hddfancontrol_webui.labels import Labels
-from hddfancontrol_webui.settings import Hwmon, Pwm, SettingsError, SettingsStore, from_dict
+from hddfancontrol_webui.settings import Hwmon, Pwm, Settings, SettingsError, SettingsStore, from_dict
 from hddfancontrol_webui.supervisor import Busy, Daemon, LogBuffer, ReadOnly, Supervisor, _aside
 from hddfancontrol_webui.templog import TempLog, split_sample
 
@@ -67,8 +68,8 @@ def read(path: Path) -> str:
     return path.read_text() if path.exists() else ""
 
 
-async def wait_for(predicate: Any, limit: float = 5.0) -> None:
-    """Wait until predicate() is true."""
+async def wait_for(predicate: Any, limit: float = 20.0) -> None:
+    """Wait until predicate() is true. A machine that is busy with other things takes seconds to start a few programs."""
     loop = asyncio.get_running_loop()
     end = loop.time() + limit
     while not predicate():
@@ -289,6 +290,75 @@ async def test_hd_idle_leaves_a_drive_under_test_alone(
     assert not supervisor.hdidle.active
 
 
+async def test_a_drive_that_is_back_under_another_letter(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker
+) -> None:
+    """hddfancontrol and hd-idle look at the names of the drives when they start: one that was sda and is sdc never slept again.
+
+    It is back before any look finds it gone. A name that two disks have,
+    which udev gives now to the one and now to the other, is another thing.
+    """
+    sda, other = "/dev/disk/by-id/wwn-0x5000c500e0000001", "/dev/disk/by-id/nvme-Samsung_980_S64"
+    store, logs = SettingsStore(tmp_path / "config", {}), LogBuffer(echo=False)
+    store.save(from_dict({**CONFIG, "drives": [sda, other]}))
+    supervisor = Supervisor(
+        store,
+        logs,
+        None,
+        FanController(PwmWriter(fake_sys), lambda: None, lambda _: None),
+        hddfancontrol=make_script("hddfancontrol", FAKE_HDDFANCONTROL),
+        hdidle=make_script("hd-idle", "time.sleep(60)"),
+        hardware=Hardware(fake_dev, fake_sys),
+        place_period=0.05,
+    )
+    block = fake_sys / "class/block"
+
+    def disk(node: str, number: int) -> None:
+        """The kernel has this disk."""
+        (fake_dev / node).write_text("")
+        (block / node).mkdir(exist_ok=True)
+        (block / node / "diskseq").write_text(f"{number}\n")
+
+    def leads_to(drive: str, node: str) -> None:
+        link = fake_dev / drive.removeprefix("/dev/")
+        link.unlink()
+        link.symlink_to(f"../../{node}")
+
+    async def settled() -> tuple[int | None, int | None, int]:
+        """The programs that run after a few looks, and how many times a drive was said to be back."""
+        await asyncio.sleep(0.3)
+        await wait_for(lambda: supervisor.hddfancontrol.pid and supervisor.hdidle.pid and supervisor.fans.active)
+        said = sum("came back under another name" in line["text"] for line in logs.since(0))
+        return supervisor.hddfancontrol.pid, supervisor.hdidle.pid, said
+
+    disk("sda", 1)
+    await supervisor.start()
+    first, args = await settled(), supervisor.hdidle.args
+    disk("sdb", 2)
+    leads_to(sda, "sdb")  # two disks with one name
+    assert await settled() == first and first[2] == 0
+    leads_to(sda, "sda")
+    disk("sda", 9)  # back under its own letter, where both programs find it
+    assert await settled() == first
+    disk("sdc", 3)
+    leads_to(sda, "sdc")
+    shutil.rmtree(block / "sda")
+    second = await settled()
+    assert second[2] == 1 and not {*second[:2]} & {*first[:2]} and supervisor.hdidle.args == args  # both, once
+    # Back once more, and another disk has its letter.
+    disk("sdc", 4)
+    disk("sdd", 5)
+    supervisor._silent = frozenset({sda})  # left out, since it did not answer: now somebody has seen to it
+    leads_to(sda, "sdd")
+    third = await settled()
+    assert third[2] == 2 and not {*third[:2]} & {*second[:2]} and not supervisor._silent
+    (fake_dev / "sdd").unlink()
+    shutil.rmtree(block / "sdd")
+    await wait_for(lambda: supervisor.missing_drives == [sda])
+    assert (await settled())[2] == 2  # one that is gone is not back
+    await supervisor.stop()
+
+
 async def test_auto_mode_and_apply(setup: tuple[Supervisor, Path]) -> None:
     """Auto mode runs hddfancontrol as a probe and the controller drives the fans."""
     supervisor, calls = setup
@@ -384,6 +454,66 @@ async def test_pwm_test_cancel(setup: tuple[Supervisor, Path], make_script: Scri
     await supervisor.cancel_pwm_test()
     assert supervisor.test.results[PWM1]["status"] == "cancelled"
     assert not supervisor.test.running
+    await supervisor.stop()
+
+
+@pytest.mark.parametrize(
+    ("said", "code", "result"),
+    [
+        (
+            "ERROR [hddfancontrol] Fan device/1 test failed: Fan is not moving at maximum speed",
+            0,
+            {"error": "Fan is not moving at maximum speed", "reason": "not_moving"},
+        ),
+        (
+            "ERROR [hddfancontrol] Fan device/1 test failed: Fan still moves at minimum speed",
+            0,
+            {"error": "Fan still moves at minimum speed", "reason": "never_stops"},
+        ),
+        (
+            "Error: Failed to resolve fan rpm filepath\n\nCaused by:\n    Unable to find any fan RPM sysfs path",
+            1,
+            {"error": "Unable to find any fan RPM sysfs path", "reason": "no_speed"},
+        ),
+        ("ERROR [hddfancontrol] Fan device/1 test failed: Something else", 0, {"error": "Something else"}),
+        (
+            "Error: Failed to resolve fan rpm filepath\n\nCaused by:\n    Fan did not stabilize after 30s",
+            1,
+            {"error": "Fan did not stabilize after 30s"},
+        ),
+        ("Error: something short", 1, {"error": "something short"}),
+        ("INFO [hddfancontrol] Testing fan device/1, this may take a long time", 1, {"error": "exit code 1"}),
+    ],
+)
+async def test_why_the_test_of_a_fan_failed(
+    setup: tuple[Supervisor, Path], make_script: ScriptMaker, said: str, code: int, result: dict[str, str]
+) -> None:
+    """The words of hddfancontrol 2.1.2 for what happens with many fans have a code, which the page explains."""
+    supervisor, _ = setup
+    supervisor.hddfancontrol.binary = make_script("hddfancontrol", f"print({said!r}, flush=True)\nsys.exit({code})")
+    await supervisor.start_pwm_test([PWM1])
+    await wait_for(lambda: not supervisor.test.running)
+    assert supervisor.test.results[PWM1] == {"status": "failed", **result}
+    await supervisor.stop()
+
+
+@pytest.mark.parametrize(("rpm", "reason"), [("812", "never_stops"), ("0", "not_moving"), (None, "no_speed")])
+async def test_why_no_speed_sensor_fits_a_fan(
+    setup: tuple[Supervisor, Path], fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, rpm: str | None, reason: str
+) -> None:
+    """With several sensors, as on nearly every motherboard, hddfancontrol says the same of all of them: that of the fan tells."""
+    supervisor, _ = setup
+    supervisor.hardware = Hardware(fake_dev, fake_sys)
+    sensor = fake_sys / "class/hwmon/hwmon2/fan1_input"
+    sensor.unlink()
+    if rpm is not None:
+        sensor.write_text(rpm + "\n")
+    said = "Error: Failed to resolve fan rpm filepath\n\nCaused by:\n    Unable to resolve fan RPM sysfs path"
+    supervisor.hddfancontrol.binary = make_script("hddfancontrol", f"print({said!r}, flush=True)\nsys.exit(1)")
+    await supervisor.start_pwm_test([PWM1])
+    await wait_for(lambda: not supervisor.test.running)
+    failed = {"status": "failed", "error": "Unable to resolve fan RPM sysfs path", "reason": reason}
+    assert supervisor.test.results[PWM1] == failed
     await supervisor.stop()
 
 
@@ -635,7 +765,9 @@ async def test_fans_follow_their_chip(
     supervisor = make()
     await supervisor.start()
     assert supervisor.settings.pwms[0].path == moved_to and store.load()[0].pwms[0].path == moved_to
-    assert moved == [{PWM1: moved_to}]
+    assert moved == [{PWM1: moved_to}] and any(
+        f"{PWM1} is now {moved_to}" in line["text"] for line in supervisor.logs.since(0)
+    )
     await wait_for(lambda: moved_to in supervisor.fans.writer.values)
     await supervisor.stop()
 
@@ -658,6 +790,152 @@ async def test_fans_follow_their_chip(
     assert store.load()[0].pwms[0].path == back
     await wait_for(lambda: back in supervisor.fans.writer.values)
     assert any("came back" in line["text"] for line in supervisor.logs.since(0))
+    await supervisor.stop()
+
+
+async def test_a_chip_whose_driver_registers_in_the_old_way(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its files are in hwmon2/device, as the guide of hddfancontrol has written them for years. A newer kernel moves them."""
+    calls, device = tmp_path / "calls.log", fake_sys / "devices/platform/nct6775.656"
+    monkeypatch.setenv("FAKE_LOG", str(calls))
+    hwmon = fake_sys / "class/hwmon/hwmon2"
+    old_driver(hwmon)
+    fan, sensor = (f"/sys/class/hwmon/hwmon2/device/{name}" for name in ("pwm1", "temp1_input"))
+    moved: list[dict[str, str]] = []
+
+    async def start() -> Supervisor:
+        """A start of the web UI with them in its variables."""
+        variables = {"DRIVES": CONFIG["drives"][0], "PWM": f"{fan}:200:75", "HWMONS": f"{sensor}:30:90"}
+        supervisor = Supervisor(
+            SettingsStore(tmp_path / "config", variables),
+            LogBuffer(echo=False),
+            None,
+            FanController(PwmWriter(fake_sys, tmp_path / "config/pwm-state.json"), lambda: None, lambda text: None),
+            hddfancontrol=make_script("hddfancontrol", FAKE_HDDFANCONTROL),
+            hdidle=make_script("hd-idle", "time.sleep(60)"),
+            hardware=Hardware(fake_dev, fake_sys),
+            on_pwm_moved=moved.append,
+        )
+        await supervisor.start()
+        await wait_for(lambda: supervisor.fans.writer.values)
+        assert supervisor.store.error is None and not supervisor.missing_pwms and not supervisor.missing_hwmons
+        return supervisor
+
+    supervisor = await start()
+    assert supervisor.fans.writer.values == {fan: 255} and (device / "pwm1_enable").read_text() == "1\n"
+    await wait_for(lambda: f"--hwmons {sensor}:30:90" in read(calls))
+    await supervisor.start_pwm_test([fan])
+    await wait_for(lambda: not supervisor.test.running and supervisor.fans.writer.values)
+    assert supervisor.test.results[fan]["status"] == "done" and f"pwm-test --pwm {fan}" in read(calls)
+    await supervisor.stop()
+    assert (device / "pwm1_enable").read_text() == "5\n" and sorted(file.name for file in hwmon.iterdir()) == ["device"]
+    for file in device.iterdir():
+        file.rename(hwmon / file.name)
+    supervisor = await start()
+    assert supervisor.settings.pwms[0].path == PWM1 and moved == [{fan: PWM1}]
+    assert supervisor.settings.hwmons[0].path == sensor.replace("/device/", "/")
+    assert (hwmon / "pwm1_enable").read_text() == "1\n"
+    await supervisor.stop()
+
+
+async def test_a_chip_on_one_of_several_buses_is_followed_by_the_name_of_its_bus(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The controller of AMD processors has a bus for each port, and the kernel can give one the number of another at a boot.
+
+    A fan and a sensor at the same address on two of them, in settings that
+    0.19.1 saved with the numbers: each stays its own.
+    """
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "calls.log"))
+    controller, place = fake_sys / "devices/pci0000:00/0000:00:14.0", "/sys/devices/pci0000:00/0000:00:14.0"
+    hddfancontrol, hdidle = make_script("hddfancontrol", FAKE_HDDFANCONTROL), make_script("hd-idle", "time.sleep(60)")
+    add_chip(fake_sys, 5, "none", name="jc42", temp1_input="30000")
+    fan = {"path": PWM1, "start": 200, "stop": 75, "chip": f"{place}/i2c-1/1-002e"}
+    sensor = {"path": SENSOR, "temp_min": 40, "temp_max": 80, "chip": f"{place}/i2c-2/2-002e"}
+    store = SettingsStore(tmp_path / "config", {})
+    store.save(from_dict({**CONFIG, "pwms": [fan], "hwmons": [sensor]}))
+
+    async def boot(*buses: int) -> list[str | None]:
+        """A boot that gives the buses of the fan and of the sensor these numbers; return the chips that they are kept with."""
+        shutil.rmtree(controller, ignore_errors=True)
+        for hwmon, bus, port in zip((2, 5), buses, (0, 2), strict=True):
+            (controller / f"i2c-{bus}/{bus}-002e").mkdir(parents=True)
+            (controller / f"i2c-{bus}/name").write_text(f"SMBus PIIX4 adapter port {port} at 0b00\n")
+            (fake_sys / f"class/hwmon/hwmon{hwmon}/device").unlink()
+            (fake_sys / f"class/hwmon/hwmon{hwmon}/device").symlink_to(controller / f"i2c-{bus}/{bus}-002e")
+        fans, host = FanController(PwmWriter(fake_sys), lambda: None, lambda text: None), Hardware(fake_dev, fake_sys)
+        logs = LogBuffer(echo=False)
+        supervisor = Supervisor(store, logs, None, fans, hddfancontrol=hddfancontrol, hdidle=hdidle, hardware=host)
+        await supervisor.start()
+        await wait_for(lambda: PWM1 in fans.writer.values)
+        assert not supervisor.missing_pwms and not supervisor.missing_hwmons
+        assert store.load() == (supervisor.settings, "file") and store.error is None
+        await supervisor.stop()
+        return [supervisor.settings.pwms[0].chip, supervisor.settings.hwmons[0].chip]
+
+    names = [f"{place}/i2c-SMBus_PIIX4_adapter_port_{port}_at_0b00/002e" for port in (0, 2)]
+    assert [await boot(*buses) for buses in ((1, 2), (2, 1), (3, 4))] == [names] * 3
+
+
+async def test_the_fans_of_the_environment_are_kept_with_their_chip(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A variable has only a path: after a boot that numbers two chips the other way round it is the fan of the processor's."""
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "calls.log"))
+    hwmon, chip = fake_sys / "class/hwmon", "/sys/devices/platform/nct6775.656"
+    shutil.copytree(hwmon / "hwmon2", hwmon / "hwmon3", symlinks=True)
+    (hwmon / "hwmon3/device").unlink()
+    (fake_sys / "devices/platform/it87.2624").mkdir()
+    (hwmon / "hwmon3/device").symlink_to("../../../devices/platform/it87.2624")
+    two, three = PWM1, PWM1.replace("hwmon2", "hwmon3")
+    programs = {
+        "hddfancontrol": make_script("hddfancontrol", FAKE_HDDFANCONTROL),
+        "hdidle": make_script("hd-idle", "time.sleep(60)"),
+    }
+    moved: list[dict[str, str]] = []
+
+    async def start(fan: str) -> tuple[Supervisor, str | None, str]:
+        """A start of the web UI with this fan in PWM; where it is driven, and on which chip."""
+        store = SettingsStore(tmp_path / "config", {"DRIVES": CONFIG["drives"][0], "PWM": fan})
+        fans = FanController(PwmWriter(fake_sys), lambda: None, lambda text: None)
+        host = Hardware(fake_dev, fake_sys)
+        supervisor = Supervisor(store, LogBuffer(echo=False), None, fans, hardware=host, on_pwm_moved=moved.append, **programs)
+        await supervisor.start()
+        await wait_for(lambda: fans.writer.values or supervisor.missing_pwms)
+        assert supervisor.source == "environment" and not (tmp_path / "config/settings.json").exists()
+        return supervisor, supervisor.settings.pwms[0].chip, supervisor.settings.pwms[0].path
+
+    for boot in range(3):
+        supervisor, *found = await start(f"{two}:200:75")
+        assert found == [chip, three if boot else two] and list(supervisor.fans.writer.values) == found[1:]
+        await supervisor.stop()
+        if boot == 0:
+            for old, new in (("hwmon2", "aside"), ("hwmon3", "hwmon2"), ("aside", "hwmon3")):
+                (hwmon / old).rename(hwmon / new)
+    assert moved == [{two: three}]  # its name went with it, once
+    # Other numbers for the same path are those of that fan; and it is the same one after the page's settings are deleted.
+    supervisor, *found = await start(f"{two}:180:70")
+    assert found == [chip, three] and supervisor.settings.pwms[0].start == 180
+    await supervisor.apply(from_dict({**CONFIG, "pwms": [{"path": two, "start": 200, "stop": 75}]}))
+    assert supervisor.settings.pwms[0].chip != chip
+    await supervisor.reset()
+    assert supervisor.source == "environment" and supervisor.settings.pwms[0].path == three
+    await supervisor.stop()
+    # Its chip is gone: the other one has its first path, and is let alone.
+    (hwmon / "hwmon3").rename(tmp_path / "gone")
+    supervisor, *found = await start(f"{two}:200:75")
+    assert supervisor.missing_pwms and found[0] == chip and supervisor.fans.writer.values == {}
+    await supervisor.stop()
+    # Another path in the variable is another fan, taken where it is now.
+    (tmp_path / "gone").rename(hwmon / "hwmon4")
+    supervisor, *found = await start(f"{two.replace('pwm1', 'pwm2')}:200:75")
+    assert found == ["/sys/devices/platform/it87.2624", two.replace("pwm1", "pwm2")]
+    # The way back to the variables keeps the places too, when no start had them in force yet.
+    await supervisor.apply(from_dict({**CONFIG, "interval_s": 30}))
+    supervisor.store.places.unlink()
+    await supervisor.reset()
+    assert supervisor.store.places.exists() and supervisor.source == "environment"
     await supervisor.stop()
 
 
@@ -745,23 +1023,38 @@ async def test_a_chip_from_the_api_is_checked(
     await supervisor.stop()
 
 
-async def test_manual_ends_without_a_page(setup: tuple[Supervisor, Path], fake_sys: Path) -> None:
+class _ByHand:
+    """The clock of the supervisor, which goes on only when the test says so, however busy the machine is."""
+
+    now = 5000.0
+
+    def monotonic(self) -> float:
+        """The time now."""
+        return self.now
+
+
+async def test_manual_ends_without_a_page(
+    setup: tuple[Supervisor, Path], fake_sys: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Manual control ends by itself when no page asks for the status any more."""
     supervisor, _ = setup
-    supervisor._manual_timeout = 0.2
-    supervisor._manual_watch_period = 0.05
+    clock = _ByHand()
+    monkeypatch.setattr(supervisor_module, "time", clock)
+    supervisor._manual_watch_period = 0.01
     await supervisor.start()
     supervisor._manual_seen = -1e9  # nobody had the page open for long: the time starts when manual control does
     await supervisor.set_manual(True)
-    await asyncio.sleep(0.1)
+    await asyncio.sleep(0.05)
     supervisor.set_pwm(PWM1, 99)
     # An open page keeps it going, and so does a program that only sets the fans.
     for keep in (supervisor.touch_manual, partial(supervisor.set_pwm, PWM1, 98)):
-        for _ in range(6):
+        for _ in range(3):
+            clock.now += 0.9 * supervisor._manual_timeout
             await asyncio.sleep(0.05)
             keep()
         assert supervisor.manual
     # Then manual control ends and fan control takes over again.
+    clock.now += 1.1 * supervisor._manual_timeout
     await wait_for(lambda: not supervisor.manual and supervisor.fans.mode == "curve")
     assert any("leaving manual control" in line["text"] for line in supervisor.logs.since(0))
     await supervisor.stop()
@@ -1255,6 +1548,29 @@ async def test_pwm_test_stops_when_a_drive_gets_hot(tmp_path: Path, fake_sys: Pa
     await supervisor.stop()
 
 
+async def test_pwm_test_of_a_first_setup_is_watched(tmp_path: Path, fake_sys: Path, make_script: ScriptMaker) -> None:
+    """The settings have no drive yet: those that the guided setup names are measured and watched, and only during its test."""
+    sample: dict[str, Any] = {"time": datetime.now(UTC).isoformat(), "temps": {"sda": 40.0}}
+    supervisor = watched_supervisor(tmp_path, fake_sys, make_script, lambda: sample)
+    supervisor.settings = replace(supervisor.settings, drives=(), interval_s=1)
+    await supervisor.start()
+    assert not supervisor.hddfancontrol.active
+    await supervisor.start_pwm_test([PWM1], ["/dev/sda"])
+    args = supervisor.hddfancontrol.args
+    assert supervisor.hddfancontrol.active and args[args.index("--drives") + 1] == "/dev/sda"
+    await asyncio.sleep(1.2)
+    assert supervisor.test.running and supervisor.settings.drives == ()
+    sample = {"time": datetime.now(UTC).isoformat(), "temps": {"sda": 50.0}}
+    await wait_for(lambda: not supervisor.test.running, 4)
+    assert supervisor.test.stopped_by == "hot"
+    assert not supervisor.hddfancontrol.active and supervisor.settings.drives == ()
+    # The next one names none: nobody watches, and the log says so.
+    await supervisor.start_pwm_test([PWM1])
+    await wait_for(lambda: any("not watched during the test" in line["text"] for line in supervisor.logs.since(0)))
+    assert not supervisor.hddfancontrol.active and supervisor.test.running
+    await supervisor.stop()
+
+
 async def test_the_drives_are_measured_often_while_the_fans_do_not_follow_them(
     tmp_path: Path, fake_sys: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1326,7 +1642,7 @@ async def test_each_output_has_a_time_limit(
     monkeypatch.setattr(supervisor_module, "PWM_TEST_MAX_S", 0.5)
     await supervisor.start_pwm_test([PWM1])
     await wait_for(lambda: not supervisor.test.running, 4)
-    assert supervisor.test.results[PWM1] == {"status": "failed", "error": "timeout"}
+    assert supervisor.test.results[PWM1] == {"status": "failed", "error": "timeout", "reason": "timeout"}
     await supervisor.stop()
 
 
@@ -1735,7 +2051,8 @@ class Mute:
         await wait_for(lambda: self.supervisor.hddfancontrol.pid is not None)
         pid = self.supervisor.hddfancontrol.pid
         assert pid  # never 0, which is this whole group of processes
-        os.kill(pid, signal.SIGKILL)
+        with contextlib.suppress(ProcessLookupError):  # one that starts just now ends by itself at a drive that is mute
+            os.kill(pid, signal.SIGKILL)
 
     def asked(self) -> int:
         """How many times a drive was asked alone: hddfancontrol measures every second then."""
@@ -2459,6 +2776,27 @@ time.sleep(60)
         assert told[-1] == f"These extra sensors are back, they are measured again: {back}"
     finally:
         await supervisor.stop()
+
+
+async def test_a_way_back_to_the_variables_that_fails_changes_nothing(
+    setup: tuple[Supervisor, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The file was deleted first: what was in force was then neither the file's nor the environment's."""
+    supervisor, _ = setup
+    await supervisor.start()
+    before = supervisor.settings
+
+    async def no_thread(*_: Any) -> Any:
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as failing:
+        failing.setattr(supervisor, "_place", no_thread)
+        with pytest.raises(RuntimeError):
+            await supervisor.reset()
+    assert supervisor.store.path.exists() and (supervisor.settings, supervisor.source) == (before, "file")
+    await supervisor.reset()
+    assert not supervisor.store.path.exists() and (supervisor.settings, supervisor.source) == (Settings(), "environment")
+    await supervisor.stop()
 
 
 async def test_the_revision_counts_the_changes_of_the_settings(setup: tuple[Supervisor, Path]) -> None:

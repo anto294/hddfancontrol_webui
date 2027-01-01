@@ -157,11 +157,12 @@ function setupLanguagePicker() {
     button.className = "lang-button";
     button.setAttribute("aria-haspopup", "listbox");
     button.setAttribute("aria-expanded", "false");
-    button.setAttribute("aria-label", `${t("lang.label")}: ${names[current]}`);
     button.title = t("lang.label");
     const name = document.createElement("span");
     name.className = "lang-name";
     name.textContent = current ? current.toUpperCase() : names[""];
+    // With what is written on it, EN: whoever speaks to the browser asks for what they see.
+    button.setAttribute("aria-label", `${t("lang.label")}: ${name.textContent}${current ? `, ${names[current]}` : ""}`);
     button.append(flag(current), name);
     const list = document.createElement("ul");
     list.className = "lang-list";
@@ -285,6 +286,18 @@ function setupThemeToggle() {
   }
 }
 
+// English has the month first in the United States, and the day first nearly everywhere else: 1/2/2027 is two days. Dates
+// are as the browser has them, and with the day first when it speaks another language, which the page may not have.
+function englishLocale() {
+  const own = navigator.language || "en";
+  if (!/^en\b/i.test(own)) return /-US$/i.test(own) ? "en-US" : "en-GB";
+  try {
+    return Intl.getCanonicalLocales(own)[0];
+  } catch {
+    return "en"; // no name of a language, such as en-US@posix
+  }
+}
+
 async function loadI18n() {
   const wanted = (savedLanguage() || navigator.language || "en").slice(0, 2).toLowerCase();
   const lang = LANGUAGES.includes(wanted) ? wanted : "en";
@@ -292,7 +305,7 @@ async function loadI18n() {
   const en = await load("en");
   I18N.strings = lang === "en" ? en : Object.assign({}, en, await load(lang));
   I18N.lang = lang;
-  I18N.locale = LOCALES[lang] || lang;
+  I18N.locale = lang === "en" ? englishLocale() : LOCALES[lang] || lang;
   document.documentElement.lang = lang;
   I18N.rtl = RTL_LANGUAGES.includes(lang);
   document.documentElement.dir = I18N.rtl ? "rtl" : "ltr";

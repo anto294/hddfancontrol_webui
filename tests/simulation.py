@@ -38,8 +38,10 @@ import json
 import logging
 import os
 import random
+import re
 import selectors
 import shutil
+import string
 import subprocess
 import sys
 import tempfile
@@ -59,6 +61,7 @@ from hddfancontrol_webui import answers, fancontrol, hardware, labels, storage, 
 from hddfancontrol_webui import settings as settings_module
 from hddfancontrol_webui.backup import make_backup, place_labels, read_backup
 from hddfancontrol_webui.const import (
+    ENV_PLACES_FILE,
     MANUAL_IDLE_TIMEOUT,
     MANUAL_WATCH_PERIOD,
     PLACE_PERIOD,
@@ -69,7 +72,7 @@ from hddfancontrol_webui.const import (
     TEMP_LOG_DIR,
     TEMP_LOG_FILE,
 )
-from hddfancontrol_webui.settings import Pwm, Settings, SettingsError, SettingsStore, from_dict
+from hddfancontrol_webui.settings import SOURCE_ENV, Pwm, Settings, SettingsError, SettingsStore, from_dict
 from hddfancontrol_webui.templog import TempLog, split_sample
 
 REPO = Path(__file__).resolve().parents[1]
@@ -92,11 +95,12 @@ DRIVES = {"sda": "ata-A1", "sdb": "ata-B2", "sdc": "ata-C3", "nvme0n1": "nvme-D4
 BY_ID = {kernel: f"/dev/disk/by-id/{name}" for kernel, name in DRIVES.items()}
 # The chips, by their place in /sys/devices, with their files at a boot. The outputs are in the modes that real ones are
 # found in: automatic (2, 5), manual (1), full speed without control (0), and one whose driver has no pwmN_enable. What
-# their drivers do with a value and with a mode is in DriverFile. The second is on USB, as a fan controller that one adds:
-# the kernel gives it another number each time that it comes (Host.move).
+# their drivers do with a value and with a mode is in DriverFile. The first is on an I2C bus, as on some server boards, and
+# the second on USB, as a fan controller that one adds: the kernel gives the bus, and the device on USB, another number each
+# time that they come (Host.move). The first has its files where its device is, as the driver w83795 of such boards (OLD).
 CHIPS: dict[str, tuple[str, dict[str, str]]] = {
     "nct": (
-        "platform/nct6775.656",
+        "pci0000:00/0000:00:1f.4/i2c-0/0-002d",
         {
             "name": "nct6798",
             "pwm1": "90",
@@ -113,6 +117,21 @@ CHIPS: dict[str, tuple[str, dict[str, str]]] = {
     ),
     "core": ("platform/coretemp.0", {"name": "coretemp", "temp1_input": "45000", "temp2_input": "44000"}),
     "nvme": ("pci0000:00/0000:01:00.0/nvme/nvme0", {"name": "nvme", "temp1_input": "39000"}),
+}
+# The chips whose driver registers in the old way of the kernel: hwmonN has the link to their device, and nothing else.
+OLD = frozenset({"nct"})
+# In one life in three the first two are behind a controller that has several I2C buses, as that of AMD processors has: each
+# is on a bus of its own, at the same address, and only the names of the buses tell which one is which.
+SEVERAL_BUSES = "pci0000:00/0000:00:14.0"
+BUSES = {"nct": "SMBus PIIX4 adapter port 0 at 0b00", "it87": "SMBus PIIX4 adapter port 2 at 0b00"}
+
+
+# A web UI that is set with the variables of its container, written at the first boot: the chips have the numbers 0 to 3.
+VARIABLES = {
+    "DRIVES": f"{BY_ID['sda']} {BY_ID['sdb']}",
+    "PWM": "/sys/class/hwmon/hwmon0/device/pwm1:100:60 /sys/class/hwmon/hwmon1/pwm2:120:50",
+    "HWMONS": "/sys/class/hwmon/hwmon2/temp1_input:50:90",
+    "INTERVAL": "30s",
 }
 
 
@@ -270,13 +289,20 @@ class Chip:
 class Host:
     """The fake host: its drives, its chips with their files, and what can happen to them."""
 
-    def __init__(self, root: Path, clock: Clock, log_in_memory: bool, leave_out: bool) -> None:
+    def __init__(
+        self, root: Path, clock: Clock, log_in_memory: bool, leave_out: bool, with_variables: bool, several_buses: bool
+    ) -> None:
         """Make its /sys and /dev under root, with every chip there.
 
         log_in_memory: whether there is a place for the temperature log, or
-        it is in /config. leave_out: LEAVE_OUT_DEAD_DRIVES.
+        it is in /config. leave_out: LEAVE_OUT_DEAD_DRIVES. with_variables:
+        whether the environment of the web UI has drives and fans, by the
+        paths that they have at the first boot. several_buses: whether the
+        chips of BUSES are on the buses of one controller.
         """
         self.clock = clock
+        self._buses = dict(BUSES) if several_buses else {}
+        self.variables = dict(VARIABLES) if with_variables else {}
         self.log_in_memory, self.leave_out = log_in_memory, leave_out
         self.sys, self.dev, self.config, self._aside = root / "sys", root / "dev", root / "config", root / "aside"
         self._memory = root / "memory"
@@ -294,16 +320,18 @@ class Host:
         self.towards = dict.fromkeys(DRIVES, 30.0)  # the temperature that each drive is heading for
         self.asleep: set[str] = set()
         self.away: set[str] = set()  # the drives that are gone: dead, unplugged, or dropped by their controller
+        # The name that the kernel has given each drive, and since when: another one when it jumps (sda is sdaa then).
+        self.nodes: dict[str, tuple[str, float]] = {}
+        self._came = itertools.count(1)  # the disks that have come (diskseq)
         # The drives that are there and answer nothing: until when, and whether hddfancontrol hangs with them or ends.
         self.mute: dict[str, tuple[float, bool]] = {}
         self.drives_changed = 0.0  # when one last went or came back, or an extra sensor could or could not be read any more
         self.chips = {name: Chip() for name in CHIPS}
         for folder in (self.sys / "class" / "hwmon", self.dev / "disk" / "by-id", self.config, self._aside):
             folder.mkdir(parents=True)
-        for kernel, name in DRIVES.items():
-            (self.dev / kernel).touch()
-            (self.dev / "disk" / "by-id" / name).symlink_to(f"../../{kernel}")
-        self._met = 0  # how many HID devices the kernel has met
+        for kernel in DRIVES:
+            self._connect(kernel, kernel)
+        self._met = 0  # how many HID devices, and I2C buses, the kernel has met
         for name, (_, files) in CHIPS.items():
             (self._aside / name).mkdir()
             for file, value in files.items():
@@ -320,34 +348,62 @@ class Host:
         self.meddled.clear()  # the web UI had none
         self.move(dict(zip(CHIPS, numbers, strict=True)))
 
+    def _hwmon(self, name: str) -> str:
+        """The folder of a chip that is on the host, as its paths in /sys have it."""
+        return f"/class/hwmon/hwmon{self.chips[name].number}{'/device' if name in OLD else ''}"
+
     def folder(self, name: str) -> str:
         """The folder with the files of a chip: in hwmon, or aside while the chip is gone."""
-        number = self.chips[name].number
-        return f"{self._aside}/{name}" if number is None else f"{self.sys}/class/hwmon/hwmon{number}"
+        return f"{self._aside}/{name}" if self.chips[name].number is None else f"{self.sys}{self._hwmon(name)}"
 
     def move(self, numbers: Mapping[str, int | None]) -> None:
         """Give these chips other hwmon numbers, all at once. None takes a chip off the host, its outputs as they are."""
         for name in numbers:
-            if self.chips[name].number is not None:
-                folder = self.folder(name)
+            if (number := self.chips[name].number) is not None:
+                files = Path(self.folder(name)).resolve()
                 self.chips[name].number = None
-                os.rename(folder, self.folder(name))
+                os.rename(files, self.folder(name))
+                shutil.rmtree(self.sys / "class" / "hwmon" / f"hwmon{number}", ignore_errors=True)  # only there for an OLD one
         for name, number in numbers.items():
-            aside = self.folder(name)
+            aside = Path(self.folder(name))
             self.chips[name].number, self.chips[name].since = number, self.clock.now
             if number is not None:
-                self._arrive(name, Path(aside, "device"))
-                os.rename(aside, self.folder(name))
+                device, hwmon = self._device(name), self.sys / "class" / "hwmon" / f"hwmon{number}"
+                if name in OLD:
+                    hwmon.mkdir()
+                    os.rename(aside, device)
+                else:
+                    os.rename(aside, hwmon)
+                (hwmon / "device").unlink(missing_ok=True)
+                (hwmon / "device").symlink_to(device)
 
-    def _arrive(self, name: str, link: Path) -> None:
-        """Make the device of a chip that comes to the host, and the link to it."""
+    def _device(self, name: str) -> Path:
+        """Make the device of a chip that comes to the host."""
+        if name in self._buses:
+            return self._on_its_bus(self._buses[name])
         device = self.sys / "devices" / CHIPS[name][0]
         if "/usb1/" in CHIPS[name][0]:
             self._met += 1
             device = device.with_name(f"{device.name}.{self._met:04X}")
+        if "/i2c-0/" in CHIPS[name][0]:
+            self._met += 1
+            bus = device.parent
+            shutil.rmtree(bus.parent, ignore_errors=True)  # the bus went with the chip: its device has one
+            device = bus.with_name(f"i2c-{self._met}") / device.name.replace("0-", f"{self._met}-", 1)
         device.mkdir(parents=True, exist_ok=True)
-        link.unlink(missing_ok=True)
-        link.symlink_to(device)
+        return device
+
+    def _on_its_bus(self, name: str) -> Path:
+        """Make the device of a chip on the bus of this name, one of several, which comes back under another number."""
+        controller = self.sys / "devices" / SEVERAL_BUSES
+        for bus in controller.glob("i2c-*"):
+            if (bus / "name").read_text() == f"{name}\n":
+                shutil.rmtree(bus)
+        self._met += 1
+        device = controller / f"i2c-{self._met}" / f"{self._met}-002d"
+        device.mkdir(parents=True)
+        (device.parent / "name").write_text(f"{name}\n")
+        return device
 
     def reset(self, name: str) -> None:
         """The outputs of a chip as they were at the boot: what some drivers do when they are loaded again."""
@@ -369,15 +425,31 @@ class Host:
         Path(self.folder("core"), "temp1_input").write_text("-3000\n" if cold else "45000\n")
         self.drives_changed = self.clock.now  # what is measured changed
 
+    def _connect(self, kernel: str, node: str) -> None:
+        """A drive comes, under this name of the kernel."""
+        self.nodes[kernel] = (node, self.clock.now)
+        (self.dev / node).touch()
+        block, link = self.sys / "class" / "block" / node, self.dev / "disk" / "by-id" / DRIVES[kernel]
+        block.mkdir(parents=True)
+        (block / "diskseq").write_text(f"{next(self._came)}\n")
+        link.unlink(missing_ok=True)
+        link.symlink_to(f"../../{node}")
+
     def pull(self, kernel: str) -> None:
         """A drive goes."""
-        (self.dev / kernel).unlink()
+        node, _ = self.nodes[kernel]
+        (self.dev / node).unlink()
+        shutil.rmtree(self.sys / "class" / "block" / node)
         self.away.add(kernel)
         self.drives_changed = self.clock.now
 
-    def insert(self, kernel: str) -> None:
-        """A drive comes back, and answers."""
-        (self.dev / kernel).touch()
+    def insert(self, kernel: str, elsewhere: bool = False) -> None:
+        """A drive comes back, and answers; elsewhere: under another name, since something has the old one open."""
+        node, _ = self.nodes[kernel]
+        if elsewhere:
+            number, letters = next(self._came), string.ascii_lowercase
+            node = f"nvme{number}n1" if kernel.startswith("nvme") else f"sd{letters[number // 26 % 26]}{letters[number % 26]}"
+        self._connect(kernel, node)
         self.away.discard(kernel)
         if kernel in self.mute:
             until, hangs = self.mute[kernel]
@@ -455,8 +527,7 @@ class Host:
 
     def path(self, output: Output) -> str | None:
         """The /sys path of an output now, or None while its chip is gone."""
-        number = self.chips[output.chip].number
-        return None if number is None else f"/sys/class/hwmon/hwmon{number}/{output.file}"
+        return f"/sys{self._hwmon(output.chip)}/{output.file}" if output.chip in self.here() else None
 
     def owner(self, path: str) -> str | None:
         """The chip that has the hwmon folder of this /sys path now."""
@@ -473,7 +544,14 @@ class Host:
         file = pwm.path.rsplit("/", 1)[-1]
         if pwm.chip is None:
             return self.at(pwm.path)
-        return next((o for o in OWN if o.file == file and pwm.chip == f"/sys/devices/{CHIPS[o.chip][0]}"), None)
+        return next((o for o in OWN if o.file == file and self.named(pwm.chip) == o.chip), None)
+
+    def named(self, chip: str) -> str | None:
+        """The chip that a path of /sys/devices stands for, whatever the number of its I2C bus was when it was kept."""
+        place = re.sub(r"/i2c-\d+/\d+-", "/i2c-0/0-", chip.removeprefix("/sys/devices/"))
+        places = {name: path for name, (path, _) in CHIPS.items()}
+        places |= {name: f"{SEVERAL_BUSES}/i2c-{bus.replace(' ', '_')}/002d" for name, bus in self._buses.items()}
+        return next((name for name, path in places.items() if path == place), None)
 
     def usable(self, output: Output) -> bool:
         """Whether an output is on the host and takes writes."""
@@ -571,6 +649,8 @@ class Program:
         self._stubborn = "pwm-test" not in argv and programs.rng.random() < 0.05
         # Half of those that hang with a drive hang in the kernel: no signal ends them before the drive answers.
         self._in_kernel = programs.rng.random() < 0.5
+        # What the names of the drives lead to: the real ones look at it when they start, and never again.
+        self.nodes = dict(programs.host.nodes)
         self._began = self._killed = False
         self._task = asyncio.create_task(self._run())
 
@@ -634,6 +714,10 @@ class Program:
         """The drives it was given, by their kernel names."""
         return [kernel for path in self._option("--drives") for kernel, by_id in BY_ID.items() if by_id == path]
 
+    def lost(self) -> set[str]:
+        """The drives that have another name now than when it started."""
+        return {kernel for kernel, node in self._programs.host.nodes.items() if node[0] != self.nodes[kernel][0]}
+
     def _hanging(self) -> set[str]:
         """The drives it was given that it hangs with now."""
         return set(self._drives()) & self._programs.host.muted(hanging=True)
@@ -646,18 +730,18 @@ class Program:
     def _write_sample(self) -> None:
         """Add a line to the temperature log, first the drives and then the extra sensors, as the real one does.
 
-        A drive that went since the start, or does not answer any more, is a
-        probe that fails: a null, and the end of the program at the fifth in
-        a row.
+        A drive that went since the start, came back under another name, or
+        does not answer any more, is a probe that fails: a null, and the end
+        of the program at the fifth in a row.
         """
         host, programs = self._programs.host, self._programs
-        drives, dead = self._drives(), host.away | host.muted()
+        drives, dead = self._drives(), host.away | host.muted() | self.lost()
         self._failed_probes = self._failed_probes + 1 if set(drives) & dead else 0
         if self._failed_probes >= 5:
             raise OSError("Failed to get drive temperatures")
         silent = host.asleep | dead
         temps = {kernel: None if kernel in silent else float(round(host.temps[kernel])) for kernel in drives}
-        measures = [{"device": f"{kernel} MODEL", "temp_celcius": temp} for kernel, temp in temps.items()]
+        measures = [{"device": f"{self.nodes[kernel][0]} MODEL", "temp_celcius": temp} for kernel, temp in temps.items()]
         inputs = [value.split(":")[0] for value in self._option("--hwmons")]
         for path in inputs:  # one that is not there ends it
             if not (text := host.file(path).read_text().strip()).isdigit():
@@ -784,7 +868,7 @@ class Core:
             self._names,
         )
         self.sup = supervisor.Supervisor(
-            SettingsStore(host.config, env={}),
+            SettingsStore(host.config, env=host.variables),
             logs,
             temp_log.path,
             self.fans,
@@ -884,6 +968,7 @@ class Rules:
         self.violations: dict[str, str] = {}
         self.checked: Counter[str] = Counter()
         self.wanted: str | None = None  # a rule that is to be broken: once it is, the life can end
+        self._named: list[str | None] = []  # the chips of the fans and the sensor of the environment, in every run
 
     def begin(self, core: Core) -> None:
         """Judge this run from now on, and forget what was seen before it."""
@@ -1167,6 +1252,17 @@ class Rules:
                 path = self.host.path(output)
                 yield None if path in driven else f"{output}, at {path}, is in the settings but nobody drives it"
 
+    def named(self) -> Iterator[str | None]:
+        """The fans that the environment names by their paths are on the chips that they were on at first, at every boot."""
+        kept = (self.host.config / ENV_PLACES_FILE).exists()  # not when /config was full at the first start
+        if self.sup.source != SOURCE_ENV or self.sup._lock.locked() or not kept:
+            return
+        ones = (*self.sup.settings.pwms, *self.sup.settings.hwmons)
+        chips = [None if one.chip is None else self.host.named(one.chip) for one in ones]
+        if chips and None not in chips:
+            self._named = self._named or chips
+            yield None if chips == self._named else f"the fans of the environment are those of {chips}, not of {self._named}"
+
     def measured(self) -> Iterator[str | None]:
         """The drives that are there are measured, whatever happened to another one."""
         settings, programs = self.sup.settings, self.programs
@@ -1195,7 +1291,7 @@ class Rules:
                 and sample.at > max(since, self.now - LOOK_PERIOD)
             ):
                 for sensor, name in zip(self.sup.sensors, sample.owners, strict=True):
-                    right = sensor.chip is None or (name is not None and sensor.chip == f"/sys/devices/{CHIPS[name][0]}")
+                    right = sensor.chip is None or (name is not None and self.host.named(sensor.chip) == name)
                     yield None if right else f"{sensor.path}, of {sensor.chip}, was read from {name}"
 
     def foreign(self) -> Iterator[str | None]:
@@ -1262,7 +1358,7 @@ class Rules:
             yield f"manual control goes on {self.now - self.core.page_seen:.0f} s after the last page" if late else None
 
     def spin_down(self) -> Iterator[str | None]:
-        """hd-idle has the drives that have a spin-down time, but for those that run a self-test."""
+        """hd-idle has the drives that have a spin-down time, but for those that run a self-test, by the names that they have."""
         # The monitor names them every minute.
         if self.core.busy or self.core.started > self.now - 40 or self.host.threads_end > self.now - 100:
             return
@@ -1270,6 +1366,12 @@ class Rules:
         given = {value for option, value in itertools.pairwise(args) if option == "-a"}
         due = {drive for drive in settings.drives if settings.spin_down_of(drive) > 0} - self.core.selftests
         yield None if given == due else f"hd-idle has {sorted(given)}, not {sorted(due)}"
+        before = self.now - PLACE_PERIOD - 2 * STOP_TIMEOUT - MARGIN_S
+        if max(self.core.started, self.host.threads_end) < before:
+            idle = [program for program in self.programs.running if "-a" in program.argv and "daemon" not in program.argv]
+            for program in idle:
+                lost = {BY_ID[kernel] for kernel in program.lost() - self.host.away if self.host.nodes[kernel][1] < before}
+                yield f"hd-idle does not know where {sorted(lost & given)} is now" if lost & given else None
 
     def free(self) -> Iterator[str | None]:
         """Whoever changes the settings, or stops or starts something, gets there within minutes, whatever a program does."""
@@ -1336,6 +1438,7 @@ class Rules:
 CONTROL_RULES = ("hot", "stale", "stopped", "failed", "sensor", "drive", "unguided", "calm", "taken", "alarm")
 LOOK_RULES = (
     "followed",
+    "named",
     "measured",
     "own",
     "foreign",
@@ -1428,11 +1531,14 @@ class Life:
         """Make the host of this seed under root, and put its clock and programs in the place of the real ones."""
         # A generator each: a change in the code that asks for one more thread does not change the events of a seed.
         self.rng, self._weather_rng = random.Random(f"{seed} events"), random.Random(f"{seed} weather")
+        self._names_rng = random.Random(f"{seed} names")
         self.clock = Clock()
         self.story = Story(self.clock, root, verbose)
         # As in a container without a tmpfs, the odd ones have the temperature log on the disk of /config. Two in a row are
-        # without LEAVE_OUT_DEAD_DRIVES, as it is by default, and the next two with it.
-        self.host = Host(root, self.clock, log_in_memory=seed % 2 == 0, leave_out=seed % 4 in (2, 3))
+        # without LEAVE_OUT_DEAD_DRIVES, as it is by default, and the next two with it. One in five has its fans in the
+        # environment, until somebody saves others. One in three has two chips on the I2C buses of one controller.
+        kind = {"log_in_memory": seed % 2 == 0, "leave_out": seed % 4 in (2, 3), "with_variables": seed % 5 == 0}
+        self.host = Host(root, self.clock, **kind, several_buses=seed % 3 == 1)
         self.programs = Programs(self.host, random.Random(f"{seed} programs"))
         self.rules = Rules(self.host, self.programs, self.story)
         self._kept: list[Any] = []  # the runs that ended: see _bury
@@ -1603,11 +1709,15 @@ class Life:
         self.host.asleep ^= {hottest if self.rng.random() < 0.5 else self.rng.choice(tuple(DRIVES))}
 
     async def pull(self, core: Core) -> None:
-        """A drive goes, more often than not one that the fans follow."""
+        """A drive goes, more often than not one that the fans follow. Now and then it is back at once, under another name."""
         here = [kernel for kernel in DRIVES if kernel not in self.host.away]
         used = [kernel for kernel in here if BY_ID[kernel] in core.sup.settings.drives]
         if here:
-            self.host.pull(self.rng.choice(used if used and self.rng.random() < 0.7 else here))
+            kernel = self.rng.choice(used if used and self.rng.random() < 0.7 else here)
+            self.host.pull(kernel)
+            if self._names_rng.random() < 0.3:
+                self.host.insert(kernel, elsewhere=True)
+                self.story.tell(f"  {kernel} is {self.host.nodes[kernel][0]} now")
 
     async def mute(self, core: Core) -> None:
         """A drive is there, and answers nothing for a while: not for long where it keeps the others from being measured."""
@@ -1620,9 +1730,9 @@ class Life:
             self.host.drives_changed = self.clock.now
 
     async def insert(self, _core: Core) -> None:
-        """A drive comes back."""
+        """A drive comes back, maybe under another name."""
         if self.host.away:
-            self.host.insert(self.rng.choice(sorted(self.host.away)))
+            self.host.insert(self.rng.choice(sorted(self.host.away)), elsewhere=self._names_rng.random() < 0.3)
 
     async def sensor(self, _core: Core) -> None:
         """The extra sensor cannot be read for a while, or can again."""
@@ -1638,8 +1748,8 @@ class Life:
     async def unplug(self, core: Core) -> None:
         """A chip goes, more often than not one that the settings use: its module is unloaded, or its USB cable pulled."""
         settings, here = core.sup.settings, self.host.here()
-        chips = {pwm.chip for pwm in settings.pwms} | {hwmon.chip for hwmon in settings.hwmons}
-        used = [name for name in here if f"/sys/devices/{CHIPS[name][0]}" in chips]
+        chips = {self.host.named(one.chip) for one in (*settings.pwms, *settings.hwmons) if one.chip is not None}
+        used = [name for name in here if name in chips]
         if here:
             self.host.move({self.rng.choice(used if used and self.rng.random() < 0.7 else here): None})
 
@@ -1774,7 +1884,7 @@ class Life:
             file.write_text(json.dumps(make_backup(core.sup.settings, core.labels.all(), core.hardware)))
 
     async def reset(self, core: Core) -> None:
-        """Back to the settings of the environment, which has none."""
+        """Back to the settings of the environment, which has none in most lives (Host.variables)."""
         await core.sup.reset()
 
     async def restart(self, core: Core) -> None:
@@ -2055,6 +2165,7 @@ BREAKS: dict[str, tuple[Any, str, Any]] = {
     "taken": (fancontrol.PwmWriter, "_take", _without_mode),
     "alarm": (fancontrol.FanController, "_stale", _by_its_time_alone),
     "followed": (supervisor.Supervisor, "recheck_fans", _nothing),
+    "named": (SettingsStore, "_at_their_places", lambda self, settings: settings),
     "measured": (supervisor.Supervisor, "_away", _none_away),
     "own": (supervisor.Supervisor, "_chip_moved", lambda self: False),
     "foreign": (hardware.Hardware, "locate", lambda self, path, chip: path),

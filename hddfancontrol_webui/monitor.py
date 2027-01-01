@@ -33,11 +33,11 @@ from .alerts import (
     Condition,
     render,
 )
-from .const import AHEAD_MAX_S, PLACE_PERIOD, RECORD_PERIOD
+from .const import AHEAD_MAX_S, PLACE_PERIOD, RECORD_PERIOD, local_time
 from .cron import parse
 from .echo import TOLD
 from .fancontrol import NULL_HOLD_INTERVALS, DriveTemps, drive_ceiling
-from .hardware import Drive, Hardware
+from .hardware import LVM_NAME, Drive, Hardware
 from .health import assess
 from .history import DRIVE_META_KEYS, History
 from .settings import Pwm, Settings
@@ -260,8 +260,9 @@ class Monitor:
 
     @staticmethod
     def _stable_name(drive: Drive) -> str:
-        """The by-id path that names a drive: its wwn- one, else the first in order."""
-        return min(drive.ids, key=lambda i: (not os.path.basename(i).startswith("wwn-"), i))
+        """The by-id path that names a drive: its wwn- one, else the first in order; that of an LVM volume only without another."""
+        names = {path: os.path.basename(path) for path in drive.ids}
+        return min(names, key=lambda i: (not names[i].startswith("wwn-"), names[i].startswith(LVM_NAME), i))
 
     def record_once(self) -> int:
         """Take the newest temperatures, if new, and the fan speeds for the history. Return how many values.
@@ -313,7 +314,7 @@ class Monitor:
         latest = self.temp_log.latest()
         if latest is not None and settings.drives and self._age(latest) >= self._fresh(settings):
             key.append(latest["time"])
-            parts.append(f"controlled: not measured since {datetime.fromisoformat(latest['time']).astimezone():%d/%m %H:%M}")
+            parts.append(f"controlled: not measured since {local_time(datetime.fromisoformat(latest['time']).timestamp())}")
         elif latest is not None and settings.drives:
             by_name, measured = split_sample(latest, count)
             drives = [(name.split()[0], temp) for name, temp in by_name.items()]
@@ -456,7 +457,32 @@ class Monitor:
         for device in set(self._smart_unsaved) - set(settings.monitor_drives):
             self._smart_unsaved.pop(device, None)
         self.history.purge(settings.history_days)
+        self._take_over(settings.monitor_drives)
         self.history.forget_smart(set(settings.monitor_drives) | set(self.history.archived()))
+
+    def _take_over(self, devices: Iterable[str]) -> None:
+        """Give these monitored drives the SMART data that is kept under another name of theirs, if it is nobody's now. Blocking.
+
+        Another stable name was chosen for a drive in Settings, or the guided
+        setup gave one to /dev/sda: the next forget_smart would delete its
+        data and its trend, as those of a drive that nobody monitors.
+        /dev/sda may have been another drive when that data was read: it
+        counts only when its serial number is part of a name of this one.
+        """
+        serials = {device: str(data.get("serial") or "") for device, data in self.history.smart().items()}
+        loose = set(serials) - {*self._settings().monitor_drives, *self.history.archived()}
+        drives = self.hardware.drives(full=False) if loose else []
+        for device in devices:
+            drive = next((d for d in drives if device in d.ids or device == f"/dev/{d.name}"), None)
+            ids = [] if drive is None else drive.ids
+            for old in sorted(loose):
+                serial, known = serials[old], serials.get(device)
+                if serial and known and serial != known:
+                    continue  # a drive that was there before, in the same enclosure
+                same = drive is not None and old == f"/dev/{drive.name}" and serial and any(serial in one for one in ids)
+                if same or old in ids or device in self.history.drive_ids(old):
+                    self.history.rename_smart(old, device)
+                    loose.remove(old)
 
     def remember_ids(self) -> None:
         """Keep in history.db the /dev/disk/by-id names of each monitored drive that is here, when they changed. Blocking.
@@ -547,8 +573,10 @@ class Monitor:
         saved = self.history.get_meta(key)
         at: dict[str, Any] = json.loads(saved) if saved else {"chip": chip, "since": 0}
         if at["chip"] != chip:
-            self.history.set_meta(f"fan_baseline_{path}", NO_BASELINE)
-            at = {"chip": chip, "since": int(now)}
+            if self.hardware.locate(path, str(at["chip"])) != path:
+                self.history.set_meta(f"fan_baseline_{path}", NO_BASELINE)
+                at["since"] = int(now)
+            at["chip"] = chip  # the same one too: the number of its I2C bus can be another one, or its name
         if json.dumps(at) != saved:
             self.history.set_meta(key, json.dumps(at))
         return int(at["since"])
@@ -561,7 +589,7 @@ class Monitor:
         # Every output, not only the chosen ones: one of them may move there at the next boot.
         since = {path: self._fan_since(path, now) for path in {*self._fans, *(pwm.path for pwm in chosen)}}
         for pwm in chosen:
-            if pwm.chip and self.hardware.chip_of(pwm.path) != pwm.chip:
+            if pwm.chip and self.hardware.locate(pwm.path, pwm.chip) != pwm.path:
                 continue  # its chip is gone: another fan may be there
             key = f"fan_baseline_{pwm.path}"
             saved = self.history.get_meta(key)
@@ -651,8 +679,7 @@ class Monitor:
         lang = settings.notify_language
         before = parse(settings.notify_summary).previous(due - 60)
         since = int(max(before or 0, due - MAX_SUMMARY_DAYS * 86400))
-        span = {name: time.strftime("%d/%m %H:%M", time.localtime(stamp)) for name, stamp in (("from", since), ("to", due))}
-        lines = [render(lang, "summary.title", span)]
+        lines = [render(lang, "summary.title", {"from": local_time(since), "to": local_time(due)})]
         drives = self.hardware.drives(full=False)
         by_id = {i: drive for drive in drives for i in drive.ids}
         stats = self.history.stats(since)
@@ -723,7 +750,7 @@ class Monitor:
         or before a start of fan control that fails has placed the fans: the
         fan found there is another one.
         """
-        if pwm.chip and self.hardware.chip_of(pwm.path) != pwm.chip:
+        if pwm.chip and self.hardware.locate(pwm.path, pwm.chip) != pwm.path:
             return None, None
         return self._fans.get(pwm.path, (None, None))
 
@@ -962,7 +989,7 @@ class Monitor:
         try:
             self.history.save_smart(device, data, ts)
             self._smart_unsaved.pop(device, None)
-            self.history.record_smart(device, trend, ts)
+            self.history.record_smart(device, trend, ts, str(data.get("serial") or ""))
         except sqlite3.Error as err:
             self._failed("saving the SMART data", err)
         else:
@@ -1032,13 +1059,18 @@ class Monitor:
         """Read the monitored drives that have no SMART data at all, once each: whoever has just added one looks for it.
 
         Until the next run of smart_schedule, maybe hours later, it was not
-        even in the Drives tab.
+        even in the Drives tab. One that is only under another name now gets
+        what it had under the old one (_take_over).
         """
         monitored = self._settings().monitor_drives
         self._introduced.intersection_update(monitored)  # taken out and added again: once more
         known = await asyncio.to_thread(self.smart)
         new = [device for device in monitored if device not in known and device not in self._introduced]
         if new:
+            try:
+                await asyncio.to_thread(self._take_over, new)
+            except sqlite3.Error as err:  # tidy() tries again before it deletes anything
+                self._failed("finding the SMART data of a drive under its other names", err)
             async with self._smart_lock:
                 await self._read_drives(new, time.time())
             self._introduced.update(new)

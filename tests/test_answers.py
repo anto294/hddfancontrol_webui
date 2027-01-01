@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import ScriptMaker
@@ -42,7 +43,6 @@ def drives(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     folder.mkdir()
     monkeypatch.setenv("FAKE_DRIVES", str(folder))
     monkeypatch.setattr(answers, "LOOK_S", 0.02)
-    monkeypatch.setattr(answers, "ANSWER_LIMIT_S", 1.5)
     monkeypatch.setattr(answers, "AGAIN_S", 0.05)
     return folder
 
@@ -56,15 +56,18 @@ def running(folder: Path) -> list[int]:
 
 async def all_over(folder: Path, logs: Path) -> None:
     """Wait until none of the programs runs any more, and nothing is left of their logs."""
-    for _ in range(200):
+    for _ in range(1000):
         if not (left := [*running(folder), *os.listdir(logs)]):
             return
         await asyncio.sleep(0.02)
     raise AssertionError(f"still there: {left}")
 
 
-async def test_each_drive_is_asked_alone(tmp_path: Path, make_script: ScriptMaker, drives: Path) -> None:
+async def test_each_drive_is_asked_alone(
+    tmp_path: Path, make_script: ScriptMaker, drives: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """One that sleeps answers; one that fails at the start, at five probes in a row, or never says anything, does not."""
+    monkeypatch.setattr(answers, "ANSWER_LIMIT_S", 5.0)  # for the last one; the others have it to start their program
     hows = {"sda": "works", "sdb": "asleep", "sdc": "no answer", "sdd": "failing", "sde": "hangs"}
     for name, how in hows.items():
         (drives / name).write_text(how)
@@ -76,7 +79,13 @@ async def test_each_drive_is_asked_alone(tmp_path: Path, make_script: ScriptMake
     calls = (drives / "pids").read_text().splitlines()
     assert all(line.count("/dev/") == 1 and "--fan-cmd /bin/true" in line for line in calls)
     times = {name: sum(f"/dev/{name} " in line for line in calls) for name in hows}
-    assert times == {"sda": 1, "sdb": 1, "sdc": 2, "sdd": 2, "sde": 1}  # one that ends is asked once more
+    assert times == {
+        "sda": 2,
+        "sdb": 1,
+        "sdc": 2,
+        "sdd": 2,
+        "sde": 1,
+    }  # one that ends is asked once more, with one that answered
     await all_over(drives, logs)
 
 
@@ -113,6 +122,44 @@ if number < {broken}:
     )
 
 
+@pytest.mark.parametrize(("worked", "silent"), [(2, set()), (3, set()), (100, {"/dev/sdc"})])
+async def test_a_failure_that_begins_while_they_are_asked(
+    tmp_path: Path, make_script: ScriptMaker, drives: Path, monkeypatch: pytest.MonkeyPatch, worked: int, silent: set[str]
+) -> None:
+    """hddfancontrol could not start any more after the first drives had answered: the last one was taken for dead."""
+    monkeypatch.setattr(answers, "AT_ONCE", 1)
+    for name in ("sda", "sdb", "sdc"):
+        (drives / name).write_text("works" if worked < 100 or name != "sdc" else "no answer")
+    ends = f"""
+number = len(open(os.environ["FAKE_DRIVES"] + "/pids").readlines()) if os.path.exists(os.environ["FAKE_DRIVES"] + "/pids") else 0
+if number >= {worked}:
+    sys.exit("Error: cannot allocate memory")
+"""
+    asked = [f"/dev/{name}" for name in ("sda", "sdb", "sdc")]
+    answer, left_out = await answers.ask(make_script("hddfancontrol", ends + FAKE), asked, tmp_path)
+    assert answer >= {"/dev/sda", "/dev/sdb"} and left_out == silent
+
+
+async def test_a_drive_is_not_dead_for_a_question_that_could_not_be_asked(
+    tmp_path: Path, make_script: ScriptMaker, drives: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one that answered cannot be asked again, for want of room for its log: nothing tells that the other is to blame."""
+    for name, how in {"sda": "works", "sdb": "no answer"}.items():
+        (drives / name).write_text(how)
+    full, mkdir = True, Path.mkdir
+
+    def no_room(self: Path, *args: Any, **options: Any) -> None:
+        if full and self.name.endswith("-again"):
+            raise OSError(28, "No space left on device")
+        mkdir(self, *args, **options)
+
+    monkeypatch.setattr(Path, "mkdir", no_room)
+    binary, asked = make_script("hddfancontrol", FAKE), ["/dev/sda", "/dev/sdb"]
+    assert await answers.ask(binary, asked, tmp_path) == ({"/dev/sda"}, set())
+    full = False
+    assert await answers.ask(binary, asked, tmp_path) == ({"/dev/sda"}, {"/dev/sdb"})
+
+
 async def test_not_too_many_at_once(
     tmp_path: Path, make_script: ScriptMaker, drives: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -147,7 +194,7 @@ async def test_nobody_waits_for_an_ask_that_is_cancelled(tmp_path: Path, make_sc
     logs = tmp_path / "logs"
     logs.mkdir()
     asking = asyncio.create_task(answers.ask(make_script("hddfancontrol", FAKE), ["/dev/sda"], logs))
-    for _ in range(250):
+    for _ in range(1000):
         if running(drives):
             break
         await asyncio.sleep(0.02)

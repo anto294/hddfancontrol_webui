@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from .const import BMC_PWM, FALSE_WORDS, FAN_CMD_NOOP, RECORD_PERIOD, SETTINGS_FILE, TEMP_LOG_KEPT, TRUE_WORDS
+from .const import BMC_PWM, ENV_PLACES_FILE, FALSE_WORDS, FAN_CMD_NOOP, RECORD_PERIOD, SETTINGS_FILE, TEMP_LOG_KEPT, TRUE_WORDS
 from .cron import CronError, parse
 from .hardware import stable_chip
 from .notify import forbidden_host
@@ -60,7 +60,7 @@ _SYS_PATH = re.compile(rf"/sys(/{_COMPONENT})+")
 _INTERFACE = re.compile(r"[a-z0-9]+")
 # What the fan controller writes as root: only a PWM output of a hwmon chip,
 # never another /sys file (/sys/block/sda/device/delete removes a drive).
-_PWM_PATH = re.compile(r"/sys/class/hwmon/hwmon[0-9]+/pwm[0-9]+")
+_PWM_PATH = re.compile(r"/sys/class/hwmon/hwmon[0-9]+/(?:device/)?pwm[0-9]+")
 # A drive: its stable names (by-id, by-path) or the kernel's name of a
 # whole SATA/SAS or NVMe drive. They go to smartctl, hddfancontrol (hdparm)
 # and hd-idle as root: no other /dev node (a partition table, /dev/mem).
@@ -358,7 +358,7 @@ def is_drive_path(value: str) -> bool:
 #   is_pwm_path
 # ---------------------------
 def is_pwm_path(value: str) -> bool:
-    """Whether the value is a PWM output: /sys/class/hwmon/hwmonN/pwmN, or the fans of a Dell iDRAC (BMC_PWM)."""
+    """Whether the value is a PWM output: /sys/class/hwmon/hwmonN/pwmN, hwmonN/device/pwmN (Hardware._folder), or BMC_PWM."""
     return value == BMC_PWM or bool(_PWM_PATH.fullmatch(value))
 
 
@@ -850,6 +850,7 @@ class SettingsStore:
     def __init__(self, config_dir: Path, env: Mapping[str, str] | None = None) -> None:
         """Remember where the file is and which environment to fall back on."""
         self.path = config_dir / SETTINGS_FILE
+        self.places = config_dir / ENV_PLACES_FILE
         self._env = dict(os.environ if env is None else env)
         self.error: SettingsError | None = None
         # What could not be used: the file, the environment, or the one and then the other.
@@ -876,19 +877,55 @@ class SettingsStore:
         except Exception as err:  # not UTF-8, nested too deep, a bug: the fans come first
             _LOGGER.error("Cannot read %s, using the environment: %s", self.path, reason(err))
             self._refuse(SOURCE_FILE, SettingsError([{"field": "", "code": "unreadable_file", "params": {}}]))
-        return self.from_env(), SOURCE_ENV
+        settings, wrong = self.from_env()
+        if wrong is not None:
+            self._refuse(SOURCE_ENV, wrong)
+        return settings, SOURCE_ENV
 
-    def from_env(self) -> Settings:
-        """Return the settings of the environment, or the defaults if they are invalid."""
+    def from_env(self) -> tuple[Settings, SettingsError | None]:
+        """Return the settings of the environment, or the defaults and what is wrong with them. Only a look: nothing changes."""
         try:
-            return from_dict(env_document(self._env))
+            return self._at_their_places(from_dict(env_document(self._env))), None
         except SettingsError as err:
             _LOGGER.error("Invalid environment variables, using the defaults: %s", err)
-            self._refuse(SOURCE_ENV, err)
+            return Settings(), err
         except Exception as err:  # a bug must not stop the start: the defaults control nothing
             _LOGGER.error("Cannot read the environment variables, using the defaults: %s", reason(err))
-            self._refuse(SOURCE_ENV, SettingsError([{"field": "", "code": "unreadable_env", "params": {}}]))
-        return Settings()
+            return Settings(), SettingsError([{"field": "", "code": "unreadable_env", "params": {}}])
+
+    def _at_their_places(self, settings: Settings) -> Settings:
+        """Return the settings of the environment with each fan and extra sensor where its chip was last, and with that chip."""
+        try:
+            places = json.loads(self.places.read_text(encoding="utf-8"))
+            document = settings.to_dict()
+            for key in ("pwms", "hwmons"):
+                document[key] = [{**item, **places[key].get(item["path"], {})} for item in document[key]]
+            return from_dict(document)
+        except FileNotFoundError:
+            pass
+        except Exception as err:  # whatever is wrong with the file, the fans come first
+            _LOGGER.error("Cannot use %s, taking the fans of the environment at their paths: %s", self.places, reason(err))
+        return settings
+
+    def keep_places(self, settings: Settings) -> None:
+        """Keep the chip of each fan and extra sensor of the environment, and where it is now. Blocking.
+
+        A variable has only a path, /sys/class/hwmon/hwmon3/pwm1, and after
+        another boot hwmon3 may be another chip: the web UI would drive its
+        fan, maybe that of the processor, and nobody the one that was meant.
+        So each path of the environment stands for the chip that it was of
+        when it was first seen, as in settings.json. settings are those of
+        the environment, in the same order, as the supervisor placed them.
+        """
+        own = from_dict(env_document(self._env))
+        places = {
+            key: {
+                one.path: {"path": now.path, "chip": now.chip}
+                for one, now in zip(getattr(own, key), getattr(settings, key), strict=True)
+            }
+            for key in ("pwms", "hwmons")
+        }
+        write_atomic(self.places, json.dumps(places, indent=2) + "\n")
 
     def _refuse(self, source: str, err: SettingsError) -> None:
         """Keep what is wrong with the file, or with the environment, for the page."""
@@ -903,7 +940,7 @@ class SettingsStore:
         write_atomic(self.path, json.dumps(settings.to_dict(), indent=2) + "\n")
         self._usable()
 
-    def reset(self) -> None:
-        """Delete the file, so the environment is used again."""
+    def reset(self) -> tuple[Settings, str]:
+        """Delete the file, so the environment is used again; return what load() does then. Blocking."""
         self.path.unlink(missing_ok=True)
-        self._usable()
+        return self.load()

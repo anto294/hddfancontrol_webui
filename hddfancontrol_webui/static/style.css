@@ -213,6 +213,11 @@ a {
   display: none;
 }
 
+/* The problems of a table, one a line. */
+[data-error] {
+  white-space: pre-line;
+}
+
 .warning {
   color: var(--warn);
 }
@@ -672,6 +677,11 @@ table.list {
   font-size: 0.85rem;
 }
 
+/* The start and stop of fans: our words stay whole, and the column with the names of the fans gives way. */
+.list.fan-values :is(th, td):not(:first-child) {
+  overflow-wrap: break-word;
+}
+
 .list tr:last-child td {
   border-bottom: none;
 }
@@ -888,9 +898,10 @@ button.link {
   grid-column: 1 / -1;
 }
 
+/* minmax(0, …): with a plain 1fr the column is as wide as a field is by itself, twenty wide letters of an Arabic font. */
 .fields.narrow {
   max-width: 420px;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .field {

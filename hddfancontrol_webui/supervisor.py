@@ -67,6 +67,16 @@ from .templog import drop_old_logs
 
 _THRESHOLDS = re.compile(r"start/stop thresholds: (\d+)/(\d+)")
 _TEST_FAILED = re.compile(r"test failed: (.*)$")
+# What hddfancontrol says of a fan that it cannot measure, and the code of it: the page says what can be done with the fan
+# (pwmtest.reason_<code>). Check them on an update of hddfancontrol.
+_TEST_REASONS = {
+    "Fan is not moving at maximum speed": "not_moving",
+    "Fan still moves at minimum speed": "never_stops",
+    "Unable to find any fan RPM sysfs path": "no_speed",
+}
+# What it says of any of them on a chip with more than one speed sensor, as nearly every motherboard has: none of them stops
+# and starts with the output (Supervisor._why_none_fits).
+_NONE_FITS = "Unable to resolve fan RPM sysfs path"
 _HWMON_NUMBER = re.compile(r"/hwmon([0-9]+)/")
 
 MODE_RUNNING = "running"
@@ -503,6 +513,8 @@ class Supervisor:
         self.hdidle = Daemon(SOURCE_HDIDLE, hdidle, logs)
         # The drives that run a SMART self-test, which hd-idle must not stop (keep_awake).
         self._awake: frozenset[str] = frozenset()
+        # The disk that each drive of the settings was when the programs were last started, as _disks says it (_relettered).
+        self._started_on: dict[str, tuple[str, str | None]] = {}
         self.manual = False
         self._manual_timeout = manual_timeout
         self._manual_watch_period = manual_watch_period
@@ -510,6 +522,7 @@ class Supervisor:
         self._manual_watch: asyncio.Task[None] | None = None
         self.test = PwmTestState()
         self._test_task: asyncio.Task[None] | None = None
+        self._test_drives: tuple[str, ...] = ()  # those that the start of the PWM test named (_tested_with)
         self._lock = asyncio.Lock()
         # Whether everything the settings ask for was started since the last stop, and whether start() failed.
         self._up = False
@@ -579,7 +592,7 @@ class Supervisor:
                 self._give_back_leftovers()
             else:
                 settings, missing, lost, away = await self._place(self.settings)
-                await self._keep_place(settings)
+                await self._keep_place(self.settings, settings)
                 self._put_in_force(self.settings, settings, missing, lost, away)
                 if not self.test.running:
                     await self._stop_daemons()
@@ -610,17 +623,18 @@ class Supervisor:
                 "and got their mode back: " + ", ".join(given)
             )
 
-    async def _keep_place(self, settings: Settings) -> None:
-        """Save settings whose fans or extra sensors moved, or got their chip recorded, when the settings come from the file.
+    async def _keep_place(self, before: Settings, settings: Settings) -> None:
+        """Save settings whose fans or extra sensors moved, or got their chip recorded, as _place returned them given before.
 
-        Only a convenience (the next start finds the chip again): a full or
-        read-only /config must never keep the fans from being controlled.
+        Those of the environment stay there, and only the places are saved.
+        A full or read-only /config must never keep the fans from being
+        controlled.
         """
-        if self.source != SOURCE_FILE or settings == self.settings:
+        if settings == before:
             return
         try:
-            await asyncio.to_thread(self.store.save, settings)
-        except OSError as err:
+            await asyncio.to_thread(self.store.save if self.source == SOURCE_FILE else self.store.keep_places, settings)
+        except Exception as err:  # a full disk, no thread for it: the fans come first
             self._log(
                 f"ERROR: cannot save the settings with the new place of the fans and sensors, they are used anyway: {err}"
             )
@@ -638,7 +652,7 @@ class Supervisor:
         """
         unread = self.hddfancontrol.state == STATE_RESTARTING
         lost = bool(self.missing_pwms or self.missing_hwmons or self.missing_drives or self.fans.unwritable)
-        return lost or unread or bool(self._away(self.settings)) or self._chip_moved()
+        return lost or unread or bool(self._away(self.settings) or self._relettered()) or self._chip_moved()
 
     def _chip_moved(self) -> bool:
         """Whether the chip of a fan or of an extra sensor of the settings is not at its path."""
@@ -648,11 +662,39 @@ class Supervisor:
             one.chip is not None and hardware.locate(one.path, one.chip) != one.path for one in chosen
         )
 
+    def _disks(self) -> dict[str, tuple[str, str | None]]:
+        """The disk that each drive of the settings is now: its kernel name, and its number (Hardware.disk_number)."""
+        if self.hardware is None:
+            return {}
+        nodes = {drive: self.hardware.node(drive) for drive in self.settings.drives if drive.startswith("/")}
+        return {drive: (node, self.hardware.disk_number(node)) for drive, node in nodes.items() if node}
+
+    def _relettered(self) -> list[str]:
+        """The drives of the settings that came back under another kernel name since the programs were started.
+
+        One that fell off its cable, or was reset with its controller, can be
+        sdh instead of sdc a moment later, before any look finds it gone.
+        hddfancontrol and hd-idle look at the names that they are given only
+        when they start: hd-idle would never put that drive to sleep again,
+        and both would take whatever gets the old letter for it. A name that
+        two disks have, cheap ones with the same serial number, goes from one
+        to the other as udev looks at them: nothing came back then, the disk
+        of the start is still where it was.
+        """
+        if self.hardware is None:
+            return []
+        now = {drive: self.hardware.node(drive) for drive in self._started_on}
+        return [
+            drive
+            for drive, (node, number) in self._started_on.items()
+            if now[drive] not in ("", node) and self.hardware.disk_number(node) != number
+        ]
+
     async def recheck_fans(self) -> bool:
         """Look again for the chips of the fans and extra sensors, and for the drives; restart when something changed.
 
         True when it restarted. Called every place_period while a chip may be
-        elsewhere, or a drive gone (_astray), or
+        elsewhere, or a drive gone or back as another device (_astray), or
         a fan is still to be given back (PwmWriter.owed: its chip was gone
         when control let it go), and after a sensor scan (which may load the
         module of a chip). Also while the last start is one that ended with
@@ -672,7 +714,13 @@ class Supervisor:
                 return True
             if self._unlogged:
                 await asyncio.to_thread(self._temp_log)  # hddfancontrol, which ends without it, starts again by itself
-            if self._astray and await self._look_again():
+            moved = self._relettered()
+            self._silent = self._silent.difference(moved)  # tried anew, as one that was unplugged (_look_again)
+            if (self._astray and await self._look_again()) or moved:
+                if moved:
+                    self._log(
+                        "These drives came back under another name, hddfancontrol and hd-idle start again: " + ", ".join(moved)
+                    )
                 await self._restart()  # its stop gives back what it can, too
                 return True
             self._say_given(self.fans.give_back_owed())
@@ -692,7 +740,7 @@ class Supervisor:
         known = (self.missing_pwms, self.missing_hwmons, self.missing_drives)
         if (missing, lost, away) == known and settings == self.settings:
             return False
-        await self._keep_place(settings)
+        await self._keep_place(self.settings, settings)
         # _place keeps the order of the fans and of the sensors: each one is compared with itself, under its new path.
         pairs = list(zip(self.settings.pwms, settings.pwms, strict=True))
         back = [new.path for old, new in pairs if old.path in self.missing_pwms and new.path not in missing]
@@ -882,6 +930,7 @@ class Supervisor:
                     chip = None  # one that from_dict would refuse: the sensor is measured where it is
             if chip is not None:
                 where = await asyncio.to_thread(hardware.locate, hwmon.path, chip)
+                chip = chip if where is None else await asyncio.to_thread(hardware.kept_as, where, chip)
             # Without a chip and a file its folder may be another chip's now, which is not recorded as this sensor's.
             if where is None:
                 gone.append(len(hwmons))
@@ -972,9 +1021,11 @@ class Supervisor:
             if where is None:
                 gone.append(len(pwms))
                 where = pwm.path
-            elif where != pwm.path:
-                self._log(f"The fan chip moved: {pwm.path} is now {where}")
-                moves[pwm.path] = where
+            else:
+                chip = await asyncio.to_thread(self.hardware.kept_as, where, chip)
+                if where != pwm.path:
+                    self._log(f"The fan chip moved: {pwm.path} is now {where}")
+                    moves[pwm.path] = where
             pwms.append(replace(pwm, path=where, chip=chip))
         if self.hardware is not None:
             # A fan that is no PWM output of the host (and not one whose chip is
@@ -1112,6 +1163,7 @@ class Supervisor:
                 "hddfancontrol and hd-idle do not run and the web UI only shows data. Run the container with privileged: true."
             )
             return
+        self._started_on = self._disks()
         # What reads the samples gets the sensors that are in them, not those of the settings.
         settings = self._measured(self.settings)
         hdidle = await self._hdidle_args()
@@ -1375,9 +1427,11 @@ class Supervisor:
         """Go back to the settings of the environment and restart."""
         async with self._lock:
             self._refuse_during_test()
-            await asyncio.to_thread(self.store.reset)
-            settings, self.source = await asyncio.to_thread(self.store.load)
-            self._put_in_force(settings, *await self._place(settings))
+            # The file goes once nothing else can fail: else what is in force would be neither the file's nor the variables'.
+            placed, *gone = await self._place((await asyncio.to_thread(self.store.from_env))[0])
+            settings, self.source = await asyncio.to_thread(self.store.reset)
+            await self._keep_place(settings, placed)
+            self._put_in_force(settings, placed, *gone)
             self._log("Saved settings deleted, using the environment variables")
             await self._restart()
 
@@ -1437,20 +1491,30 @@ class Supervisor:
         if self.test.running:
             raise Busy("A PWM test is running")
 
-    async def start_pwm_test(self, paths: list[str]) -> None:
-        """Stop everything and test these PWM outputs one after the other."""
+    async def start_pwm_test(self, paths: list[str], drives: Sequence[str] = ()) -> None:
+        """Stop everything and test these PWM outputs one after the other, with an eye on the temperatures of the drives.
+
+        Those are the drives given, else those of the settings. The guided
+        setup gives the ones that are ticked in it: at a first setup the
+        settings have none yet, and nobody would watch the test.
+        """
         if self.read_only:
             raise ReadOnly("/sys is read only")
         async with self._lock:
             self._refuse_during_test()
             await self._stop_daemons()
             await self._look_again()
+            self._test_drives = tuple(drives)
             # hddfancontrol keeps measuring (it never writes a fan this way), so the test can be watched.
-            if self.settings.drives:
-                await self._start_measuring(_watched(self.settings))
+            if (settings := self._tested_with()).drives:
+                await self._start_measuring(settings)
             self._refuse_during_test()  # the web UI may be stopping since: release_fans waits only so long
             self.test = PwmTestState(running=True, paths=list(paths), started_at=datetime.now(UTC).isoformat())
             self._test_task = asyncio.create_task(self._run_pwm_test(list(paths)), name="pwm-test")
+
+    def _tested_with(self) -> Settings:
+        """The settings during a PWM test: with the drives that its start named, when it named any, measured often."""
+        return _watched(replace(self.settings, drives=self._test_drives) if self._test_drives else self.settings)
 
     async def cancel_pwm_test(self) -> None:
         """Stop the PWM test, if one runs. Everything starts again."""
@@ -1463,6 +1527,7 @@ class Supervisor:
         log(f"Testing {path}. The fan stops and starts several times; this takes a few minutes.")
         result: dict[str, Any] = {"status": "running"}
         self.test.results[path] = result
+        cause = ""  # the last words of a program that ends with an error
         try:
             # On the event loop, as at every start of the control: in a thread, which no cancel can stop, it could come
             # after the outputs of a test cancelled now were given back.
@@ -1473,11 +1538,19 @@ class Supervisor:
             return
 
         def watch(text: str) -> None:
+            nonlocal cause
             log(text)
+            if text.startswith("Error: ") or (cause and text.strip() not in ("", "Caused by:")):
+                cause = text.removeprefix("Error: ").strip()
             if match := _THRESHOLDS.search(text):
                 result.update(status="done", start=int(match.group(1)), stop=int(match.group(2)))
             elif match := _TEST_FAILED.search(text):
                 result.update(status="failed", error=match.group(1))
+            for said, code in _TEST_REASONS.items():
+                if said in text:
+                    result["reason"] = code
+            if _NONE_FITS in text:
+                result["reason"] = self._why_none_fits(path)
 
         try:
             proc = await start_program(
@@ -1500,7 +1573,17 @@ class Supervisor:
         finally:
             await asyncio.shield(_terminate(proc))
         if result["status"] == "running":
-            result.update(status="failed", error=f"exit code {code}")
+            result.update(status="failed", error=cause or f"exit code {code}")
+
+    def _why_none_fits(self, path: str) -> str:
+        """Which of _TEST_REASONS it is when no speed sensor of the chip stops and starts with an output.
+
+        hddfancontrol has just had the output at 0 or at full speed. The
+        sensor of the same number turns at both, or at neither: else it
+        would be the one. So its speed of now tells.
+        """
+        rpm = None if self.hardware is None else self.hardware.rpm(path)
+        return "no_speed" if rpm is None else "never_stops" if rpm else "not_moving"
 
     async def _run_pwm_test(self, paths: list[str]) -> None:
         """Test each path, then start everything again however the test ends."""
@@ -1518,7 +1601,7 @@ class Supervisor:
                         await self._test_one(path, log)
                 except TimeoutError:
                     log(f"The test of {path} took longer than {PWM_TEST_MAX_S / 60:g} minutes: stopped")
-                    self.test.results[path].update(status="failed", error="timeout")
+                    self.test.results[path].update(status="failed", error="timeout", reason="timeout")
                 except Exception as err:  # one that nobody expects: this output failed, the others are tested
                     log(f"ERROR: the test of {path} failed: {err!r}")
                     self.test.results[path].update(status="failed", error=repr(err))
@@ -1546,7 +1629,7 @@ class Supervisor:
         the checks of manual control. Without drives there is nothing to
         watch: only the time limit of each output holds.
         """
-        settings = _watched(self._measured(self.settings))
+        settings = self._measured(self._tested_with())
         if not settings.drives:
             log("WARNING: no drive is set, so the drive temperatures are not watched during the test")
             return

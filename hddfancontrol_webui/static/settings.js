@@ -32,7 +32,7 @@ function renderModeHelp() {
 // the hottest drive of the last sample as a dot. Curve mode: the minimum
 // speed up to the minimum temperature, full speed from the maximum, a line
 // in between. Auto mode: the speed is found by feedback, so only the target
-// and the maximum (full speed) are drawn.
+// and the maximum (full speed) are drawn. Drawn at every status too, for the dot.
 function renderCurve() {
   const box = $("curve-chart");
   const form = $("settings-form");
@@ -40,8 +40,10 @@ function renderCurve() {
   const high = Number(form.drive_temp_max.value);
   const target = Number(form.target_temp.value);
   const minSpeed = Math.max(0, Math.min(100, Number(form.min_fan_speed_prct.value)));
-  box.replaceChildren();
-  if (!Number.isFinite(low) || !Number.isFinite(high) || high <= low) return;
+  if (!Number.isFinite(low) || !Number.isFinite(high) || high <= low) {
+    putNodes(box, []);
+    return;
+  }
   const width = Math.max(box.clientWidth, 300);
   const height = 170;
   const pad = { left: 44, right: 14, top: 10, bottom: 26 };
@@ -84,7 +86,19 @@ function renderCurve() {
     dot.append(title);
     chart.append(dot);
   }
-  box.append(chart);
+  putNodes(box, [chart]);
+}
+
+// What the form shows of this moment beside its fields: how fast each fan turns, how warm each sensor is. The form is drawn
+// again only when it has to be (followSettings), and these would be those of when it was.
+function renderSettingsNow() {
+  const fans = allPwms().map((pwm) => [pwm.path, fmtRpm(pwm.rpm)]);
+  const sensors = state.hardware.hwmons.flatMap((device) => device.temps.map((temp) => [temp.path, fmtTemp(temp.celsius)]));
+  const now = new Map([...fans, ...sensors]);
+  for (const line of document.querySelectorAll("#pwm-list tr[data-path], #hwmon-list tr[data-path]")) {
+    setText(line.querySelector(".reading"), now.get(line.dataset.path) || "–");
+  }
+  renderChoiceNotes("pwm-notes");
 }
 
 // Whether there is a settings.json to delete, a broken one too: without it there is nothing to go back from.
@@ -135,13 +149,13 @@ function renderSettings() {
   }
   $("other-drives").value = settings.drives.filter((d) => !known.has(d)).join(" ");
 
-  // Fans: every PWM output found, and the configured ones that are missing.
+  // Fans: every PWM output that can be chosen, and the configured ones, missing or not.
   const pwms = $("pwm-list");
   pwms.replaceChildren(headRow(t("settings.use"), t("fans.output"), t("settings.start"), t("settings.stop"), t("fans.speed")));
   const configured = new Map(settings.pwms.map((pwm) => [pwm.path, pwm]));
-  const rows = allPwms().map((pwm) => ({ path: pwm.path, label: pwmLabel(pwm.path), rpm: pwm.rpm }));
+  const rows = allPwms().filter((pwm) => !pwm.read_only || configured.has(pwm.path)).map((pwm) => ({ path: pwm.path, label: pwmLabel(pwm.path) }));
   for (const path of configured.keys()) {
-    if (!rows.some((r) => r.path === path)) rows.push({ path, label: `${ltr(path)} (${t("settings.not_found")})`, rpm: null });
+    if (!rows.some((r) => r.path === path)) rows.push({ path, label: `${ltr(path)} (${t("fans.not_found")})` });
   }
   for (const item of rows) {
     const pwm = configured.get(item.path);
@@ -151,9 +165,9 @@ function renderSettings() {
         { "data-path": item.path },
         el("td", {}, el("input", { type: "checkbox", name: "pwm_use", checked: Boolean(pwm), "aria-label": item.path })),
         el("td", {}, el("strong", { text: item.label }), el("br"), el("small", { class: "muted", text: ltr(item.path) })),
-        el("td", {}, numberInput("pwm_start", pwm ? pwm.start : "", { min: 0, max: 255, placeholder: "200", "aria-label": `${t("settings.start")} · ${item.label}` })),
-        el("td", {}, numberInput("pwm_stop", pwm ? pwm.stop : "", { min: 0, max: 255, placeholder: "75", "aria-label": `${t("settings.stop")} · ${item.label}` })),
-        el("td", { text: fmtRpm(item.rpm) }),
+        el("td", {}, numberInput("pwm_start", pwm ? pwm.start : "", { min: 0, max: 255, placeholder: SAFE_START, "aria-label": `${t("settings.start")} · ${item.label}` })),
+        el("td", {}, numberInput("pwm_stop", pwm ? pwm.stop : "", { min: 0, max: 255, placeholder: SAFE_STOP, "aria-label": `${t("settings.stop")} · ${item.label}` })),
+        el("td", { class: "reading" }),
       ),
     );
   }
@@ -171,7 +185,7 @@ function renderSettings() {
   // The temperatures of a BMC only show (overview): hddfancontrol cannot read them.
   const inputs = state.hardware.hwmons.flatMap((device) => device.temps.filter((temp) => !temp.path.startsWith("ipmi:")).map((temp) => ({ ...temp, name: `${device.name || device.hwmon} · ${temp.label}` })));
   for (const path of chosen.keys()) {
-    if (!inputs.some((i) => i.path === path)) inputs.push({ path, name: `${ltr(path)} (${t("settings.not_found")})`, celsius: null });
+    if (!inputs.some((i) => i.path === path)) inputs.push({ path, name: `${ltr(path)} (${t("settings.not_found")})` });
   }
   for (const input of inputs) {
     const hwmon = chosen.get(input.path);
@@ -181,13 +195,14 @@ function renderSettings() {
         { "data-path": input.path },
         el("td", {}, el("input", { type: "checkbox", name: "hwmon_use", checked: Boolean(hwmon), "aria-label": input.path })),
         el("td", {}, el("strong", { text: input.name }), el("br"), el("small", { class: "muted", text: ltr(input.path) })),
-        el("td", { text: fmtTemp(input.celsius) }),
+        el("td", { class: "reading" }),
         el("td", {}, numberInput("hwmon_min", hwmon ? hwmon.temp_min : "", { step: 0.5, min: 0, max: 120, "aria-label": `${t("settings.temp_min")} · ${input.name}` })),
         el("td", {}, numberInput("hwmon_max", hwmon ? hwmon.temp_max : "", { step: 0.5, min: 0, max: 120, "aria-label": `${t("settings.temp_max")} · ${input.name}` })),
       ),
     );
   }
   labelCells($("hwmon-list"));
+  renderSettingsNow();
   $("hwmon-chosen").textContent = chosen.size ? t("settings.hwmons_chosen", { count: chosen.size }) : "";
   const own = Object.keys(settings.drive_limits || {}).length;
   $("limit-chosen").textContent = own ? t("settings.limits_chosen", { count: own }) : "";
@@ -196,6 +211,29 @@ function renderSettings() {
   state.formRevision = state.settingsRevision;
   state.formBasis = pageBasis();
   state.formDrawn = formFields();
+  state.formSaved = JSON.stringify(collectSettings());
+  renderUnsaved();
+}
+
+// The tab is opened. What was typed there before a look at another tab is still there: only the values of now are new.
+function openSettings() {
+  if (settingsTouched()) draw(renderSettingsNow, renderCurve);
+  else renderSettings();
+}
+
+// Beside the button that saves: whether the form has something else than what was saved. Not every field that changes
+// counts (settingsTouched): an open schedule has fields of its own, which are not saved.
+function renderUnsaved() {
+  const unsaved = state.formRevision !== null && JSON.stringify(collectSettings()) !== state.formSaved;
+  $("unsaved").hidden = !unsaved;
+  // "Saved and applied" was said of what the form had before.
+  if (unsaved && $("save-result").classList.contains("ok")) $("save-result").textContent = "";
+}
+
+function discardSettings() {
+  renderSettings();
+  showProblems([]); // they belong to values that are gone
+  $("save-result").textContent = "";
 }
 
 // Everything that can be typed or ticked in the form, as one text to compare. The names are saved on their own.
@@ -355,9 +393,10 @@ function collectSettings() {
 
   doc.drives = [];
   doc.spin_down_drives = {};
-  // Monitored drives that are neither on the host now nor in the table stay monitored.
+  // Monitored drives that are not in the table stay monitored. Not "on the host": one may have come back since the form was
+  // drawn, and there is no tick for it here.
   const lines = [...$("drive-list").querySelectorAll("tr[data-drive]")];
-  const found = new Set([...state.hardware.drives.flatMap((drive) => drive.ids), ...lines.map((line) => line.querySelector("[name=drive_id]").value)]);
+  const found = new Set(lines.flatMap((line) => [...line.querySelector("[name=drive_id]").options].map((option) => option.value)));
   doc.monitor_drives = (state.settings ? state.settings.monitor_drives : []).filter((id) => !found.has(id));
   for (const line of lines) {
     const id = line.querySelector("[name=drive_id]").value;
@@ -411,13 +450,29 @@ function collectSettings() {
   return doc;
 }
 
-function showProblems(problems) {
+// The column of a table that a problem is about, by the last part of its field.
+const PROBLEM_COLUMNS = { start: "settings.start", stop: "settings.stop", temp_min: "settings.temp_min", temp_max: "settings.temp_max", min: "settings.limit_min", target: "settings.limit_target", max: "settings.limit_max" };
+
+// What a problem of a table is about, as "Front · Start" for pwms.0.start: the fan, the sensor or the drive that is there in
+// the document, and the column. A drive with limits or a time of its own is there by its path, which can have dots.
+function problemPlace(field, doc = {}) {
+  const [, list, place, column] = field.match(/^(\w+)\.(\/.*?)(?:\.(min|target|max))?$/) || field.match(/^(\w+)\.(\d+)(?:\.(\w+))?/) || [];
+  const item = place && (place.startsWith("/") ? place : (doc[list] || [])[place]);
+  const path = (item && item.path) || item;
+  if (typeof path !== "string") return field;
+  const name = list === "pwms" ? pwmLabel(path) : list === "hwmons" ? sensorTitle({ path }, ltr(path)) : driveLabelById(path) || ltr(path);
+  return PROBLEM_COLUMNS[column] ? `${name} · ${t(PROBLEM_COLUMNS[column])}` : name;
+}
+
+// doc is the document that was sent, where the problems are.
+function showProblems(problems, doc) {
   for (const node of document.querySelectorAll("[data-error]")) node.textContent = "";
   for (const problem of problems) {
     const exact = document.querySelector(`[data-error="${CSS.escape(problem.field)}"]`);
     const target = exact || document.querySelector(`[data-error="${CSS.escape(problem.field.split(".")[0])}"]`);
     const text = t(`error.${problem.code}`, problem.params || {});
-    if (target) target.textContent = target.textContent ? `${target.textContent} ${text}` : `${problem.field}: ${text}`;
+    // One line each. Under its own field it needs no name.
+    if (target) target.textContent += `${target.textContent && "\n"}${exact ? text : `${problemPlace(problem.field, doc)}: ${text}`}`;
   }
   openFoldsWithErrors();
 }
@@ -467,13 +522,14 @@ async function saveSettings(event) {
   const result = $("save-result");
   result.textContent = "";
   showProblems([]);
+  const doc = collectSettings();
   try {
-    takeSettings(await api("PUT", "/api/settings", { ...collectSettings(), revision: state.formRevision }));
+    takeSettings(await api("PUT", "/api/settings", { ...doc, revision: state.formRevision }));
     renderSettings();
     result.textContent = t("settings.saved");
     result.className = "small ok";
   } catch (error) {
-    if (error.data && error.data.problems) showProblems(error.data.problems);
+    if (error.data && error.data.problems) showProblems(error.data.problems, doc);
     result.textContent = errorText(error);
     result.className = "small error";
   }
@@ -535,6 +591,13 @@ function setupNotifyField() {
 async function testNotify() {
   const result = $("notify-result");
   const button = $("notify-test");
+  // The server sends it with the saved settings: "Sent" would be said of another address than the one in sight.
+  const typed = collectSettings();
+  if (["notify_url", "notify_format", "notify_language"].some((name) => typed[name] !== state.settings[name])) {
+    result.textContent = t("settings.notify_unsaved");
+    result.className = "small error";
+    return;
+  }
   button.disabled = true;
   result.textContent = "";
   try {
@@ -573,7 +636,7 @@ async function importSettings(file) {
     takeSettings(applied);
     state.labels = applied.labels;
   } catch (error) {
-    if (error.data && error.data.problems) showProblems(error.data.problems);
+    if (error.data && error.data.problems) showProblems(error.data.problems, doc.settings);
     result.textContent = errorText(error);
     return;
   }
@@ -892,8 +955,27 @@ function toggleComposer(name) {
   if (!box.hidden) renderComposer(name);
 }
 
+// A fan that is ticked by hand and was never measured gets the values that the guided setup uses for it, in sight: the
+// server takes none without.
+function fillFans() {
+  for (const line of $("pwm-list").querySelectorAll("tr[data-path]")) {
+    if (!line.querySelector("[name=pwm_use]").checked) continue;
+    const bmc = line.dataset.path === BMC_PWM;  // its fans never stop
+    for (const [name, safe] of [["pwm_start", bmc ? BMC_START_STOP : SAFE_START], ["pwm_stop", bmc ? BMC_START_STOP : SAFE_STOP]]) {
+      const field = line.querySelector(`[name=${name}]`);
+      if (field.value === "") field.value = safe;
+    }
+  }
+}
+
 // The groups and the limits follow the drives and fans ticked above.
 document.addEventListener("DOMContentLoaded", () => {
+  $("pwm-list").addEventListener("change", fillFans);
+  // A drive that the fans follow is monitored too, as in the guided setup, unless that tick is taken away: what SMART says
+  // of it comes before it fails.
+  $("drive-list").addEventListener("change", ({ target }) => {
+    if (target.name === "drive_use" && target.checked) target.closest("tr").querySelector("[name=drive_monitor]").checked = true;
+  });
   // The browser cannot show a field it refuses (a number out of range) in a folded section.
   $("settings-form").addEventListener(
     "invalid",

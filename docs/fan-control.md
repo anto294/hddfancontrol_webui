@@ -105,6 +105,13 @@ it out if it is gone for good. With every drive gone hddfancontrol gets them all
 one, and ends until one is there. A drive given by the name of an interface (`ata`) is not
 looked for: hddfancontrol takes those that are there.
 
+One that is back before a look finds it gone can have another kernel name: fallen off its cable
+for a moment, it is `sdh` and no longer `sdc` when something, such as a pool, still has the old
+one open. hddfancontrol and hd-idle look at the names that they are given only when they start.
+So the look also compares the disk that each drive is with the one that it was at that start
+(`Supervisor._relettered`: its kernel name, and the number that Linux gives each disk that comes,
+`diskseq`), and starts both again when the drive is elsewhere ([why](decisions.md#fan-control)).
+
 A dead drive that is still in `/dev` is not left out. hddfancontrol ends with it, and at each
 new start too, so no drive is measured, every fan is at full speed and the alert is `safety`.
 Its last words in the log name the drive as a rule (`Unable to get drive "/dev/sdb" model
@@ -130,10 +137,11 @@ that drive only and an interval of 1 s, and what it does tells. It measures the 
 it asleep: that one answers. It has said nothing after `ANSWER_LIMIT_S` (60 s): that one does not.
 When it ends, something else may have ended it: the drives with which it did are asked again, and
 once more as long as another one of them answers, since what was wrong may have been over only
-just before that one was asked. Those with which it still ends do not answer. A drive is left out
-only if another one answers. When all of them do, or none, something else is wrong, such as the
-program or an extra sensor: the log says so, none is left out, and the drives are asked again
-after `ASK_AGAIN_S` (10 min) if it goes on.
+just before that one was asked. Or it may have begun only then: so one of those that answered is
+asked again at the same time. Those with which it still ends do not answer, if that one does. A
+drive is left out only if another one answers. When all of them do, or none, something else is
+wrong, such as the program or an extra sensor: the log says so, none is left out, and the drives
+are asked again after `ASK_AGAIN_S` (10 min) if it goes on.
 
 Once hddfancontrol has ended it takes one or two minutes until the fans follow the others. With a
 drive that makes it hang it takes about five from the last temperature. They are at full speed
@@ -161,8 +169,10 @@ after **Restart**. A drive given by the name of an interface (`ata`) cannot be l
   With `RESTORE_FAN_SETTINGS=false` an output at full speed then stays there: the stop of
   the run before may have left it so.
 - It sets `pwmN_enable` to 1 (manual), then the value. It writes only paths that pass
-  `is_pwm_path` (`/sys/class/hwmon/hwmonN/pwmN`) and that are there: nothing is saved
-  for an output that is not.
+  `is_pwm_path` (`/sys/class/hwmon/hwmonN/pwmN`, and `…/hwmonN/device/pwmN` of an
+  [old driver](decisions.md#fan-control)) and that are there: nothing is saved
+  for an output that is not. An output that is always in manual mode, whose `pwmN_enable`
+  says 1 and can only be read (`pwm5` and `pwm6` of `dme1737`), gets the value alone.
 - An output is one of a chip, not a path. The hwmon numbers can change while the web UI
   runs: a module loaded again, a USB fan controller plugged in again. So every write
   first checks that the path is still on the chip the output was taken on
@@ -205,9 +215,11 @@ after **Restart**. A drive given by the name of an interface (`ata`) cannot be l
   mode gets 255: its old value may be one a killed run left, and full speed is the safe
   one. So does an output whose `pwmN_enable` exists but cannot be read: its mode is
   unknown, and its old value alone would leave it in manual mode at the speed of that
-  moment. And so does one whose chip refuses the old mode (adt7475 refuses the automatic
-  one when its module was loaded again with the output in manual mode): nobody would
-  drive it at its last value. But a mode that can only ever be written (no read bit in its
+  moment. And so does one whose chip refuses the old mode: nobody would drive it at its
+  last value. adt7475 refuses the automatic one when its module was loaded again with the
+  output in manual mode, w83795 does in every kernel built without its experimental fan
+  control (`SENSORS_W83795_FANCTRL`), and adt7462 always: there the fan stays at full speed
+  until the next start of the web UI, or of the host. But a mode that can only ever be written (no read bit in its
   permissions) is that of `dell_smm`, on some Dell laptops: 2 gives the fans back to the
   BIOS, as the documentation of the driver says.
 - At the final stop with `RESTORE_FAN_SETTINGS=false`, the fans stay at full speed
@@ -276,6 +288,12 @@ change (`_chip_moved`): a path that another chip has got gives a temperature all
 The chip is recorded only from a file that is there: the folder of a missing one may belong
 to any chip.
 
+The fans and the sensors of the environment (`PWM`, `HWMONS`) are kept with their chips too,
+from the first start on, in `environment-places.json` (`SettingsStore.keep_places`): each path
+of the variable stands for what was there then, wherever it is now. Another path in the
+variable is another fan, taken where it is at that start; other numbers after the same path
+are for the same fan. When that file cannot be used, the paths are taken as they are.
+
 The chip of an NVMe drive's sensor is its controller (`…/0000:01:00.0/nvme/nvme0`),
 whose number the kernel gives in the order in which the drives answer: with two drives,
 `nvme0` and `nvme1` can change places at a boot. So `Hardware.locate` also takes a
@@ -288,9 +306,16 @@ too: `…/usb1/1-9/1-9:1.0/0003:1B1C:0C10.0005`. It is another one at many boots
 time the device is plugged in or reset. So the chip is kept without it (`stable_chip`): the
 port, the vendor and the product say which one it is ([why](decisions.md#fan-control)).
 
-Every other chip is found by its whole path only. One on an I2C adapter has a number of the
-kernel in its path too (`i2c-1`): should it change, the sensor (or the fan) is reported
-missing until it is chosen again.
+A chip on an I2C bus (the fan chip of some server boards, the sensors of the memory modules)
+has the number of the bus in its path, `…/0000:00:1f.4/i2c-1/1-002e`, which the kernel gives in
+the order in which the drivers are loaded. Under another number it is looked for on the same
+device at the same address, but only when that device has a single bus; the chip recorded stays as
+it was. On a device with several, as the SMBus controller of AMD processors, the same address on
+another bus is another chip's. So the chip is kept with the name of its bus in place of the
+number, `…/0000:00:14.0/i2c-SMBus_PIIX4_adapter_port_0_at_0b00/002e`, which the driver of the bus
+gives it, the same at every boot ([why](decisions.md#fan-control)).
+
+Every other chip is found by its whole path only.
 
 A sensor is missing when its chip is gone, or when its file is not there and no chip is
 known to find it by (its hwmon folder had no `device` link, or the chip has a name
@@ -377,7 +402,7 @@ hwmon number (one is on USB, where the kernel gives it another number of its own
 that refuse a value or a mode or that another program takes back, hddfancontrol that ends or hangs with a drive (half of the times in the
 kernel, where not even SIGKILL ends it before the drive answers), a clock set to another time,
 a host that sleeps for hours, a `/config` that is full or whose disk does not answer (with the
-temperature log there in half of the lives, and in memory in the others), a
+temperature log there in half of the lives, and in memory in the others), fans that the environment names (in one life of five), a
 `settings.json` that cannot be read, threads that cannot be started, an error in the
 control loop, an event loop that stands still, settings saved, also from a page opened
 before a chip moved, sliders, PWM tests, some without an end and some cancelled as they
@@ -391,8 +416,9 @@ those of the table, those of the PWM test, and some that are not about safety. T
 do not stay at full speed once all is well, manual control ends with the page, a slider
 moves its fan, a save is for the fans that the page showed, the log says that a fan was
 taken back only when it was, and that no temperature comes only when none does, hd-idle
-has the right drives, an extra sensor is read from its own chip, and no change keeps the
-others waiting for more than `BUSY_MAX_S` (180 s), unless `/config` does not answer.
+has the right drives, also once they have another name, an extra sensor is read from its own
+chip, and no change keeps the others waiting for more than `BUSY_MAX_S` (180 s), unless
+`/config` does not answer.
 
 The tests live the same eight half days at every run, and for each rule one more with a
 mistake put in the code (`BREAKS`), which the rule must notice. After a change to the fan
@@ -414,9 +440,20 @@ rules are checked as well ([monitoring.md](monitoring.md#the-simulated-host)).
 `hddfancontrol pwm-test` finds the start and stop values of each fan. The supervisor
 runs it per output, with the outputs taken in manual mode first (`PwmWriter.take`:
 some drivers, such as nct6775, refuse a value while the chip drives the output), and
-reads the result from its output (`_THRESHOLDS`). Meanwhile hddfancontrol keeps
+reads the result from its output (`_THRESHOLDS`). Many fans cannot be measured: one without
+a speed wire, one that never stops, a connector without a speed sensor. What hddfancontrol
+says of them has a code (`_TEST_REASONS`, `reason` of the result), and the page explains it,
+with the values that such a fan can be used with. Where the chip has more than one speed sensor,
+as on nearly every motherboard, it looks for the one that stops and starts with the output, and
+of all these fans it says only that none does: then the speed of the fan itself tells which it is
+(`_why_none_fits`, by the sensor of the same number). Any other error shows with its last words,
+which are the cause. Meanwhile hddfancontrol keeps
 measuring and `_watch_test` cancels the test when a drive reaches its maximum or the
-temperatures stop coming (`test.stopped_by`: `hot`, `stale`). An unexpected error of the
+temperatures stop coming (`test.stopped_by`: `hot`, `stale`). The drives are those of the
+settings, or the ones that the start of the test names (`drives` of `POST /api/pwm-test`):
+the guided setup names those that are ticked in it, since at a first setup none is saved
+yet ([why](decisions.md#fan-control)). With none at all nobody watches: the page and the
+log say so, and only the limit of time holds. An unexpected error of the
 watch itself stops the test too (`error`, `PWM_TEST_STOPPED_ERROR`): without the watch a
 hot drive would go unseen. Whatever ends the test, `_after_test` always runs: an error of
 the watch is logged in the `finally` of `_run_pwm_test`, never raised past it, and a

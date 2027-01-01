@@ -13,9 +13,9 @@ from tests.simulation import FAN_CONTROL, HOURS, Report, Simulation
 # python -m tests.simulation looks further.
 SEEDS = range(1, 9)
 # With a mistake in the code, a life in which each of them shows within two days, and where to give up. One with
-# LEAVE_OUT_DEAD_DRIVES for the rule that is only about it.
+# LEAVE_OUT_DEAD_DRIVES, or with its fans in the environment, for the rule that is only about that.
 BROKEN_SEED, BROKEN_HOURS = 69, 200.0
-OTHER_SEEDS = {"unguided": 46, "free": 44}
+OTHER_SEEDS = {"unguided": 46, "free": 44, "named": 5}
 
 
 @dataclass

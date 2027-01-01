@@ -1059,20 +1059,25 @@ async def put_manual_pwm(request: web.Request) -> web.Response:
 #   post_pwm_test
 # ---------------------------
 async def post_pwm_test(request: web.Request) -> web.Response:
-    """Start a PWM test on PWM files that the host has."""
+    """Start a PWM test on PWM files that the host has; with drives, those are watched meanwhile, and not the ones of the settings."""
     data = await _read_json(request)
     paths = data.get("paths") if isinstance(data, dict) else None
     if not isinstance(paths, list) or not paths or not all(isinstance(p, str) for p in paths):
         return _json_error(400, "invalid_list")
-    known = await asyncio.to_thread(request.app[HARDWARE].pwm_paths)
+    drives = data.get("drives", [])
+    if not isinstance(drives, list) or not all(isinstance(drive, str) and is_drive_path(drive) for drive in drives):
+        return _json_error(400, "invalid_dev_path")
+    hardware = request.app[HARDWARE]
+    known = await asyncio.to_thread(hardware.pwm_paths)
     unknown = [p for p in paths if p not in known]
     if unknown:
         return _json_error(400, "unknown_pwm", [{"field": "paths", "code": "unknown_pwm", "params": {"paths": unknown}}])
     if BMC_PWM in paths:
         # The fans of a BMC never stop: there is no start and stop value to find.
         return _json_error(400, "bmc_no_test")
+    here = [drive for drive in dict.fromkeys(drives) if hardware.is_block_device(drive)]
     try:
-        await request.app[SUPERVISOR].start_pwm_test(list(dict.fromkeys(paths)))
+        await request.app[SUPERVISOR].start_pwm_test(list(dict.fromkeys(paths)), here)
     except Busy:
         return _json_error(409, "busy")
     except ReadOnly:

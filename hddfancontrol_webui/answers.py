@@ -78,7 +78,9 @@ async def ask(binary: str, drives: Collection[str], folder: Path) -> tuple[set[s
     One of which nobody can tell is in neither. Those with which
     hddfancontrol ends are asked again, and once more as long as another one
     of them answers: something else may have ended it, and may have been over
-    only just before that one was asked.
+    only just before that one was asked. Or it may have begun since the
+    others answered: so one of these is asked again at the same time, and
+    when hddfancontrol ends with it too, that says nothing of the rest.
 
     The logs go in a folder of their own under folder, where hddfancontrol
     has its log. Nobody waits for it to be deleted, nor for a program to end:
@@ -105,6 +107,15 @@ async def ask(binary: str, drives: Collection[str], folder: Path) -> tuple[set[s
             answer.add(drive)
         return not measured
 
+    async def still_works(drive: str, logs: Path) -> bool:
+        """Whether a drive that has answered does so now: else something else ends hddfancontrol, or keeps it from starting."""
+        try:
+            async with turns:
+                await asyncio.to_thread(logs.mkdir)
+                return await _run(binary, drive, logs / "answer.jsonl")
+        except Exception:
+            return False
+
     try:
         left, times = list(drives), 0
         while left:
@@ -113,9 +124,11 @@ async def ask(binary: str, drives: Collection[str], folder: Path) -> tuple[set[s
                 asked = {
                     drive: group.create_task(ends(drive, place / f"{times}-{number}")) for number, drive in enumerate(left)
                 }
+                works = [group.create_task(still_works(drive, place / f"{times}-again")) for drive in sorted(answer)[:1]]
             left = [drive for drive, task in asked.items() if task.result()]
             if times > 1 and len(answer) == before:
-                silent.update(left)
+                if all(task.result() for task in works):
+                    silent.update(left)
                 break
             if left:
                 await asyncio.sleep(AGAIN_S)

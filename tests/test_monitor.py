@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import shutil
 import sqlite3
 import threading
 import time
@@ -19,10 +20,10 @@ import pytest
 
 from hddfancontrol_webui import monitor as monitor_module
 from hddfancontrol_webui.alerts import Alerts
-from hddfancontrol_webui.hardware import Hardware
+from hddfancontrol_webui.hardware import Drive, Hardware
 from hddfancontrol_webui.history import History
 from hddfancontrol_webui.monitor import LATE_SECONDS, Monitor
-from hddfancontrol_webui.settings import Settings, from_dict
+from hddfancontrol_webui.settings import Pwm, Settings, from_dict
 from hddfancontrol_webui.templog import TempLog
 
 DRIVE = "/dev/disk/by-id/ata-ST4000VN006-3CW104_ZW627CWW"
@@ -316,7 +317,7 @@ def test_temperature_summary(tmp_path: Path, fake_sys: Path, fake_dev: Path, mon
         sample["time"] = since.astimezone().isoformat()
         old = monitor.summary()
         assert old is not None and old[0] != warm[0]
-        assert old[1].startswith(f"controlled: not measured since {since:%d/%m %H:%M} | fans: ")
+        assert old[1].startswith(f"controlled: not measured since {since:%Y-%m-%d %H:%M} | fans: ")
     monitor._fans[path] = (50.2, 812)
     # One that is gone keeps its last data, but it is not at that temperature now.
     link.unlink()
@@ -533,7 +534,7 @@ def test_summary(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     due = monitor.summary_due(local(18, 9) + 1800)
     assert due == local(18, 9)
     text = monitor.build_summary(due)
-    assert text.splitlines()[0] == "hddfancontrol: from 17/11 09:00 to 18/11 09:00"
+    assert text.splitlines()[0] == "hddfancontrol: from 2026-11-17 09:00 to 2026-11-18 09:00"
     assert "ST4000VN006 (sda): highest 45 °C, average 43 °C" in text  # a NAS often has several of one model
     assert "pwm1: 1000 RPM on average" in text and "Alerts: 1 raised, 0 still active" in text and "700" not in text
     assert "SMART: 0 OK, 1 to check, 0 failing" in text
@@ -994,6 +995,38 @@ async def test_what_has_run_is_known_without_a_thread_to_save_it(
     monitor.history.close()
 
 
+def test_a_fan_on_an_i2c_bus_with_another_number_is_the_same(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """It is read, and what is known of its wear is not thrown away, as it is when another chip has its path; only then."""
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, Settings())
+    pwm, link = "/sys/class/hwmon/hwmon2/pwm1", fake_sys / "class/hwmon/hwmon2/device"
+    device = fake_sys / "devices/pci0000:00/0000:00:1f.4"
+    chosen = Pwm(pwm, 200, 75, chip="/sys/devices/pci0000:00/0000:00:1f.4/i2c-7/7-002e")
+    monitor._fans = {pwm: (50.0, 900)}
+    since, read = [], []
+    for now, chip in enumerate(("i2c-0/0-002e", "i2c-3/3-002e", "i2c-3/3-002f", "i2c-1/1-002f"), 100):
+        shutil.rmtree(device, ignore_errors=True)
+        (device / chip).mkdir(parents=True)
+        link.unlink()
+        link.symlink_to(device / chip)
+        since.append(monitor._fan_since(pwm, now))
+        read.append(monitor._reading(chosen)[1])
+    assert since == [0, 0, 102, 102] and read == [900, 900, None, None]
+    # Its device has a second bus: from now on the chip has the name of its own in place of the number.
+    for bus, name in (("i2c-1", "port 0"), ("i2c-2", "port 2")):
+        (device / bus).mkdir(exist_ok=True)
+        (device / bus / "name").write_text(f"SMBus {name}\n")
+    assert monitor.hardware.chip_of(pwm) == "/sys/devices/pci0000:00/0000:00:1f.4/i2c-SMBus_port_0/002f"
+    assert monitor._fan_since(pwm, 104) == 102
+    monitor.history.close()
+
+
+def test_the_history_keeps_a_drive_under_a_name_of_its_own() -> None:
+    """Not that of the LVM volume on it, which is the first in order and goes with the volume."""
+    lvm, own = "/dev/disk/by-id/lvm-pv-uuid-3Hq0aB", "/dev/disk/by-id/nvme-Samsung_980_S64"
+    assert Monitor._stable_name(Drive("nvme0n1", ids=[own, lvm])) == own
+    assert Monitor._stable_name(Drive("nvme0n1", ids=[lvm])) == lvm
+
+
 async def test_nobody_is_called_for_what_is_only_late_at_a_start(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     """At a boot a drive, or the module of a chip, may come after the web UI: an urgent message said gone, and the next back."""
     late, pwm, sensor = "/dev/disk/by-id/ata-LATE", "/sys/class/hwmon/hwmon2/pwm1", "/sys/class/hwmon/hwmon9/temp1_input"
@@ -1094,7 +1127,7 @@ async def test_what_has_run_does_not_run_again_on_a_full_disk(
     await looks(18, 9)
     await monitor.alerts.flush()
     assert [text.splitlines()[0] for text in sent] == [
-        f"hddfancontrol: from {day - 1}/11 09:00 to {day}/11 09:00" for day in (17, 18)
+        f"hddfancontrol: from 2026-11-{day - 1} 09:00 to 2026-11-{day} 09:00" for day in (17, 18)
     ]
     error = "ERROR: saving the times of the summary and the self-tests failed, trying again: OperationalError: "
     assert lines[:1] == [error + "attempt to write a readonly database"] and sum("ERROR" in line for line in lines) == 1
@@ -1523,6 +1556,47 @@ async def test_a_failing_job_does_not_stop_the_purge(
     monitor.history.close()
 
 
+async def test_the_trend_is_of_a_drive_and_not_of_its_name(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """/dev/sda can be another drive after a boot: its old sectors looked like new ones, of a drive that is failing."""
+    (fake_dev / "sdb").write_text("")
+    moved, clean = ({"status": "ok", "serial": serial, "reallocated_sectors": n} for serial, n in (("OLD", 8), ("NEW", 0)))
+    answers: dict[str, dict[str, Any]] = {"/dev/sda": clean, "/dev/sdb": moved}
+
+    async def reader(device: str) -> dict[str, Any]:
+        return dict(answers[device])
+
+    settings = from_dict({"monitor_drives": ["/dev/sda", "/dev/sdb"]})
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, settings, reader)
+    before = time.time() - 20 * 86400
+
+    def counts(device: str) -> list[float]:
+        """The trend of a name."""
+        return [count for _, count in monitor.history.smart_history(device)["reallocated_sectors"]]
+
+    for device, count in (("/dev/sda", 0), ("/dev/sdb", 8)):
+        monitor.history.record_smart(device, {"reallocated_sectors": count}, before, answers[device]["serial"])
+    await monitor.refresh_smart()
+    assert counts("/dev/sda") == [0, 0] and counts("/dev/sdb") == [8, 8]
+    answers = {"/dev/sda": {"status": "error"}, "/dev/sdb": clean}  # the boot: one is not ready yet
+    await monitor.refresh_smart()
+    answers["/dev/sda"] = moved
+    await monitor.refresh_smart()
+    assert counts("/dev/sda") == [8] and counts("/dev/sdb") == [0]
+    assert [monitor.smart_view()[device]["health"]["growing"] for device in answers] == [[], []]
+    # A reading without a number says nothing of whose it is: the trend goes on, before it and after it.
+    monitor.history.record_smart("/dev/sdb", {"reallocated_sectors": 0}, before, "")
+    assert counts("/dev/sdb") == [0, 0]
+    answers["/dev/sdb"] = {name: value for name, value in clean.items() if name != "serial"}
+    await monitor.refresh_smart()
+    assert counts("/dev/sdb") == [0, 0] and monitor.history.get_meta("smart_serial:/dev/sdb") == "NEW"
+    monitor.history.forget_drive("/dev/sdb", set())
+    assert (
+        monitor.history.get_meta("smart_serial:/dev/sdb") is None
+        and monitor.history.get_meta("smart_serial:/dev/sda") == "OLD"
+    )
+    monitor.history.close()
+
+
 async def test_smart_readings_feed_the_trend(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     """A fresh reading keeps its counters in the trend; a drive asleep or unreadable adds nothing."""
     answers = [
@@ -1600,6 +1674,99 @@ def test_tidy_keeps_the_names_of_the_drives(tmp_path: Path, fake_sys: Path, fake
     assert monitor.forget_drive(DRIVE) == names and monitor.drive_names(DRIVE) == {DRIVE}
     monitor.tidy()  # monitored again, or still: they are kept again
     assert monitor.drive_names(DRIVE) == names
+    monitor.history.close()
+
+
+WWN = "/dev/disk/by-id/wwn-0x5000c500e0000001"
+
+
+@pytest.mark.parametrize(
+    ("old", "serial", "new", "kept"),
+    [
+        (DRIVE, "ZW627CWW", WWN, True),  # another stable name of it, chosen in Settings
+        ("/dev/sda", "ZW627CWW", DRIVE, True),  # from a variable, and then the guided setup gave it a stable one
+        ("/dev/sda", "X1Y2", DRIVE, False),  # /dev/sda was another drive when it was read
+        ("/dev/sda", "", DRIVE, False),  # nor can anybody tell
+        ("/dev/sda", "ZW627CWW", "/dev/disk/by-id/nvme-Samsung_980_S64", False),  # another drive is monitored now
+    ],
+)
+async def test_a_drive_keeps_its_smart_data_under_another_name(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, old: str, serial: str, new: str, kept: bool
+) -> None:
+    """Without this, the data and its trend were deleted within the hour, as those of a drive that nobody monitors."""
+    monitored: dict[str, tuple[str, ...]] = {"now": (old,)}
+    read: list[str] = []
+
+    async def reader(device: str) -> dict[str, Any]:
+        read.append(device)
+        return {"status": "standby"}  # it sleeps: a reading gives nothing now
+
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, Settings(), reader)
+    monitor._settings = lambda: Settings(monitor_drives=monitored["now"])
+    day = int(time.time()) - 86400
+    for history_device in (old, "/dev/disk/by-id/ata-ARCHIVED"):
+        monitor._save_smart(history_device, {"status": "ok", "serial": serial}, day, {"pending_sectors": 3.0})
+    monitor.history.archive("/dev/disk/by-id/ata-ARCHIVED")
+    monitored["now"] = (new,)
+    await monitor.read_new_drives()
+    monitor.tidy()
+    trend = {"pending_sectors": [[day, 3.0]]}
+    assert read == [new] and monitor.history.smart_history(new) == (trend if kept else {})
+    assert set(monitor.history.smart()) == {new, "/dev/disk/by-id/ata-ARCHIVED"}
+    assert monitor.smart()[new].get("asleep") is (True if kept else None)
+    monitor.history.close()
+
+
+def test_a_drive_that_is_gone_keeps_its_smart_data_under_another_name(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
+    """/dev no longer says which names it had: those kept while it was there do."""
+    monitored = {"now": DRIVE}
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, Settings())
+    monitor._settings = lambda: Settings(monitor_drives=(monitored["now"],))
+    monitor._save_smart(DRIVE, {"status": "failing"}, int(time.time()), {"pending_sectors": 3.0})
+    monitor.tidy()
+    for link in (fake_dev / "disk/by-id").glob("*"):
+        if link.readlink().name.startswith("sda"):
+            link.unlink()
+    monitored["now"] = WWN
+    monitor.tidy()
+    assert list(monitor.history.smart()) == [WWN] and monitor.history.smart_history(WWN)
+    monitor.history.close()
+
+
+@pytest.mark.parametrize(
+    ("before", "now", "taken"), [("S", "S", True), ("S", "", True), ("", "S", True), ("", "", True), ("OLD", "NEW", False)]
+)
+def test_two_drives_in_the_same_enclosure(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, before: str, now: str, taken: bool
+) -> None:
+    """One after the other they have its names: where the serial number of both is known, it tells them apart."""
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, Settings(monitor_drives=(WWN,)))
+    for device, serial, ago in ((DRIVE, before, 86400), (WWN, now, 0)):
+        monitor._save_smart(device, {"serial": serial or None}, int(time.time()) - ago, {"pending_sectors": 3.0})
+    monitor._take_over([WWN])
+    assert len(monitor.history.smart_history(WWN)["pending_sectors"]) == (2 if taken else 1)
+    monitor.history.close()
+
+
+async def test_smart_data_is_not_deleted_before_it_has_its_new_name(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """With a full disk it waits under the old one."""
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, Settings(monitor_drives=(WWN,)))
+    monitor._save_smart(DRIVE, {"status": "ok"}, int(time.time()), {"pending_sectors": 3.0})
+
+    def full(old: str, new: str) -> None:
+        raise sqlite3.OperationalError("database or disk is full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(monitor.history, "rename_smart", full)
+        await monitor.read_new_drives()
+        assert "under its other names" in caplog.text
+        with pytest.raises(sqlite3.OperationalError):
+            monitor.tidy()
+    assert DRIVE in monitor.history.smart()
+    monitor.tidy()
+    assert DRIVE not in monitor.history.smart() and monitor.history.smart_history(WWN)
     monitor.history.close()
 
 

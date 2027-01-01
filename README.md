@@ -106,7 +106,7 @@ Tried it on other hardware? Please send a [hardware report](https://github.com/a
 |---|---|
 | TrueNAS SCALE | [Custom App](#truenas-scale) (Docker): TrueNAS does not let you install packages on the host |
 | Proxmox VE | [Bare metal](#bare-metal) on the Proxmox host, or [Docker](#docker-compose) installed on the host. Not in a VM, nor in an unprivileged LXC container |
-| Unraid | [Docker](#docker-compose): a container with **Privileged** on, `/config` on `appdata`. Its **WebUI** entry and its icon come with the image |
+| Unraid | [Docker](#docker-compose): a container with **Privileged** on, the port 28462 and three paths: `/config` on `appdata`, `/dev` and `/lib/modules` on the same folders of the host, read only. Its **WebUI** entry and its icon come with the image |
 | OpenMediaVault | [Docker](#docker-compose) (the compose plugin) or [bare metal](#bare-metal) |
 | Debian, Ubuntu, Fedora, Arch, … | [Bare metal](#bare-metal) or [Docker](#docker-compose) |
 
@@ -179,12 +179,17 @@ On bare metal, `sensors-detect --auto` does not run at start, because on a real 
 
 ## First setup
 
-On the first start, with no drive and no fan chosen, the web UI opens the **guided setup**: follow it and you are done. You can open it again from the header at any time. To set things up by hand instead:
+On the first start, with no drive and no fan chosen, the web UI opens the **guided setup**: follow it and you are done. You can open it again from the header at any time.
+
+**Choose only fans that cool the drives.** Leave out the fan of the processor or of a graphics card, and any pump: the PWM test would stop them, and then their speed would follow the drives, not what they cool.
+
+To set things up by hand instead:
 
 1. **Security:** the first visit asks for the setup code of the container's log and creates the username and password (or set `WEBUI_USERNAME` and `WEBUI_PASSWORD`). Change them later in the **Security** tab, where you can also turn on the [two-factor login](#two-factor-login).
-2. **Fans:** check that the **Fans** tab lists your fan chip and its PWM outputs. If it does not, see [Troubleshooting](#troubleshooting).
-3. **PWM test:** in **PWM test**, tick the outputs with a fan and start the test. Each fan stops and starts several times, for a few minutes per fan; then **Use these values in the settings** copies what the test found. The drives stay safe meanwhile: if one reaches its maximum, or the temperatures stop coming in, the test stops and the fans go back under control. The test of one fan never lasts more than 10 minutes.
-4. **Settings:** tick the drives and the fans, choose a mode and its temperatures, and **Save and apply**.
+2. **Drives:** in **Settings**, tick the drives that the fans have to follow (**Monitored**, for their SMART data, goes with it), and **Save and apply**: from now on they are measured, and go to sleep after 10 minutes without use, unless you set **Spin down after** to 0. The list has the drives alone, not the arrays (mdadm) nor the volumes (LVM, LUKS) made of them. Tick one on USB only if it gives its temperature: a memory stick and many enclosures do not, and hddfancontrol does not start with such a drive.
+3. **Fans:** check that the **Fans** tab lists your fan chip and its PWM outputs. If it does not, see [Troubleshooting](#troubleshooting).
+4. **PWM test:** in **PWM test**, tick the fans that cool the drives and start the test. Each fan stops and starts several times, for a few minutes per fan; then **Use these values in the settings** copies what the test found. The drives of step 2 stay safe meanwhile: if one reaches its maximum, or the temperatures stop coming in, the test stops and the fans go back under control. The test of one fan never lasts more than 10 minutes.
+5. **Settings:** tick the fans, choose a mode and its temperatures, and **Save and apply**. A fan that you did not test gets a start of 200 and a stop of 110, which are safe for nearly every fan.
 
 ## Fan control modes
 
@@ -198,7 +203,7 @@ In every mode hddfancontrol only measures: it reads the drive temperatures witho
 
 - **Curve:** the same curve as hddfancontrol, with a margin so that the fans do not keep speeding up and slowing down: a drive asks for more speed as soon as it warms up, but for less only once it is 2 °C cooler, and a fan slows down by at most 10 % per check. With **Samples averaged** (`AVERAGE`) above 1 it goes by the average of the last samples of each drive.
 - **Auto:** a PI controller (feedback control, not machine learning). It speeds up at once when the drives warm up, and slows down at most 10 % per check, so a short dip does not stop the fans.
-- **Fan groups:** in **Settings**, each fan can follow only some drives; by default it follows all of them.
+- **Fan groups:** in **Settings**, each fan can follow only some drives; by default it follows all of them. A drive that is in no group, as one that took the place of another, is followed by every fan.
 - **Limits per drive:** each drive can have its own minimum, target and maximum instead of the common ones. The **Drives** tab shows the highest temperature the drive itself recommends. It is only a hint and is never applied by itself: some drives, such as the Seagate Exos, report 40 °C, well under the limit of their datasheet.
 - **Extra sensors:** the temperature sensors of **Settings** count when they have a range: each asks for a speed in proportion between its minimum and maximum, and every fan runs at the higher of that and what its drives need.
 
@@ -212,7 +217,7 @@ These hold in every mode, whatever the settings:
 - **A drive that is gone, full speed.** When a drive that the fans follow is no longer on the host, every fan goes to full speed within a minute, until it is back or you take it out in **Settings**: a drive that was only dropped may still be getting hot. The other drives are measured all the same. If you would rather have the fans go on with those, set `LEAVE_OUT_DEAD_DRIVES=true`: an alert tells you about the drive all the same, and a fan that follows no other one runs at full speed. It holds for a drive that is still there and no longer answers, too.
 - **A web UI that hangs, full speed.** If the program itself hangs, because of a disk that does not answer or an error of its own, a part of it that does nothing else puts the fans it controls at full speed within 40 seconds.
 - **A missing reading is held.** A drive whose temperature turns empty (asleep, or a failed probe during heavy I/O) keeps its last temperature for five checks.
-- **The fans go back.** When control ends, every PWM output gets its previous mode back, or stays at full speed with `RESTORE_FAN_SETTINGS=false`.
+- **The fans go back.** When control ends, every PWM output gets its previous mode back, or stays at full speed with `RESTORE_FAN_SETTINGS=false`. So does one that its driver cannot give back to the motherboard, until the host starts again: with a Winbond W83795 (HP MicroServer N36L, N40L and N54L, some Supermicro boards) that is so at every stop.
 
 ## Spin-down
 
@@ -363,7 +368,7 @@ The variables of **Web UI and access**, the advanced ones and `TZ` are read only
 |---|---|---|
 | `DRIVES` | — | Drives, separated by spaces: `/dev/disk/by-id/...` paths or interface names (`ata`) |
 | `MONITOR_DRIVES` | the `/dev` paths of `DRIVES` | Drives whose SMART data is read and shown, `/dev/disk/by-id/...` paths separated by spaces; set but empty, none |
-| `PWM` | — | Fans, as `PWM_PATH:START:STOP`, separated by spaces |
+| `PWM` | — | Fans, as `PWM_PATH:START:STOP`, separated by spaces. From its first start on the web UI keeps each one with its chip: the path goes on standing for that fan when the chip gets another hwmon number |
 | `CONTROL_MODE` | `curve` | `curve` or `auto` |
 | `DRIVE_TEMP_RANGE` | `30 50` | Minimum and maximum temperature, °C |
 | `TARGET_TEMP` | `40` | Target temperature of the auto mode, °C |
@@ -431,7 +436,7 @@ The web UI is two Python processes with aiohttp, the core and the gateway, which
 
 **A yellow banner names a problem with permissions, devices or programs.** At start the web UI checks what it needs (root, a writable `/config`, the drives in `/dev`, the fan files, the capabilities for SMART and the sensor modules, the programs, the time zone) and says what to do for each one it lacks; the log has the same lines (`startup check:`). Most are fixed by `privileged: true` and the volumes of the example; restart after the fix. **Hide** hides one in that browser while it says the same.
 
-**All the fans run at full speed.** The page says why. A drive may be at its maximum temperature, or gone from the host: plug it in again, or take it out in **Settings** if it is gone for good. Or the web UI does not know the temperatures: hddfancontrol does not run (the **Logs** tab has its last words; when they name a drive that does not answer any more, take it out in **Settings**). With `LEAVE_OUT_DEAD_DRIVES=true` the fans go on without such a drive by themselves.
+**All the fans run at full speed.** The page says why. A drive may be at its maximum temperature, or gone from the host: plug it in again, or take it out in **Settings** if it is gone for good. Or the web UI does not know the temperatures: hddfancontrol does not run (the **Logs** tab has its last words; when they name a drive that does not answer any more, or one that has no temperature, such as a memory stick or a volume of a RAID controller, take it out in **Settings**). With `LEAVE_OUT_DEAD_DRIVES=true` the fans go on without such a drive by themselves.
 
 **A banner says that `/config` cannot be written.** Its disk is full, or read only. Settings, names and history are not saved meanwhile, and the fans follow the drives as usual. Make room, and all goes on by itself, without a restart. Only in a container without any place in memory (no `tmpfs` on `/tmp` and no `/dev/shm`) the fans run at full speed until then, because the temperatures are logged in `/config` too.
 
@@ -443,11 +448,13 @@ The web UI is two Python processes with aiohttp, the core and the gateway, which
 
 **The BIOS shows the speed of a fan, the web UI shows 0 RPM or no such fan.** The BIOS reads the fan chips of the motherboard by itself, while the web UI sees only those that a driver of the Linux kernel reads. Some boards have two of them, and the kernel may know only one: on a Gigabyte X470 AORUS GAMING 7 WIFI, Linux 6.18 reads the ITE IT8792E but not the ITE IT8686E, which has the CPU fan and most case fans. The outputs you see are then those of the IT8792E, at 0 RPM when nothing is plugged into them. When the web UI finds a chip without a driver, the **Fans** tab and the log name it (on bare metal, only with `LOAD_SENSOR_MODULES=true`); on a Gigabyte motherboard with two chips they say that there is one, without its model. If `sudo modprobe it87` answers `No such device` on a Gigabyte motherboard, your kernel has no driver for its fan chip. No setting of the web UI can add a driver: it comes with a newer kernel (Linux 7.5 for the IT8686E), and the fans of the chip show up as soon as your system has it. Until then, set their curve in the BIOS.
 
+**The fans of an MSI or ASRock motherboard show, but cannot be chosen.** Many MSI motherboards, and some of ASRock, have a Nuvoton NCT6683D, NCT6686D or NCT6687D. Up to Linux 7.4 the driver of the kernel for these chips (`nct6683`) only shows the fans, whatever the container may do, and the **Fans** tab says so. Linux 7.5 can control them on many MSI motherboards and on a few of ASRock. Until your system has it, set their curve in the BIOS, or install on the host the driver [nct6687d](https://github.com/Fred78290/nct6687d) and load it at boot in the place of `nct6683`: it is not part of the kernel, and controls them on many MSI motherboards (TrueNAS does not let you install it). Some graphics cards only show their fan, too.
+
 **On a Gigabyte motherboard some fans are gone, often those of SYS_FAN4 to SYS_FAN6.** Many of these motherboards have a second fan chip (ITE IT8790E, IT8792E, IT8795E or IT87952E), and `sensors-detect` can block it. On the recent ones no driver finds the chip any more, and even the BIOS may not be able to set it up. A reboot does not always bring it back, because the chip has power as long as the machine is plugged in: shut down, unplug the machine for a minute, then start it again. Up to version 0.16.0 the Docker image ran `sensors-detect` at every start. The web UI now lets the driver `it87` look for the chips of these motherboards, and runs `sensors-detect` only when the driver finds none. Do not run it by hand there, and do not load the drivers of other fan chips (`nct6775`), which can do the same. The recent motherboards also need Linux 6.10 or later: before, `it87` itself blocked their second chip.
 
 **Still no fan, or a server whose fans belong to its BMC (Dell iDRAC, HPE iLO).** In **Fans → Hardware not supported?**, **Prepare a support request** fills in a [hardware support request](https://github.com/anto294/hddfancontrol_webui/issues/new?template=hardware_support.yml) from the host: you see it all, then open it on GitHub, name the machine and say what you need. Or open the form yourself: it says which commands to run and what to paste. Either way, support can be added for hardware we do not own.
 
-**The hwmon number of the fan chip changed after a reboot or a system update.** Linux numbers hwmon devices in the order they appear, so `hwmon3` can become `hwmon4`, for example after a TrueNAS update loads the modules in another order. The web UI keeps each chosen fan with its chip (`/sys/devices/platform/nct6775.656`, for example): at start it finds the chip under its new number, corrects the settings and the fan's name, and says so in the log. If the chip is not there at all (its module is not loaded, or a new kernel names it differently), those fans alone are not controlled, and never another chip's outputs in their place; a banner and an alert name them. The other fans are controlled and the drives watched meanwhile. The web UI looks for the chip again every minute and after **Scan again**, and controls those fans as soon as it is back: loading the module is enough. It does the same for a chip that goes away or changes number while the web UI runs, such as a USB fan controller plugged in again. Otherwise, choose the fans again in **Settings**.
+**The hwmon number of the fan chip changed after a reboot or a system update.** Linux numbers hwmon devices in the order they appear, so `hwmon3` can become `hwmon4`, for example after a TrueNAS update loads the modules in another order. The web UI keeps each chosen fan with its chip (`/sys/devices/platform/nct6775.656`, for example), also one of the `PWM` variable: at start it finds the chip under its new number, corrects the settings and the fan's name, and says so in the log. If the chip is not there at all (its module is not loaded, or a new kernel names it differently), those fans alone are not controlled, and never another chip's outputs in their place; a banner and an alert name them. The other fans are controlled and the drives watched meanwhile. The web UI looks for the chip again every minute and after **Scan again**, and controls those fans as soon as it is back: loading the module is enough. It does the same for a chip that goes away or changes number while the web UI runs, such as a USB fan controller plugged in again. Otherwise, choose the fans again in **Settings**; or, for those of the variables, delete `/config/environment-places.json` and restart: their paths are then taken as they are.
 
 The other temperature sensors of **Settings** are kept with their chip in the same way, and found under its new number. A sensor whose chip is not there is not measured, and never another chip's temperature in its place; the drives are measured all the same. If that sensor has a range, the fans run at full speed until it is back, since nobody knows what it would ask for: an alert names it. Load the module of its chip, or untick the sensor in **Settings**.
 

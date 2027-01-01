@@ -382,6 +382,27 @@ def test_pwm_chip() -> None:
         assert problems({"pwms": [{"path": PWM, "start": 200, "stop": 75, "chip": chip}]}) == {"pwms.0.chip": "invalid_chip"}
 
 
+@pytest.mark.parametrize(
+    "kept",
+    [
+        "{",
+        "[]",
+        '{"pwms": {"FAN": {"path": "/sys/block/sda/device/delete"}}, "hwmons": {}}',
+        '{"pwms": {"FAN": {"chip": "/etc/passwd"}}, "hwmons": {}}',
+        # The chip of the first fan is where the second one, of which nothing is known, is said to be.
+        '{"pwms": {"FAN": {"path": "/sys/class/hwmon/hwmon4/pwm1", "chip": "/sys/devices/platform/a"}}, "hwmons": {}}',
+    ],
+)
+def test_places_that_cannot_be_used(tmp_path: Path, caplog: pytest.LogCaptureFixture, kept: str) -> None:
+    """The fans of the environment are taken at their paths then, as at a first start, and the log says so."""
+    fans = ["/sys/class/hwmon/hwmon3/pwm1", "/sys/class/hwmon/hwmon4/pwm1"]
+    store = SettingsStore(tmp_path, {"PWM": " ".join(f"{fan}:200:75" for fan in fans)})
+    store.places.write_text(kept.replace("FAN", fans[0]))
+    settings, source = store.load()
+    assert source == "environment" and [(pwm.path, pwm.chip) for pwm in settings.pwms] == [(fan, None) for fan in fans]
+    assert "taking the fans of the environment at their paths" in caplog.text and store.error is None
+
+
 def test_the_number_of_a_usb_fan_controller_is_not_kept() -> None:
     """Saved by 0.19.1 or older with it, its fans and sensors would be missing at a boot that counts otherwise."""
     place = "/sys/devices/pci0000:00/0000:00:14.0/usb1/1-9/1-9:1.0/0003:1B1C:0C10"
@@ -639,8 +660,10 @@ def test_an_unexpected_error_in_the_environment_gives_the_defaults(monkeypatch: 
 
     monkeypatch.setattr(settings_module, "env_document", broken)
     store = SettingsStore(Path("/nonexistent"), {})
-    assert store.from_env() == Settings() and store.error is not None
-    assert store.error.problems[0]["code"] == "unreadable_env"
+    settings, wrong = store.from_env()
+    assert settings == Settings() and wrong is not None and wrong.problems[0]["code"] == "unreadable_env"
+    assert store.error is None and store.load()[0] == settings  # only a look, until it is what counts
+    assert store.error is not None and store.error.problems == wrong.problems and store.unusable == ("environment",)
 
 
 @pytest.mark.parametrize(

@@ -108,7 +108,7 @@
           <button type="button" class="secondary" id="bmc-open" data-i18n="ipmi.open"></button>
         </div>
         <p id="bmc-state"></p>
-        <p class="error small" id="bmc-error"></p>
+        <p class="error small" id="bmc-error" role="status"></p>
       </article>
     </section>
 
@@ -132,7 +132,7 @@
           <p class="muted" data-i18n="fans.intro"></p>
         </details>
         <p class="warning" id="manual-safety" data-i18n="fans.safety" hidden></p>
-        <div id="fan-no-driver"></div>
+        <div id="fan-notes"></div>
         <div id="fan-list"></div>
       </article>
 
@@ -150,7 +150,7 @@
           <div class="actions">
             <button type="button" id="support-open" data-i18n="support.open"></button>
             <button type="button" class="secondary" id="support-copy" data-i18n="support.copy"></button>
-            <span class="small" id="support-result"></span>
+            <span class="small" id="support-result" role="status"></span>
           </div>
         </div>
       </article>
@@ -176,7 +176,7 @@
           <div id="bay-editor" class="bays"></div>
           <div class="actions">
             <button type="button" id="bay-save" data-icon="check" data-i18n="bays.save"></button>
-            <span id="bay-result" class="small"></span>
+            <span id="bay-result" class="small" role="status"></span>
           </div>
         </details>
       </article>
@@ -272,7 +272,9 @@
         <article class="card">
           <h2 data-icon="fan" data-i18n="settings.fans"></h2>
           <p class="muted small" data-i18n="settings.fans_help"></p>
+          <p class="muted small" data-i18n="fans.only_drives"></p>
           <table class="list form-table" id="pwm-list"></table>
+          <div id="pwm-notes"></div>
           <p class="error" data-error="pwms"></p>
         </article>
 
@@ -357,7 +359,7 @@
           </div>
           <div class="actions">
             <button type="button" id="notify-test" class="secondary" data-icon="bell" data-i18n="action.notify_test"></button>
-            <span id="notify-result" class="small"></span>
+            <span id="notify-result" class="small" role="status"></span>
           </div>
         </article>
 
@@ -470,14 +472,20 @@
               <button type="button" id="export-settings" class="secondary" data-icon="download" data-i18n="action.export"></button>
               <button type="button" id="import-settings" class="secondary" data-icon="upload" data-i18n="action.import"></button>
               <input type="file" id="import-file" accept="application/json,.json" hidden>
-              <span id="backup-result" class="small"></span>
+              <span id="backup-result" class="small" role="status"></span>
             </div>
           </details>
         </article>
 
         <div class="actions sticky">
           <button type="submit" data-i18n="action.save"></button>
-          <span id="save-result" class="small"></span>
+          <span role="status">
+            <span id="unsaved" class="small" hidden>
+              <span data-i18n="settings.unsaved"></span>
+              <button type="button" id="discard-settings" class="link" data-i18n="action.discard"></button>
+            </span>
+            <span id="save-result" class="small"></span>
+          </span>
         </div>
       </form>
     </section>
@@ -498,7 +506,7 @@
             </select></label>
           <label class="field"><span data-i18n="ipmi.model"></span>
             <select id="ipmi-model"></select>
-            <small class="error" id="ipmi-model-error"></small></label>
+            <small class="error" id="ipmi-model-error" role="status"></small></label>
         </div>
         <p class="small" id="ipmi-model-note"></p>
       </article>
@@ -515,7 +523,7 @@
             <label class="field"><span data-i18n="ipmi.min_percent"></span>
               <input type="number" id="ipmi-min" min="5" max="100" step="1">
               <small class="muted" id="ipmi-min-hint"></small>
-              <small class="error" id="ipmi-min-error"></small></label>
+              <small class="error" id="ipmi-min-error" role="status"></small></label>
           </div>
           <p class="small" id="ipmi-drives"></p>
           <p class="muted small" data-i18n="ipmi.safety"></p>
@@ -524,14 +532,14 @@
 
       <div class="actions">
         <button type="button" id="ipmi-save" data-i18n="action.save"></button>
-        <span id="ipmi-result" class="small"></span>
+        <span id="ipmi-result" class="small" role="status"></span>
       </div>
 
       <article class="card">
         <h2 data-icon="overview" data-i18n="ipmi.now"></h2>
         <p id="ipmi-state"></p>
         <div class="facts" id="ipmi-live"></div>
-        <p class="error small" id="ipmi-error"></p>
+        <p class="error small" id="ipmi-error" role="status"></p>
       </article>
 
       <article class="card">
@@ -545,8 +553,11 @@
       <article class="card">
         <h2 data-icon="pwmtest" data-i18n="pwmtest.title"></h2>
         <p data-i18n="pwmtest.intro"></p>
+        <p class="warning" data-i18n="fans.only_drives"></p>
         <p class="warning" data-i18n="pwmtest.warning"></p>
+        <p class="warning" id="pwmtest-unwatched" data-i18n="pwmtest.unwatched" hidden></p>
         <div id="pwmtest-list" class="checklist"></div>
+        <div id="pwmtest-notes"></div>
         <div class="actions">
           <button id="pwmtest-start" data-i18n="action.start_test"></button>
           <button id="pwmtest-cancel" class="danger" data-i18n="action.cancel_test"></button>
@@ -554,7 +565,8 @@
       </article>
       <article class="card" id="pwmtest-results-card" hidden>
         <h2 data-icon="check" data-i18n="pwmtest.results"></h2>
-        <table class="list" id="pwmtest-results"></table>
+        <table class="list fan-values" id="pwmtest-results"></table>
+        <div id="pwmtest-reasons"></div>
         <p id="pwmtest-stopped" class="error" hidden></p>
         <div class="actions">
           <button id="pwmtest-use" class="secondary" data-i18n="action.use_results"></button>

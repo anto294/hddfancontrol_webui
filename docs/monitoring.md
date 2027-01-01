@@ -10,7 +10,9 @@ a user's point of view, is in the [README](../README.md#alerts).
 
 - every new temperature sample, once per sample, each drive under a stable
   `/dev/disk/by-id` name (`wwn-` first, never `sdX`, which can change at a reboot);
-- the PWM value and RPM of every output every `RECORD_PERIOD` (30 s).
+- the PWM value and RPM of every output every `RECORD_PERIOD` (30 s), but for those of a
+  card on PCI that sleeps, such as a graphics card: a read could wake it up
+  ([why](decisions.md#data)).
 
 **Written together.** `History.record` keeps the samples in memory, and `flush` writes those
 that wait in one transaction, every `history_write_s` seconds of the settings: 30 as a rule,
@@ -142,7 +144,15 @@ reallocation events, CRC errors, spin retries, NVMe media errors, wear, spare an
 power-on hours) in the `smart_history` table of `history.db`, one reading per drive per
 UTC day (the newest of the day wins). `history_days` does not purge it: a counter
 growing over months is the point, and it costs a few rows a day. It goes with the
-drive: `forget_smart` (neither monitored nor archived) and `forget_drive`.
+drive: `forget_smart` (neither monitored nor archived) and `forget_drive`. It is that of a
+drive, and not of its name: with another serial number (`smart_serial:` in `meta`) it begins
+again, since `/dev/sda`, which only the environment can name, may be another drive after a
+boot, and the counters of two drives one after the other look like those of one that fails.
+And it goes with the drive to another name of its own: with another stable name chosen in the
+Settings tab, or the one that the guided setup gives to `/dev/sda`, `Monitor._take_over` finds
+the data under the old name (among the by-id names of the drive; that of `/dev/sda` only if its
+serial number is part of one of them) and `rename_smart` moves it, at the next look at the new
+drives, and in any case before `forget_smart` deletes anything.
 `GET /api/smart/history?device=` gives it to the **Trend** section of the card's
 details, which draws the counters that were ever above 0 and the wear with the chart
 of the History tab.

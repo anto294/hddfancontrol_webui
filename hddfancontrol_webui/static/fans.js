@@ -17,8 +17,9 @@ function renderFansState() {
   $("manual-safety").hidden = !status.fans.safety;
   const reason = status.fans.safety_reason;
   setText($("manual-safety"), reason === "stale" ? t("fans.safety_stale") : reason === "error" ? t("fans.safety_error") : t("fans.safety"));
+  const choices = new Set(pwmChoices().map((pwm) => pwm.path));
   for (const line of document.querySelectorAll("#fan-list .fan-line")) {
-    line.querySelector("input[type=range]").disabled = !status.manual || status.fans.safety;
+    line.querySelector("input[type=range]").disabled = !status.manual || status.fans.safety || !choices.has(line.dataset.path);
     showSlider(line);
   }
 }
@@ -72,7 +73,7 @@ function fanLine(pwm) {
     el("span", { class: "rpm" }),
   );
   range.addEventListener("input", () => {
-    line.querySelector(".pct").textContent = fmtPct(Number(range.value));
+    setText(line.querySelector(".pct"), fmtPct(Number(range.value)));
     sendPwm(pwm.path, Number(range.value));
   });
   return line;
@@ -88,17 +89,18 @@ function placeLines(container, lines) {
   });
 }
 
-// The fan chips of the motherboard that no driver of this kernel reads: why their fans are not in the list below.
+// The fan chips of the motherboard that no driver of this kernel reads, and those whose driver only reads them: why their
+// fans are not in the list below, or cannot be controlled.
 // Drawn only when it changes, so that the name of a chip can be selected and copied between two rounds.
-function renderNoDriver() {
-  const box = $("fan-no-driver");
-  const notes = (state.hardware.no_driver || []).map((chip) => t("fans.no_driver", { chip }));
+function renderFanNotes() {
+  const box = $("fan-notes");
+  const notes = [...(state.hardware.no_driver || []).map((chip) => t("fans.no_driver", { chip })), ...readOnlyNotes()];
   if (notes.join("\n") === [...box.children].map((note) => note.textContent).join("\n")) return;
   box.replaceChildren(...notes.map((text) => el("p", { class: "small", text })));
 }
 
 function renderFans() {
-  renderNoDriver();
+  renderFanNotes();
   const list = $("fan-list");
   const manual = state.status ? state.status.manual : false;
   const configured = new Set((state.settings ? state.settings.pwms : []).map((pwm) => pwm.path));
@@ -126,11 +128,11 @@ function renderFans() {
     for (const pwm of device.pwms) {
       const line = group.querySelector(`[data-path="${CSS.escape(pwm.path)}"]`) || fanLine(pwm);
       const range = line.querySelector("input[type=range]");
-      if (!state.dragging.has(pwm.path) && document.activeElement !== range && pwm.value !== null) {
-        range.value = pwm.value;
+      if (!state.dragging.has(pwm.path) && document.activeElement !== range) {
+        if (pwm.value !== null) range.value = pwm.value;
         setText(line.querySelector(".pct"), fmtPct(pwm.value));
       }
-      range.disabled = !manual || (state.status && state.status.fans.safety);
+      range.disabled = !manual || (state.status && state.status.fans.safety) || pwm.read_only;
       line.querySelector(".bar").replaceWith(bar(pwm.value === null ? 0 : pwm.value / 255, "fan"));
       showSlider(line);
       setText(line.querySelector(".rpm"), fmtRpm(pwm.rpm));
@@ -175,7 +177,7 @@ function renderPwmTestList() {
   const rows = new Map([...list.children].map((row) => [row.querySelector("input").value, row]));
   putNodes(
     list,
-    allPwms()
+    pwmChoices()
       .filter((pwm) => pwm.path !== BMC_PWM)
       .map((pwm) => {
         const row = rows.get(pwm.path) || el("label", { class: "check" }, el("input", { type: "checkbox", value: pwm.path }), el("span"));
@@ -183,20 +185,34 @@ function renderPwmTestList() {
         return row;
       }),
   );
+  renderChoiceNotes("pwmtest-notes");
+}
+
+// Why the test of these fans failed, a line each: in words for what happens with many fans (the reason), else as
+// hddfancontrol says it.
+function testFailures(paths) {
+  const results = state.status.pwm_test.results;
+  const failed = paths.filter((path) => results[path] && results[path].status === "failed");
+  return failed.map((path) => {
+    const { reason, error } = results[path];
+    return el("p", { class: "small", text: `${pwmLabel(path)}: ${reason ? t(`pwmtest.reason_${reason}`, { start: SAFE_START, stop: SAFE_STOP }) : error}` });
+  });
 }
 
 function renderPwmTest() {
   const test = state.status.pwm_test;
-  $("pwmtest-start").disabled = test.running || state.status.read_only;
+  $("pwmtest-start").disabled = test.running || state.status.read_only || !pwmChoices().length;
   $("pwmtest-cancel").disabled = !test.running;
+  $("pwmtest-unwatched").hidden = !state.settings || state.settings.drives.length > 0;
   $("pwmtest-results-card").hidden = !test.paths.length; // no test since the start
   const rows = [headRow(t("fans.output"), t("pwmtest.status"), t("settings.start"), t("settings.stop"))];
   for (const path of test.paths) {
     const result = test.results[path] || { status: "pending" };
-    const status = t(`pwmtest.${result.status}`) + (result.error ? ` (${result.error})` : "") + (test.current === path ? " …" : "");
+    const status = t(`pwmtest.${result.status}`) + (test.current === path ? " …" : "");
     rows.push(row(pwmLabel(path), status, String(result.start ?? "–"), String(result.stop ?? "–")));
   }
   putNodes($("pwmtest-results"), rows);
+  putNodes($("pwmtest-reasons"), testFailures(test.paths));
   $("pwmtest-use").disabled = !Object.values(test.results).some((r) => r.status === "done");
   const stopped = $("pwmtest-stopped");
   stopped.hidden = !test.stopped_by;
@@ -237,6 +253,7 @@ function usePwmResults() {
   const result = $("save-result");
   result.textContent = t("pwmtest.review");
   result.className = "small";
+  renderUnsaved();
 }
 
 // ---------------------------------------------------------------------------

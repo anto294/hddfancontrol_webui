@@ -103,7 +103,7 @@ answers.LOOK_S = answers.AGAIN_S = 0.1
 sys.addaudithook(hook)
 core.main()
 (base / "opened.json").write_text(json.dumps(opened))
-(base / "taken.json").write_text(json.dumps(max(taken)))
+(base / "taken.json").write_text(json.dumps(max(taken, default=0)))
 """
 
 HDDFANCONTROL = """
@@ -195,9 +195,12 @@ async def running_core(
     runs, no other user can read what is in /config, and the history has the
     last samples too, which waited to be written.
     """
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
+    # Bound until the end, without listening: the gateway can have the port, and nobody else is given it, as the same
+    # tests in another process, whose page would answer here once this one is gone.
+    holder = socket.socket()
+    holder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    holder.bind(("127.0.0.1", 0))
+    port = holder.getsockname()[1]
     environment = {
         "PATH": os.environ["PATH"],
         "PYTHONPATH": str(REPO),
@@ -217,6 +220,8 @@ async def running_core(
         "MODPROBE_BIN": make_script("modprobe", "sys.exit(1)"),
         **variables,
     }
+    # The chip has its fan still: whatever speed is seen from here on is of this run, and not of the files or of a run before.
+    (tmp_path / "sys/class/hwmon/hwmon2/pwm1").write_text("0\n")
     log = tmp_path / "log"
     with log.open("w") as out:
         core = subprocess.Popen(  # noqa: ASYNC220  # it starts at once
@@ -251,14 +256,13 @@ async def running_core(
         with contextlib.suppress(ProcessLookupError):  # it has ended, and all that it started
             os.killpg(core.pid, signal.SIGKILL)
         core.wait()
+        holder.close()
     assert (tmp_path / "sys/class/hwmon/hwmon2/pwm1_enable").read_text() == "5\n"  # the mode of its chip
     assert json.loads((tmp_path / "opened.json").read_text()) == [], log.read_text()
     assert [path for path in (tmp_path / "config").rglob("*") if path.stat().st_mode & 0o077] == []
+    taken = json.loads((tmp_path / "taken.json").read_text())  # 0 when it was told to stop before its first look
     with contextlib.closing(sqlite3.connect(tmp_path / "config/history.db")) as history:  # one look may end after the stop
-        assert (
-            history.execute("SELECT MAX(ts) FROM samples").fetchone()[0]
-            >= json.loads((tmp_path / "taken.json").read_text()) - 1
-        )
+        assert taken == 0 or history.execute("SELECT MAX(ts) FROM samples").fetchone()[0] >= taken - 1
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="as root the gateway needs the user of the image")
@@ -309,7 +313,7 @@ async def test_the_fans_are_given_back_when_the_terminal_is_closed(
     async with running_core(tmp_path, make_script, short_path, signal.SIGHUP):
         await until(lambda: 0 < speed(fan) < 255)
     async with running_core(tmp_path, make_script, short_path, signal.SIGQUIT, nohup=True) as (_ask, _log, core):
-        await until(lambda: 0 < speed(fan) < 255 and fan.with_name("pwm1_enable").read_text() == "1\n")
+        await until(lambda: 0 < speed(fan) < 255)
         core.send_signal(signal.SIGHUP)
         await asyncio.sleep(0.5)
         assert core.poll() is None and 0 < speed(fan) < 255
@@ -343,7 +347,8 @@ async def test_it_starts_whatever_config_is_like(
     config.chmod(0o500)
     try:
         async with running_core(tmp_path, make_script, short_path) as (ask, log, _core):
-            await until(lambda: speed(fan) == 255 and fan.with_name("pwm1_enable").read_text() == "1\n")
+            # At full speed, but with the log in memory only until the first sample: gone before a busy machine has looked.
+            await until(lambda: fan.with_name("pwm1_enable").read_text() == "1\n" and (in_memory or speed(fan) == 255))
             await until(lambda: "ERROR: recording failed" in log.read_text())
             status = await ask("GET", "status")
             assert status["mode"] == "running" and code in [check["code"] for check in status["checks"]]

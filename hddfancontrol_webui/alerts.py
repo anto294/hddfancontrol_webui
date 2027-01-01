@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import Any
 
 from .aio import cancel_and_wait
-from .const import AHEAD_MAX_S, since_boot
+from .const import AHEAD_MAX_S, local_time, since_boot
 from .cron import parse
 from .history import History
 from .notify import NotifyError, send
@@ -470,7 +470,7 @@ class Alerts:
         due: float | None = None  # when it is tried again, on the clock of the loop
         while (settings := self._settings()).notify_url:  # taken away meanwhile: nobody wants it any more
             age = self._uptime() - written
-            when = f"[{time.strftime('%d/%m %H:%M', time.localtime(self._clock() - age))}] " if age >= LATE_S else ""
+            when = f"[{local_time(self._clock() - age)}] " if age >= LATE_S else ""
             if not wakes and in_quiet_hours(settings, self._clock()):
                 self._hold(when + text)
                 return

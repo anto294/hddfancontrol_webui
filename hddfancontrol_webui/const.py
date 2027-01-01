@@ -54,6 +54,14 @@ def since_boot() -> float:
 
 
 # ---------------------------
+#   local_time
+# ---------------------------
+def local_time(stamp: float) -> str:
+    """A time of the host for the log and the messages, 2027-01-02 08:00: nobody knows there whether who reads has the month first."""
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(stamp))
+
+
+# ---------------------------
 #   _version
 # ---------------------------
 def _version() -> str:
@@ -77,6 +85,8 @@ DEFAULT_CONFIG_DIR = Path("/config")
 SETTINGS_FILE = "settings.json"
 # The state of each fan output before the web UI took it, kept for a run after an unclean exit.
 PWM_STATE_FILE = "pwm-state.json"
+# The chips of the fans and sensors that the environment names by their paths (SettingsStore.keep_places).
+ENV_PLACES_FILE = "environment-places.json"
 TEMP_LOG_DIR = "templog"
 TEMP_LOG_FILE = "temps.jsonl"
 # The logs of days gone that hddfancontrol keeps next to it: nobody reads them, the history is in HISTORY_DB. With

@@ -76,6 +76,42 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   or hours later; an access token made elsewhere, once the **Security** tab was opened again. A
   drive that had failed and vanished went on being **OK** in the **Drives** tab, and after a sensor
   scan the **Fans** tab said that there was no fan above the fans that it had found.
+- **What you typed in Settings is still there after a look at another tab.** It was gone, without a
+  word. Beside **Save and apply** the page now says that there are changes not saved, and **Discard**
+  takes them away. The guided setup goes on where you left it too: it began again at its first page,
+  with nothing chosen.
+- **A drive that is only monitored stays so when it comes back while you change the settings.** The
+  page had no line for it, and saving took it out of the monitored ones.
+- **A fan that you tick in Settings without the PWM test can be saved.** The fields of its start and
+  stop showed 200 and 75 in grey, and a save answered **Not a number**. They now get 200 and 110, as
+  in the guided setup: safe for nearly every fan, until the PWM test finds its own.
+- **An error in Settings names the fan, the sensor or the drive that it is about**, as in `nct6798 ·
+  SYSTIN · Max (°C)`. It said `hwmons.2.temp_max`, and with two errors in a table the second did not
+  say where it was.
+- On a phone the titles of the table with the start and stop of the fans broke in the middle of a
+  word, as **Anlau-f** in German, and in Arabic the **Security** tab was wider than the screen.
+- **A drive keeps its SMART data and its trend when you choose another stable name for it** in
+  **Settings**. An hour later they were deleted, as those of a drive that is no longer monitored.
+- **The bay of a drive that is gone shows the name that you gave it**, so that you know which one to
+  pull. It showed its path, such as `wwn-0x5000c500…`.
+- **A drive that you tick for the fans in Settings is monitored too**, as in the guided setup, unless
+  you take that tick away. One that took the place of a dead drive was easily left without SMART data
+  and its alerts.
+- **The test message no longer goes to another address than the one you see.** It goes to the one that
+  is saved: with a new one typed and not saved yet, the page said **Sent** of the old one. Now it asks
+  you to save first.
+- **When the PWM test of a fan fails, the page says why and what to do.** A fan without a speed wire,
+  one that never stops, a connector without a speed sensor: many cannot be measured, and can be used
+  all the same. The page had the words of hddfancontrol, in English, or only `exit code 1`, and the
+  guided setup nothing.
+- **A screen reader says whether the settings were saved**, or what is wrong with them, and so for the
+  test message, the backup, the bay map and the support request. Only the **Security** tab did. In the
+  guided setup it also says which fan a tick is for, and pressing the name of a fan ticks it, as for
+  the drives. And whoever speaks to the browser can press the button of the language by what is
+  written on it, such as **EN**.
+- **Settings shows the temperatures and the speeds of now.** In a page left open there, the column
+  **Now** of the sensors, the speed of each fan and the hottest drive on the curve stayed those of when
+  the tab was opened, for hours. So did the speeds of the fans in the guided setup.
 - **A page behind a proxy that logs in by itself is loaded again when the web UI starts again**, as
   at an update. It went on with the scripts of the version before, and its **Logs** tab stood still.
 - **The error that the drives or the history cannot be read is said once**, and stays hidden when
@@ -91,8 +127,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   self-signed one, is told from an address that is wrong.
 - **Settings saved just as a summary is made** no longer lose it, with an error in the log.
 - **With `LEAVE_OUT_DEAD_DRIVES=true`, a drive that works is not taken for dead** when
-  hddfancontrol, which could not start for another reason, can again just while the drives are
-  asked one by one. It was not measured for ten minutes then, and you got an alert for it.
+  hddfancontrol, for another reason, can start again, or cannot any more, just while the drives
+  are asked one by one. It was not measured for ten minutes then, and you got an alert for it.
 - **The bay map is safe from a page that could not read it.** When the web UI did not answer for a
   moment just as its page was opened, the map looked empty, and saved from there it was. And the
   data of a SMART reading that did not reach the page are asked for again.
@@ -114,6 +150,84 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **No urgent alert at a boot for what is only late:** a drive, or the chip of the fans, that
   comes after the web UI has two minutes to do so. The log and the page say at once that it is not
   there, as before.
+- **Fans set with the `PWM` variable are the same fans after a reboot.** The web UI drove whatever
+  was at their path. When the kernel had numbered the chips in another order, that could be an
+  output of another chip, such as the fan of the processor or a pump, and the fan that you meant was
+  not controlled. Fans chosen in the page never had this. From the first start of this release on
+  each one is kept with its chip, and so is a sensor of `HWMONS`: look once at the **Fans** tab, and
+  if the fans that it drives are the wrong ones, write the paths of now in the variable.
+- **The page can be translated by the browser**, for a language that it does not have. At every
+  round of the page, every 3 seconds, a quarter of the words of the overview came back in the
+  language of before, for the browser to translate them again. Now only what has changed does.
+- **Dates that cannot be taken for another day.** In English the page had the month first for
+  everybody, so that 1/2/2027 was in January also for a British reader, or for one whose language
+  the page does not have. Now it has the order of the browser. The notifications, the summary and
+  the log had the day first, whoever reads them: now they have `2027-01-02 08:00`.
+- **No false alarm on the health of a drive that has changed name.** With `DRIVES=/dev/sda …` in the
+  environment a name can be another drive's after a boot. The counters of the two drives were one
+  trend then, and one that had a few bad sectors for years could get the warning of a count that
+  keeps growing. Now the trend begins again with another serial number. Better write the
+  `/dev/disk/by-id/…` names, which stay, as the page does.
+- **Fans on a chip of an I2C bus stay under control at every boot.** Some motherboards, such as
+  older ones of Supermicro, have their fan chip there. The kernel counts these buses as their
+  drivers are loaded, and can give one another number at the next boot: the fans were missing then,
+  with an urgent alert, until you chose them again. So was a temperature sensor of the memory
+  modules. Now the chip is found under the new number. Where its controller has several such buses,
+  as that of AMD processors, the number alone could be that of another chip: there the chip is kept
+  with the name of its bus, which does not change, from the first start of this version.
+- **The guided setup ticks only drives that can have a temperature.** The list of the drives had
+  mdadm arrays, LVM and encrypted volumes and optical drives too, and the guided setup ticked them
+  by itself as hard drives, like the memory stick that Unraid starts from. hddfancontrol does not
+  start with one of these: after the last step every fan ran at full speed. Now only drives are
+  listed, here as in **Settings**, and those on USB, the volumes of a RAID controller and those of
+  iSCSI are ticked only by you. If your fans always run at full speed, look for such a drive in
+  **Settings**.
+- **The guided setup can be done again without losing anything.** It began from nothing each time:
+  the start and stop that the PWM test had found became the safe ones, the fan groups were gone, and
+  so were the drives that are only monitored, with their SMART history an hour later. Now it begins
+  with what is in force, and what you do not change stays: temperatures, mode and sleep that are none
+  of its choices are one more, **As it is now**, and a drive or a fan that is not there at the moment
+  is in the list, marked, as in **Settings**.
+- **The PWM test watches the drives also in the guided setup.** It stops when a drive reaches its
+  maximum, but only the drives that were saved were watched, and the guided setup saves at its last
+  step, after the test. Now it watches the ones that you ticked there, and says why a test was
+  stopped. In **PWM test** a warning says when no drive is chosen yet, so that nobody watches, and
+  the README has the drives chosen first.
+- **The fans of older chips are found.** The HP MicroServer N36L, N40L and N54L and many Supermicro
+  motherboards of those years (Winbond W83795), boards with a Fintek F71882FG or its like, a Winbond
+  W83627HF or an SMSC DME1737: their drivers keep the files of the chip in another folder,
+  `/sys/class/hwmon/hwmon1/device/`, and the web UI said that there was no fan. With such a path in
+  `PWM`, as the guide of hddfancontrol has it, no variable was used at all. Now these fans and
+  their temperatures are there like all the others.
+- **The fans on the outputs `pwm5` and `pwm6` of an SMSC DME1737** (or Asus A8000) can be controlled.
+  These outputs are always in manual mode, which the driver lets nobody write: the web UI wrote it all
+  the same, and stopped there with **Permission denied**.
+- **Fans that Linux only shows are no longer offered.** On many MSI motherboards and some of ASRock
+  (Nuvoton NCT6687D and its like) the driver of the kernel, up to Linux 7.4, shows the speed of the
+  fans and cannot set it. The web UI offered them like any other, and whoever chose one read **Permission
+  denied**, even with `privileged: true`. Now the **Fans** tab says why, and they are not in the lists
+  to choose from. The README has what can be done about it. Nor does the page go on asking to choose
+  fans where there is none to choose: the drives are measured and spun down without them.
+- **Wherever fans are chosen, the page says which to leave out**: that of the processor or of a
+  graphics card, and pumps. Only the guided setup said so, and of the processor alone, while the PWM
+  test stops each fan that is ticked, for minutes, and the README said to tick every output with one.
+- **The advice for drives that are not found is right.** It said that `privileged: true` was enough,
+  but the names of the drives are there only with the volume `/dev:/dev:ro`, as in the example. The
+  README now lists what a container made by hand needs, as on Unraid.
+- **An AMD graphics card that sleeps is left asleep.** Linux puts one that nothing uses to sleep, and
+  up to Linux 6.12 whoever reads its fan or its temperature wakes it up. The web UI did so every 30
+  seconds, even if that fan is not among yours: the card used more power, and each wake-up left its
+  lines in the log of the kernel. Now a card that sleeps shows without a speed or a temperature.
+- **A drive that comes back under another letter is spun down again.** One that loses its
+  connection for a moment, for a bad cable or a reset of its controller, can be `sdh` afterwards
+  instead of `sdc`. hd-idle and hddfancontrol look at the names of the drives only when they start:
+  that drive no longer slept until the next start of the web UI, and another one that got the old
+  letter was taken for it. Now both start again within a minute.
+- **An NVMe drive that can have more than one path shows its PCIe link** in the **Drives** tab, as
+  the others do. Linux lists such a drive, as some of those for servers are, apart from its
+  controller, and the tab said only "NVMe".
+- **A SATA drive behind Intel VMD**, which the BIOS of many recent motherboards turns on, is shown on
+  a SATA port of the board in the **Drives** tab, where it was on `vmd`.
 - **Two web UIs at the same address, on two ports, no longer log each other out**, such as two NAS
   reached through SSH tunnels at `localhost`. Browsers do not tell the cookies of two ports apart.
 - **The page says when it is the environment variables that have an invalid value.** It said that the

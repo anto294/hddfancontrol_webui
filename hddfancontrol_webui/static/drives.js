@@ -697,7 +697,8 @@ function renderBays() {
       tile.querySelector(".bay-mark").title = says;
     }
     tile.title = io ? `${id}\n${t("bays.io", { busy: Math.round(io.busy * 100), read: fmtRate(io.read), write: fmtRate(io.write) })}` : id;
-    setText(tile.querySelector(".bay-name"), drive ? driveTitle(logName).name : shortPath(id));
+    // One that is gone keeps the name that it was given: it is the one to pull.
+    setText(tile.querySelector(".bay-name"), drive ? driveTitle(logName).name : driveLabelById(id) || shortPath(id));
     setText(tile.querySelector(".bay-kernel"), drive ? drive.name : "");
     setText(tile.querySelector(".bay-temp"), drive ? now.text || "—" : t("bays.missing"));
     const art = tile.querySelector(".drive-art");
@@ -729,7 +730,7 @@ function renderBayEditor() {
   });
   // A drive of the saved map that is not on the host now keeps its bay, unless it is taken out of it.
   for (const id of bays.slots) {
-    if (id && !choices.some((choice) => choice.ids.includes(id))) choices.push({ id, ids: [id], text: `${driveLabelById(id) || shortPath(id)} · ${t("settings.not_found")}` });
+    if (id && !choices.some((choice) => choice.ids.includes(id))) choices.push({ id, ids: [id], text: `${driveLabelById(id) || shortPath(id)} · ${t("bays.missing")}` });
   }
   const slots = [];
   for (let index = 0; index < rows * cols; index += 1) {

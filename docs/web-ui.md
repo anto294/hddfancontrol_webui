@@ -73,7 +73,10 @@ The footer shows the running version and, when `status.update` names a newer rel
   and the PWM test do the same with their lines, and `setText` with every text that a poll
   writes. An alert put there anew would be read out by a screen reader each time, its button
   would lose the focus of the keyboard, its text could not be copied, and the icon of a fan
-  would begin to turn again.
+  would begin to turn again. Both go by what they wrote last (`pageWrote`) and not by what is
+  there: a browser that translates the page, into a language that it does not have, puts its own
+  words in the place of these, and they came back at every poll. So nothing else may write the
+  text of such a node.
 - **An error has a place of its own.** The banners are those of the status: anything else
   among them is gone at the next poll, right after many actions too. The error of an
   action goes above them, in `#errors` (`alertBanner`), and stays for 20 seconds
@@ -81,6 +84,9 @@ The footer shows the running version and, when `status.update` names a newer rel
   history, the drives) has a key, and stays until it could be read (`clearAlert`) or the
   tab changes. The tab tries again every few seconds, and says the same error once: a new
   banner each time would be read out by a screen reader, and one that was hidden would be back.
+- **What became of an action is read out.** The text beside the button ("Saved and applied", or
+  why not) is in a live region (`role="status"`), for whoever does not see it. A test holds for
+  every such text, by its id (`…-result`).
 - **A late answer draws nothing.** What may change while the page waits for an answer (the
   window of the charts, a schedule that is being typed) is looked at again when it comes
   (`loadHistory`, `previewCron`): that for a year can come after that for a day.
@@ -90,14 +96,19 @@ The footer shows the running version and, when `status.update` names a newer rel
   another hwmon number, a save from another page), `followSettings` reads the settings, the
   names and the hardware again; for the map (`bays_revision`) `followBays` does.
 - **A page left open shows what one opened now would** ([why](decisions.md#page)). The polls draw
-  the overview, the fans and the list of the PWM test. The rest keeps what it was drawn from
-  (`pageBasis`: the settings in force, the names, the drives and chips that the host has), and
-  is drawn again at the first status that finds something else: the cards of the drives
-  (`renderSmartState`; the SMART data comes again, since it says which drives are gone), the
-  Settings form and the editor of the bays. A form is drawn again only when nothing would be
-  lost. That of the settings stays as it is while a field is in use or has been changed
-  (`settingsTouched`), and its save names the revision it was drawn from (`formRevision`), so
-  that the server follows what moved since ([architecture](architecture.md#settings)). The
+  the overview, the fans and the list of the PWM test; in Settings what stands beside the fields
+  (`renderSettingsNow`: how fast each fan turns, how warm each sensor is) and the curve, whose dot
+  is the hottest drive; in the guided setup the speeds of the fans (`updateFanChoices`). The rest
+  keeps what it was drawn from (`pageBasis`: the settings in force, the names, the drives and
+  chips that the host has), and is drawn again at the first status that finds something else: the
+  cards of the drives (`renderSmartState`; the SMART data comes again, since it says which drives
+  are gone), the Settings form and the editor of the bays. A form is drawn again only when nothing
+  would be lost. That of the settings stays as it is while a field is in use or has been changed
+  (`settingsTouched`), a look at another tab included (`openSettings`), and its save names the
+  revision it was drawn from (`formRevision`), so that the server follows what moved since
+  ([architecture](architecture.md#settings)). Beside **Save and apply** the page says that there
+  are changes not saved, and discards them when asked: `renderUnsaved` compares what a save would
+  send with what it would have sent when the form was drawn, at each change and at every status. The
   editor of the bays waits while it is in use, and keeps the choices that were not saved. The
   charts and the Security tab, which the status says nothing about, are read again every minute
   (`POLL_HISTORY_MS`), the latter not while something is typed there, or shown that is shown only
@@ -108,8 +119,9 @@ The footer shows the running version and, when `status.update` names a newer rel
   login. Where a proxy logs in with a header of its own the page would go on: when the status
   names another run (`run`), it loads itself again.
 - **Words stay whole.** The label column of a table (`.list.labels`) is as wide as its
-  longest word, in every language; only names that are not ours (drives, fans, paths,
-  smartctl's attributes: `.code`) may break anywhere.
+  longest word, in every language, and so are the columns beside the fans in the tables of the
+  PWM test (`.fan-values`); only names that are not ours (drives, fans, paths, smartctl's
+  attributes: `.code`) may break anywhere.
 - **The page never slides sideways**, from 320 pixels up, in the engines of Firefox, Chrome
   and Safari. They do not agree: WebKit counts the longest option of a menu (`contain` on
   `select`), and Chrome stretches a tick over its cell. A change of the layout is tried in
@@ -171,6 +183,11 @@ sign. The messages of the server do the same (`DECIMAL_COMMA` in `alerts.py`). A
 follows its noun ("Restarts: {count}"), so that the text is right for one too in every
 language, or the key has a twin for one (`alert.hidden_one`).
 
+So do dates, but English alone does not tell their order: 1/2/2027 is in January for an
+American, in February for nearly everybody else. The page takes that of the browser, and has
+the day first for one in a language that the page does not have (`englishLocale`). The server
+does not know who reads: its log and its messages have `2027-01-02 08:00` (`local_time`).
+
 Arabic turns the page right to left (`dir="rtl"`). So the CSS uses logical properties
 (`margin-inline-start`, `text-align: start`), never left or right, and a number with
 its unit, or a path, goes through `ltr()`, which wraps it in direction isolates so
@@ -214,12 +231,12 @@ the steps of the guided setup. SVG keeps its colours by itself.
 | Tab | What |
 | --- | --- |
 | Overview | The Control card in two groups (fan control: state, mode, the hottest drive that it follows; services: the programs and **Restart**), the card of the host (CPU), drives with bars and trends, the extra sensors after them (`latest.sensors` of the status names them: only the settings tell them from drives, and they count in no figure about the drives), fans with the speed that they have (the one asked for is in the title of the line), the bay map with animated drives (spinning platters, a head and a LED driven by real I/O; moving electrons for SSDs) |
-| Fans | Every PWM output, its speed, RPM and name, with a slider while it can be moved and a bar otherwise (`showSlider`); a note for each fan chip that no driver of this kernel reads (`no_driver` of `GET /api/hardware`); manual control; the hardware support request |
+| Fans | Every PWM output, its speed, RPM and name, with a slider while it can be moved and a bar otherwise (`showSlider`); a note for each fan chip that no driver of this kernel reads (`no_driver` of `GET /api/hardware`) or whose driver only shows its fans (`read_only` of an output: in no list to choose from, `pwmChoices`); manual control; the hardware support request |
 | Drives | A card per drive with what matters every day: what it is, its temperature now, its age, its self-test, the counters above 0, the failure risk on its scale; all the rest in its details; self-tests; a drive that is gone can be archived or deleted, and the archived ones restored |
 | History | Charts of temperatures, PWM and RPM, CSV export; a series has the name of its drive, fan or sensor on the overview (`seriesDriveName`, `pwmLabel`) |
 | Settings | Everything of `settings.json`, folded sections, a cron composer for each schedule, backup; at the top where the settings come from and, when there is a file to delete (`settingsSaved`), **Back to environment variables** |
 | IPMI | Only with a BMC (experimental, [bmc.md](bmc.md)) |
-| PWM test | Start and stop values of the fans, once a test has run |
+| PWM test | Start and stop values of the fans, once a test has run; under the list, as in Settings, why it lacks some or is empty (`renderChoiceNotes`) |
 | Security | Credentials; the two-factor login, turned on with a QR code (`qrCode`, always dark on white) and a code of the app, and its recovery codes, shown once; the access token for programs. The fields of a code (`.with-code`) are there only when the login asks for one |
 | Logs | The last lines of every source |
 
@@ -242,12 +259,35 @@ that are not found too, and the paths under **Other drives** (`chosenDrives`), s
 while a drive is away keeps its group and its own limits. An interface name (`ata`) is many
 drives and has neither; `from_dict` refuses it there too.
 
+A fan that is ticked without values gets `SAFE_START` (200) and `SAFE_STOP` (110), in sight, as
+in the guided setup when the PWM test is skipped (`fillFans`): the server takes no fan without.
+A drive that is ticked for the fans is ticked as monitored too, which can be taken away.
+
+What the server finds wrong stands under its field, or under its table, a line for each
+problem. There `problemPlace` says what it is about, as "Front · Start" for `pwms.0.start`: the
+server names the fans and the sensors by their place in the document that was sent, and a
+drive by its path.
+
 The **guided setup** opens by itself while the settings come from the environment with
 no drive and no fan, until it is closed once (`localStorage` `setupSkipped`). It builds
 a settings document from the answers and saves it through `PUT /api/settings`, like the
 Settings tab. The settings it does not ask about stay, except the ones the server would
 refuse with the answers: the limits of drives not chosen, and a target over the maximum,
-which goes 5 °C under it.
+which goes 5 °C under it. It begins with what is in force (`openWizard`): the drives, the fans
+with their values and groups, the temperatures and the sleep. Where these are none of its choices
+there is one more, "As it is now" (`wizardSame`), which keeps the mode and the times of the single
+drives too; but not for the temperatures as long as no fan is chosen, since they are only the
+defaults then (`wizardInForce`). So it can be done again, and what is not changed in it stays: a
+drive that is only monitored too, and the name of each drive, which its SMART data is kept under
+(`wizardMonitored`). A drive or a fan of the settings that is not on the host now is in its list,
+marked and ticked, as in the Settings tab (`wizardDrives`, `wizardFans`); with none of the others
+there it is another host, and it is not ticked. At a first setup
+the hard drives are ticked, but not those on USB (`wizardTicks`): a memory stick, which is a hard
+drive for the kernel, gives no temperature. Nor does a volume of a RAID controller or an iSCSI
+target, a drive on no bus that the kernel names whose vendor is not `ATA`. No fan is ticked, and wherever fans are chosen (here,
+in the PWM test and in Settings) one text says which to leave out: those of the processor or of a
+graphics card, and pumps (`fans.only_drives`). Left for another tab, it goes on where it was, with
+what was chosen, until it is closed or saved (`wizard.open`).
 
 Names (`labels.json`), the bay map (`bays.json`) and the BMC configuration (`bmc.json`)
 are saved on their own endpoints and never restart fan control. A name is saved as soon as

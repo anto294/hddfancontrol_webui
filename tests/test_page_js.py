@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 from dataclasses import asdict
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +50,28 @@ def run_node(program: str) -> Any:
     return json.loads(result.stdout)
 
 
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_english_dates_have_the_order_of_the_browser() -> None:
+    """Whoever reads the page in English in Europe, by choice or because it has not their language, took 1/2 for the first of February."""
+    browsers = ("en-US", "en-GB", "en-AU", "en", "nl-NL", "pl", "es-US", "en-US@posix", "", "enm")
+    program = function_source("i18n.js", "englishLocale") + f"""
+let navigator;
+process.stdout.write(JSON.stringify({json.dumps(browsers)}.map((language) => {{
+  navigator = {{ language }};
+  return new Date(2027, 0, 2).toLocaleDateString(englishLocale());
+}})));
+"""
+    month, day = "1/2/2027", "02/01/2027"
+    assert run_node(program) == [month, day, day, month, day, day, month, month, month, day]
+
+
+def written_source() -> str:
+    """What putNodes and setText of app.js remember, for a program that takes them alone."""
+    found = re.search(r"^const pageWrote = .*$", (STATIC / "app.js").read_text(encoding="utf-8"), re.MULTILINE)
+    assert found is not None
+    return found.group(0) + "\n"
+
+
 # As much of a browser as the lists of the page need: nodes that hold others, with texts and attributes, and simple selectors.
 DOM = r"""
 class PageNode {
@@ -71,6 +94,11 @@ class PageNode {
   contains(node) { return node === this || this.children.some((child) => child.contains(node)); }
   get said() { return [this.tagName, this.className, this.attributes, this.dataset, this.childNodes.map((node) => node.said ?? node)]; }
   isEqualNode(node) { return JSON.stringify(this.said) === JSON.stringify(node.said); }
+  cloneNode() {
+    const copy = Object.assign(new PageNode(this.tagName), { className: this.className, dataset: { ...this.dataset }, attributes: { ...this.attributes } });
+    copy.childNodes = this.childNodes.map((node) => (node instanceof PageNode ? node.cloneNode() : node));
+    return copy;
+  }
   static key(name) { return name.slice(5).replace(/-./g, (part) => part[1].toUpperCase()); }
   setAttribute(name, value) {
     if (name.startsWith("data-")) this.dataset[PageNode.key(name)] = value;
@@ -233,6 +261,32 @@ def test_every_field_has_a_name() -> None:
             if made and '"aria-label"' not in line:
                 unnamed.append(f"{path.name}:{number}: {line.strip()[:80]}")
     assert unnamed == []
+
+
+def test_what_became_of_an_action_is_read_out() -> None:
+    """The text beside a button, "Saved and applied" or why not, is in a live region: a screen reader says it by itself."""
+
+    class Results(HTMLParser):
+        """The places of these texts, with the roles of what they are in."""
+
+        open: list[str | None] = []
+        found: dict[str, list[str]] = {}
+
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            if tag in ("input", "meta", "link", "img", "br"):
+                return  # no end tag
+            given = dict(attrs)
+            self.open.append(given.get("role"))
+            if (given.get("id") or "").endswith(("-result", "-error")) or given.get("id") == "unsaved":
+                self.found[str(given["id"])] = [role for role in self.open if role]
+
+        def handle_endtag(self, tag: str) -> None:
+            self.open.pop()
+
+    for page in ("index.html", "login.html"):
+        Results().feed((STATIC / page).read_text(encoding="utf-8"))
+    assert {"save-result", "unsaved", "backup-result", "notify-result", "bay-result", "login-error"} <= Results.found.keys()
+    assert {name for name, roles in Results.found.items() if not {"status", "alert"} & set(roles)} == set()
 
 
 def test_every_text_can_be_read_on_its_background() -> None:
@@ -489,10 +543,11 @@ process.stdout.write(JSON.stringify([moved, nodes["https-link"].href, nodes["htt
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_what_does_not_change_is_not_drawn_again() -> None:
     """putNodes leaves alone the nodes that are there: a screen reader reads them once, and they keep the focus."""
-    program = function_source("app.js", "putNodes") + """
+    program = written_source() + function_source("app.js", "putNodes") + """
 class Node {
   constructor(text) { this.text = text; this.box = null; }
   isEqualNode(other) { return other.text === this.text; }
+  cloneNode() { return new Node(this.text); }
   remove() { this.box.childNodes.splice(this.box.childNodes.indexOf(this), 1); moves.push(`- ${this.text}`); }
 }
 const box = {
@@ -521,6 +576,14 @@ process.stdout.write(JSON.stringify(out));
         ["bb", 1, "- d + b"],
         ["", 0, "- b - b"],
     ]
+
+
+def test_only_set_text_writes_what_the_polls_write() -> None:
+    """It goes by what it wrote last: a text written past it would stay there for good."""
+    scripts = "".join(path.read_text(encoding="utf-8") for path in STATIC.glob("*.js"))
+    own = set(re.findall(r'setText\((?:\$|\w+\.querySelector)\(("[^"]+")\)', scripts))
+    assert {'"latest-time"', '"version"', '".pct"', '".stat-value"', '".bay-temp"'} <= own
+    assert [place for place in own if f"({place}).textContent = " in scripts] == []
 
 
 def test_the_overview_leaves_its_lines_where_they_are() -> None:
@@ -679,6 +742,46 @@ process.stdout.write(JSON.stringify([chosenDrives().map((d) => [d.key, d.id, d.n
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_the_place_of_a_problem_in_words() -> None:
+    """Each field as the server names it; a drive by its path, whose name can have dots; and whatever cannot be told, as it is."""
+    columns = re.search(r"^const PROBLEM_COLUMNS = .*;$", (STATIC / "settings.js").read_text(encoding="utf-8"), re.MULTILINE)
+    assert columns is not None
+    fan, sensor = (f"/sys/class/hwmon/hwmon2/{name}" for name in ("pwm1", "temp1_input"))
+    drive = "/dev/disk/by-id/nvme-eui.0025.38"
+    fields = [
+        "pwms.0.start",
+        "pwms.1.stop",
+        "pwms.0.drives.2",
+        "hwmons.0.temp_min",
+        "drives.0",
+        "drives.1",
+        "monitor_drives.0",
+    ]
+    fields += [
+        f"drive_limits.{drive}.max",
+        f"drive_limits.{drive}",
+        f"spin_down_drives.{drive}",
+        "pwms.7.start",
+        "odd",
+        "odd.0",
+    ]
+    program = columns.group(0) + function_source("settings.js", "problemPlace") + f"""
+globalThis.t = (key) => key;
+globalThis.ltr = (text) => text;
+globalThis.pwmLabel = (path) => (path === "{fan}" ? "Front" : path);
+globalThis.sensorTitle = ({{ path }}, name) => (path === "{sensor}" ? "nct6798 · SYSTIN" : name);
+globalThis.driveLabelById = (id) => (id === "{drive}" ? "System" : "");
+const doc = {{ pwms: [{{ path: "{fan}" }}, {{ path: "pwm9" }}], hwmons: [{{ path: "{sensor}" }}], drives: ["ata!", "{drive}"], monitor_drives: ["{drive}"] }};
+process.stdout.write(JSON.stringify({json.dumps(fields)}.map((field) => problemPlace(field, doc)).concat(problemPlace("pwms.0.start"))));
+"""
+    assert run_node(program) == [
+        *("Front · settings.start", "pwm9 · settings.stop", "Front", "nct6798 · SYSTIN · settings.temp_min", "ata!"),
+        *("System", "System", "System · settings.limit_max", "System", "System", "pwms.7.start", "odd", "odd.0"),
+        "pwms.0.start",
+    ]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_a_drive_that_is_gone_can_be_taken_out() -> None:
     """The alert of a drive that is gone says to take it out in Settings: it has a row there, like a fan that is not found."""
     names = ("driveRows", "chosenDrives", "otherDrives", "optionalNumber", "collectSettings")
@@ -692,7 +795,7 @@ const rows = driveRows(settings);
 const empty = { querySelectorAll: () => [] };
 const save = (use, monitor) => {
   const line = (drive) => {
-    const cells = { drive_id: { value: drive.ids[0] }, drive_use: { checked: use || !drive.gone }, drive_monitor: { checked: monitor || !drive.gone }, drive_spin: { value: drive.gone ? "900" : "" } };
+    const cells = { drive_id: { value: drive.ids[0], options: drive.ids.map((value) => ({ value })) }, drive_use: { checked: use || !drive.gone }, drive_monitor: { checked: monitor || !drive.gone }, drive_spin: { value: drive.gone ? "900" : "" } };
     return { dataset: { drive: drive.name }, querySelector: (query) => cells[query.slice(6, -1)] };
   };
   const nodes = { "drive-list": { querySelectorAll: () => rows.map(line) }, "other-drives": { value: "ata" }, "settings-form": new Proxy({}, { get: () => ({ value: "" }) }) };
@@ -740,14 +843,21 @@ process.stdout.write(JSON.stringify([shown, selects[0].children.map((option) => 
 """
     assert run_node(program) == [
         ["/dev/disk/by-id/wwn-1", "/dev/disk/by-id/wwn-2", ""],
-        ["—", "X1 · sda", "wwn-2 · settings.not_found"],
+        ["—", "X1 · sda", "wwn-2 · bays.missing"],
     ]
+
+
+def wizard_document() -> str:
+    """The functions of the guided setup that put its answers in the settings."""
+    names = ("wizardDriveId", "fanInForce", "wizardDrives", "wizardName", "wizardValues", "wizardMonitored", "wizardOwn")
+    sources = [function_source("wizard.js", name) for name in (*names, "wizardDocument")]
+    return "".join([function_source("settings.js", "driveRows"), *sources])
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_wizard_document_is_one_the_server_takes() -> None:
     """The guided setup drops the limits of drives not chosen and a target over its maximum; the rest of the settings stays."""
-    program = function_source("wizard.js", "wizardDriveId") + function_source("wizard.js", "wizardDocument") + """
+    program = wizard_document() + """
 const ids = (n) => [`/dev/disk/by-id/wwn-${n}`, `/dev/disk/by-id/ata-${n}`];
 globalThis.PRESETS = { cool: { min: 30, max: 45 } };
 globalThis.SPIN_DOWN = { never: 0 };
@@ -757,7 +867,7 @@ globalThis.BMC_PWM = "ipmi:fans";
 globalThis.wizard = { preset: "cool", spinDown: "never", drives: new Set([ids(1)[0]]), pwms: new Set(["/sys/class/hwmon/hwmon1/pwm1"]), measured: {} };
 globalThis.state = {
   hardware: { drives: [{ name: "sda", ids: ids(1) }, { name: "sdb", ids: ids(2) }] },
-  settings: { interval_s: 30, target_temp: 46, drive_limits: { [ids(1)[1]]: { max: 44 }, [ids(2)[0]]: { max: 44 }, "/dev/disk/by-id/wwn-9": { max: 44 } } },
+  settings: { interval_s: 30, target_temp: 46, drives: [ids(1)[0]], monitor_drives: ["/dev/sda", ids(2)[1], "/dev/disk/by-id/wwn-9"], drive_limits: { [ids(1)[1]]: { max: 44 }, [ids(2)[0]]: { max: 44 }, "/dev/disk/by-id/wwn-9": { max: 44 } } },
 };
 process.stdout.write(JSON.stringify(wizardDocument()));
 """
@@ -765,6 +875,8 @@ process.stdout.write(JSON.stringify(wizardDocument()));
     assert document["drive_limits"] == {"/dev/disk/by-id/wwn-1": {"max": 44}} and document["target_temp"] == 40
     settings = from_dict(document)
     assert settings.interval_s == 30 and settings.drives == ("/dev/disk/by-id/wwn-1",)
+    # The ones that are only monitored stay, also one that is away; /dev/sda, which the kernel can give to another, does not.
+    assert settings.monitor_drives == ("/dev/disk/by-id/ata-2", "/dev/disk/by-id/wwn-9", "/dev/disk/by-id/wwn-1")
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
@@ -780,7 +892,7 @@ process.stdout.write(JSON.stringify(wizardDocument()));
 )
 def test_the_wizard_picks_a_command_that_a_sas_drive_knows(chosen: str, command: str, expected: str) -> None:
     """With ata, the usual one, a SAS drive never goes to sleep. What was chosen in Settings stays."""
-    program = function_source("wizard.js", "wizardDriveId") + function_source("wizard.js", "wizardDocument") + f"""
+    program = wizard_document() + f"""
 globalThis.PRESETS = {{ cool: {{ min: 30, max: 45 }} }};
 globalThis.SPIN_DOWN = {{ short: 1200 }};
 globalThis.wizard = {{ preset: "cool", spinDown: "short", drives: new Set({json.dumps(chosen.split())}.map((name) => `/dev/disk/by-id/${{name}}`)), pwms: new Set(), measured: {{}} }};
@@ -849,23 +961,29 @@ process.stdout.write(JSON.stringify(out));
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_the_fans_tab_names_a_chip_without_driver() -> None:
-    """One note for each fan chip that no driver reads, drawn again only when the chips change."""
-    program = language_source("en") + function_source("fans.js", "renderNoDriver") + """
+    """One note for each fan chip that no driver reads, or whose driver only reads it; drawn again only when the chips change."""
+    program = language_source("en") + function_source("fans.js", "renderFanNotes")
+    program += function_source("app.js", "allPwms") + function_source("app.js", "readOnlyNotes") + """
 let drawn = 0;
 const box = { children: [], replaceChildren(...notes) { drawn += 1; this.children = notes; } };
 const $ = () => box;
 const el = (tag, attrs) => ({ textContent: attrs.text });
 const out = [];
-for (const no_driver of [undefined, [], ["ITE IT8686E"], ["ITE IT8686E"], ["ITE IT8686E", "ITE (ID 0x8695)"], []]) {
-  globalThis.state = { hardware: { no_driver } };
-  renderNoDriver();
+const fan = (number, read_only) => ({ path: `/sys/class/hwmon/hwmon4/pwm${number}`, read_only });
+const msi = { hwmon: "hwmon4", name: "nct6687", pwms: [fan(1, true), fan(2, true)], temps: [] };
+const other = { hwmon: "hwmon2", name: "it8688", pwms: [fan(1, false)], temps: [] };
+const hosts = [[undefined], [[]], [["ITE IT8686E"]], [["ITE IT8686E"]], [["ITE IT8686E", "ITE (ID 0x8695)"]], [[]], [[], [other]], [[], [other, msi]]];
+for (const [no_driver, hwmons = []] of hosts) {
+  globalThis.state = { hardware: { no_driver, hwmons } };
+  renderFanNotes();
   out.push([drawn, box.children.map((note) => note.textContent)]);
 }
 process.stdout.write(JSON.stringify(out));
 """
     shown = run_node(program)
-    assert [drawn for drawn, _ in shown] == [0, 0, 1, 1, 2, 3]
-    assert [len(notes) for _, notes in shown] == [0, 0, 1, 1, 2, 0]
+    assert [drawn for drawn, _ in shown] == [0, 0, 1, 1, 2, 3, 3, 4]
+    assert [len(notes) for _, notes in shown] == [0, 0, 1, 1, 2, 0, 0, 1]
+    assert "for nct6687 shows the fans but cannot set their speed" in shown[7][1][0]
     assert "a fan chip, ITE IT8686E, that this kernel has no driver for" in shown[2][1][0]
     assert "ITE (ID 0x8695)" in shown[4][1][1]
 
@@ -1018,7 +1136,7 @@ def test_the_page_follows_the_settings_of_the_server() -> None:
     """
     names = [("app.js", "loadLabels"), ("app.js", "pageBasis")]
     names += [("settings.js", name) for name in ("takeSettings", "loadSettings", "followSettings")]
-    program = "".join(function_source(script, name) for script, name in names) + """
+    program = written_source() + "".join(function_source(script, name) for script, name in names) + """
 const calls = [];
 let fail = false;
 let touched = false;
@@ -1166,7 +1284,7 @@ globalThis.api = async (method, path, body) => {
 def test_the_page_sees_a_smart_reading_shorter_than_its_polls() -> None:
     """The SMART data is asked for again when the server has read a drive, whatever the status said meanwhile."""
     names = (("app.js", "pageBasis"), ("drives.js", "smartBasis"), ("drives.js", "renderSmartState"))
-    program = "".join(function_source(script, name) for script, name in names) + """
+    program = written_source() + "".join(function_source(script, name) for script, name in names) + """
 const button = {}; let loads = 0;
 globalThis.$ = () => button;
 globalThis.loadSmart = () => { loads += 1; state.smartBasis = smartBasis(); };
@@ -1836,25 +1954,27 @@ process.stdout.write(JSON.stringify(out));
 
 @pytest.mark.skipif(NODE is None, reason="needs node")
 def test_a_slider_is_there_only_while_it_can_be_moved() -> None:
-    """In manual control, and not while the web UI has the fans at full speed for safety; otherwise a bar shows the speed."""
-    names = (("app.js", "setText"), ("fans.js", "renderFansState"), ("fans.js", "showSlider"))
-    program = "".join(function_source(script, name) for script, name in names) + """
+    """In manual control, but not at full speed for safety, nor for an output only shown; otherwise a bar shows the speed."""
+    names = (("app.js", "setText"), ("app.js", "allPwms"), ("app.js", "pwmChoices"))
+    names += (("fans.js", "renderFansState"), ("fans.js", "showSlider"))
+    program = written_source() + "".join(function_source(script, name) for script, name in names) + """
 const range = { disabled: false, hidden: false };
 const bar = { toggleAttribute: (name, on) => { bar[name] = on; } };
-const line = { querySelector: (selector) => (selector === ".bar" ? bar : range) };
+const line = { dataset: { path: "pwm1" }, querySelector: (selector) => (selector === ".bar" ? bar : range) };
 const nodes = {};
 globalThis.$ = (id) => (nodes[id] ||= {});
 globalThis.t = (key) => key;
 globalThis.document = { querySelectorAll: () => [line] };
 globalThis.state = { hardware: { drives: [] } };
-const out = [[false, false], [true, false], [true, true]].map(([manual, safety]) => {
+const out = [[false, false], [true, false], [true, true], [true, false, true]].map(([manual, safety, read_only = false]) => {
+  state.hardware.hwmons = [{ name: "nct6687", pwms: [{ path: "pwm1", read_only }] }];
   state.status = { manual, mode: manual ? "manual" : "running", read_only: false, fans: { safety, safety_reason: "" }, pwm_test: { running: false } };
   renderFansState();
   return [range.disabled, range.hidden, bar.hidden];
 });
 process.stdout.write(JSON.stringify(out));
 """
-    assert run_node(program) == [[True, True, False], [False, False, True], [True, True, False]]
+    assert run_node(program) == [[True, True, False], [False, False, True], [True, True, False], [True, True, False]]
 
 
 @pytest.mark.skipif(NODE is None, reason="needs node")
@@ -1872,12 +1992,14 @@ process.stdout.write(JSON.stringify(out));
 @pytest.mark.skipif(NODE is None, reason="needs node")
 def test_the_results_of_a_pwm_test_show_once_there_are_some() -> None:
     """Before the first test there is no empty table, with a button that does nothing."""
-    program = function_source("app.js", "setText") + function_source("fans.js", "renderPwmTest") + """
+    names = (("app.js", "setText"), ("fans.js", "testFailures"), ("fans.js", "renderPwmTest"))
+    program = written_source() + "".join(function_source(script, name) for script, name in names) + """
 const nodes = {};
 globalThis.$ = (id) => (nodes[id] ||= {});
 globalThis.putNodes = () => {};
 globalThis.t = globalThis.pwmLabel = (text) => text;
 globalThis.headRow = globalThis.row = () => ({});
+globalThis.pwmChoices = () => [{ path: "pwm1" }];
 const none = { running: false, paths: [], results: {}, current: null, stopped_by: "" };
 const out = [none, { ...none, running: true, paths: ["pwm1"] }, { ...none, paths: ["pwm1"], results: { pwm1: { status: "done", start: 90, stop: 70 } } }].map((test) => {
   globalThis.state = { status: { read_only: false, pwm_test: test } };

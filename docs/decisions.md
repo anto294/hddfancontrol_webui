@@ -131,16 +131,12 @@ which the drives answer. On a host with two NVMe drives they changed places at 4
 of 128 (its kernel log): found by its whole path, the sensor was missing at those boots
 (an alert, and full speed when it has a range), and choosing it again then made it
 missing at all the others. The PCI address before the controller stays. No other chip, but
-one on USB (below), is matched by less than its whole path: the number of an I2C adapter
-(`i2c-1`) is the kernel's too, but was not seen to change (the same host kept `i2c-1` at all
-128 boots), and those chips can drive fans, where taking one chip for another is worse than
-reporting it missing. Such a chip, when its number changes, is reported missing until it is
-chosen again. (2026-12-18)
+one on USB or on an I2C bus (below), is matched by less than its whole path. (2026-12-18)
 
 **A fan controller on USB is known by its port, not by the number of its HID device.**
 `stable_chip` leaves the number out wherever the path of a chip comes in: from `/sys`, from the
-settings, from `pwm-state.json`, from a backup. Why: it was taken to last as that of an I2C
-adapter does, without a look at a USB device. In the kernel log of 136 boots of one host, a
+settings, from `pwm-state.json`, from a backup. Why: it was taken to last, without a look at a
+USB device. In the kernel log of 136 boots of one host, a
 device that never changed port had four different numbers, and at 30 boots not its usual one;
 another got a new one in the middle of 55, when its hub was reset. A Corsair Commander Pro, an
 NZXT or an Aquacomputer controller whose number changes was gone for the web UI: its fans stayed
@@ -150,6 +146,52 @@ one device: each interface of a USB device has one. Tried with the kernel's own 
 (`corsair-cpro`) on a pretended Commander Pro made with `uhid`: plugged in again, 0.19.1 leaves
 its fans alone, and this version goes on. One of the chips of the simulated host has such a
 number: with the number kept, every one of its eight half days breaks a rule. (2027-01-01)
+
+**A chip on an I2C bus is found under another number of the bus, when its device has only one.**
+When the chip recorded is not there, `Hardware.locate` takes the one at the same address on the
+bus of the same device (`…/0000:00:1f.4/i2c-1/1-002e`), whatever number that bus has now. Why:
+some motherboards, such as older ones of Supermicro, have their fan chip there, and so are the
+temperature sensors of the memory modules. The number was taken to last, because one host kept it
+at 128 boots. But adapter numbers, the kernel's documentation says, ["can even change from one
+boot to the next"](https://docs.kernel.org/i2c/dev-interface.html): a graphics card has buses
+too, and its driver may be loaded first or last. At such a boot the fans were missing, with an
+urgent alert, until somebody chose them again. Only when that device has a single bus, as the
+SMBus controllers of Intel: that of AMD has several (the next entry), where the same address may
+be another chip's, and taking one chip for another is worse than reporting it missing. Rejected:
+to leave the number out of what is kept, as for USB, since two such chips would be one. Tried on
+Linux 7.3 with a chip made by the kernel (`i2c-stub` and amc6821) whose bus got another number:
+0.19.1 reports its fan missing, this version goes on. The first chip of the simulated host has
+such a number: without this, every one of its half days breaks a rule. (2027-01-01)
+
+**A chip on one of several I2C buses of a device is kept with the name of its bus.** The SMBus
+controller of AMD processors has a bus for each of its ports. A chip there is kept as
+`…/0000:00:14.0/i2c-SMBus_PIIX4_adapter_port_0_at_0b00/002e` (`Hardware.chip_of`): the name that
+the driver gives the bus is in the place of its number, with a `_` for what no release allows in
+a path. Why: the number can change there as anywhere, the address does not tell which chip it is,
+and the name does, since it says which port the bus is; `i2c-piix4` has written it in the same way
+since Linux 4.5. Settings that have the number get the name at the first start, when the chip is
+found under that number (`Hardware.kept_as`). Two buses with one name, or one without, keep their
+numbers, and so does the only bus of a device: an older release finds those chips as before,
+while one with a name has to be chosen again there. Rejected: to take the chip at that address
+when there is only one, since the one that was meant may be the one that is gone; and a field for
+the bus beside that of the chip, which every comparison of two chips would have to carry along.
+In a third of the lives of the simulated host two chips have one address on two buses of a
+controller: known by the number, or by the address alone, they break a rule in every one of these
+lives. Tried on the `/sys` of a host with such a controller, only reading, and on Linux 7.3 with
+two chips made by the kernel at one address, on two buses that got other numbers. (2027-01-01)
+
+**The fans that the environment names are kept with their chips, in a file of their own.**
+(`environment-places.json`.) Why: a variable has only a path, and after the next boot its hwmon
+number may be another chip's. A fan chosen in the page was found again on its chip, one of `PWM`
+was not: whatever was at `/sys/class/hwmon/hwmon3/pwm1` at that boot was driven, without a word,
+were it the fan of the processor or a pump, and nobody drove the one that was meant. Not in
+`settings.json`, which would win over the variables from then on: whoever changes one would see
+nothing happen. Each path for itself, and not the variable as a whole: one more fan in it, or
+other numbers after a path, moves none of the others. Rejected: a warning alone, since the
+variables are those of the image that many come from, and so are their paths. The simulated host
+has its fans in the environment in one life of five, with a rule about them (`named`). It found
+at once that **Back to environment variables**, when it failed halfway, left in force the fans of
+the page as if they were those of the environment: the file is deleted last now. (2027-01-01)
 
 **The chip of a sensor, and of a fan, is recorded only from a file that is there.** One
 with no chip recorded whose file is missing stays without one, and is found at its path
@@ -507,6 +549,22 @@ end, at the fifth probe that failed: with an interval of ten minutes the fans we
 most of an hour by the last temperature of a drive that was gone, while the alert said from
 the first minute that they were at full speed. (2026-12-26)
 
+**hddfancontrol and hd-idle start again for a drive that came back under another letter.** Why:
+both look at `/dev/disk/by-id/…` only when they start, and keep the `/dev/sdX` that they find. A
+drive that loses its connection for a moment (a cable, a reset of its controller) and is back
+before the next look was found neither gone nor elsewhere. hddfancontrol ends without it at the
+fifth probe, and starts again. hd-idle went on with the old letter: the drive never slept again
+until the next start of the web UI, and both took a disk that had got the old letter for it. Seen
+on Linux 7.3 with a drive of `scsi_debug` that came back as `sdc`: with an idle time of 20 s no
+spin-down was tried any more in 200 s, and now it is. That the name leads elsewhere is not
+enough: udev gives a name that two disks have, cheap ones with one serial number, to the one that
+it has looked at last (`udev-node.c`), which may be at every measure, and the programs would start
+again each time. So the disk of the start must be gone from its letter, or another one be there
+(`diskseq`, since Linux 5.15). Rejected: the option `-s 1` of hd-idle, which looks again only for
+the names that led nowhere ([its pull request 141](https://github.com/adelolmo/hd-idle/pull/141)).
+The drives of the simulated host can come back so: without this, hd-idle loses one in several of
+its half days. (2027-01-01)
+
 **`LEAVE_OUT_DEAD_DRIVES` lets the fans go on without a dead drive.** Off by default, and read
 from the environment alone. Why: until a new drive arrives, which takes days, a NAS at home is as
 loud as it can be, and whoever is away cannot take the dead one out of the settings. Why not the
@@ -529,6 +587,9 @@ And one with which the program ended counts as dead only if it ends again once t
 answered. Each one was asked twice, and when hddfancontrol, broken for another reason, began to
 work again between the second time of one drive and that of the next, the first was left out for
 ten minutes, though nothing was wrong with it. Found by the simulation of the alerts. (2026-12-31)
+So was one that was asked when the program had just stopped working for another reason: now one of
+those that answered is asked again together with the last ones, and when it does not answer any
+more either, none is left out. (2027-01-01)
 
 **A program that not even SIGKILL ends is left behind.** One that waits in the kernel for a drive
 that does not answer dies only when its I/O returns: after the kernel gives up, which takes
@@ -569,6 +630,60 @@ fans that follow the drives. Meanwhile they do not: a fan can stand still by han
 as the page is open, and a PWM test stops each one, for `PWM_TEST_MAX_S` (10 minutes) at
 most. With an interval as long as that the watch of the test had not looked once before it
 was over. It costs a start of hddfancontrol that was due anyway. (2026-12-26)
+
+**The PWM test of a first setup watches the drives that are ticked in it.** The test stops when a
+drive reaches its maximum, but the drives were those of the settings, and the guided setup saves
+its own at its last step, after the test: in the first setup, when nearly everybody runs the test,
+nobody watched, and only the log said it. Now the page names the drives with the start of the test
+(`start_pwm_test(paths, drives)`), and hddfancontrol measures them meanwhile, with the limits in
+force. Rejected: to save the drives half way through the guided setup, which promises that nothing
+changes before its last step. A drive that hddfancontrol cannot measure stops the test after
+`PWM_TEST_STALE_MIN_S`, with the reason: better there than with every fan at full speed after
+the last step. By hand, the README has the drives chosen first. (2027-01-01)
+
+**An output that its driver only shows is told, and never offered.** `nct6683`, the driver of
+the kernel for the Nuvoton chips of many MSI motherboards and some of ASRock, makes its `pwmN`
+files with mode 0444 and no `pwmN_enable`, up to Linux 7.4 (7.5 can set them on many of those
+boards); so does `amdgpu` for a card whose fan it cannot set. They stood in every list like any
+other, and whoever chose one got "Permission denied" from the kernel, in a container with all its
+privileges. `hwmons()` marks them (`PwmOutput.read_only`): the Fans tab shows them without a
+slider and says why, one note per chip, and the guided setup, the PWM test and Settings leave
+them out with the same note, but for one that is in the settings already, which must be there to
+be taken out. Where no fan can be chosen, the banner that asks for one goes once the drives are
+chosen: they are measured and spun down without fans too. Found by the modes of the files, not by
+the name of the driver: an `nct6687` of a newer kernel, or of the driver from outside it, can be
+written and is offered. Both files count: `dme1737` and `f71805f` let `pwmN` be written only once
+`pwmN_enable` says manual mode, so while the motherboard drives the fan `pwmN` alone would say
+that it cannot be set. And not by `os.access`, which says yes to root: it goes by the
+capabilities, while sysfs goes by the mode (tried on Linux 7.3, in a privileged container too).
+Read in the source: we have no such motherboard. (2027-01-01)
+
+**The files of a chip are looked for where its driver leaves them.** Most are in
+`/sys/class/hwmon/hwmonN`. But some 30 drivers still register in the old way of the kernel
+(`hwmon_device_register`, which warns in its log that it is deprecated): their `hwmonN` has only
+the link `device`, and all the rest, the name of the chip first, is in the folder that it leads
+to. Of fan chips, these are w83795 (the HP MicroServer N36L, N40L and N54L, Supermicro boards),
+f71882fg, f71805f, w83627hf, w83792d, dme1737 and a few more: for the web UI they were chips
+without a name and without a fan, and it said that a module might be missing. The guide of
+hddfancontrol has such a path as its example (`/sys/class/hwmon/hwmon1/device/pwm2`), and with one
+in `PWM` every variable was refused. `Hardware._folder` tells the two by the file `name`, as
+libsensors does, and the path is the one that hddfancontrol knows, with `device/` in it. The chip
+is the same by either path, so when a newer kernel registers its driver in the new way the fan is
+found at its new path, like after a change of number. Rejected: the path of the device itself
+(`/sys/devices/…/pwm1`), since only names of this shape may be written (`is_pwm_path`). Found with
+the kernel's own dme1737 on a chip made by `i2c-stub` (Linux 7.3), and tried there with the image:
+the fan was driven, tested and given back. The first chip of the simulated host is of such a driver.
+(2027-01-01)
+
+**What is wrong with a fan that the PWM test cannot measure is read from its own sensor.** With a
+single speed sensor hddfancontrol says what it is; with more, as on nearly every motherboard, it
+looks for the one that stops and starts with the output, and ends with "Unable to resolve fan RPM
+sysfs path" for a fan that never stops, for one without a speed wire and for a connector with
+nothing on it. The page then had nothing but `exit code 1`. That error comes with the output just
+at 0 or at full speed, and the sensor of the same number turns at both, or at neither: else it
+would be the one. So its speed at that moment tells. Where a board has its sensors in another order
+it may be another fan's, and the advice is then that of a fan without a speed wire, which does no
+harm. Tried with hddfancontrol 2.1.2 on the same chip. (2027-01-01)
 
 **Read only when `/sys` is read only.** Nothing starts, and a red banner says so. Why:
 an unprivileged container cannot write the fans; pretending it controls them would be
@@ -625,6 +740,28 @@ advised, would have kept the errors. Tried on Linux 7.3 with `scsi_debug`: a dri
 hd-idle stopped gives an I/O error, and one with `allow_restart` is read. A drive that
 refuses the standby, as `scsi_debug` does, goes on spinning, and hd-idle says so in the
 log. The standby itself was not tried, nor any real SAS drive. (2026-12-26)
+
+**Only drives are listed, and the guided setup does not tick those on USB.** `Hardware.drives`
+goes by the name of the kernel (`sda`, `nvme0n1`). Why: udev gives a name in `/dev/disk/by-id` to
+arrays (`md0`), to LVM and encrypted volumes (`dm-0`) and to optical drives (`sr0`) too. All of
+them were listed, and the guided setup ticked each one that the kernel calls rotational: the
+volumes of Proxmox VE on a hard drive, an array of OpenMediaVault, a DVD drive, and the memory
+stick that Unraid starts from, since a stick on USB is rotational for the kernel. None of them has a
+temperature. hddfancontrol ends at the first drive without one, so whoever went through the
+guided setup without a second look had every fan at full speed. A stick cannot be told from a
+hard drive in an enclosure, which may give its temperature: both are listed, and the user ticks
+what is right. So it is for the volumes of a RAID controller, those of another host (iSCSI) and the
+drives of a virtual machine, which are hard drives for the kernel too. They are on no bus that it
+names, and their vendor is not `ATA`, which it gives to every SATA drive, also to one that such a
+controller only passes on. A SAS drive that it passes on looks like a volume: it is ticked by hand.
+Rejected: to ask each drive for its temperature in that step, as `answers.py`
+does: with many drives it takes a minute, and a drive that sleeps does not say whether it has
+one; to go by what `smartctl` says, which is another program than the one that measures. A drive
+under multipath has only names that lead to its `dm-` device, which hddfancontrol never could
+read: it is no longer listed either. The name of the LVM volume on a whole drive
+(`lvm-pv-uuid-…`) comes last among those of the drive, since it goes with the volume. Tried with
+the real programs on Linux 7.3, with a volume on a drive of `scsi_debug` and a memory stick made
+of the kernel's USB gadget. (2027-01-01)
 
 **`auto` is a command type of its own, and `ata` stays the usual one.** Why `auto`: a SAS
 drive knows no ATA command, so with `ata` it never slept, and the guided setup did not say
@@ -918,6 +1055,20 @@ so a drive could never spin down. The drive temperatures come from hddfancontrol
 checks first whether a drive sleeps. The inputs stay in the list, so a setting that
 names one is still shown. (2026-11-21)
 
+**The values of a card that the kernel has put to sleep are not read either.** Before the
+fans and the temperatures of a hwmon device on PCI, `hwmons()` reads `power/runtime_status` of
+the card, and lists them without a value while that says `suspended` or `suspending`
+(`_asleep`). Why: an AMD graphics card that nothing uses is put to sleep after a few seconds,
+and up to Linux 6.12 (the kernel of TrueNAS 25 and Debian 13) a read of its `pwm1`,
+`fan1_input` or `temp1_input` wakes it up (`pm_runtime_get_sync` in `amdgpu_pm.c`; from 6.13
+on it answers `EPERM` instead). The monitor reads the fans of every chip every
+`RECORD_PERIOD` (30 s), so such a card was woken thousands of times a day: more power, and as
+many wake-ups in the log of the kernel. Only cards on PCI count. The fan chips of a motherboard
+and the fan controllers on USB know no such sleep (they say `unsupported`), and for other drivers
+the word means something else: to `gpio-fan`, the fan of many small boards, `suspended` is a fan at
+speed 0, which would have shown no value just when it stands still. Read in the source, and tried
+on fake files: we have no such card. (2027-01-01)
+
 **The temperature limits a drive reports (SCT) are a hint, never applied.** Why: some
 drives (Seagate Exos) report 40 °C, far under their datasheet; applying it would run the
 fans flat out. (0.7.0, 2026-11-17)
@@ -977,6 +1128,14 @@ and `forget_smart` while the store reports an error (`Monitor(settings_ok=...)`)
 keeps the by-id names only. Why: the environment that stands in for a broken file may
 monitor other drives and keep fewer days; a mistake in a file can be fixed, but the
 SMART trend of a drive deleted in the meantime cannot come back. (2026-11-22)
+
+**SMART data follows a drive to another name of its own.** It is kept under the name that the
+settings have, and a drive has several: with another one chosen in the **Settings** tab the data
+of the old name was that of a drive that nobody monitors, and went at the next hour, with months
+of trend that cannot be read again. So the data is looked for under every by-id name of the drive
+before anything is deleted (`Monitor._take_over`). Rejected: to keep it under one name for good,
+`wwn-` first, as the temperatures are. The settings, the alerts and the archive all go by the
+name of the settings, and what is stored now would have to be moved all the same. (2027-01-01)
 
 **A change of the monitored drives is refused while `settings.json` is broken.**
 `Supervisor.set_monitor_drives` raises `SettingsBroken` and the API answers 409
@@ -1369,6 +1528,26 @@ open (WebSocket, server-sent events), one more thing for the gateway to guard an
 let through, when the status is asked for every 3 seconds anyway. Tried in Firefox: after each of
 22 changes made elsewhere, a page left open on each tab was compared with one opened at that
 moment. (2027-01-01)
+
+**What is typed in Settings stays until it is saved or discarded.** The form was drawn anew each
+time its tab was opened: whoever typed a maximum, looked in the **Drives** tab for the one that the
+drive recommends and came back found the old one, without a word. Kept, and without a sign, it could
+pass a week later for what is in force. So the page says beside **Save and apply** that there are
+changes not saved, and **Discard** takes them away. It goes by what a save would send, not by the
+fields: an open schedule has some that are not saved, and a value put back as it was is no change.
+Rejected: a question of the browser when the page is closed, which would stop the one that loads
+itself again after an update too. (2027-01-01)
+
+**The guided setup begins with what is in force.** It was made for the first setup, and began from
+the defaults each time; but it says that it can be opened again at any time, and who wants to change
+one fan does so. Its last step then put the defaults in the place of all the rest: the values found
+by the PWM test, the fan groups, the drives that are only monitored, whose SMART data nobody claimed
+any more, the mode. Now each step has what is in force selected, also when that is none of its
+choices ("As it is now"), and the test of the page compares the settings before and after: with
+nothing changed they are the same. That goes for a drive or a fan that is away at that moment too,
+which is in the list and ticked, as in Settings: left out without a word, it would drive nothing,
+or be driven by nobody, once it is back. Rejected: to offer it at a first setup only, since nothing
+else in the page explains the choices as it does. (2027-01-01)
 
 **A page loads itself again when the web UI has started again.** A session ends with its run, and
 the page goes to the login; behind a proxy that logs in, with the access token for a panel that only
