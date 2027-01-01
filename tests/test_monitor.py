@@ -1727,30 +1727,40 @@ def test_a_drive_that_is_gone_keeps_its_smart_data_under_another_name(tmp_path: 
     monitor.history.close()
 
 
-async def test_the_data_of_another_drive_is_not_taken_over(
-    tmp_path: Path, fake_sys: Path, fake_dev: Path, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize(
+    ("before", "now", "taken"), [("S", "S", True), ("S", "", True), ("", "S", True), ("", "", True), ("OLD", "NEW", False)]
+)
+def test_two_drives_in_the_same_enclosure(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, before: str, now: str, taken: bool
 ) -> None:
-    """Two drives in the same enclosure one after the other have its name: the serial number tells them apart. A full disk waits."""
+    """One after the other they have its names: where the serial number of both is known, it tells them apart."""
     monitor = make_monitor(tmp_path, fake_sys, fake_dev, Settings(monitor_drives=(WWN,)))
-    for device, serial in ((DRIVE, "OLD"), (WWN, "NEW")):
-        monitor._save_smart(device, {"status": "ok", "serial": serial}, int(time.time()), {"pending_sectors": 3.0})
+    for device, serial, ago in ((DRIVE, before, 86400), (WWN, now, 0)):
+        monitor._save_smart(device, {"serial": serial or None}, int(time.time()) - ago, {"pending_sectors": 3.0})
     monitor._take_over([WWN])
-    assert monitor.history.smart()[WWN]["serial"] == "NEW" and DRIVE in monitor.history.smart()
+    assert len(monitor.history.smart_history(WWN)["pending_sectors"]) == (2 if taken else 1)
+    monitor.history.close()
+
+
+async def test_smart_data_is_not_deleted_before_it_has_its_new_name(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """With a full disk it waits under the old one."""
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, Settings(monitor_drives=(WWN,)))
+    monitor._save_smart(DRIVE, {"status": "ok"}, int(time.time()), {"pending_sectors": 3.0})
 
     def full(old: str, new: str) -> None:
         raise sqlite3.OperationalError("database or disk is full")
 
-    monitor.history.forget_smart({DRIVE})
-    rename, monitor.history.rename_smart = monitor.history.rename_smart, full  # type: ignore[method-assign]
-    await monitor.read_new_drives()
-    assert "under its other names" in caplog.text
-    monitor.history.forget_smart({DRIVE})
-    with pytest.raises(sqlite3.OperationalError):
-        monitor.tidy()
-    assert DRIVE in monitor.history.smart()  # not deleted before it could be given to the other name
-    monitor.history.rename_smart = rename  # type: ignore[method-assign]
+    with monkeypatch.context() as patch:
+        patch.setattr(monitor.history, "rename_smart", full)
+        await monitor.read_new_drives()
+        assert "under its other names" in caplog.text
+        with pytest.raises(sqlite3.OperationalError):
+            monitor.tidy()
+    assert DRIVE in monitor.history.smart()
     monitor.tidy()
-    assert monitor.history.smart()[WWN]["serial"] == "OLD" and DRIVE not in monitor.history.smart()
+    assert DRIVE not in monitor.history.smart() and monitor.history.smart_history(WWN)
     monitor.history.close()
 
 

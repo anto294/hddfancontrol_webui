@@ -754,7 +754,10 @@ def test_smart_history(tmp_path: Path) -> None:
     history.save_smart("/dev/c", {"status": "warning"}, ts=day)
     history.remember_ids("/dev/c", ["/dev/c", "/dev/d"])
     history.record_smart("/dev/d", {"pending_sectors": 10}, ts=day + 86400 + 5)
+    history.set_meta("selftest_short_/dev/c", "1")
+    history.set_meta("selftest_short_/dev/d", "2")
     history.rename_smart("/dev/c", "/dev/d")
+    assert [history.get_meta(f"selftest_short_/dev/{name}") for name in "cd"] == [None, "2"]
     assert history.smart_history("/dev/d") == {"pending_sectors": [[day, 7.0], [day + 86400 + 5, 10.0]]}
     assert history.smart()["/dev/d"] == {"time": day, "status": "warning"} and "/dev/c" not in history.smart()
     assert history.drive_ids("/dev/d") == ["/dev/c", "/dev/d"] and history.drive_ids("/dev/c") == []
