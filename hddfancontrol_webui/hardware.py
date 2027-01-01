@@ -46,7 +46,8 @@ _HWMON = re.compile(r"^hwmon\d+$")
 _DIGITS = re.compile(r"(\d+)")
 _ATA_PORT = re.compile(r"^ata\d+$")
 _BRIDGE_PORT = re.compile(r"^(usb|fw)\d")
-_PCI_ADDRESS = re.compile(r"^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-9a-f]$")
+# A device on PCI: its domain has five digits behind the VMD of Intel, 10000:e0:17.0.
+_PCI_ADDRESS = re.compile(r"^[0-9a-f]{4,}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-9a-f]$")
 # The end of the chip path of an NVMe drive's sensor: the number of the controller (Hardware.locate).
 _NVME_CONTROLLER = re.compile(r"/nvme/nvme[0-9]+\Z")
 _NVME = re.compile(r"nvme[0-9]+\Z")

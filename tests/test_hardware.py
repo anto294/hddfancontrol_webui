@@ -339,6 +339,7 @@ def test_drive_connection(tmp_path: Path) -> None:
         "sdc": ("0000:00:14.0", "xhci_hcd", "usb2/2-1/2-1:1.0/host6/target6:0:0/6:0:0:0/block/sdc"),
         "sdd": ("0000:01:00.0", "mpt3sas", "host0/port-0:1/end_device-0:1/target0:0:1/0:0:1:0/block/sdd"),
         "sde": ("0000:03:00.0", "megaraid_sas", "host7/target7:2:0/7:2:0:0/block/sde"),
+        "sdf": ("0000:00:0e.0/pci10000:e0/10000:e0:17.0", "ahci", "ata9/host8/target8:0:0/8:0:0:0/block/sdf"),
         "nvme0n1": ("0000:02:00.0", "nvme", "nvme/nvme0/nvme0n1"),
     }
     for name, (address, driver, rest) in places.items():
@@ -380,6 +381,7 @@ def test_drive_connection(tmp_path: Path) -> None:
         "sdc": ("usb", "xhci_hcd", ""),
         "sdd": ("sas", "mpt3sas", ""),
         "sde": ("", "megaraid_sas", ""),
+        "sdf": ("sata", "ahci", ""),
         "nvme0n1": ("nvme", "nvme", "8.0 GT/s PCIe x4"),
         "nvme10n1": ("nvme", "nvme", "9.0 GT/s PCIe x4"),
         "nvme11n1": ("nvme", "", ""),

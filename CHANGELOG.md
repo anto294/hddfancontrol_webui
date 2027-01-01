@@ -206,6 +206,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **An NVMe drive that can have more than one path shows its PCIe link** in the **Drives** tab, as
   the others do. Linux lists such a drive, as some of those for servers are, apart from its
   controller, and the tab said only "NVMe".
+- **A SATA drive behind Intel VMD**, which the BIOS of many recent motherboards turns on, is shown on
+  a SATA port of the board in the **Drives** tab, where it was on `vmd`.
 - **Two web UIs at the same address, on two ports, no longer log each other out**, such as two NAS
   reached through SSH tunnels at `localhost`. Browsers do not tell the cookies of two ports apart.
 - **The page says when it is the environment variables that have an invalid value.** It said that the
