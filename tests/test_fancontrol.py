@@ -130,8 +130,8 @@ def test_an_output_whose_mode_is_read_only(fake_sys: Path, mode: str, monkeypatc
     monkeypatch.setattr(Path, "write_text", write_text)
     writer = PwmWriter(fake_sys)
     if mode == "1":
-        assert writer.write(PWM1, 90) is False and writer.write(PWM1, 91) is False
-        assert read(fake_sys, "pwm1") == "91"
+        taken_back = [writer.write(PWM1, value) for value in (90, 91)]
+        assert taken_back == [False, False] and read(fake_sys, "pwm1") == "91"
         writer.restore()
         assert read(fake_sys, "pwm1") == "255"  # as any that was found in manual mode
     else:

@@ -1507,7 +1507,7 @@ async def test_pwm_test_watch_counts_the_sensors_that_are_measured(
     tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker
 ) -> None:
     """With an extra sensor missing, the last measure of a sample is a drive for the watch of the PWM test too."""
-    sample: dict[str, Any] = {"time": datetime.now(UTC).isoformat(), "temps": {"sdb": 30.0, "sda": 50.0}}
+    sample: dict[str, Any] = {"time": datetime.now(UTC).isoformat(), "temps": {"sdb": 30.0, "sda": 65.0}}
     ghost = "/sys/class/hwmon/hwmon9/temp1_input"
     doc = {**CONFIG, "drives": ["/dev/sda"], "drive_temp_max": 50, "target_temp": 40}
     store = SettingsStore(tmp_path / "config", {})
@@ -1525,23 +1525,31 @@ async def test_pwm_test_watch_counts_the_sensors_that_are_measured(
     await supervisor.start()
     assert supervisor.missing_hwmons == [ghost]
     await supervisor.start_pwm_test([PWM1])
-    # Counted on the settings, sda at its maximum would be taken for the sensor, and the test would go on.
+    # Counted on the settings, sda at its ceiling would be taken for the sensor, and the test would go on.
     await wait_for(lambda: not supervisor.test.running, 4)
     assert supervisor.test.stopped_by == "hot"
     await supervisor.stop()
 
 
-async def test_pwm_test_stops_when_a_drive_gets_hot(tmp_path: Path, fake_sys: Path, make_script: ScriptMaker) -> None:
-    """A drive at its maximum during the test cancels it; the outputs go back and the control starts again."""
-    sample: dict[str, Any] = {"time": datetime.now(UTC).isoformat(), "temps": {"sda": 40.0}}
+@pytest.mark.parametrize(("name", "warm", "hot"), [("sda", 64.0, 65.0), ("nvme0n1", 79.0, 80.0)])
+async def test_pwm_test_stops_only_at_the_ceiling_of_a_drive(
+    tmp_path: Path, fake_sys: Path, make_script: ScriptMaker, name: str, warm: float, hot: float
+) -> None:
+    """Over the maximum of the settings it goes on: with warm drives, for want of a fan control, no fan could be measured.
+
+    At the ceiling the outputs go back and the control starts again.
+    """
+    sample: dict[str, Any] = {"time": datetime.now(UTC).isoformat(), "temps": {name: warm}}
     supervisor = watched_supervisor(tmp_path, fake_sys, make_script, lambda: sample)
+    own = {"/dev/sda": {"max": 45}}
+    supervisor.settings = replace(supervisor.settings, interval_s=1, drive_limits=own)  # 50 for the others
     await supervisor.start()
     await supervisor.start_pwm_test([PWM1])
     assert supervisor.hddfancontrol.active  # still measuring, for the watch
-    await asyncio.sleep(1.2)
-    assert supervisor.test.running
-    sample = {"time": datetime.now(UTC).isoformat(), "temps": {"sda": 50.0}}
-    await wait_for(lambda: not supervisor.test.running, 4)
+    await asyncio.sleep(2.5)
+    assert supervisor.test.running and supervisor.settings.drive_limits == own
+    sample = {"time": datetime.now(UTC).isoformat(), "temps": {name: hot}}
+    await wait_for(lambda: not supervisor.test.running)
     assert supervisor.test.stopped_by == "hot" and supervisor.test.results[PWM1]["status"] == "cancelled"
     assert any("PWM test stops" in line["text"] for line in supervisor.logs.since(0))
     await wait_for(lambda: supervisor.fans.active)
@@ -1560,7 +1568,7 @@ async def test_pwm_test_of_a_first_setup_is_watched(tmp_path: Path, fake_sys: Pa
     assert supervisor.hddfancontrol.active and args[args.index("--drives") + 1] == "/dev/sda"
     await asyncio.sleep(1.2)
     assert supervisor.test.running and supervisor.settings.drives == ()
-    sample = {"time": datetime.now(UTC).isoformat(), "temps": {"sda": 50.0}}
+    sample = {"time": datetime.now(UTC).isoformat(), "temps": {"sda": 65.0}}
     await wait_for(lambda: not supervisor.test.running, 4)
     assert supervisor.test.stopped_by == "hot"
     assert not supervisor.hddfancontrol.active and supervisor.settings.drives == ()
@@ -1592,7 +1600,7 @@ async def test_the_drives_are_measured_often_while_the_fans_do_not_follow_them(
     monkeypatch.setattr(supervisor_module, "WATCH_INTERVAL_S", 1)
     await supervisor.start_pwm_test([PWM1])
     assert measured_every() == "1s"
-    sample = {"time": datetime.now(UTC).isoformat(), "temps": {"sda": 50.0}}
+    sample = {"time": datetime.now(UTC).isoformat(), "temps": {"sda": 65.0}}
     await wait_for(lambda: not supervisor.test.running, 4)
     assert supervisor.test.stopped_by == "hot"
     await supervisor.stop()

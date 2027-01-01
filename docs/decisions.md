@@ -631,13 +631,24 @@ as the page is open, and a PWM test stops each one, for `PWM_TEST_MAX_S` (10 min
 most. With an interval as long as that the watch of the test had not looked once before it
 was over. It costs a start of hddfancontrol that was due anyway. (2026-12-26)
 
-**The PWM test of a first setup watches the drives that are ticked in it.** The test stops when a
-drive reaches its maximum, but the drives were those of the settings, and the guided setup saves
-its own at its last step, after the test: in the first setup, when nearly everybody runs the test,
-nobody watched, and only the log said it. Now the page names the drives with the start of the test
-(`start_pwm_test(paths, drives)`), and hddfancontrol measures them meanwhile, with the limits in
-force. Rejected: to save the drives half way through the guided setup, which promises that nothing
-changes before its last step. A drive that hddfancontrol cannot measure stops the test after
+**Only the ceiling stops a PWM test, never the maximum of the settings.** (`_watch_test`:
+`DRIVE_CEILING`, 65 °C, and `NVME_CEILING`, 80 °C.) Why: the maximum is the temperature for full
+speed, 50 °C unless somebody changes it, and the test stopped at once with a drive over it. So
+whoever has warm drives, which is why they look for a control of the fans, could not find the
+values that it needs. In the guided setup the temperatures are even chosen after the test. A
+test takes a few minutes per fan and never more than `PWM_TEST_MAX_S`, the motherboard drives
+the other fans meanwhile, and a drive of hundreds of grams gains a few degrees in that time.
+Rejected: to look at no temperature at all, since a drive at its ceiling needs its fans at once,
+whoever asks for the test; and to wait for the drives to cool down, which they may never do
+without the fans. (2027-01-01)
+
+**The PWM test of a first setup watches the drives that are ticked in it.** The test stops when
+a drive gets too hot, but the drives were those of the settings, and the guided setup saves its
+own at its last step, after the test: in the first setup, when nearly everybody runs the test,
+nobody watched, and only the log said it. Now the page names the drives with the start of the
+test (`start_pwm_test(paths, drives)`), and hddfancontrol measures them meanwhile. Rejected: to
+save the drives half way through the guided setup, which promises that nothing changes before
+its last step. A drive that hddfancontrol cannot measure stops the test after
 `PWM_TEST_STALE_MIN_S`, with the reason: better there than with every fan at full speed after
 the last step. By hand, the README has the drives chosen first. (2027-01-01)
 
