@@ -605,11 +605,30 @@ async def test_scan_without_programs(tmp_path: Path) -> None:
 
 async def test_scan_finds_nothing(fake_sys: Path, make_script: ScriptMaker) -> None:
     """No chip driver is not an error."""
-    detect = make_script("sensors-detect", "print('Sorry, no sensors were detected.'); sys.exit(1)")
+    detect = make_script("sensors-detect", "print('Sorry, no sensors were detected.')")
     lines: list[str] = []
     report = await scan_sensor_modules(lines.append, detect, make_script("modprobe", ""), fake_sys)
-    assert report.failed == []
-    assert any("found no chip driver" in line for line in lines)
+    assert report.failed == [] and report.detect_error == "" and report.describe_chips() == "no chip found"
+    assert lines[-1] == "sensors-detect found no chip driver to load"
+
+
+@pytest.mark.parametrize(
+    ("does", "error"),
+    [
+        (
+            "print('Some Super I/O chips.\\nNo i2c device files found.'); sys.exit(-1)",
+            "exit code 255: No i2c device files found.",
+        ),
+        ("sys.exit(2)", "exit code 2: no output"),
+    ],
+)
+async def test_a_sensors_detect_that_gives_up(fake_sys: Path, make_script: ScriptMaker, does: str, error: str) -> None:
+    """It looked at no chip: "no chip found" would send whoever reads a support request the wrong way."""
+    lines: list[str] = []
+    detect = make_script("sensors-detect", does)
+    report = await scan_sensor_modules(lines.append, detect, make_script("modprobe", ""), fake_sys)
+    assert report.state == "done" and report.detect_error == error and report.describe_chips() == f"failed: {error}"
+    assert lines[-1] == f"ERROR: sensors-detect failed (HFC-117): {error}"
 
 
 async def test_run_kills_a_program_that_hangs(make_script: ScriptMaker) -> None:

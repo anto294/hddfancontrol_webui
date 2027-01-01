@@ -436,8 +436,12 @@ async def _detect(report: SensorReport, log: Log, sensors_detect: str, modprobe:
         report.detect_error = str(err)
         return
     modules = chip_modules(output)
-    if not modules:
-        log(f"sensors-detect (exit code {code}) found no chip driver to load")
+    if code != 0:
+        # It gave up before it looked at the chips: it is not root, or finds no /sys or no I2C device. Its last words say it.
+        report.detect_error = f"exit code {code}: {output.splitlines()[-1] if output else 'no output'}"
+        log(f"ERROR: sensors-detect failed (HFC-117): {report.detect_error}")
+    elif not modules:
+        log("sensors-detect found no chip driver to load")
     for module in modules:
         report.modules.append(await _ensure(module, log, modprobe, sys_root))
     report.chips = detected_chips(output)

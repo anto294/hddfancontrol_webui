@@ -120,8 +120,9 @@ resource busy”, that ACPI keeps the chip: see [Troubleshooting](../README.md#t
 
 No fan output was found at all.
 
-**What to do:** The module of the fan chip is not loaded ([HFC-112](#hfc-112)), the kernel does
-not know the chip ([HFC-114](#hfc-114)), or the fans belong to a BMC: see
+**What to do:** The module of the fan chip is not loaded ([HFC-112](#hfc-112)), nobody looked for it
+([HFC-116](#hfc-116), or [HFC-117](#hfc-117) in the log), the kernel does not know the chip
+([HFC-114](#hfc-114)), or the fans belong to a BMC: see
 [Troubleshooting](../README.md#troubleshooting), or press **Prepare a support request**.
 
 ### HFC-114
@@ -149,8 +150,8 @@ The sensor scan is off: `LOAD_SENSOR_MODULES=false`.
 
 ### HFC-117
 
-The sensor scan failed: `sensors-detect` could not run, or did not end in 5 minutes. The fans that
-are there are controlled.
+The sensor scan failed: `sensors-detect` could not run, gave up, or did not end in 5 minutes. The
+line of the log says why. The fans that are there are controlled.
 
 **What to do:** Press **Scan again**, or load the module of the fan chip on the host
 ([HFC-112](#hfc-112)).

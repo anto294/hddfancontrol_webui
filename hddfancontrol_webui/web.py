@@ -714,7 +714,10 @@ async def _codes_now(app: web.Application) -> list[str]:
         "banner.safety_stale": fans["safety"] and fans["safety_reason"] == SAFETY_STALE,
     }
     keys += [key for key, there in shown.items() if there]
-    return sorted({code for key in keys if (code := code_of(key))})
+    codes = {code for key in keys if (code := code_of(key))}
+    if sensors.detect_error:
+        codes.add("HFC-117")  # no text of the page has it, only the log
+    return sorted(codes)
 
 
 # ---------------------------

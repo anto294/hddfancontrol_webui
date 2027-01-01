@@ -240,9 +240,10 @@ cancelled at the stop; `checks` in the status is empty until they end.
    `/dev/i2c-0` is missing (`i2c-dev` cannot be loaded) and nothing tells of udev, so the
    image has the folder `/run/udev`. A failure never keeps the fans from being controlled.
    A scan always ends as `done`, at start and when the page asks for one again
-   (`POST /api/sensors/scan`): a program that hangs is killed at `RUN_TIMEOUT` (300 s) and
-   reported, and an unexpected error lands in `detect_error`, so a later scan is never
-   refused as `busy`. The page's scan answers 202 at once and runs in the background (longer
+   (`POST /api/sensors/scan`), so a later one is never refused as `busy`: a program that
+   hangs is killed at `RUN_TIMEOUT` (300 s), and `detect_error` says why sensors-detect
+   failed (it cannot run, hangs, or ends with an error, as when it gives up), or has an
+   unexpected error. The page's scan answers 202 at once and runs in the background (longer
    than the gateway's `CORE_TIMEOUT_S`); the page follows `sensors.state` in the status and
    reads the hardware again when it is `done`. The same output names the chips of the board
    (`detected_chips`): the Super I/O chips with their address and the driver

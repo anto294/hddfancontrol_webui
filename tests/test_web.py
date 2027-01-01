@@ -1173,6 +1173,9 @@ async def test_support_begins_with_the_codes_of_now(make_client: ClientMaker, fa
 
     state["sensors"] = SensorReport(state="done")
     assert await codes() == "none"
+    state["sensors"] = SensorReport(state="done", detect_error="exit code 255: Sysfs not mounted?")
+    assert await codes() == "HFC-117"
+    state["sensors"] = SensorReport(state="done")
     supervisor.fans.safety = True
     for reason, code in {"hot": "HFC-206", "stale": "HFC-207"}.items():
         supervisor.fans.safety_reason = reason
