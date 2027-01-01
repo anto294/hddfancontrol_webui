@@ -6,7 +6,9 @@ temperatures come from the log that hddfancontrol writes (see templog.py).
 That is why the temperature of a drivetemp chip is never read
 (_NO_READ_CHIPS): the kernel sends the drive a SMART command for each read
 of its temp*_input, whether the drive sleeps or not, and that may keep it
-from spinning down (Documentation/hwmon/drivetemp.rst).
+from spinning down (Documentation/hwmon/drivetemp.rst). Nor are the values
+of a device that the kernel has put to sleep (_ASLEEP), such as a graphics
+card that nothing uses: a read can wake it up.
 
 The paths returned are always the real ones (/dev/..., /sys/...), the ones
 hddfancontrol needs, even when the tests read a fake tree somewhere else.
@@ -55,6 +57,8 @@ _I2C_BUS = re.compile(r"i2c-[0-9]+\Z")
 _HID_DEVICE = re.compile(r"(/[0-9A-F]{4}:[0-9A-F]{4}:[0-9A-F]{4})\.[0-9A-F]{4,}\Z")
 # hwmon drivers whose temperature inputs reach the drive itself: listed, never read.
 _NO_READ_CHIPS = frozenset({"drivetemp"})
+# What power/runtime_status says of a device that the kernel has put to sleep, or is putting to sleep.
+_ASLEEP = frozenset({"suspended", "suspending"})
 # The hwmon drivers of processors, and the input of each that stands for the
 # whole package (the first input when none of them is there).
 _CPU_CHIPS = {
@@ -133,9 +137,9 @@ class PwmOutput:
     """A PWM file of a hwmon device, with the speed of the fan of the same number."""
 
     path: str
-    value: int | None
-    enable: int | None
-    rpm: int | None
+    value: int | None = None
+    enable: int | None = None
+    rpm: int | None = None
 
 
 # ---------------------------
@@ -428,7 +432,8 @@ class Hardware:
         """Read one hwmon device: directory is its folder in the tree read, hwmon its name (hwmonN); temps as hwmons()."""
         real = f"/sys/class/hwmon/{hwmon}"
         device = HwmonDevice(hwmon=hwmon, name=_read(f"{directory}/name") or "")
-        read_temps = device.name not in _NO_READ_CHIPS
+        asleep = _read(f"{directory}/device/power/runtime_status") in _ASLEEP
+        read_temps = not asleep and device.name not in _NO_READ_CHIPS
         try:
             files = sorted(os.listdir(directory), key=_natural_key)
         except OSError:
@@ -436,14 +441,12 @@ class Hardware:
         for name in files:
             if match := _PWM.match(name):
                 number = match.group(1)
-                device.pwms.append(
-                    PwmOutput(
-                        path=f"{real}/{name}",
-                        value=_read_int(f"{directory}/{name}"),
-                        enable=_read_int(f"{directory}/pwm{number}_enable"),
-                        rpm=_read_int(f"{directory}/fan{number}_input"),
-                    )
-                )
+                output = PwmOutput(path=f"{real}/{name}")
+                if not asleep:
+                    output.value = _read_int(f"{directory}/{name}")
+                    output.enable = _read_int(f"{directory}/pwm{number}_enable")
+                    output.rpm = _read_int(f"{directory}/fan{number}_input")
+                device.pwms.append(output)
             elif temps and (match := _TEMP.match(name)):
                 number = match.group(1)
                 millidegrees = _read_int(f"{directory}/{name}") if read_temps else None

@@ -135,6 +135,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **The advice for drives that are not found is right.** It said that `privileged: true` was enough,
   but the names of the drives are there only with the volume `/dev:/dev:ro`, as in the example. The
   README now lists what a container made by hand needs, as on Unraid.
+- **An AMD graphics card that sleeps is left asleep.** Linux puts one that nothing uses to sleep, and
+  up to Linux 6.12 whoever reads its fan or its temperature wakes it up. The web UI did so every 30
+  seconds, even if that fan is not among yours: the card used more power, and each wake-up left its
+  lines in the log of the kernel. Now a device that sleeps shows without a speed or a temperature.
 - **Two web UIs at the same address, on two ports, no longer log each other out**, such as two NAS
   reached through SSH tunnels at `localhost`. Browsers do not tell the cookies of two ports apart.
 - **The page says when it is the environment variables that have an invalid value.** It said that the

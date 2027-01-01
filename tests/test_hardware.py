@@ -545,6 +545,43 @@ def test_drivetemp_is_listed_never_read(fake_sys: Path, fake_dev: Path, monkeypa
     assert any(path == f"{fake_sys}/class/hwmon/hwmon2/temp1_input" for path in opened)
 
 
+@pytest.mark.parametrize("status", ["suspended", "suspending", "active", "unsupported"])
+def test_a_graphics_card_that_sleeps_is_not_read(
+    fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch, status: str
+) -> None:
+    """Its fan and its sensor are listed without a value, and no value of it is opened: up to Linux 6.12 that wakes an AMD card."""
+    card = fake_sys / "devices/pci0000:00/0000:00:01.1/0000:03:00.0"
+    (card / "power").mkdir(parents=True)
+    (card / "power/runtime_status").write_text(status + "\n")
+    chip = fake_sys / "class/hwmon/hwmon4"
+    chip.mkdir()
+    (chip / "device").symlink_to(card)
+    values = {"pwm1": "51", "pwm1_enable": "2", "fan1_input": "900", "temp1_input": "41000"}
+    for name, value in {"name": "amdgpu", "temp1_label": "edge", **values}.items():
+        (chip / name).write_text(value + "\n")
+    opened: list[str] = []
+    real_open = hardware_module.os.open
+
+    def watched(path: Any, flags: int, *args: Any) -> int:
+        opened.append(str(path))
+        return real_open(path, flags, *args)
+
+    monkeypatch.setattr(hardware_module.os, "open", watched)
+    hardware = Hardware(fake_dev, fake_sys)
+    for read in (hardware.hwmons, hardware.snapshot, hardware.pwm_paths, hardware.cpu):
+        read()
+    device = next(d for d in hardware.hwmons() if d.hwmon == "hwmon4")
+    asleep = status.startswith("suspend")
+    fan, sensor = "/sys/class/hwmon/hwmon4/pwm1", "/sys/class/hwmon/hwmon4/temp1_input"
+    assert device == HwmonDevice(
+        hwmon="hwmon4",
+        name="amdgpu",
+        pwms=[PwmOutput(path=fan) if asleep else PwmOutput(path=fan, value=51, enable=2, rpm=900)],
+        temps=[TempInput(path=sensor, label="edge", celsius=None if asleep else 41.0)],
+    )
+    assert {name for name in values if str(chip / name) in opened} == (set() if asleep else set(values))
+
+
 def test_hwmons_without_temperatures(fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """temps=False gives the same chips and fans, no temperature, and opens no temperature file."""
     hardware = Hardware(fake_dev, fake_sys)

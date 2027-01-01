@@ -126,8 +126,8 @@ function renderFans() {
     for (const pwm of device.pwms) {
       const line = group.querySelector(`[data-path="${CSS.escape(pwm.path)}"]`) || fanLine(pwm);
       const range = line.querySelector("input[type=range]");
-      if (!state.dragging.has(pwm.path) && document.activeElement !== range && pwm.value !== null) {
-        range.value = pwm.value;
+      if (!state.dragging.has(pwm.path) && document.activeElement !== range) {
+        if (pwm.value !== null) range.value = pwm.value;
         setText(line.querySelector(".pct"), fmtPct(pwm.value));
       }
       range.disabled = !manual || (state.status && state.status.fans.safety);
