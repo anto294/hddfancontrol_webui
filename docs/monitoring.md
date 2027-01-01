@@ -232,10 +232,11 @@ drive after its idle time and so interrupt it. The monitor knows the drives unde
 drive was taken out of the settings and put back (`_recall_selftests`). They count until a
 reading says otherwise. It reads each of them again every `SELFTEST_POLL` (5 min) until the
 test is over (`follow_selftests`); that last reading has the result (`_selftest`, from the log
-of an ATA, NVMe or SAS drive), so the page shows it at once. A reading that fails says nothing, for up to `LONG_TEST_GUARD`. A test that still runs
-after `SELFTEST_MAX` (3 days) does not count any more: some old drives say forever that one
-is running. `Supervisor.keep_awake` takes the list and starts hd-idle again without those
-drives, and nothing else.
+of an ATA, NVMe or SAS drive), so the page shows it at once. A reading that fails says
+nothing, for up to `LONG_TEST_GUARD`. A test that still runs after `SELFTEST_MAX` (3 days)
+does not count any more: some old drives say forever that one is running.
+`Supervisor.keep_awake` takes the list and starts hd-idle again without those drives, and
+nothing else.
 
 **Drives that are gone.** A monitored drive no longer in `/dev` shows on its card as gone
 (`GET /api/smart` marks it `missing`, by the same rule as the `drive_missing` alert:
