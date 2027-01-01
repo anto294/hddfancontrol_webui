@@ -1475,6 +1475,12 @@ async def test_the_login_page_of_a_first_start(aiohttp_client: Any, tmp_path: Pa
         await windows("down", "one", on=True)
         assert await send(windows, "one") == TEXTS["error.network"]
         await windows("down", "one", on=False)
+        # A reverse proxy answers for a web UI that starts again.
+        await windows(
+            "run", "one", code="window.ours = fetch; fetch = async () => new Response('<h1>502</h1>', { status: 502 });"
+        )
+        assert await send(windows, "one") == TEXTS["error.network"]
+        await windows("run", "one", code="fetch = window.ours;")
         assert await send(windows, "one", code=str(gateway.app[SETUP].code)) == "" and await windows("left", "one") == "/"
         # From now on it is a login, with the name that the form proposed.
         await windows("open", "other", file="login.html")

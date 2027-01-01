@@ -347,7 +347,7 @@ class Page {
       Event: class { constructor(type) { this.type = type; } },
       AbortSignal: { timeout: () => undefined },
       URL: { createObjectURL: (blob) => ((page.saved = blob), "blob:"), revokeObjectURL: () => {} },
-      URLSearchParams, Blob, Intl,
+      URLSearchParams, Blob, Intl, Response,
     };
     window.window = window;
     this.context = vm.createContext(window);

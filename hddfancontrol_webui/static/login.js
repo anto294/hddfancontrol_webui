@@ -16,7 +16,8 @@ async function send(method, url, body) {
   if (response.ok) return data;
   // How far the clock of the NAS is from the one of this device: the codes of the app depend on it.
   const off = Math.round(Math.abs(Date.parse(response.headers.get("Date")) - Date.now()) / 1000);
-  return { ...data, error: data.error || "unknown", off };
+  // Without a word of ours it is the answer of something in between, as of a reverse proxy while the web UI starts again.
+  return { ...data, error: data.error || "network", off };
 }
 
 // Whether the setup is needed, and what the login asks for.

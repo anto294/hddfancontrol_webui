@@ -64,6 +64,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   Aquacomputer). Linux gives such a device a number of its own, another one at some boots and each
   time it is plugged in or reset, and the web UI then took it for gone: its fans stayed at their
   last speed until you chose them again in **Settings**. Now it is known by its USB port.
+- The login page says that the web UI cannot be reached when a reverse proxy answers in its place, as
+  while it starts again. It said `error.unknown`.
 - **Settings can be saved again while a drive does not answer.** hddfancontrol may hang in the kernel
   with a dying drive, where nothing ends it, not even a kill. A save or **Restart** then waited for as
   long as the drive was silent, minutes or for good, and so the drive could not be taken out of the
