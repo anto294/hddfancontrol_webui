@@ -122,9 +122,9 @@ ENV APP_VERSION=${APP_VERSION} \
 VOLUME /config
 EXPOSE 28462
 # Asked at the address of WEBUI_HOST, or at 127.0.0.1 when that stands for all of them; without the quotes around the
-# values, as the web UI reads them.
+# values, as the web UI reads them (042 and 047 to tr: hadolint cannot read a quote after a backslash in the JSON).
 HEALTHCHECK --interval=60s --timeout=5s --start-period=60s \
-  CMD ["/bin/sh", "-c", "h=$(echo \"$WEBUI_HOST\" | tr -d \"\\\"' \"); p=$(echo \"$WEBUI_PORT\" | tr -d \"\\\"' \"); case \"${h:-::}\" in 0.0.0.0 | ::) h=127.0.0.1 ;; *:*) h=\"[$h]\" ;; esac; wget -q -O /dev/null \"http://$h:${p:-28462}/healthz\" || exit 1"]
+  CMD ["/bin/sh", "-c", "h=$(echo \"$WEBUI_HOST\" | tr -d '\\042\\047 '); p=$(echo \"$WEBUI_PORT\" | tr -d '\\042\\047 '); case \"${h:-::}\" in 0.0.0.0 | ::) h=127.0.0.1 ;; *:*) h=\"[$h]\" ;; esac; wget -q -O /dev/null \"http://$h:${p:-28462}/healthz\" || exit 1"]
 # tini reaps the processes that hddfancontrol starts (hdparm, smartctl) and
 # passes SIGTERM on, so the fans are given back when the container stops.
 ENTRYPOINT ["/sbin/tini", "--"]
