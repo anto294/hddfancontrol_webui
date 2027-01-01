@@ -241,13 +241,16 @@ The web UI fits a phone screen, and can go on its home screen as an app: in Safa
 ```yaml
 scrape_configs:
   - job_name: hddfancontrol
+    scheme: https
+    tls_config:
+      insecure_skip_verify: true # for the self-signed certificate
     static_configs:
       - targets: ["truenas.lan:28462"]
     authorization:
       credentials: hfc_your-token
 ```
 
-Without the two-factor login, the username and password work too (`basic_auth`). A program that knows no other way can send the token as the password of HTTP Basic, with any username.
+Over plain HTTP whoever is on the network could read the token, and `FORCE_HTTPS` refuses it. Without the two-factor login, the username and password work too (`basic_auth`). A program that knows no other way can send the token as the password of HTTP Basic, with any username.
 
 ## Alerts
 
