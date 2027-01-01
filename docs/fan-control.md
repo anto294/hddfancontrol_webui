@@ -105,6 +105,13 @@ it out if it is gone for good. With every drive gone hddfancontrol gets them all
 one, and ends until one is there. A drive given by the name of an interface (`ata`) is not
 looked for: hddfancontrol takes those that are there.
 
+One that is back before a look finds it gone can have another kernel name: fallen off its cable
+for a moment, it is `sdh` and no longer `sdc` when something, such as a pool, still has the old
+one open. hddfancontrol and hd-idle look at the names that they are given only when they start.
+So the look also compares the disk that each drive is with the one that it was at that start
+(`Supervisor._relettered`: its kernel name, and the number that Linux gives each disk that comes,
+`diskseq`), and starts both again when the drive is elsewhere ([why](decisions.md#fan-control)).
+
 A dead drive that is still in `/dev` is not left out. hddfancontrol ends with it, and at each
 new start too, so no drive is measured, every fan is at full speed and the alert is `safety`.
 Its last words in the log name the drive as a rule (`Unable to get drive "/dev/sdb" model
@@ -409,8 +416,9 @@ those of the table, those of the PWM test, and some that are not about safety. T
 do not stay at full speed once all is well, manual control ends with the page, a slider
 moves its fan, a save is for the fans that the page showed, the log says that a fan was
 taken back only when it was, and that no temperature comes only when none does, hd-idle
-has the right drives, an extra sensor is read from its own chip, and no change keeps the
-others waiting for more than `BUSY_MAX_S` (180 s), unless `/config` does not answer.
+has the right drives, also once they have another name, an extra sensor is read from its own
+chip, and no change keeps the others waiting for more than `BUSY_MAX_S` (180 s), unless
+`/config` does not answer.
 
 The tests live the same eight half days at every run, and for each rule one more with a
 mistake put in the code (`BREAKS`), which the rule must notice. After a change to the fan

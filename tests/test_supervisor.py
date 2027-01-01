@@ -290,6 +290,75 @@ async def test_hd_idle_leaves_a_drive_under_test_alone(
     assert not supervisor.hdidle.active
 
 
+async def test_a_drive_that_is_back_under_another_letter(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker
+) -> None:
+    """hddfancontrol and hd-idle look at the names of the drives when they start: one that was sda and is sdc never slept again.
+
+    It is back before any look finds it gone. A name that two disks have,
+    which udev gives now to the one and now to the other, is another thing.
+    """
+    sda, other = "/dev/disk/by-id/wwn-0x5000c500e0000001", "/dev/disk/by-id/nvme-Samsung_980_S64"
+    store, logs = SettingsStore(tmp_path / "config", {}), LogBuffer(echo=False)
+    store.save(from_dict({**CONFIG, "drives": [sda, other]}))
+    supervisor = Supervisor(
+        store,
+        logs,
+        None,
+        FanController(PwmWriter(fake_sys), lambda: None, lambda _: None),
+        hddfancontrol=make_script("hddfancontrol", FAKE_HDDFANCONTROL),
+        hdidle=make_script("hd-idle", "time.sleep(60)"),
+        hardware=Hardware(fake_dev, fake_sys),
+        place_period=0.05,
+    )
+    block = fake_sys / "class/block"
+
+    def disk(node: str, number: int) -> None:
+        """The kernel has this disk."""
+        (fake_dev / node).write_text("")
+        (block / node).mkdir(exist_ok=True)
+        (block / node / "diskseq").write_text(f"{number}\n")
+
+    def leads_to(drive: str, node: str) -> None:
+        link = fake_dev / drive.removeprefix("/dev/")
+        link.unlink()
+        link.symlink_to(f"../../{node}")
+
+    async def settled() -> tuple[int | None, int | None, int]:
+        """The programs that run after a few looks, and how many times a drive was said to be back."""
+        await asyncio.sleep(0.3)
+        await wait_for(lambda: supervisor.hddfancontrol.pid and supervisor.hdidle.pid and supervisor.fans.active)
+        said = sum("came back under another name" in line["text"] for line in logs.since(0))
+        return supervisor.hddfancontrol.pid, supervisor.hdidle.pid, said
+
+    disk("sda", 1)
+    await supervisor.start()
+    first, args = await settled(), supervisor.hdidle.args
+    disk("sdb", 2)
+    leads_to(sda, "sdb")  # two disks with one name
+    assert await settled() == first and first[2] == 0
+    leads_to(sda, "sda")
+    disk("sda", 9)  # back under its own letter, where both programs find it
+    assert await settled() == first
+    disk("sdc", 3)
+    leads_to(sda, "sdc")
+    shutil.rmtree(block / "sda")
+    second = await settled()
+    assert second[2] == 1 and not {*second[:2]} & {*first[:2]} and supervisor.hdidle.args == args  # both, once
+    # Back once more, and another disk has its letter.
+    disk("sdc", 4)
+    disk("sdd", 5)
+    supervisor._silent = frozenset({sda})  # left out, since it did not answer: now somebody has seen to it
+    leads_to(sda, "sdd")
+    third = await settled()
+    assert third[2] == 2 and not {*third[:2]} & {*second[:2]} and not supervisor._silent
+    (fake_dev / "sdd").unlink()
+    shutil.rmtree(block / "sdd")
+    await wait_for(lambda: supervisor.missing_drives == [sda])
+    assert (await settled())[2] == 2  # one that is gone is not back
+    await supervisor.stop()
+
+
 async def test_auto_mode_and_apply(setup: tuple[Supervisor, Path]) -> None:
     """Auto mode runs hddfancontrol as a probe and the controller drives the fans."""
     supervisor, calls = setup

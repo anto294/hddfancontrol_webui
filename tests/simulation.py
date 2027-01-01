@@ -41,6 +41,7 @@ import random
 import re
 import selectors
 import shutil
+import string
 import subprocess
 import sys
 import tempfile
@@ -319,15 +320,17 @@ class Host:
         self.towards = dict.fromkeys(DRIVES, 30.0)  # the temperature that each drive is heading for
         self.asleep: set[str] = set()
         self.away: set[str] = set()  # the drives that are gone: dead, unplugged, or dropped by their controller
+        # The name that the kernel has given each drive, and since when: another one when it jumps (sda is sdaa then).
+        self.nodes: dict[str, tuple[str, float]] = {}
+        self._came = itertools.count(1)  # the disks that have come (diskseq)
         # The drives that are there and answer nothing: until when, and whether hddfancontrol hangs with them or ends.
         self.mute: dict[str, tuple[float, bool]] = {}
         self.drives_changed = 0.0  # when one last went or came back, or an extra sensor could or could not be read any more
         self.chips = {name: Chip() for name in CHIPS}
         for folder in (self.sys / "class" / "hwmon", self.dev / "disk" / "by-id", self.config, self._aside):
             folder.mkdir(parents=True)
-        for kernel, name in DRIVES.items():
-            (self.dev / kernel).touch()
-            (self.dev / "disk" / "by-id" / name).symlink_to(f"../../{kernel}")
+        for kernel in DRIVES:
+            self._connect(kernel, kernel)
         self._met = 0  # how many HID devices, and I2C buses, the kernel has met
         for name, (_, files) in CHIPS.items():
             (self._aside / name).mkdir()
@@ -422,15 +425,31 @@ class Host:
         Path(self.folder("core"), "temp1_input").write_text("-3000\n" if cold else "45000\n")
         self.drives_changed = self.clock.now  # what is measured changed
 
+    def _connect(self, kernel: str, node: str) -> None:
+        """A drive comes, under this name of the kernel."""
+        self.nodes[kernel] = (node, self.clock.now)
+        (self.dev / node).touch()
+        block, link = self.sys / "class" / "block" / node, self.dev / "disk" / "by-id" / DRIVES[kernel]
+        block.mkdir(parents=True)
+        (block / "diskseq").write_text(f"{next(self._came)}\n")
+        link.unlink(missing_ok=True)
+        link.symlink_to(f"../../{node}")
+
     def pull(self, kernel: str) -> None:
         """A drive goes."""
-        (self.dev / kernel).unlink()
+        node, _ = self.nodes[kernel]
+        (self.dev / node).unlink()
+        shutil.rmtree(self.sys / "class" / "block" / node)
         self.away.add(kernel)
         self.drives_changed = self.clock.now
 
-    def insert(self, kernel: str) -> None:
-        """A drive comes back, and answers."""
-        (self.dev / kernel).touch()
+    def insert(self, kernel: str, elsewhere: bool = False) -> None:
+        """A drive comes back, and answers; elsewhere: under another name, since something has the old one open."""
+        node, _ = self.nodes[kernel]
+        if elsewhere:
+            number, letters = next(self._came), string.ascii_lowercase
+            node = f"nvme{number}n1" if kernel.startswith("nvme") else f"sd{letters[number // 26 % 26]}{letters[number % 26]}"
+        self._connect(kernel, node)
         self.away.discard(kernel)
         if kernel in self.mute:
             until, hangs = self.mute[kernel]
@@ -630,6 +649,8 @@ class Program:
         self._stubborn = "pwm-test" not in argv and programs.rng.random() < 0.05
         # Half of those that hang with a drive hang in the kernel: no signal ends them before the drive answers.
         self._in_kernel = programs.rng.random() < 0.5
+        # What the names of the drives lead to: the real ones look at it when they start, and never again.
+        self.nodes = dict(programs.host.nodes)
         self._began = self._killed = False
         self._task = asyncio.create_task(self._run())
 
@@ -693,6 +714,10 @@ class Program:
         """The drives it was given, by their kernel names."""
         return [kernel for path in self._option("--drives") for kernel, by_id in BY_ID.items() if by_id == path]
 
+    def lost(self) -> set[str]:
+        """The drives that have another name now than when it started."""
+        return {kernel for kernel, node in self._programs.host.nodes.items() if node[0] != self.nodes[kernel][0]}
+
     def _hanging(self) -> set[str]:
         """The drives it was given that it hangs with now."""
         return set(self._drives()) & self._programs.host.muted(hanging=True)
@@ -705,18 +730,18 @@ class Program:
     def _write_sample(self) -> None:
         """Add a line to the temperature log, first the drives and then the extra sensors, as the real one does.
 
-        A drive that went since the start, or does not answer any more, is a
-        probe that fails: a null, and the end of the program at the fifth in
-        a row.
+        A drive that went since the start, came back under another name, or
+        does not answer any more, is a probe that fails: a null, and the end
+        of the program at the fifth in a row.
         """
         host, programs = self._programs.host, self._programs
-        drives, dead = self._drives(), host.away | host.muted()
+        drives, dead = self._drives(), host.away | host.muted() | self.lost()
         self._failed_probes = self._failed_probes + 1 if set(drives) & dead else 0
         if self._failed_probes >= 5:
             raise OSError("Failed to get drive temperatures")
         silent = host.asleep | dead
         temps = {kernel: None if kernel in silent else float(round(host.temps[kernel])) for kernel in drives}
-        measures = [{"device": f"{kernel} MODEL", "temp_celcius": temp} for kernel, temp in temps.items()]
+        measures = [{"device": f"{self.nodes[kernel][0]} MODEL", "temp_celcius": temp} for kernel, temp in temps.items()]
         inputs = [value.split(":")[0] for value in self._option("--hwmons")]
         for path in inputs:  # one that is not there ends it
             if not (text := host.file(path).read_text().strip()).isdigit():
@@ -1333,7 +1358,7 @@ class Rules:
             yield f"manual control goes on {self.now - self.core.page_seen:.0f} s after the last page" if late else None
 
     def spin_down(self) -> Iterator[str | None]:
-        """hd-idle has the drives that have a spin-down time, but for those that run a self-test."""
+        """hd-idle has the drives that have a spin-down time, but for those that run a self-test, by the names that they have."""
         # The monitor names them every minute.
         if self.core.busy or self.core.started > self.now - 40 or self.host.threads_end > self.now - 100:
             return
@@ -1341,6 +1366,12 @@ class Rules:
         given = {value for option, value in itertools.pairwise(args) if option == "-a"}
         due = {drive for drive in settings.drives if settings.spin_down_of(drive) > 0} - self.core.selftests
         yield None if given == due else f"hd-idle has {sorted(given)}, not {sorted(due)}"
+        before = self.now - PLACE_PERIOD - 2 * STOP_TIMEOUT - MARGIN_S
+        if max(self.core.started, self.host.threads_end) < before:
+            idle = [program for program in self.programs.running if "-a" in program.argv and "daemon" not in program.argv]
+            for program in idle:
+                lost = {BY_ID[kernel] for kernel in program.lost() - self.host.away if self.host.nodes[kernel][1] < before}
+                yield f"hd-idle does not know where {sorted(lost & given)} is now" if lost & given else None
 
     def free(self) -> Iterator[str | None]:
         """Whoever changes the settings, or stops or starts something, gets there within minutes, whatever a program does."""
@@ -1500,6 +1531,7 @@ class Life:
         """Make the host of this seed under root, and put its clock and programs in the place of the real ones."""
         # A generator each: a change in the code that asks for one more thread does not change the events of a seed.
         self.rng, self._weather_rng = random.Random(f"{seed} events"), random.Random(f"{seed} weather")
+        self._names_rng = random.Random(f"{seed} names")
         self.clock = Clock()
         self.story = Story(self.clock, root, verbose)
         # As in a container without a tmpfs, the odd ones have the temperature log on the disk of /config. Two in a row are
@@ -1677,11 +1709,15 @@ class Life:
         self.host.asleep ^= {hottest if self.rng.random() < 0.5 else self.rng.choice(tuple(DRIVES))}
 
     async def pull(self, core: Core) -> None:
-        """A drive goes, more often than not one that the fans follow."""
+        """A drive goes, more often than not one that the fans follow. Now and then it is back at once, under another name."""
         here = [kernel for kernel in DRIVES if kernel not in self.host.away]
         used = [kernel for kernel in here if BY_ID[kernel] in core.sup.settings.drives]
         if here:
-            self.host.pull(self.rng.choice(used if used and self.rng.random() < 0.7 else here))
+            kernel = self.rng.choice(used if used and self.rng.random() < 0.7 else here)
+            self.host.pull(kernel)
+            if self._names_rng.random() < 0.3:
+                self.host.insert(kernel, elsewhere=True)
+                self.story.tell(f"  {kernel} is {self.host.nodes[kernel][0]} now")
 
     async def mute(self, core: Core) -> None:
         """A drive is there, and answers nothing for a while: not for long where it keeps the others from being measured."""
@@ -1694,9 +1730,9 @@ class Life:
             self.host.drives_changed = self.clock.now
 
     async def insert(self, _core: Core) -> None:
-        """A drive comes back."""
+        """A drive comes back, maybe under another name."""
         if self.host.away:
-            self.host.insert(self.rng.choice(sorted(self.host.away)))
+            self.host.insert(self.rng.choice(sorted(self.host.away)), elsewhere=self._names_rng.random() < 0.3)
 
     async def sensor(self, _core: Core) -> None:
         """The extra sensor cannot be read for a while, or can again."""

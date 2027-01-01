@@ -203,6 +203,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   up to Linux 6.12 whoever reads its fan or its temperature wakes it up. The web UI did so every 30
   seconds, even if that fan is not among yours: the card used more power, and each wake-up left its
   lines in the log of the kernel. Now a card that sleeps shows without a speed or a temperature.
+- **A drive that comes back under another letter is spun down again.** One that loses its
+  connection for a moment, for a bad cable or a reset of its controller, can be `sdh` afterwards
+  instead of `sdc`. hd-idle and hddfancontrol look at the names of the drives only when they start:
+  that drive no longer slept until the next start of the web UI, and another one that got the old
+  letter was taken for it. Now both start again within a minute.
 - **An NVMe drive that can have more than one path shows its PCIe link** in the **Drives** tab, as
   the others do. Linux lists such a drive, as some of those for servers are, apart from its
   controller, and the tab said only "NVMe".

@@ -549,6 +549,22 @@ end, at the fifth probe that failed: with an interval of ten minutes the fans we
 most of an hour by the last temperature of a drive that was gone, while the alert said from
 the first minute that they were at full speed. (2026-12-26)
 
+**hddfancontrol and hd-idle start again for a drive that came back under another letter.** Why:
+both look at `/dev/disk/by-id/…` only when they start, and keep the `/dev/sdX` that they find. A
+drive that loses its connection for a moment (a cable, a reset of its controller) and is back
+before the next look was found neither gone nor elsewhere. hddfancontrol ends without it at the
+fifth probe, and starts again. hd-idle went on with the old letter: the drive never slept again
+until the next start of the web UI, and both took a disk that had got the old letter for it. Seen
+on Linux 7.3 with a drive of `scsi_debug` that came back as `sdc`: with an idle time of 20 s no
+spin-down was tried any more in 200 s, and now it is. That the name leads elsewhere is not
+enough: udev gives a name that two disks have, cheap ones with one serial number, to the one that
+it has looked at last (`udev-node.c`), which may be at every measure, and the programs would start
+again each time. So the disk of the start must be gone from its letter, or another one be there
+(`diskseq`, since Linux 5.15). Rejected: the option `-s 1` of hd-idle, which looks again only for
+the names that led nowhere ([its pull request 141](https://github.com/adelolmo/hd-idle/pull/141)).
+The drives of the simulated host can come back so: without this, hd-idle loses one in several of
+its half days. (2027-01-01)
+
 **`LEAVE_OUT_DEAD_DRIVES` lets the fans go on without a dead drive.** Off by default, and read
 from the environment alone. Why: until a new drive arrives, which takes days, a NAS at home is as
 loud as it can be, and whoever is away cannot take the dead one out of the settings. Why not the

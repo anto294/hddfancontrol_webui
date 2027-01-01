@@ -513,6 +513,8 @@ class Supervisor:
         self.hdidle = Daemon(SOURCE_HDIDLE, hdidle, logs)
         # The drives that run a SMART self-test, which hd-idle must not stop (keep_awake).
         self._awake: frozenset[str] = frozenset()
+        # The disk that each drive of the settings was when the programs were last started, as _disks says it (_relettered).
+        self._started_on: dict[str, tuple[str, str | None]] = {}
         self.manual = False
         self._manual_timeout = manual_timeout
         self._manual_watch_period = manual_watch_period
@@ -650,7 +652,7 @@ class Supervisor:
         """
         unread = self.hddfancontrol.state == STATE_RESTARTING
         lost = bool(self.missing_pwms or self.missing_hwmons or self.missing_drives or self.fans.unwritable)
-        return lost or unread or bool(self._away(self.settings)) or self._chip_moved()
+        return lost or unread or bool(self._away(self.settings) or self._relettered()) or self._chip_moved()
 
     def _chip_moved(self) -> bool:
         """Whether the chip of a fan or of an extra sensor of the settings is not at its path."""
@@ -660,11 +662,39 @@ class Supervisor:
             one.chip is not None and hardware.locate(one.path, one.chip) != one.path for one in chosen
         )
 
+    def _disks(self) -> dict[str, tuple[str, str | None]]:
+        """The disk that each drive of the settings is now: its kernel name, and its number (Hardware.disk_number)."""
+        if self.hardware is None:
+            return {}
+        nodes = {drive: self.hardware.node(drive) for drive in self.settings.drives if drive.startswith("/")}
+        return {drive: (node, self.hardware.disk_number(node)) for drive, node in nodes.items() if node}
+
+    def _relettered(self) -> list[str]:
+        """The drives of the settings that came back under another kernel name since the programs were started.
+
+        One that fell off its cable, or was reset with its controller, can be
+        sdh instead of sdc a moment later, before any look finds it gone.
+        hddfancontrol and hd-idle look at the names that they are given only
+        when they start: hd-idle would never put that drive to sleep again,
+        and both would take whatever gets the old letter for it. A name that
+        two disks have, cheap ones with the same serial number, goes from one
+        to the other as udev looks at them: nothing came back then, the disk
+        of the start is still where it was.
+        """
+        if self.hardware is None:
+            return []
+        now = {drive: self.hardware.node(drive) for drive in self._started_on}
+        return [
+            drive
+            for drive, (node, number) in self._started_on.items()
+            if now[drive] not in ("", node) and self.hardware.disk_number(node) != number
+        ]
+
     async def recheck_fans(self) -> bool:
         """Look again for the chips of the fans and extra sensors, and for the drives; restart when something changed.
 
         True when it restarted. Called every place_period while a chip may be
-        elsewhere, or a drive gone (_astray), or
+        elsewhere, or a drive gone or back as another device (_astray), or
         a fan is still to be given back (PwmWriter.owed: its chip was gone
         when control let it go), and after a sensor scan (which may load the
         module of a chip). Also while the last start is one that ended with
@@ -684,7 +714,13 @@ class Supervisor:
                 return True
             if self._unlogged:
                 await asyncio.to_thread(self._temp_log)  # hddfancontrol, which ends without it, starts again by itself
-            if self._astray and await self._look_again():
+            moved = self._relettered()
+            self._silent = self._silent.difference(moved)  # tried anew, as one that was unplugged (_look_again)
+            if (self._astray and await self._look_again()) or moved:
+                if moved:
+                    self._log(
+                        "These drives came back under another name, hddfancontrol and hd-idle start again: " + ", ".join(moved)
+                    )
                 await self._restart()  # its stop gives back what it can, too
                 return True
             self._say_given(self.fans.give_back_owed())
@@ -1127,6 +1163,7 @@ class Supervisor:
                 "hddfancontrol and hd-idle do not run and the web UI only shows data. Run the container with privileged: true."
             )
             return
+        self._started_on = self._disks()
         # What reads the samples gets the sensors that are in them, not those of the settings.
         settings = self._measured(self.settings)
         hdidle = await self._hdidle_args()

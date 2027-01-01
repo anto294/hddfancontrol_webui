@@ -756,6 +756,22 @@ class Hardware:
         """Whether a /dev path (a by-id link or a device) leads to something now."""
         return (self._dev / path.removeprefix("/dev/")).exists()
 
+    def node(self, path: str) -> str:
+        """The kernel name of what a /dev path leads to now (sda), or "" when it leads nowhere."""
+        try:
+            return (self._dev / path.removeprefix("/dev/")).resolve(strict=True).name
+        except OSError:
+            return ""
+
+    def disk_number(self, node: str) -> str | None:
+        """What tells the disk that has a kernel name now from one that had it before: None when there is none of that name.
+
+        The kernel counts the disks as they come (diskseq, since Linux
+        5.15): a drive that is back has another number. "" on an older one.
+        """
+        block = self._sys / "class" / "block" / node
+        return (_read(block / "diskseq") or "") if block.exists() else None
+
     def open_error(self, path: str) -> str | None:
         """Why a /dev path that is here cannot be opened for reading, or None (it opens, or it is not here).
 

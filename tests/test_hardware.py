@@ -413,6 +413,17 @@ def test_kernel_names(fake_sys: Path, fake_dev: Path) -> None:
     assert Hardware(fake_dev / "none", fake_sys).kernel_names() == {}
 
 
+def test_which_disk_a_name_leads_to(fake_sys: Path, fake_dev: Path) -> None:
+    """A drive that is back has another number, and maybe another name; one that is gone has neither."""
+    hardware, name = Hardware(fake_dev, fake_sys), "/dev/disk/by-id/wwn-0x5000c500e0000001"
+    assert hardware.node(name) == hardware.node("/dev/sda") == "sda"
+    assert hardware.disk_number("sda") == ""  # before Linux 5.15
+    (fake_sys / "class/block/sda/diskseq").write_text("7\n")
+    assert hardware.disk_number("sda") == "7" and hardware.disk_number("sdz") is None
+    (fake_dev / "sda").unlink()
+    assert hardware.node(name) == ""
+
+
 def test_drive_io(fake_sys: Path, fake_dev: Path) -> None:
     """The I/O counters of a drive come from its stat file; a missing or bad file gives none."""
     block = fake_sys / "class" / "block"
