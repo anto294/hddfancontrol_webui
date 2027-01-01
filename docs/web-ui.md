@@ -275,8 +275,12 @@ refuse with the answers: the limits of drives not chosen, and a target over the 
 which goes 5 °C under it. It begins with what is in force (`openWizard`): the drives, the fans
 with their values and groups, the temperatures and the sleep. Where these are none of its choices
 there is one more, "As it is now" (`wizardSame`), which keeps the mode and the times of the single
-drives too. So it can be done again, and what is not changed in it stays: a drive that is only monitored too, and
-the name of each drive, which its SMART data is kept under (`wizardMonitored`). At a first setup
+drives too; but not for the temperatures as long as no fan is chosen, since they are only the
+defaults then (`wizardInForce`). So it can be done again, and what is not changed in it stays: a
+drive that is only monitored too, and the name of each drive, which its SMART data is kept under
+(`wizardMonitored`). A drive or a fan of the settings that is not on the host now is in its list,
+marked and ticked, as in the Settings tab (`wizardDrives`, `wizardFans`); with none of the others
+there it is another host, and it is not ticked. At a first setup
 the hard drives are ticked, but not those on USB (`wizardTicks`): a memory stick, which is a hard
 drive for the kernel, gives no temperature. No fan is ticked, and wherever fans are chosen (here,
 in the PWM test and in Settings) one text says which to leave out: those of the processor or of a

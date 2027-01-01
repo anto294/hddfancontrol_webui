@@ -849,8 +849,9 @@ process.stdout.write(JSON.stringify([shown, selects[0].children.map((option) => 
 
 def wizard_document() -> str:
     """The functions of the guided setup that put its answers in the settings."""
-    names = ("wizardDriveId", "fanInForce", "wizardValues", "wizardMonitored", "wizardDocument")
-    return "".join(function_source("wizard.js", name) for name in names)
+    names = ("wizardDriveId", "fanInForce", "wizardDrives", "wizardName", "wizardValues", "wizardMonitored", "wizardOwn")
+    sources = [function_source("wizard.js", name) for name in (*names, "wizardDocument")]
+    return "".join([function_source("settings.js", "driveRows"), *sources])
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")

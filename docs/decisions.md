@@ -1471,8 +1471,10 @@ one fan does so. Its last step then put the defaults in the place of all the res
 by the PWM test, the fan groups, the drives that are only monitored, whose SMART data nobody claimed
 any more, the mode. Now each step has what is in force selected, also when that is none of its
 choices ("As it is now"), and the test of the page compares the settings before and after: with
-nothing changed they are the same. Rejected: to offer it at a first setup only, since nothing else
-in the page explains the choices as it does. (2027-01-01)
+nothing changed they are the same. That goes for a drive or a fan that is away at that moment too,
+which is in the list and ticked, as in Settings: left out without a word, it would drive nothing,
+or be driven by nobody, once it is back. Rejected: to offer it at a first setup only, since nothing
+else in the page explains the choices as it does. (2027-01-01)
 
 **A page loads itself again when the web UI has started again.** A session ends with its run, and
 the page goes to the login; behind a proxy that logs in, with the access token for a panel that only
