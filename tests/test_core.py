@@ -195,9 +195,12 @@ async def running_core(
     runs, no other user can read what is in /config, and the history has the
     last samples too, which waited to be written.
     """
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
+    # Bound until the end, without listening: the gateway can have the port, and nobody else is given it, as the same
+    # tests in another process, whose page would answer here once this one is gone.
+    holder = socket.socket()
+    holder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    holder.bind(("127.0.0.1", 0))
+    port = holder.getsockname()[1]
     environment = {
         "PATH": os.environ["PATH"],
         "PYTHONPATH": str(REPO),
@@ -253,6 +256,7 @@ async def running_core(
         with contextlib.suppress(ProcessLookupError):  # it has ended, and all that it started
             os.killpg(core.pid, signal.SIGKILL)
         core.wait()
+        holder.close()
     assert (tmp_path / "sys/class/hwmon/hwmon2/pwm1_enable").read_text() == "5\n"  # the mode of its chip
     assert json.loads((tmp_path / "opened.json").read_text()) == [], log.read_text()
     assert [path for path in (tmp_path / "config").rglob("*") if path.stat().st_mode & 0o077] == []
