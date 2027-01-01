@@ -116,13 +116,19 @@ function el(tag, attrs = {}, ...children) {
   return node;
 }
 
+// What the page wrote: the text of a node, and the nodes of a box as they were. A browser that translates the page puts its
+// own words in their place, and compared with those every text would be another one, and come back every 3 seconds.
+const pageWrote = { texts: new WeakMap(), nodes: new WeakMap() };
+
 // Put these nodes in a box, and leave alone those that are in it already, with the same text and attributes. Drawn anew
 // at every poll, they would be read out by a screen reader every 3 seconds, and lose the focus and a selected text.
 function putNodes(box, nodes) {
   const old = [...box.childNodes];
   const kept = nodes.map((node) => {
-    const index = old.findIndex((one) => one.isEqualNode(node));
-    return index < 0 ? node : old.splice(index, 1)[0];
+    const index = old.findIndex((one) => one.isEqualNode(node) || (pageWrote.nodes.has(one) && pageWrote.nodes.get(one).isEqualNode(node)));
+    if (index >= 0) return old.splice(index, 1)[0];
+    pageWrote.nodes.set(node, node.cloneNode(true));
+    return node;
   });
   for (const node of old) node.remove();
   kept.forEach((node, index) => {
@@ -130,8 +136,11 @@ function putNodes(box, nodes) {
   });
 }
 
-// Write a text only when it is another one: writing the same again takes away what was selected of it.
+// Write a text only when it is another one: writing the same again takes away what was selected of it. Nothing else may
+// write the text of such a node.
 function setText(node, text) {
+  if (pageWrote.texts.get(node) === text) return;
+  pageWrote.texts.set(node, text);
   if (node.textContent !== text) node.textContent = text;
 }
 

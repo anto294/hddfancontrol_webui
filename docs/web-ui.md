@@ -73,7 +73,10 @@ The footer shows the running version and, when `status.update` names a newer rel
   and the PWM test do the same with their lines, and `setText` with every text that a poll
   writes. An alert put there anew would be read out by a screen reader each time, its button
   would lose the focus of the keyboard, its text could not be copied, and the icon of a fan
-  would begin to turn again.
+  would begin to turn again. Both go by what they wrote last (`pageWrote`) and not by what is
+  there: a browser that translates the page, into a language that it does not have, puts its own
+  words in the place of these, and they came back at every poll. So nothing else may write the
+  text of such a node.
 - **An error has a place of its own.** The banners are those of the status: anything else
   among them is gone at the next poll, right after many actions too. The error of an
   action goes above them, in `#errors` (`alertBanner`), and stays for 20 seconds

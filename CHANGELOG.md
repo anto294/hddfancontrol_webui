@@ -105,6 +105,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   not controlled. Fans chosen in the page never had this. From the first start of this release on
   each one is kept with its chip, and so is a sensor of `HWMONS`: look once at the **Fans** tab, and
   if the fans that it drives are the wrong ones, write the paths of now in the variable.
+- **The page can be translated by the browser**, for a language that it does not have. At every
+  round of the page, every 3 seconds, a quarter of the words of the overview came back in the
+  language of before, for the browser to translate them again. Now only what has changed does.
 - **Dates that cannot be taken for another day.** In English the page had the month first for
   everybody, so that 1/2/2027 was in January also for a British reader, or for one whose language
   the page does not have. Now it has the order of the browser. The notifications, the summary and

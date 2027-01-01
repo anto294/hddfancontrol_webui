@@ -779,3 +779,44 @@ async def test_the_page_in_another_language(windows: Windows, lang: str) -> None
         await windows("run", "one", code=f"showTab('{tab}'); if ('{tab}' === 'setup') openWizard();")
         seen = await windows.shown_by("one")
         assert len(seen) >= 5 and not TEXTS.keys() & set(seen), (tab, TEXTS.keys() & set(seen))
+
+
+async def test_the_words_of_a_browser_that_translates_stay(windows: Windows) -> None:
+    """It puts its own in the place of the page's, which came back at every poll: the page flickered. What is new still shows."""
+    translate = """
+      const undone = [];
+      const walk = (node) => {
+        for (const child of [...node.childNodes]) {
+          if (child.tagName) { if (!["FONT", "SCRIPT", "STYLE", "OPTION"].includes(child.tagName)) walk(child); continue; }
+          if (!child.data.trim()) continue;
+          const font = document.createElement("font");
+          font.append(`<${child.data}>`);
+          undone.push(child.data);
+          node.insertBefore(font, child);
+          child.remove();
+        }
+      };
+      walk(document.body);
+      return undone;
+    """
+    for tab in TABS:
+        await windows("open", tab, tab=tab)
+        await windows("advance", tab, ms=9_000)
+        assert len(await windows("run", tab, code=translate)) > 100
+        undone = []
+        for _ in range(3):
+            await windows("advance", tab, ms=3_000)
+            undone += await windows("run", tab, code=translate)
+        # The load of the host is another one at every moment, and a chart is drawn whole.
+        assert [text for text in undone if "CPUs" not in text and "%" not in text and "°" not in text] == [], tab
+    await names(windows)
+    for tab, name in (("overview", "Rear"), ("fans", "Rear"), ("overview", "Parity")):
+        await windows("advance", tab, ms=9_000)
+        assert any(name in text for text in await windows.shown_by(tab))
+    # A slider writes where the polls do.
+    await windows.ask("PUT", "manual", {"enabled": True})
+    await windows("advance", "fans", ms=4_000)
+    for value, percent in ((128, "50 %"), (64, "25 %"), (128, "50 %")):
+        code = f"const range = document.querySelector('#fan-list input[type=range]'); range.value = {value};"
+        code += "range.dispatchEvent(new Event('input')); return range.closest('.fan-line').querySelector('.pct').textContent;"
+        assert await windows("run", "fans", code=code) == percent

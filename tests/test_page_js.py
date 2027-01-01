@@ -64,6 +64,13 @@ process.stdout.write(JSON.stringify({json.dumps(browsers)}.map((language) => {{
     assert run_node(program) == [month, day, day, month, day, day, month, month, month, day]
 
 
+def written_source() -> str:
+    """What putNodes and setText of app.js remember, for a program that takes them alone."""
+    found = re.search(r"^const pageWrote = .*$", (STATIC / "app.js").read_text(encoding="utf-8"), re.MULTILINE)
+    assert found is not None
+    return found.group(0) + "\n"
+
+
 # As much of a browser as the lists of the page need: nodes that hold others, with texts and attributes, and simple selectors.
 DOM = r"""
 class PageNode {
@@ -86,6 +93,11 @@ class PageNode {
   contains(node) { return node === this || this.children.some((child) => child.contains(node)); }
   get said() { return [this.tagName, this.className, this.attributes, this.dataset, this.childNodes.map((node) => node.said ?? node)]; }
   isEqualNode(node) { return JSON.stringify(this.said) === JSON.stringify(node.said); }
+  cloneNode() {
+    const copy = Object.assign(new PageNode(this.tagName), { className: this.className, dataset: { ...this.dataset }, attributes: { ...this.attributes } });
+    copy.childNodes = this.childNodes.map((node) => (node instanceof PageNode ? node.cloneNode() : node));
+    return copy;
+  }
   static key(name) { return name.slice(5).replace(/-./g, (part) => part[1].toUpperCase()); }
   setAttribute(name, value) {
     if (name.startsWith("data-")) this.dataset[PageNode.key(name)] = value;
@@ -504,10 +516,11 @@ process.stdout.write(JSON.stringify([moved, nodes["https-link"].href, nodes["htt
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_what_does_not_change_is_not_drawn_again() -> None:
     """putNodes leaves alone the nodes that are there: a screen reader reads them once, and they keep the focus."""
-    program = function_source("app.js", "putNodes") + """
+    program = written_source() + function_source("app.js", "putNodes") + """
 class Node {
   constructor(text) { this.text = text; this.box = null; }
   isEqualNode(other) { return other.text === this.text; }
+  cloneNode() { return new Node(this.text); }
   remove() { this.box.childNodes.splice(this.box.childNodes.indexOf(this), 1); moves.push(`- ${this.text}`); }
 }
 const box = {
@@ -536,6 +549,14 @@ process.stdout.write(JSON.stringify(out));
         ["bb", 1, "- d + b"],
         ["", 0, "- b - b"],
     ]
+
+
+def test_only_set_text_writes_what_the_polls_write() -> None:
+    """It goes by what it wrote last: a text written past it would stay there for good."""
+    scripts = "".join(path.read_text(encoding="utf-8") for path in STATIC.glob("*.js"))
+    own = set(re.findall(r'setText\((?:\$|\w+\.querySelector)\(("[^"]+")\)', scripts))
+    assert {'"latest-time"', '"version"', '".pct"', '".stat-value"', '".bay-temp"'} <= own
+    assert [place for place in own if f"({place}).textContent = " in scripts] == []
 
 
 def test_the_overview_leaves_its_lines_where_they_are() -> None:
@@ -1032,7 +1053,7 @@ def test_the_page_follows_the_settings_of_the_server() -> None:
     """
     names = [("app.js", "loadLabels"), ("app.js", "pageBasis")]
     names += [("settings.js", name) for name in ("takeSettings", "loadSettings", "followSettings")]
-    program = "".join(function_source(script, name) for script, name in names) + """
+    program = written_source() + "".join(function_source(script, name) for script, name in names) + """
 const calls = [];
 let fail = false;
 let touched = false;
@@ -1180,7 +1201,7 @@ globalThis.api = async (method, path, body) => {
 def test_the_page_sees_a_smart_reading_shorter_than_its_polls() -> None:
     """The SMART data is asked for again when the server has read a drive, whatever the status said meanwhile."""
     names = (("app.js", "pageBasis"), ("drives.js", "smartBasis"), ("drives.js", "renderSmartState"))
-    program = "".join(function_source(script, name) for script, name in names) + """
+    program = written_source() + "".join(function_source(script, name) for script, name in names) + """
 const button = {}; let loads = 0;
 globalThis.$ = () => button;
 globalThis.loadSmart = () => { loads += 1; state.smartBasis = smartBasis(); };
@@ -1852,7 +1873,7 @@ process.stdout.write(JSON.stringify(out));
 def test_a_slider_is_there_only_while_it_can_be_moved() -> None:
     """In manual control, and not while the web UI has the fans at full speed for safety; otherwise a bar shows the speed."""
     names = (("app.js", "setText"), ("fans.js", "renderFansState"), ("fans.js", "showSlider"))
-    program = "".join(function_source(script, name) for script, name in names) + """
+    program = written_source() + "".join(function_source(script, name) for script, name in names) + """
 const range = { disabled: false, hidden: false };
 const bar = { toggleAttribute: (name, on) => { bar[name] = on; } };
 const line = { querySelector: (selector) => (selector === ".bar" ? bar : range) };
@@ -1886,7 +1907,7 @@ process.stdout.write(JSON.stringify(out));
 @pytest.mark.skipif(NODE is None, reason="needs node")
 def test_the_results_of_a_pwm_test_show_once_there_are_some() -> None:
     """Before the first test there is no empty table, with a button that does nothing."""
-    program = function_source("app.js", "setText") + function_source("fans.js", "renderPwmTest") + """
+    program = written_source() + function_source("app.js", "setText") + function_source("fans.js", "renderPwmTest") + """
 const nodes = {};
 globalThis.$ = (id) => (nodes[id] ||= {});
 globalThis.putNodes = () => {};

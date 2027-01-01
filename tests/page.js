@@ -23,6 +23,7 @@ class PageText {
   get textContent() { return this.data; }
   set textContent(text) { this.data = String(text); }
   isEqualNode(node) { return node instanceof PageText && node.data === this.data; }
+  cloneNode() { return new PageText(this.data); }
   remove() { if (this.parentElement) this.parentElement.childNodes.splice(this.parentElement.childNodes.indexOf(this), 1); this.parentElement = null; }
 }
 
@@ -84,6 +85,13 @@ class PageElement {
     const same = (one, other) => one.length === other.length && one.every((part, index) => part.isEqualNode(other[index]));
     const attributes = (one) => JSON.stringify([...one.attributes].sort());
     return node instanceof PageElement && node.tagName === this.tagName && attributes(node) === attributes(this) && same(this.childNodes, node.childNodes);
+  }
+
+  cloneNode(deep) {
+    const copy = this.page.make(this.tagName);
+    for (const [name, value] of this.attributes) copy.setAttribute(name, value);
+    if (deep) copy.append(...this.childNodes.map((node) => node.cloneNode(true)));
+    return copy;
   }
 
   // Attributes, and the properties that show them.

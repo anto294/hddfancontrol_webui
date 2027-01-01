@@ -72,7 +72,7 @@ function fanLine(pwm) {
     el("span", { class: "rpm" }),
   );
   range.addEventListener("input", () => {
-    line.querySelector(".pct").textContent = fmtPct(Number(range.value));
+    setText(line.querySelector(".pct"), fmtPct(Number(range.value)));
     sendPwm(pwm.path, Number(range.value));
   });
   return line;
