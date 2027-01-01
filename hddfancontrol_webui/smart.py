@@ -296,7 +296,8 @@ def summarize(data: dict[str, Any], exit_code: int) -> dict[str, Any]:
         link_max=speed.get("max", {}).get("string", ""),
         link_now=speed.get("current", {}).get("string", ""),
         temp_limit=limits.get("op_limit_max", sct.get("op_limit_max", data.get("temperature", {}).get("op_limit_max"))),
-        temp_lifetime_max=sct.get("lifetime_max"),
+        # Some SSDs keep none, and say 0 or -127.
+        temp_lifetime_max=hottest if isinstance(hottest := sct.get("lifetime_max"), int) and hottest > 0 else None,
         catalog=lookup(summary["model"], None if rpm is None else rpm > 0),
     )
     for attribute in data.get("ata_smart_attributes", {}).get("table", []):

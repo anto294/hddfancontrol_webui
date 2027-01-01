@@ -36,6 +36,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   the failure risk in the **Drives** tab, are of hard drives: five blocks put aside, which are little
   for an SSD, made it three times as likely to fail. Its card now says whether the drive reports a
   problem, as that of an NVMe drive does.
+- The card of some SSDs no longer says that the highest temperature that they have seen is 0 °C, or
+  -127 °C: they do not keep it.
 - **No SMART warnings for nothing with some SSDs and some old drives.** A Crucial MX500 shows one
   pending sector now and then, and none a moment later: a quirk of the drive, and each time an alert
   came and went. The OCZ Vector and Vertex 450 keep the gigabytes that they have read and written

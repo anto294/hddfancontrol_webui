@@ -140,6 +140,13 @@ def test_an_attribute_counts_what_smartctl_says(number: int, name: str, value: i
     assert summary["attributes"][0]["raw"] == (printed or value)  # the table shows what smartctl prints, as ever
 
 
+@pytest.mark.parametrize(("said", "shown"), [(57, 57), (0, None), (-127, None), (None, None)])
+def test_the_highest_temperature_of_a_drive(said: int | None, shown: int | None) -> None:
+    """A Crucial BX200 says 0 and an OCZ Vertex 2 says -127: they keep none."""
+    sct = {} if said is None else {"ata_sct_status": {"temperature": {"lifetime_max": said}}}
+    assert summarize({**ATA, **sct}, 0)["temp_lifetime_max"] == shown
+
+
 @pytest.mark.parametrize(("rate", "rpm", "ssd"), [(7200, 7200, False), (0, None, True), (None, None, False)])
 def test_whether_a_drive_is_an_ssd(rate: int | None, rpm: int | None, ssd: bool) -> None:
     """It says that it does not turn; an old hard drive may not say anything."""
