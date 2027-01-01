@@ -555,6 +555,9 @@ And one with which the program ended counts as dead only if it ends again once t
 answered. Each one was asked twice, and when hddfancontrol, broken for another reason, began to
 work again between the second time of one drive and that of the next, the first was left out for
 ten minutes, though nothing was wrong with it. Found by the simulation of the alerts. (2026-12-31)
+So was one that was asked when the program had just stopped working for another reason: now one of
+those that answered is asked again together with the last ones, and when it does not answer any
+more either, none is left out. (2027-01-01)
 
 **A program that not even SIGKILL ends is left behind.** One that waits in the kernel for a drive
 that does not answer dies only when its I/O returns: after the kernel gives up, which takes

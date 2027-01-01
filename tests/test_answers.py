@@ -76,7 +76,13 @@ async def test_each_drive_is_asked_alone(tmp_path: Path, make_script: ScriptMake
     calls = (drives / "pids").read_text().splitlines()
     assert all(line.count("/dev/") == 1 and "--fan-cmd /bin/true" in line for line in calls)
     times = {name: sum(f"/dev/{name} " in line for line in calls) for name in hows}
-    assert times == {"sda": 1, "sdb": 1, "sdc": 2, "sdd": 2, "sde": 1}  # one that ends is asked once more
+    assert times == {
+        "sda": 2,
+        "sdb": 1,
+        "sdc": 2,
+        "sdd": 2,
+        "sde": 1,
+    }  # one that ends is asked once more, with one that answered
     await all_over(drives, logs)
 
 
@@ -111,6 +117,24 @@ if number < {broken}:
         {"/dev/sda", "/dev/sdb"},
         {"/dev/sdc"},
     )
+
+
+@pytest.mark.parametrize(("worked", "silent"), [(2, set()), (3, set()), (100, {"/dev/sdc"})])
+async def test_a_failure_that_begins_while_they_are_asked(
+    tmp_path: Path, make_script: ScriptMaker, drives: Path, monkeypatch: pytest.MonkeyPatch, worked: int, silent: set[str]
+) -> None:
+    """hddfancontrol could not start any more after the first drives had answered: the last one was taken for dead."""
+    monkeypatch.setattr(answers, "AT_ONCE", 1)
+    for name in ("sda", "sdb", "sdc"):
+        (drives / name).write_text("works" if worked < 100 or name != "sdc" else "no answer")
+    ends = f"""
+number = len(open(os.environ["FAKE_DRIVES"] + "/pids").readlines()) if os.path.exists(os.environ["FAKE_DRIVES"] + "/pids") else 0
+if number >= {worked}:
+    sys.exit("Error: cannot allocate memory")
+"""
+    asked = [f"/dev/{name}" for name in ("sda", "sdb", "sdc")]
+    answer, left_out = await answers.ask(make_script("hddfancontrol", ends + FAKE), asked, tmp_path)
+    assert answer >= {"/dev/sda", "/dev/sdb"} and left_out == silent
 
 
 async def test_not_too_many_at_once(

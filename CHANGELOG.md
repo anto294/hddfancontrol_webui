@@ -76,8 +76,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   self-signed one, is told from an address that is wrong.
 - **Settings saved just as a summary is made** no longer lose it, with an error in the log.
 - **With `LEAVE_OUT_DEAD_DRIVES=true`, a drive that works is not taken for dead** when
-  hddfancontrol, which could not start for another reason, can again just while the drives are
-  asked one by one. It was not measured for ten minutes then, and you got an alert for it.
+  hddfancontrol, for another reason, can start again, or cannot any more, just while the drives
+  are asked one by one. It was not measured for ten minutes then, and you got an alert for it.
 - **The bay map is safe from a page that could not read it.** When the web UI did not answer for a
   moment just as its page was opened, the map looked empty, and saved from there it was. And the
   data of a SMART reading that did not reach the page are asked for again.

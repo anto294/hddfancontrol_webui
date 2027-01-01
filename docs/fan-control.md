@@ -130,10 +130,11 @@ that drive only and an interval of 1 s, and what it does tells. It measures the 
 it asleep: that one answers. It has said nothing after `ANSWER_LIMIT_S` (60 s): that one does not.
 When it ends, something else may have ended it: the drives with which it did are asked again, and
 once more as long as another one of them answers, since what was wrong may have been over only
-just before that one was asked. Those with which it still ends do not answer. A drive is left out
-only if another one answers. When all of them do, or none, something else is wrong, such as the
-program or an extra sensor: the log says so, none is left out, and the drives are asked again
-after `ASK_AGAIN_S` (10 min) if it goes on.
+just before that one was asked. Or it may have begun only then: so one of those that answered is
+asked again at the same time. Those with which it still ends do not answer, if that one does. A
+drive is left out only if another one answers. When all of them do, or none, something else is
+wrong, such as the program or an extra sensor: the log says so, none is left out, and the drives
+are asked again after `ASK_AGAIN_S` (10 min) if it goes on.
 
 Once hddfancontrol has ended it takes one or two minutes until the fans follow the others. With a
 drive that makes it hang it takes about five from the last temperature. They are at full speed
