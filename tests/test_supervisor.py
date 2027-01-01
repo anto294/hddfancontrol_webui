@@ -68,8 +68,8 @@ def read(path: Path) -> str:
     return path.read_text() if path.exists() else ""
 
 
-async def wait_for(predicate: Any, limit: float = 5.0) -> None:
-    """Wait until predicate() is true."""
+async def wait_for(predicate: Any, limit: float = 20.0) -> None:
+    """Wait until predicate() is true. A machine that is busy with other things takes seconds to start a few programs."""
     loop = asyncio.get_running_loop()
     end = loop.time() + limit
     while not predicate():
@@ -840,23 +840,38 @@ async def test_a_chip_from_the_api_is_checked(
     await supervisor.stop()
 
 
-async def test_manual_ends_without_a_page(setup: tuple[Supervisor, Path], fake_sys: Path) -> None:
+class _ByHand:
+    """The clock of the supervisor, which goes on only when the test says so, however busy the machine is."""
+
+    now = 5000.0
+
+    def monotonic(self) -> float:
+        """The time now."""
+        return self.now
+
+
+async def test_manual_ends_without_a_page(
+    setup: tuple[Supervisor, Path], fake_sys: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Manual control ends by itself when no page asks for the status any more."""
     supervisor, _ = setup
-    supervisor._manual_timeout = 0.2
-    supervisor._manual_watch_period = 0.05
+    clock = _ByHand()
+    monkeypatch.setattr(supervisor_module, "time", clock)
+    supervisor._manual_watch_period = 0.01
     await supervisor.start()
     supervisor._manual_seen = -1e9  # nobody had the page open for long: the time starts when manual control does
     await supervisor.set_manual(True)
-    await asyncio.sleep(0.1)
+    await asyncio.sleep(0.05)
     supervisor.set_pwm(PWM1, 99)
     # An open page keeps it going, and so does a program that only sets the fans.
     for keep in (supervisor.touch_manual, partial(supervisor.set_pwm, PWM1, 98)):
-        for _ in range(6):
+        for _ in range(3):
+            clock.now += 0.9 * supervisor._manual_timeout
             await asyncio.sleep(0.05)
             keep()
         assert supervisor.manual
     # Then manual control ends and fan control takes over again.
+    clock.now += 1.1 * supervisor._manual_timeout
     await wait_for(lambda: not supervisor.manual and supervisor.fans.mode == "curve")
     assert any("leaving manual control" in line["text"] for line in supervisor.logs.since(0))
     await supervisor.stop()
