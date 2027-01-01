@@ -37,7 +37,7 @@ from .const import AHEAD_MAX_S, PLACE_PERIOD, RECORD_PERIOD, local_time
 from .cron import parse
 from .echo import TOLD
 from .fancontrol import NULL_HOLD_INTERVALS, DriveTemps, drive_ceiling
-from .hardware import LVM_NAME, Drive, Hardware, i2c_place
+from .hardware import LVM_NAME, Drive, Hardware
 from .health import assess
 from .history import DRIVE_META_KEYS, History
 from .settings import Pwm, Settings
@@ -572,9 +572,11 @@ class Monitor:
         key = f"fan_at_{path}"
         saved = self.history.get_meta(key)
         at: dict[str, Any] = json.loads(saved) if saved else {"chip": chip, "since": 0}
-        if at["chip"] != chip and (i2c_place(chip) is None or i2c_place(str(at["chip"])) != i2c_place(chip)):
-            self.history.set_meta(f"fan_baseline_{path}", NO_BASELINE)
-            at = {"chip": chip, "since": int(now)}
+        if at["chip"] != chip:
+            if self.hardware.locate(path, str(at["chip"])) != path:
+                self.history.set_meta(f"fan_baseline_{path}", NO_BASELINE)
+                at["since"] = int(now)
+            at["chip"] = chip  # the same one too: the number of its I2C bus can be another one, or its name
         if json.dumps(at) != saved:
             self.history.set_meta(key, json.dumps(at))
         return int(at["since"])

@@ -302,9 +302,11 @@ port, the vendor and the product say which one it is ([why](decisions.md#fan-con
 A chip on an I2C bus (the fan chip of some server boards, the sensors of the memory modules)
 has the number of the bus in its path, `…/0000:00:1f.4/i2c-1/1-002e`, which the kernel gives in
 the order in which the drivers are loaded. Under another number it is looked for on the same
-device at the same address, but only when that device has a single bus; else it is reported
-missing until it is chosen again, since on another bus the same address is another chip's
-([why](decisions.md#fan-control)). The chip recorded stays as it was.
+device at the same address, but only when that device has a single bus; the chip recorded stays as
+it was. On a device with several, as the SMBus controller of AMD processors, the same address on
+another bus is another chip's. So the chip is kept with the name of its bus in place of the
+number, `…/0000:00:14.0/i2c-SMBus_PIIX4_adapter_port_0_at_0b00/002e`, which the driver of the bus
+gives it, the same at every boot ([why](decisions.md#fan-control)).
 
 Every other chip is found by its whole path only.
 

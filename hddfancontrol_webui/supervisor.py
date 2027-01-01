@@ -894,6 +894,7 @@ class Supervisor:
                     chip = None  # one that from_dict would refuse: the sensor is measured where it is
             if chip is not None:
                 where = await asyncio.to_thread(hardware.locate, hwmon.path, chip)
+                chip = chip if where is None else await asyncio.to_thread(hardware.kept_as, where, chip)
             # Without a chip and a file its folder may be another chip's now, which is not recorded as this sensor's.
             if where is None:
                 gone.append(len(hwmons))
@@ -984,9 +985,11 @@ class Supervisor:
             if where is None:
                 gone.append(len(pwms))
                 where = pwm.path
-            elif where != pwm.path:
-                self._log(f"The fan chip moved: {pwm.path} is now {where}")
-                moves[pwm.path] = where
+            else:
+                chip = await asyncio.to_thread(self.hardware.kept_as, where, chip)
+                if where != pwm.path:
+                    self._log(f"The fan chip moved: {pwm.path} is now {where}")
+                    moves[pwm.path] = where
             pwms.append(replace(pwm, path=where, chip=chip))
         if self.hardware is not None:
             # A fan that is no PWM output of the host (and not one whose chip is

@@ -696,7 +696,9 @@ async def test_fans_follow_their_chip(
     supervisor = make()
     await supervisor.start()
     assert supervisor.settings.pwms[0].path == moved_to and store.load()[0].pwms[0].path == moved_to
-    assert moved == [{PWM1: moved_to}]
+    assert moved == [{PWM1: moved_to}] and any(
+        f"{PWM1} is now {moved_to}" in line["text"] for line in supervisor.logs.since(0)
+    )
     await wait_for(lambda: moved_to in supervisor.fans.writer.values)
     await supervisor.stop()
 
@@ -766,6 +768,45 @@ async def test_a_chip_whose_driver_registers_in_the_old_way(
     assert supervisor.settings.hwmons[0].path == sensor.replace("/device/", "/")
     assert (hwmon / "pwm1_enable").read_text() == "1\n"
     await supervisor.stop()
+
+
+async def test_a_chip_on_one_of_several_buses_is_followed_by_the_name_of_its_bus(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The controller of AMD processors has a bus for each port, and the kernel can give one the number of another at a boot.
+
+    A fan and a sensor at the same address on two of them, in settings that
+    0.19.1 saved with the numbers: each stays its own.
+    """
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "calls.log"))
+    controller, place = fake_sys / "devices/pci0000:00/0000:00:14.0", "/sys/devices/pci0000:00/0000:00:14.0"
+    hddfancontrol, hdidle = make_script("hddfancontrol", FAKE_HDDFANCONTROL), make_script("hd-idle", "time.sleep(60)")
+    add_chip(fake_sys, 5, "none", name="jc42", temp1_input="30000")
+    fan = {"path": PWM1, "start": 200, "stop": 75, "chip": f"{place}/i2c-1/1-002e"}
+    sensor = {"path": SENSOR, "temp_min": 40, "temp_max": 80, "chip": f"{place}/i2c-2/2-002e"}
+    store = SettingsStore(tmp_path / "config", {})
+    store.save(from_dict({**CONFIG, "pwms": [fan], "hwmons": [sensor]}))
+
+    async def boot(*buses: int) -> list[str | None]:
+        """A boot that gives the buses of the fan and of the sensor these numbers; return the chips that they are kept with."""
+        shutil.rmtree(controller, ignore_errors=True)
+        for hwmon, bus, port in zip((2, 5), buses, (0, 2), strict=True):
+            (controller / f"i2c-{bus}/{bus}-002e").mkdir(parents=True)
+            (controller / f"i2c-{bus}/name").write_text(f"SMBus PIIX4 adapter port {port} at 0b00\n")
+            (fake_sys / f"class/hwmon/hwmon{hwmon}/device").unlink()
+            (fake_sys / f"class/hwmon/hwmon{hwmon}/device").symlink_to(controller / f"i2c-{bus}/{bus}-002e")
+        fans, host = FanController(PwmWriter(fake_sys), lambda: None, lambda text: None), Hardware(fake_dev, fake_sys)
+        logs = LogBuffer(echo=False)
+        supervisor = Supervisor(store, logs, None, fans, hddfancontrol=hddfancontrol, hdidle=hdidle, hardware=host)
+        await supervisor.start()
+        await wait_for(lambda: PWM1 in fans.writer.values)
+        assert not supervisor.missing_pwms and not supervisor.missing_hwmons
+        assert store.load() == (supervisor.settings, "file") and store.error is None
+        await supervisor.stop()
+        return [supervisor.settings.pwms[0].chip, supervisor.settings.hwmons[0].chip]
+
+    names = [f"{place}/i2c-SMBus_PIIX4_adapter_port_{port}_at_0b00/002e" for port in (0, 2)]
+    assert [await boot(*buses) for buses in ((1, 2), (2, 1), (3, 4))] == [names] * 3
 
 
 async def test_the_fans_of_the_environment_are_kept_with_their_chip(

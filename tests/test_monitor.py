@@ -1011,6 +1011,12 @@ def test_a_fan_on_an_i2c_bus_with_another_number_is_the_same(tmp_path: Path, fak
         since.append(monitor._fan_since(pwm, now))
         read.append(monitor._reading(chosen)[1])
     assert since == [0, 0, 102, 102] and read == [900, 900, None, None]
+    # Its device has a second bus: from now on the chip has the name of its own in place of the number.
+    for bus, name in (("i2c-1", "port 0"), ("i2c-2", "port 2")):
+        (device / bus).mkdir(exist_ok=True)
+        (device / bus / "name").write_text(f"SMBus {name}\n")
+    assert monitor.hardware.chip_of(pwm) == "/sys/devices/pci0000:00/0000:00:1f.4/i2c-SMBus_port_0/002f"
+    assert monitor._fan_since(pwm, 104) == 102
     monitor.history.close()
 
 

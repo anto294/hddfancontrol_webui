@@ -158,7 +158,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   drivers are loaded, and can give one another number at the next boot: the fans were missing then,
   with an urgent alert, until you chose them again. So was a temperature sensor of the memory
   modules. Now the chip is found under the new number. Where its controller has several such buses,
-  as that of AMD processors, it is still missing in that case, rather than taken for another.
+  as that of AMD processors, the number alone could be that of another chip: there the chip is kept
+  with the name of its bus, which does not change, from the first start of this version.
 - **The guided setup ticks only drives that can have a temperature.** The list of the drives had
   mdadm arrays, LVM and encrypted volumes and optical drives too, and the guided setup ticked them
   by itself as hard drives, like the memory stick that Unraid starts from. hddfancontrol does not

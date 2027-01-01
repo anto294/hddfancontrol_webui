@@ -52,6 +52,8 @@ _NVME_CONTROLLER = re.compile(r"/nvme/nvme[0-9]+\Z")
 # The end of the chip path of one on an I2C bus, such as i2c-1/1-002e: the number of the bus, twice, and the address there.
 _I2C_CHIP = re.compile(r"/i2c-([0-9]+)/\1-([0-9a-f]{4})\Z")
 _I2C_BUS = re.compile(r"i2c-[0-9]+\Z")
+# What the name of a bus loses in the path of a chip, which has no space in it (settings.is_chip_path, of any release).
+_NOT_IN_A_PATH = re.compile(r"[^A-Za-z0-9_:.-]+")
 # The end of the path of an HID device, such as 0003:1B1C:0C10.0005: on USB, of this vendor and product, and the fifth that
 # the kernel has met since its start (stable_chip).
 _HID_DEVICE = re.compile(r"(/[0-9A-F]{4}:[0-9A-F]{4}:[0-9A-F]{4})\.[0-9A-F]{4,}\Z")
@@ -559,8 +561,31 @@ class Hardware:
         /sys/class/hwmon/hwmonN numbers follow the order in which drivers
         appear and can change at a reboot; the device link of the hwmon folder
         (/sys/devices/platform/nct6775.656 for example) does not, but for the
-        number of an HID device, which is left out (stable_chip). The files
-        of an old driver are behind that link already (_folder).
+        number of an HID device, which is left out (stable_chip), and that of
+        an I2C bus, where the name of the bus stands when its device has
+        several (_by_bus_name). With one bus the number stays, as in every
+        release: there the device and the address are enough (locate).
+        """
+        chip = self._device_of(path)
+        place = None if chip is None else i2c_place(chip)
+        if chip is None or place is None or len(self._buses(place[0])) == 1:
+            return chip
+        return self._by_bus_name(chip) or chip
+
+    def kept_as(self, path: str, chip: str) -> str:
+        """The name to keep from now on for the chip of a file that locate has found there.
+
+        The same one, but for a chip kept with the number of its bus, by an
+        older release or while that was the only bus of the device: it takes
+        the name of the bus, or another boot would leave it missing.
+        """
+        now = self.chip_of(path)
+        return now if now is not None and i2c_place(chip) is not None and i2c_place(now) is None else chip
+
+    def _device_of(self, path: str) -> str | None:
+        """The path under /sys/devices of the chip that owns a hwmon file, with the number that its bus has now, or None.
+
+        The files of an old driver are behind the device link already (_folder).
         """
         folder = self._sys / os.path.dirname(path.removeprefix("/sys/"))
         try:
@@ -568,6 +593,34 @@ class Hardware:
             return stable_chip("/sys/" + str(real.relative_to(self._sys.resolve())))
         except (OSError, ValueError):
             return None
+
+    def _buses(self, device: str) -> dict[str, str]:
+        """The I2C buses of a device of /sys/devices, {i2c-1: SMBus PIIX4 adapter port 0 at 0b00}."""
+        folder = f"{self._sys}/{device.removeprefix('/sys/')}"
+        try:
+            return {bus: _read(f"{folder}/{bus}/name") or "" for bus in os.listdir(folder) if _I2C_BUS.match(bus)}
+        except OSError:
+            return {}
+
+    def _by_bus_name(self, chip: str) -> str | None:
+        """The path of a chip on an I2C bus with the name of the bus in place of its number; None for any other chip.
+
+        .../0000:00:14.0/i2c-SMBus_PIIX4_adapter_port_0_at_0b00/002e: the
+        driver of the bus gives the name, by what the bus is, and the same
+        one at every boot. None too for a bus that has none of its own.
+        """
+        match = _I2C_CHIP.search(chip)
+        if match is None:
+            return None
+        device = chip[: match.start()]
+        names = {bus: _NOT_IN_A_PATH.sub("_", name) for bus, name in self._buses(device).items()}
+        name = names.get(f"i2c-{match.group(1)}", "")
+        return f"{device}/i2c-{name}/{match.group(2)}" if name and list(names.values()).count(name) == 1 else None
+
+    def _is_on(self, path: str, chip: str) -> bool:
+        """Whether a hwmon file belongs to a chip known by its whole path, or by the name of its bus."""
+        owner = self._device_of(path)
+        return owner is not None and chip in (owner, self._by_bus_name(owner))
 
     def locate(self, path: str, chip: str) -> str | None:
         """Return where the file named like path is now on that chip, or None if the chip is gone.
@@ -584,10 +637,11 @@ class Hardware:
         too are numbered in the order in which their drivers are loaded,
         those of a graphics card among them. It is the same one on the same
         device at the same address, but only when that device has a single
-        bus: on another bus of it, the same address is another chip's. No
+        bus: on another bus of it, the same address is another chip's, and
+        only the name of the bus tells which one it is (_by_bus_name). No
         other chip is looked for by anything but its whole path.
         """
-        if self.chip_of(path) == chip and (self._sys / path.removeprefix("/sys/")).exists():
+        if self._is_on(path, chip) and (self._sys / path.removeprefix("/sys/")).exists():
             return path
         name = os.path.basename(path)
         base = self._sys / "class" / "hwmon"
@@ -596,26 +650,19 @@ class Hardware:
         except OSError:
             return None
         candidates = [f"/sys/class/hwmon/{it}/{name}" for it in map(self._folder, folders) if (base / it / name).exists()]
-        chips = {candidate: self.chip_of(candidate) for candidate in candidates}
-        for candidate, owner in chips.items():
-            if owner == chip:
+        for candidate in candidates:
+            if self._is_on(candidate, chip):
                 return candidate
+        chips = {candidate: self._device_of(candidate) for candidate in candidates}
         device = _nvme_device(chip)
         if device is not None:
             same = [candidate for candidate, owner in chips.items() if owner is not None and _nvme_device(owner) == device]
             if len(same) == 1:
                 return same[0]
         place = i2c_place(chip)
-        if place is not None and self._has_one_bus(place[0]):
+        if place is not None and len(self._buses(place[0])) == 1:
             return next((candidate for candidate, owner in chips.items() if owner and i2c_place(owner) == place), None)
         return None
-
-    def _has_one_bus(self, device: str) -> bool:
-        """Whether a device of /sys/devices has one I2C bus, and no more."""
-        try:
-            return sum(_I2C_BUS.match(name) is not None for name in os.listdir(self._sys / device.removeprefix("/sys/"))) == 1
-        except OSError:
-            return False
 
     def exists(self, path: str) -> bool:
         """Whether a /sys file is there. Only looks: nothing is read, and no error is raised."""

@@ -13,6 +13,7 @@ from conftest import old_driver, only_shown
 
 from hddfancontrol_webui import hardware as hardware_module
 from hddfancontrol_webui.hardware import DriveIo, Hardware, HwmonDevice, PwmOutput, TempInput, _read, _read_int, stable_chip
+from hddfancontrol_webui.settings import is_chip_path
 
 
 def test_drives(fake_sys: Path, fake_dev: Path) -> None:
@@ -248,10 +249,11 @@ def test_a_fan_controller_on_usb_is_known_by_its_port(fake_sys: Path, fake_dev: 
     assert hardware.locate(three, chip("1-9", "0003:1E71:2019")) is None and hardware.locate(three, chip("1-2")) is None
 
 
-def add_i2c(sys_root: Path, number: int, bus: int, device: str = "0000:00:1f.4", address: str = "002e") -> str:
+def add_i2c(sys_root: Path, number: int, bus: int, device: str = "0000:00:1f.4", address: str = "002e", name: str = "") -> str:
     """Add a fan chip on this I2C bus of a device, with the files of the fake one, under a hwmon number; return its path."""
     place = f"devices/pci0000:00/{device}/i2c-{bus}/{bus}-{address}"
     (sys_root / place).mkdir(parents=True)
+    (sys_root / place).with_name("name").write_text(f"{name}\n")
     folder = sys_root / "class" / "hwmon" / f"hwmon{number}"
     shutil.copytree(sys_root / "class" / "hwmon" / "hwmon2", folder, symlinks=True)
     (folder / "device").unlink()
@@ -269,6 +271,7 @@ def test_a_chip_on_an_i2c_bus_is_found_under_another_number(fake_sys: Path, fake
     before, path = f"{device}/i2c-0/0-002e", "/sys/class/hwmon/hwmon3/pwm1"
     assert hardware.locate(path, chip) == hardware.locate(path, before) == path
     assert hardware.locate("/sys/class/hwmon/hwmon9/pwm1", before) == path  # its hwmon number is another one too
+    assert hardware.kept_as(path, before) == before  # for an older release, which finds it at the next boot with this number
     # Only on that device, at that address, and with that file.
     for other in (f"{device}/i2c-0/0-002f", f"{device}5/i2c-0/0-002e", f"{device}/i2c-0/1-002e", f"{before}/hwmon", device):
         assert hardware.locate(path, other) is None, other
@@ -279,6 +282,48 @@ def test_a_chip_on_an_i2c_bus_is_found_under_another_number(fake_sys: Path, fake
     assert [hardware.locate(path, one) for one in (chip, second)] == [path, "/sys/class/hwmon/hwmon4/pwm1"]
     shutil.rmtree(fake_sys / "class/hwmon/hwmon3")
     assert hardware.locate(path, before) is hardware.locate(path, chip) is None
+
+
+def test_a_chip_on_one_of_several_i2c_buses_is_known_by_its_name(fake_sys: Path, fake_dev: Path) -> None:
+    """The controller of AMD processors has a bus for each of its ports: on another one the same address is another chip's."""
+    hardware, device, hwmon = Hardware(fake_dev, fake_sys), "0000:00:14.0", fake_sys / "class/hwmon"
+    controller = fake_sys / "devices/pci0000:00" / device
+    names = [f"SMBus PIIX4 adapter port {port} at 0b00" for port in (0, 2)]
+    chips = [f"/sys/devices/pci0000:00/{device}/i2c-SMBus_PIIX4_adapter_port_{port}_at_0b00/002e" for port in (0, 2)]
+    three, four = paths = [f"/sys/class/hwmon/hwmon{number}/pwm1" for number in (3, 4)]
+
+    def boot(*buses: int) -> list[str]:
+        """A boot that gives the two buses these numbers; return the chips with them, as 0.19.1 and older kept them."""
+        for folder in (controller, hwmon / "hwmon3", hwmon / "hwmon4"):
+            shutil.rmtree(folder, ignore_errors=True)
+        return [
+            add_i2c(fake_sys, number, bus, device, name=names[number - 3]) for number, bus in zip((3, 4), buses, strict=True)
+        ]
+
+    numbered = boot(1, 2)
+    assert [hardware.chip_of(path) for path in paths] == chips and all(map(is_chip_path, chips))
+    assert [hardware.locate(four, chip) for chip in (*chips, *numbered)] == [*paths, *paths]
+    assert [hardware.kept_as(path, chip) for path, chip in zip(paths, numbered, strict=True)] == chips  # from then on
+    for buses in ((2, 1), (5, 6)):  # the number of each is the other's, then one that neither had
+        boot(*buses)
+        assert [hardware.locate(four, chip) for chip in chips] == paths and hardware.kept_as(three, chips[0]) == chips[0]
+    assert [hardware.locate(path, chip) for path, chip in zip(paths, numbered, strict=True)] == [None, None]
+    # One that goes is missing, whatever is at its address on the other bus; also when that bus is the only one left.
+    shutil.rmtree(hwmon / "hwmon3")
+    assert [hardware.locate(three, chip) for chip in chips] == [None, four]
+    shutil.rmtree(controller / "i2c-5")
+    assert [hardware.locate(three, chip) for chip in chips] == [None, four]
+    assert hardware.chip_of(four) == f"/sys/devices/pci0000:00/{device}/i2c-6/6-002e"  # with one, as ever
+
+
+@pytest.mark.parametrize("names", [("", ""), ("DDI A", "DDI/A"), ("SMBus", "")])
+def test_an_i2c_bus_without_a_name_of_its_own_has_its_number(fake_sys: Path, fake_dev: Path, names: tuple[str, str]) -> None:
+    """Nothing tells two buses of one device apart then: a chip whose bus gets another number is missing."""
+    hardware, path = Hardware(fake_dev, fake_sys), "/sys/class/hwmon/hwmon3/pwm1"
+    add_i2c(fake_sys, 4, 8, name=names[0])
+    chip = add_i2c(fake_sys, 3, 7, name=names[1])
+    assert hardware.chip_of(path) == hardware.kept_as(path, chip) == chip and hardware.locate(path, chip) == path
+    assert hardware.locate(path, chip.replace("i2c-7/7-", "i2c-5/5-")) is None
 
 
 def test_drive_connection(tmp_path: Path) -> None:

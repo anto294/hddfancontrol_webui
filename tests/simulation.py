@@ -119,6 +119,10 @@ CHIPS: dict[str, tuple[str, dict[str, str]]] = {
 }
 # The chips whose driver registers in the old way of the kernel: hwmonN has the link to their device, and nothing else.
 OLD = frozenset({"nct"})
+# In one life in three the first two are behind a controller that has several I2C buses, as that of AMD processors has: each
+# is on a bus of its own, at the same address, and only the names of the buses tell which one is which.
+SEVERAL_BUSES = "pci0000:00/0000:00:14.0"
+BUSES = {"nct": "SMBus PIIX4 adapter port 0 at 0b00", "it87": "SMBus PIIX4 adapter port 2 at 0b00"}
 
 
 # A web UI that is set with the variables of its container, written at the first boot: the chips have the numbers 0 to 3.
@@ -284,15 +288,19 @@ class Chip:
 class Host:
     """The fake host: its drives, its chips with their files, and what can happen to them."""
 
-    def __init__(self, root: Path, clock: Clock, log_in_memory: bool, leave_out: bool, with_variables: bool) -> None:
+    def __init__(
+        self, root: Path, clock: Clock, log_in_memory: bool, leave_out: bool, with_variables: bool, several_buses: bool
+    ) -> None:
         """Make its /sys and /dev under root, with every chip there.
 
         log_in_memory: whether there is a place for the temperature log, or
         it is in /config. leave_out: LEAVE_OUT_DEAD_DRIVES. with_variables:
         whether the environment of the web UI has drives and fans, by the
-        paths that they have at the first boot.
+        paths that they have at the first boot. several_buses: whether the
+        chips of BUSES are on the buses of one controller.
         """
         self.clock = clock
+        self._buses = dict(BUSES) if several_buses else {}
         self.variables = dict(VARIABLES) if with_variables else {}
         self.log_in_memory, self.leave_out = log_in_memory, leave_out
         self.sys, self.dev, self.config, self._aside = root / "sys", root / "dev", root / "config", root / "aside"
@@ -368,6 +376,8 @@ class Host:
 
     def _device(self, name: str) -> Path:
         """Make the device of a chip that comes to the host."""
+        if name in self._buses:
+            return self._on_its_bus(self._buses[name])
         device = self.sys / "devices" / CHIPS[name][0]
         if "/usb1/" in CHIPS[name][0]:
             self._met += 1
@@ -378,6 +388,18 @@ class Host:
             shutil.rmtree(bus.parent, ignore_errors=True)  # the bus went with the chip: its device has one
             device = bus.with_name(f"i2c-{self._met}") / device.name.replace("0-", f"{self._met}-", 1)
         device.mkdir(parents=True, exist_ok=True)
+        return device
+
+    def _on_its_bus(self, name: str) -> Path:
+        """Make the device of a chip on the bus of this name, one of several, which comes back under another number."""
+        controller = self.sys / "devices" / SEVERAL_BUSES
+        for bus in controller.glob("i2c-*"):
+            if (bus / "name").read_text() == f"{name}\n":
+                shutil.rmtree(bus)
+        self._met += 1
+        device = controller / f"i2c-{self._met}" / f"{self._met}-002d"
+        device.mkdir(parents=True)
+        (device.parent / "name").write_text(f"{name}\n")
         return device
 
     def reset(self, name: str) -> None:
@@ -505,11 +527,12 @@ class Host:
             return self.at(pwm.path)
         return next((o for o in OWN if o.file == file and self.named(pwm.chip) == o.chip), None)
 
-    @staticmethod
-    def named(chip: str) -> str | None:
+    def named(self, chip: str) -> str | None:
         """The chip that a path of /sys/devices stands for, whatever the number of its I2C bus was when it was kept."""
         place = re.sub(r"/i2c-\d+/\d+-", "/i2c-0/0-", chip.removeprefix("/sys/devices/"))
-        return next((name for name, (path, _) in CHIPS.items() if path == place), None)
+        places = {name: path for name, (path, _) in CHIPS.items()}
+        places |= {name: f"{SEVERAL_BUSES}/i2c-{bus.replace(' ', '_')}/002d" for name, bus in self._buses.items()}
+        return next((name for name, path in places.items() if path == place), None)
 
     def usable(self, output: Output) -> bool:
         """Whether an output is on the host and takes writes."""
@@ -1481,9 +1504,9 @@ class Life:
         self.story = Story(self.clock, root, verbose)
         # As in a container without a tmpfs, the odd ones have the temperature log on the disk of /config. Two in a row are
         # without LEAVE_OUT_DEAD_DRIVES, as it is by default, and the next two with it. One in five has its fans in the
-        # environment, until somebody saves others.
+        # environment, until somebody saves others. One in three has two chips on the I2C buses of one controller.
         kind = {"log_in_memory": seed % 2 == 0, "leave_out": seed % 4 in (2, 3), "with_variables": seed % 5 == 0}
-        self.host = Host(root, self.clock, **kind)
+        self.host = Host(root, self.clock, **kind, several_buses=seed % 3 == 1)
         self.programs = Programs(self.host, random.Random(f"{seed} programs"))
         self.rules = Rules(self.host, self.programs, self.story)
         self._kept: list[Any] = []  # the runs that ended: see _bury

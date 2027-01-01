@@ -156,13 +156,29 @@ at 128 boots. But adapter numbers, the kernel's documentation says, ["can even c
 boot to the next"](https://docs.kernel.org/i2c/dev-interface.html): a graphics card has buses
 too, and its driver may be loaded first or last. At such a boot the fans were missing, with an
 urgent alert, until somebody chose them again. Only when that device has a single bus, as the
-SMBus controllers of Intel: that of AMD has three, where the same address may be another chip's,
-and taking one chip for another is worse than reporting it missing. There a chip whose number
-changes is missing as before. Rejected: to leave the number out of what is kept, as for USB,
-since two such chips would be one. Tried on Linux 7.3 with a chip made by the kernel (`i2c-stub`
-and amc6821) whose bus got another number: 0.19.1 reports its fan missing, this version goes on.
-The first chip of the simulated host has such a number: without this, every one of its half days
-breaks a rule. (2027-01-01)
+SMBus controllers of Intel: that of AMD has several (the next entry), where the same address may
+be another chip's, and taking one chip for another is worse than reporting it missing. Rejected:
+to leave the number out of what is kept, as for USB, since two such chips would be one. Tried on
+Linux 7.3 with a chip made by the kernel (`i2c-stub` and amc6821) whose bus got another number:
+0.19.1 reports its fan missing, this version goes on. The first chip of the simulated host has
+such a number: without this, every one of its half days breaks a rule. (2027-01-01)
+
+**A chip on one of several I2C buses of a device is kept with the name of its bus.** The SMBus
+controller of AMD processors has a bus for each of its ports. A chip there is kept as
+`…/0000:00:14.0/i2c-SMBus_PIIX4_adapter_port_0_at_0b00/002e` (`Hardware.chip_of`): the name that
+the driver gives the bus is in the place of its number, with a `_` for what no release allows in
+a path. Why: the number can change there as anywhere, the address does not tell which chip it is,
+and the name does, since it says which port the bus is; `i2c-piix4` has written it in the same way
+since Linux 4.5. Settings that have the number get the name at the first start, when the chip is
+found under that number (`Hardware.kept_as`). Two buses with one name, or one without, keep their
+numbers, and so does the only bus of a device: an older release finds those chips as before,
+while one with a name has to be chosen again there. Rejected: to take the chip at that address
+when there is only one, since the one that was meant may be the one that is gone; and a field for
+the bus beside that of the chip, which every comparison of two chips would have to carry along.
+In a third of the lives of the simulated host two chips have one address on two buses of a
+controller: known by the number, or by the address alone, they break a rule in every one of these
+lives. Tried on the `/sys` of a host with such a controller, only reading, and on Linux 7.3 with
+two chips made by the kernel at one address, on two buses that got other numbers. (2027-01-01)
 
 **The fans that the environment names are kept with their chips, in a file of their own.**
 (`environment-places.json`.) Why: a variable has only a path, and after the next boot its hwmon
