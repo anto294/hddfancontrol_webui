@@ -7,13 +7,24 @@ from typing import Any
 
 from aiohttp import web
 
+from .codes import code_of
+
+
+# ---------------------------
+#   error_body
+# ---------------------------
+def error_body(code: str, problems: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """What an error answer says: a word that the web UI translates, and its code in docs/errors.md (ref); so each problem."""
+    told = [{**problem, "ref": code_of(f"error.{problem['code']}")} for problem in problems or []]
+    return {"error": code, "ref": code_of(f"error.{code}"), "problems": told}
+
 
 # ---------------------------
 #   json_error
 # ---------------------------
 def json_error(status: int, code: str, problems: list[dict[str, Any]] | None = None) -> web.Response:
     """Build an error answer that the web UI translates by its code."""
-    return web.json_response({"error": code, "problems": problems or []}, status=status)
+    return web.json_response(error_body(code, problems), status=status)
 
 
 # ---------------------------
@@ -34,6 +45,4 @@ async def read_json(request: web.Request) -> Any:
         json.dumps(data, ensure_ascii=False).encode()
         return data
     except (ValueError, LookupError, RecursionError) as err:
-        raise web.HTTPBadRequest(
-            text=json.dumps({"error": "invalid_json", "problems": []}), content_type="application/json"
-        ) from err
+        raise web.HTTPBadRequest(text=json.dumps(error_body("invalid_json")), content_type="application/json") from err

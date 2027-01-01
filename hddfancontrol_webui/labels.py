@@ -59,7 +59,7 @@ class Labels:
         try:
             self._labels = self._read()
         except Exception as err:  # unreadable, not UTF-8, nested too deep: never a failed start
-            _LOGGER.error("Cannot read %s, starting without labels: %s", self.path, reason(err))
+            _LOGGER.error("Cannot read %s, starting without labels (HFC-604): %s", self.path, reason(err))
             self._unread = True
 
     def _read(self) -> dict[str, str]:
@@ -82,7 +82,7 @@ class Labels:
     def _save(self, labels: dict[str, str]) -> None:
         """Write the labels, then put them in place; a file that cannot be read is kept under another name. The lock is held."""
         if self._unread:
-            _LOGGER.warning("%s could not be read: it is kept as %s", self.path, set_aside(self.path))
+            _LOGGER.warning("%s could not be read (HFC-604): it is kept as %s", self.path, set_aside(self.path))
             self._unread = False
         write_atomic(self.path, json.dumps(labels, indent=2, ensure_ascii=False) + "\n")
         self._labels = labels

@@ -70,6 +70,14 @@ def fake_sys(tmp_path: Path) -> Path:
     return root
 
 
+def page_texts(lang: str = "en") -> dict[str, str]:
+    """The texts of a language by their keys, as the page shows them: those about a problem have its code after them."""
+    from hddfancontrol_webui.codes import with_code
+
+    file = Path(__file__).parents[1] / "hddfancontrol_webui/static/i18n" / f"{lang}.json"
+    return {key: with_code(key, text) for key, text in json.loads(file.read_text(encoding="utf-8")).items()}
+
+
 def only_shown(output: Path) -> None:
     """Have a fan of the fake tree be one that its driver only shows, as nct6683 up to Linux 7.4: nothing of it can be written."""
     output.chmod(0o444)

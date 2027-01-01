@@ -133,7 +133,7 @@ async def test_any_error_is_a_failure(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(check, "_latest_tag", failing)
     await check.check()
-    assert check.available is None and log == ["WARNING: cannot check for a newer release: RecursionError"]
+    assert check.available is None and log == ["WARNING: cannot check for a newer release (HFC-807): RecursionError"]
 
 
 async def test_builds_that_are_no_release_never_ask(aiohttp_server: Any) -> None:

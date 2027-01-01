@@ -302,6 +302,11 @@ class Host:
         """
         self.clock = clock
         self._buses = dict(BUSES) if several_buses else {}
+        # The bus of these chips has other users, as the SMBus of a server has its BMC. How many things were asked of each
+        # since it was busy.
+        self._on_i2c = {name for name, (place, _) in CHIPS.items() if "/i2c-" in place} | set(self._buses)
+        self._asked: Counter[str] = Counter()
+        self.bus_rng = random.Random("bus")
         self.variables = dict(VARIABLES) if with_variables else {}
         self.log_in_memory, self.leave_out = log_in_memory, leave_out
         self.sys, self.dev, self.config, self._aside = root / "sys", root / "dev", root / "config", root / "aside"
@@ -525,6 +530,16 @@ class Host:
         output = self.at(name)
         return Path(self.sys, path.removeprefix("/sys/")) if output is None else DriverFile.of(self, output, path != name)
 
+    def busy(self, chip: str) -> bool:
+        """Whether something else has the bus of a chip just as this is asked of it: now and then, and never twice in a row."""
+        if chip not in self._on_i2c:
+            return False
+        self._asked[chip] += 1
+        if self._asked[chip] <= fancontrol.TRIES or self.bus_rng.random() > 0.03:
+            return False
+        self._asked[chip] = 0
+        return True
+
     def path(self, output: Output) -> str | None:
         """The /sys path of an output now, or None while its chip is gone."""
         return f"/sys{self._hwmon(output.chip)}/{output.file}" if output.chip in self.here() else None
@@ -581,7 +596,9 @@ class DriverFile(type(Path())):  # type: ignore[misc]
     drives the output, and has no mode 0: it is manual mode at 255, and what
     it answers for that. it87, on the older chips, takes a value while the
     chip drives the output and does nothing with it, and keeps 7 bits of the
-    others.
+    others. What is asked of a chip while something else has its bus is an
+    error for some drivers (nct7904), and many say nothing of a write that
+    is lost (w83795).
     """
 
     host: Host
@@ -597,12 +614,18 @@ class DriverFile(type(Path())):  # type: ignore[misc]
 
     def read_text(self, *_args: Any, **_options: Any) -> str:
         """What a read of the file gives."""
+        if self.host.busy(self.output.chip):
+            raise OSError(errno.EBUSY, os.strerror(errno.EBUSY))
         text = super().read_text()
         full = self.is_mode and self.output.chip == "nct" and self.host.read(self.output) == "255"
         return "0\n" if full and text == "1\n" else str(text)
 
     def write_text(self, data: str, *_args: Any, **_options: Any) -> int:
         """What a write to the file does."""
+        if self.host.busy(self.output.chip):
+            if self.host.bus_rng.random() < 0.5:
+                raise OSError(errno.EBUSY, os.strerror(errno.EBUSY))
+            return len(data)
         if not self.is_mode and self.host.read(self.output, "_enable") not in (None, "0", "1"):
             if self.output.chip == "nct":
                 raise OSError(errno.EBUSY, os.strerror(errno.EBUSY))
@@ -1550,6 +1573,7 @@ class Life:
         # environment, until somebody saves others. One in three has two chips on the I2C buses of one controller.
         kind = {"log_in_memory": seed % 2 == 0, "leave_out": seed % 4 in (2, 3), "with_variables": seed % 5 == 0}
         self.host = Host(root, self.clock, **kind, several_buses=seed % 3 == 1)
+        self.host.bus_rng = random.Random(f"{seed} bus")
         self.programs = Programs(self.host, random.Random(f"{seed} programs"))
         self.rules = Rules(self.host, self.programs, self.story)
         self._kept: list[Any] = []  # the runs that ended: see _bury
@@ -2078,7 +2102,7 @@ def _install(host: Host, programs: Programs, rng: random.Random, story: Story) -
             """Tell a line."""
             story.tell(f"[log] {record.getMessage()}")
 
-    steady = types.SimpleNamespace(monotonic=lambda: clock.now)
+    steady = types.SimpleNamespace(monotonic=lambda: clock.now, sleep=lambda _seconds: None)
     for where, name, fake in (
         (asyncio, "to_thread", to_thread),
         (supervisor, "start_program", programs.spawn),
@@ -2091,6 +2115,7 @@ def _install(host: Host, programs: Programs, rng: random.Random, story: Story) -
         (fancontrol.PwmWriter, "_file", lambda _self, path: host.file(path)),
         (main_module, "in_daemon_thread", lambda func, name: to_thread(func)),
         (hardware, "_IS_DRIVE_NODE", lambda mode: True),  # the drives of the fake /dev are plain files
+        (hardware, "PAUSE_S", 0.0),
         (supervisor, "ASK_AGAIN_MAX_S", supervisor.ASK_AGAIN_S),  # an hour is too long for a life to see it
         (os, "fsync", lambda fd: None),  # its power cuts never reach the real disk
         (storage.DiskThread, "call", call),

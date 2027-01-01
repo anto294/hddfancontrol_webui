@@ -18,6 +18,7 @@ from hddfancontrol_webui.health import (
     RISK_MEDIUM,
     RISK_UNKNOWN,
     SURVIVAL_YEARS,
+    WARNING_BAND,
     age_afr,
     assess,
     attribute_status,
@@ -159,6 +160,30 @@ def test_counters_raise_the_risk() -> None:
     assert attrs["pending_sectors"]["band"] == 6 and attrs["crc_errors"]["band"] == 0
 
 
+def test_a_sas_drive_is_judged_by_the_same_tables() -> None:
+    """What is counted is the same; only the numbers of the attributes are not its own."""
+    sata = {**HDD, "reallocated_sectors": 773, "reported_uncorrectable": 0}
+    health, same = assess({**sata, "protocol": "SCSI"}, {}, NOW), assess({**sata, "protocol": "ATA"}, {}, NOW)
+    assert health is not None and same is not None
+    assert health["band"] == same["band"] == 5 and health["life"] == same["life"]
+    assert {a["id"] for a in health["attributes"]} == {None} and 5 in {a["id"] for a in same["attributes"]}
+
+
+def test_an_ssd_is_not_judged_as_a_hard_drive() -> None:
+    """Backblaze counted hard drives: some blocks put aside say little of an SSD, and what counts is what the drive reports."""
+    clean = {"status": "ok", "ssd": True, "reallocated_sectors": 0, "power_on_hours": 8766 * 12, "warnings": []}
+    health = assess(clean, {}, NOW)
+    assert health is not None and health["band"] == 0 and health["risk"] == RISK_LOW
+    assert health["afr"] is health["ratio"] is health["times"] is health["life"] is None and health["attributes"] == []
+    worn = {**clean, "status": "warning", "reallocated_sectors": 5, "warnings": ["reallocated_sectors"]}
+    warned = assess(worn, {}, NOW)
+    assert warned is not None and warned["band"] == WARNING_BAND and warned["afr"] is None and warned["attributes"] == []
+    failing = assess({**worn, "status": "failing"}, {}, NOW)
+    assert failing is not None and failing["band"] == 6 and failing["life"] == {"basis": "risk"}
+    # One that tells its wear, as a SAS one does.
+    assert (assess({**clean, "percentage_used": 50}, {}, NOW) or {})["life"] == {"basis": "wear", "years": [12.0, 12.0]}
+
+
 def test_growing_counter_counts_more() -> None:
     """A critical counter that grew counts at least GROWING_RATIO times a clean drive."""
     trend = {"reallocated_sectors": [[NOW - 40 * DAY, 0], [NOW - DAY, 1]]}
@@ -204,12 +229,12 @@ def test_nvme_life_from_wear() -> None:
 
 
 def test_nothing_to_judge() -> None:
-    """No reading, a sleeping or unreadable drive: no assessment; a SATA SSD has a rate but no life."""
+    """No reading, a sleeping or unreadable drive: no assessment; one that does not say how it turns has a rate but no life."""
     assert assess({"status": "standby"}, {}, NOW) is None
     assert assess({"status": "error"}, {}, NOW) is None
     assert assess({}, {}, NOW) is None
     unknown = assess({"status": "ok"}, {}, NOW)
     assert unknown is not None and unknown["risk"] == RISK_UNKNOWN and unknown["band"] is None and unknown["life"] is None
-    ssd = assess({"status": "ok", "reallocated_sectors": 0, "power_on_hours": 8766 * 12}, {}, NOW)
-    assert ssd is not None and ssd["afr"] == FLEET_AFR and ssd["life"] is None  # no age curve for an SSD
+    silent = assess({"status": "ok", "reallocated_sectors": 0, "power_on_hours": 8766 * 12}, {}, NOW)
+    assert silent is not None and silent["afr"] == FLEET_AFR and silent["life"] is None
     assert (assess({**HDD, "power_on_hours": None}, {}, NOW) or {})["life"] is None

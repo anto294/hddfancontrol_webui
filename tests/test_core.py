@@ -353,7 +353,9 @@ async def test_it_starts_whatever_config_is_like(
             status = await ask("GET", "status")
             assert status["mode"] == "running" and code in [check["code"] for check in status["checks"]]
             assert (await ask("GET", "history?hours=1", status=503))["error"] == "history_unavailable"
-            assert any("ERROR: Cannot read history.db: " in line["text"] for line in (await ask("GET", "logs"))["lines"])
+            assert any(
+                "ERROR: Cannot read history.db (HFC-605): " in line["text"] for line in (await ask("GET", "logs"))["lines"]
+            )
             if in_memory:
                 await until(lambda: 0 < speed(fan) < 255)
             else:
@@ -381,7 +383,7 @@ async def test_the_page_says_what_is_wrong_with_the_settings(
     async with running_core(tmp_path, make_script, short_path) as (ask, log, _core):
         assert (await ask("GET", "status"))["settings_error"][0]["field"] == "interval_s"
         said = [line["text"] for line in (await ask("GET", "logs"))["lines"] if line["source"] == "webui"]
-        text = f"Invalid values in {tmp_path}/config/settings.json, using the environment: interval_s: "
+        text = f"Invalid values in {tmp_path}/config/settings.json, using the environment (HFC-601): interval_s: "
         assert [line for line in said if line.startswith(f"ERROR: {text}")]
         assert log.read_text().count(text) == 1  # and docker logs has it once
 

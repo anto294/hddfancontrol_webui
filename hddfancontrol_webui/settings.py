@@ -872,10 +872,10 @@ class SettingsStore:
         except FileNotFoundError:
             pass
         except SettingsError as err:
-            _LOGGER.error("Invalid values in %s, using the environment: %s", self.path, err)
+            _LOGGER.error("Invalid values in %s, using the environment (HFC-601): %s", self.path, err)
             self._refuse(SOURCE_FILE, err)
         except Exception as err:  # not UTF-8, nested too deep, a bug: the fans come first
-            _LOGGER.error("Cannot read %s, using the environment: %s", self.path, reason(err))
+            _LOGGER.error("Cannot read %s, using the environment (HFC-601): %s", self.path, reason(err))
             self._refuse(SOURCE_FILE, SettingsError([{"field": "", "code": "unreadable_file", "params": {}}]))
         settings, wrong = self.from_env()
         if wrong is not None:
@@ -887,10 +887,10 @@ class SettingsStore:
         try:
             return self._at_their_places(from_dict(env_document(self._env))), None
         except SettingsError as err:
-            _LOGGER.error("Invalid environment variables, using the defaults: %s", err)
+            _LOGGER.error("Invalid environment variables, using the defaults (HFC-602): %s", err)
             return Settings(), err
         except Exception as err:  # a bug must not stop the start: the defaults control nothing
-            _LOGGER.error("Cannot read the environment variables, using the defaults: %s", reason(err))
+            _LOGGER.error("Cannot read the environment variables, using the defaults (HFC-602): %s", reason(err))
             return Settings(), SettingsError([{"field": "", "code": "unreadable_env", "params": {}}])
 
     def _at_their_places(self, settings: Settings) -> Settings:
@@ -904,7 +904,9 @@ class SettingsStore:
         except FileNotFoundError:
             pass
         except Exception as err:  # whatever is wrong with the file, the fans come first
-            _LOGGER.error("Cannot use %s, taking the fans of the environment at their paths: %s", self.places, reason(err))
+            _LOGGER.error(
+                "Cannot use %s, taking the fans of the environment at their paths (HFC-604): %s", self.places, reason(err)
+            )
         return settings
 
     def keep_places(self, settings: Settings) -> None:

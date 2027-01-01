@@ -3,7 +3,8 @@
 // Translations: flat keys ("tab.overview") in static/i18n/<lang>.json.
 // English is always loaded first, so a missing key in another language
 // falls back to English instead of showing the key.
-const I18N = { strings: {}, lang: "en", locale: "en", rtl: false };
+// codes gives the number of each text that is about a problem (static/codes.json): see t().
+const I18N = { strings: {}, codes: {}, lang: "en", locale: "en", rtl: false };
 const LANGUAGES = ["en", "it", "es", "fr", "de", "pt", "ru", "ja", "zh", "hi", "ar"];
 // Each language is named in itself, so anyone finds their own.
 const LANGUAGE_NAMES = { en: "English", it: "Italiano", es: "Español", fr: "Français", de: "Deutsch", pt: "Português (Brasil)", ru: "Русский", ja: "日本語", zh: "中文", hi: "हिन्दी", ar: "العربية" };
@@ -301,9 +302,10 @@ function englishLocale() {
 async function loadI18n() {
   const wanted = (savedLanguage() || navigator.language || "en").slice(0, 2).toLowerCase();
   const lang = LANGUAGES.includes(wanted) ? wanted : "en";
-  const load = async (code) => (await fetch(`/static/i18n/${code}.json`)).json();
-  const en = await load("en");
-  I18N.strings = lang === "en" ? en : Object.assign({}, en, await load(lang));
+  const load = async (name) => (await fetch(`/static/${name}.json`)).json();
+  const [en, codes, own] = await Promise.all([load("i18n/en"), load("codes"), lang === "en" ? {} : load(`i18n/${lang}`)]);
+  I18N.strings = Object.assign({}, en, own);
+  I18N.codes = codes;
   I18N.lang = lang;
   I18N.locale = lang === "en" ? englishLocale() : LOCALES[lang] || lang;
   document.documentElement.lang = lang;
@@ -314,20 +316,50 @@ async function loadI18n() {
   setupThemeToggle();
 }
 
-// The text of a key, with its {params}. From right to left each value is isolated (U+2068, U+2069): a path or a model
-// in the sentence keeps its own direction, instead of losing its first slash to the other end.
+// From right to left a value in a sentence is isolated (U+2068, U+2069): a path or a model keeps its own direction, instead
+// of losing its first slash to the other end.
+function isolated(value) {
+  return I18N.rtl ? `\u2068${value}\u2069` : String(value);
+}
+
+// A text with the code of the problem that a key is about, when it is about one: "… (HFC-201)".
+function coded(key, text) {
+  const code = I18N.codes[key];
+  return code ? `${text} (${isolated(`HFC-${code}`)})` : text;
+}
+
+// The text of a key, with its {params} and its code.
 function t(key, params = {}) {
   let text = I18N.strings[key] ?? key;
-  for (const [name, value] of Object.entries(params)) {
-    text = text.replaceAll(`{${name}}`, I18N.rtl ? `\u2068${value}\u2069` : String(value));
-  }
-  return text;
+  for (const [name, value] of Object.entries(params)) text = text.replaceAll(`{${name}}`, isolated(value));
+  return coded(key, text);
+}
+
+// What each code of a problem means, and what to do.
+const CODES_PAGE = "https://github.com/anto294/hddfancontrol_webui/blob/main/docs/errors.md";
+
+// A text as the nodes of a page: each code in it (t() adds them) is a link to what it means.
+function linked(text) {
+  return text.split(/(HFC-\d{3})/).map((part, index) => {
+    if (index % 2 === 0) return part;
+    const link = document.createElement("a");
+    const attributes = { class: "code", href: `${CODES_PAGE}#${part.toLowerCase()}`, rel: "noopener noreferrer", target: "_blank" };
+    for (const [name, value] of Object.entries(attributes)) link.setAttribute(name, value);
+    link.textContent = part;
+    return link;
+  });
+}
+
+// Write a text in a node, with its codes as links.
+function say(node, text) {
+  if (/HFC-\d{3}/.test(text)) node.replaceChildren(...linked(text));
+  else node.textContent = text;
 }
 
 // data-i18n is the key of an element's text; data-i18n-label, of the name a screen reader gives it.
 function applyI18n(root) {
   for (const node of root.querySelectorAll("[data-i18n]")) {
-    node.textContent = t(node.dataset.i18n);
+    say(node, t(node.dataset.i18n));
   }
   for (const node of root.querySelectorAll("[data-i18n-label]")) {
     node.setAttribute("aria-label", t(node.dataset.i18nLabel));

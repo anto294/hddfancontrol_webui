@@ -16,7 +16,9 @@ much its SMART counters raise it:
   smart.py reads, with the rates rounded to four digits. That table comes
   from an older fleet whose clean drives failed more often than today's, so
   it is used only as a ratio: the rate at the drive's count over the rate
-  at a count of 0 (relative_risk). The drive takes its worst counter (the
+  at a count of 0 (relative_risk). It is a fleet of hard drives, and says
+  nothing of an SSD, which puts blocks aside as it wears: that one has no
+  rate, only the word of the drive. The drive takes its worst counter (the
   counters move together, so they are not multiplied), and at least
   GROWING_RATIO when a critical counter grew in the last GROWTH_DAYS (from
   the trend kept by history.py): a growing count is the clearest sign of a
@@ -280,8 +282,9 @@ def assess(summary: dict[str, Any], trend: dict[str, list[list[float]]], now: fl
     """
     if summary.get("status") in (None, "error", "standby"):
         return None
+    ssd = bool(summary.get("ssd"))
     attributes: list[dict[str, Any]] = []
-    for key, attr_id in ATTRIBUTE_IDS.items():
+    for key, attr_id in ({} if ssd else ATTRIBUTE_IDS).items():
         value = summary.get(key)
         if not isinstance(value, int) or isinstance(value, bool):
             continue
@@ -290,7 +293,7 @@ def assess(summary: dict[str, Any], trend: dict[str, list[list[float]]], now: fl
             attributes.append(
                 {
                     "key": key,
-                    "id": attr_id,
+                    "id": None if summary.get("protocol") == "SCSI" else attr_id,  # a SAS drive has no attributes
                     "value": value,
                     "afr": afr,
                     "ratio": round(ratio, 1),
@@ -310,10 +313,10 @@ def assess(summary: dict[str, Any], trend: dict[str, list[list[float]]], now: fl
     if summary.get("status") == "failing":
         level = FAILING_BAND
     elif attributes:
-        # The age curve is the one of hard drives; an SSD with ATA counters takes the rate of a young drive.
+        # A drive that does not say how fast it turns, as an old one may not, takes the rate of a young hard drive.
         rate = min(AFR_MAX, age_afr(age if hdd and age is not None else 0.0) * ratio)
         level = band(rate)
-    elif nvme:
+    elif nvme or ssd:
         level = WARNING_BAND if summary.get("warnings") else 0
     else:
         return {

@@ -113,7 +113,9 @@ class TwoFactor:
             return None
         except (OSError, ValueError, KeyError, TypeError, AttributeError, binascii.Error) as err:
             self.broken = True
-            _LOGGER.error("Cannot read %s, so nobody can log in until the login is reset: %s", self.path, reason(err))
+            _LOGGER.error(
+                "Cannot read %s, so nobody can log in until the login is reset (HFC-719): %s", self.path, reason(err)
+            )
             return None
         return dict(data)
 
@@ -202,7 +204,8 @@ class TwoFactor:
             self._failures += 1
             if self._failures == MAX_FAILURES:
                 _LOGGER.error(
-                    "%d wrong codes in a row with the right password: only a recovery code is taken now", MAX_FAILURES
+                    "%d wrong codes in a row with the right password: only a recovery code is taken now (HFC-712)",
+                    MAX_FAILURES,
                 )
             return False
         if not recovery and self._failures >= MAX_FAILURES:
@@ -213,5 +216,5 @@ class TwoFactor:
         try:
             self._disk.call(lambda: write_atomic(self.path, json.dumps(used)), USED_PATIENCE_S)
         except OSError as err:  # full, or it does not answer: that must not keep the owner out
-            _LOGGER.error("Cannot save that a code was used, it counts until the next start only: %s", err)
+            _LOGGER.error("Cannot save that a code was used, it counts until the next start only (HFC-103): %s", err)
         return True

@@ -119,7 +119,9 @@ class AccessToken:
         except FileNotFoundError:
             return None
         except (OSError, ValueError, KeyError, TypeError, OverflowError) as err:
-            _LOGGER.error("Cannot read %s, so the access token does not work, make a new one: %s", self.path, reason(err))
+            _LOGGER.error(
+                "Cannot read %s, so the access token does not work, make a new one (HFC-718): %s", self.path, reason(err)
+            )
             return None
 
     @property
@@ -189,7 +191,9 @@ class AuthStore:
         except FileNotFoundError:
             return None
         except (OSError, ValueError) as err:
-            _LOGGER.error("Cannot read %s, so the username and password in it do not count: %s", self.path, reason(err))
+            _LOGGER.error(
+                "Cannot read %s, so the username and password in it do not count (HFC-719): %s", self.path, reason(err)
+            )
             return None
         return data
 

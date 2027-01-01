@@ -1,7 +1,7 @@
 "use strict";
 
-// As much of a browser as the page needs, for node: index.html as it is, with every script that it loads, in windows whose
-// time goes on only when it is told to, and that ask the real gateway for everything (tests/test_page.py).
+// As much of a browser as the page needs, for node: index.html or login.html as they are, with every script that they load,
+// in windows whose time goes on only when it is told to, and that ask the real gateway for everything (tests/test_page.py).
 //
 // It reads commands from its input, one JSON document per line, and writes an answer for each: see COMMANDS.
 
@@ -236,7 +236,7 @@ function fits(node, parts, index, scope) {
   return false;
 }
 
-// The tree of index.html, which is ours and well formed: every tag that is not void is closed.
+// The tree of a page, which is ours and well formed: every tag that is not void is closed.
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', nbsp: "\u00a0", hellip: "…", mdash: "—", times: "×", deg: "°", middot: "·" };
 const plain = (text) => text.replace(/&(#?\w+);/g, (whole, name) => {
   if (name[0] === "#") return String.fromCodePoint(Number(name.slice(1)));
@@ -287,17 +287,19 @@ const cookies = new Map();
 async function ask(url, options = {}) {
   const headers = { ...options.headers, cookie: [...cookies].map(([name, value]) => `${name}=${value}`).join("; ") };
   const response = await fetch(SERVER + url, { method: options.method, headers, body: options.body, redirect: "manual" });
-  for (const cookie of response.headers.getSetCookie()) {
+  // The node of Debian 12 has no getSetCookie, and gives them all as one text. No date in them is followed by a =.
+  const given = response.headers.getSetCookie?.() ?? (response.headers.get("set-cookie") || "").split(/, (?=[\w-]+=)/).filter(Boolean);
+  for (const cookie of given) {
     const [, name, value] = /^([^=]+)=([^;]*)/.exec(cookie);
     if (value && !/max-age=0/i.test(cookie)) cookies.set(name, value);
     else cookies.delete(name);
   }
   const text = await response.text();
-  return { ok: response.ok, status: response.status, json: async () => JSON.parse(text) };
+  return { ok: response.ok, status: response.status, headers: response.headers, json: async () => JSON.parse(text) };
 }
 
 class Page {
-  constructor(storage) {
+  constructor(storage, file) {
     this.now = 0;
     this.timers = [];
     this.asked = [];
@@ -307,7 +309,7 @@ class Page {
     this.opened = "";  // what it opened beside itself
     this.saved = null;  // the file that it made
     this.down = false;  // whether nothing answers; "api": only the files of the page do
-    const root = parse(this, fs.readFileSync(path.join(STATIC, "index.html"), "utf-8"));
+    const root = parse(this, fs.readFileSync(path.join(STATIC, file), "utf-8"));
     const html = root.children[0];
     this.document = Object.assign(root, {
       documentElement: html,
@@ -323,11 +325,12 @@ class Page {
     this.document.activeElement = this.document.body;
     this.ids = new Map(root.querySelectorAll("[id]").map((node) => [node.id, node]));
     const go = (where) => (this.left ||= where);
+    const pathname = file === "index.html" ? "/" : `/${file.replace(".html", "")}`;
     const page = this;
     const window = {
       document: this.document,
       localStorage: { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)), removeItem: (key) => storage.delete(key) },
-      location: { protocol: "http:", host: "nas.lan:28462", hostname: "nas.lan", pathname: "/", search: "", hash: "", get href() { return "http://nas.lan:28462/"; }, set href(where) { go(where); }, reload: () => go("reload") },
+      location: { protocol: "http:", host: "nas.lan:28462", hostname: "nas.lan", pathname, search: "", hash: "", get href() { return `http://nas.lan:28462${pathname}`; }, set href(where) { go(where); }, reload: () => go("reload") },
       navigator: { language: "en-GB" },
       setTimeout: (run, ms) => this.later(run, ms),
       setInterval: (run, ms) => this.later(run, ms, true),
@@ -346,7 +349,7 @@ class Page {
       Event: class { constructor(type) { this.type = type; } },
       AbortSignal: { timeout: () => undefined },
       URL: { createObjectURL: (blob) => ((page.saved = blob), "blob:"), revokeObjectURL: () => {} },
-      URLSearchParams, Blob, Intl, structuredClone,
+      URLSearchParams, Blob, Intl, Response, structuredClone,
     };
     window.window = window;
     this.context = vm.createContext(window);
@@ -434,10 +437,14 @@ class Page {
       if (node.tagName === "BUTTON") out.push(node.disabled ? "[button, off]" : "[button]");
       for (const level of ["hot", "warm", "mild", "cool", "asleep", "gone", "error", "warning", "ok"]) if (node.classes.includes(level)) out.push(`<${level}>`);
       if (node.title) out.push(`{${node.title}}`);
-      node.childNodes.forEach(walk);
+      // A sentence with the code of a problem, which is a link, is one text.
+      const code = (child) => child.tagName === "A" && child.classes.includes("code");
+      const parts = [...node.childNodes];
+      if (parts.some(code) && parts.every((child) => child instanceof PageText || code(child))) out.push(node.textContent.trim());
+      else parts.forEach(walk);
     };
-    for (const id of ["errors", "banners", "mode"]) walk(this.byId(id));
-    for (const tab of this.document.querySelectorAll(".tab")) walk(tab);
+    const places = [...["errors", "banners", "mode"].map((id) => this.byId(id)).filter(Boolean), ...this.document.querySelectorAll(".tab")];
+    (places.length ? places : [this.document.body]).forEach(walk);
     return out;
   }
 }
@@ -450,9 +457,9 @@ const failed = [];
 process.on("unhandledRejection", (error) => failed.push(String(error && error.stack ? error.stack : error)));
 
 const COMMANDS = {
-  // A window on a tab, as if it had been open there the last time.
-  async open({ page, tab, storage = {}, down = false }) {
-    const one = new Page(new Map(Object.entries({ tab, setupSkipped: "1", lang: "en", ...storage })));
+  // A window on a tab, as if it had been open there the last time; or on another page, the one of the login.
+  async open({ page, tab, file = "index.html", storage = {}, down = false }) {
+    const one = new Page(new Map(Object.entries({ tab, setupSkipped: "1", lang: "en", ...storage })), file);
     one.down = down;
     pages.set(page, one);
     for (const listener of one.document.listeners.DOMContentLoaded || []) listener({});

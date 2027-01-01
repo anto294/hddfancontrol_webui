@@ -1,9 +1,10 @@
-"""The whole page without a browser: index.html with all its scripts in the windows of page.js, and the real gateway and core."""
+"""The whole page, and that of the login, without a browser: in the windows of page.js, with the real gateway and core."""
 
 from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import functools
 import json
 import shutil
@@ -19,18 +20,21 @@ from typing import Any
 import aiohttp
 import pytest
 from aiohttp import web
-from conftest import Client, ClientMaker, only_shown
+from conftest import Client, ClientMaker, only_shown, page_texts
 
 from hddfancontrol_webui.alerts import Alerts
 from hddfancontrol_webui.auth import AuthStore
 from hddfancontrol_webui.bmc import Bmc
-from hddfancontrol_webui.gateway import create_gateway
+from hddfancontrol_webui.const import LOGIN_CODE
+from hddfancontrol_webui.gateway import SETUP, TWO_FACTOR, create_gateway
+from hddfancontrol_webui.sensors import NO_DRIVER, DetectedChip, SensorReport
+from hddfancontrol_webui.smart import summarize
 from hddfancontrol_webui.twofactor import app_code
 from hddfancontrol_webui.web import BMC, HISTORY, MONITOR, STATE, SUPERVISOR
 
 NODE = shutil.which("node")
 STATIC = Path(__file__).parent.parent / "hddfancontrol_webui" / "static"
-TEXTS = json.loads((STATIC / "i18n" / "en.json").read_text(encoding="utf-8"))
+TEXTS = page_texts()
 FETCH = {"X-Requested-With": "fetch"}
 LOGIN = {"username": "anto", "password": "a-long-password"}
 BY_ID = "/dev/disk/by-id/"
@@ -75,7 +79,7 @@ class Windows:
 
     async def text(self, page: str, name: str) -> str:
         """The text of a node, by its id."""
-        said: str = await self("run", page, code=f"return $({json.dumps(name)}).textContent;")
+        said: str = await self("run", page, code=f"return document.getElementById({json.dumps(name)}).textContent;")
         return said
 
     async def ask(self, method: str, path: str, body: Any = None, status: int = 200) -> Any:
@@ -106,6 +110,24 @@ def write(path: Path, text: str) -> None:
     path.write_text(text)
 
 
+@contextlib.asynccontextmanager
+async def browser(gateway: Client, client: Client, root: Path) -> AsyncIterator[Windows]:
+    """A browser on the web UI of this gateway, whose windows share the cookies."""
+    program = await asyncio.create_subprocess_exec(
+        NODE or "node",
+        str(Path(__file__).parent / "page.js"),
+        str(STATIC),
+        f"http://127.0.0.1:{gateway.port}",
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        limit=2**24,
+    )
+    yield Windows(program, client, root)
+    assert program.stdin is not None
+    program.stdin.close()
+    await program.wait()
+
+
 @pytest.fixture
 async def windows(make_client: ClientMaker, aiohttp_client: Any, tmp_path: Path) -> AsyncIterator[Windows]:
     """A host with three drives and a fan chip, all of them in the settings, measured a moment ago."""
@@ -131,33 +153,21 @@ async def windows(make_client: ClientMaker, aiohttp_client: Any, tmp_path: Path)
     await web.UnixSite(client.server.runner, socket).start()
     core = functools.partial(aiohttp.UnixConnector, socket)
     gateway = await aiohttp_client(create_gateway(lambda: aiohttp.ClientSession(connector=core()), auth, lambda _: None))
-    program = await asyncio.create_subprocess_exec(
-        NODE or "node",
-        str(Path(__file__).parent / "page.js"),
-        str(STATIC),
-        f"http://127.0.0.1:{gateway.port}",
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        limit=2**24,
-    )
-    windows = Windows(program, client, tmp_path)
-    windows.smart = smart
-    assert await windows("login", **LOGIN) == 200
-    smart[A] = {"model": "ST4000VN006", "temperature": 44, "temp_limit": 60, "power_on_hours": 21034, "time": 1798736400}
-    smart[N] = {"model": "Samsung 980", "temperature": 49, "temp_limit": 82, "percentage_used": 4, "time": 1798736400}
-    fan = {"path": f"{CHIP}/pwm1", "start": 200, "stop": 75}
-    await windows.ask("PUT", "settings", {"drives": [A, B], "monitor_drives": [A, B, N], "pwms": [fan]})
-    await windows.ask("PUT", "labels", {"key": f"{CHIP}/pwm1", "label": "Front"})
-    await windows.ask("PUT", "bays", {"rows": 1, "cols": 3, "slots": [A, "", N]})
-    await windows.read_smart()
-    for minute in range(50, 0, -5):
-        drives = [("temp", device, 40.0) for device in (A, B, N)]
-        fans = [(kind, f"{CHIP}/pwm1", 50.0) for kind in ("pwm", "rpm")]
-        client.app[HISTORY].record(int(time.time()) - 60 * minute, [*drives, *fans])
-    yield windows
-    assert program.stdin is not None
-    program.stdin.close()
-    await program.wait()
+    async with browser(gateway, client, tmp_path) as windows:
+        windows.smart = smart
+        assert await windows("login", **LOGIN) == 200
+        smart[A] = {"model": "ST4000VN006", "temperature": 44, "temp_limit": 60, "power_on_hours": 21034, "time": 1798736400}
+        smart[N] = {"model": "Samsung 980", "temperature": 49, "temp_limit": 82, "percentage_used": 4, "time": 1798736400}
+        fan = {"path": f"{CHIP}/pwm1", "start": 200, "stop": 75}
+        await windows.ask("PUT", "settings", {"drives": [A, B], "monitor_drives": [A, B, N], "pwms": [fan]})
+        await windows.ask("PUT", "labels", {"key": f"{CHIP}/pwm1", "label": "Front"})
+        await windows.ask("PUT", "bays", {"rows": 1, "cols": 3, "slots": [A, "", N]})
+        await windows.read_smart()
+        for minute in range(50, 0, -5):
+            drives = [("temp", device, 40.0) for device in (A, B, N)]
+            fans = [(kind, f"{CHIP}/pwm1", 50.0) for kind in ("pwm", "rpm")]
+            client.app[HISTORY].record(int(time.time()) - 60 * minute, [*drives, *fans])
+        yield windows
 
 
 Change = Callable[[Windows], Awaitable[Any]]
@@ -481,15 +491,18 @@ async def test_what_the_form_says_of_this_moment(windows: Windows) -> None:
 
 
 async def test_why_the_test_of_a_fan_failed(windows: Windows) -> None:
-    """In words, with what can be done with the fan, in the PWM test and in the guided setup; else as hddfancontrol says it."""
+    """In words, with what can be done with the fan, in the PWM test and in the guided setup; else with those of hddfancontrol."""
     test = windows.client.app[SUPERVISOR].test
     test.paths = [f"{CHIP}/pwm1", f"{CHIP}/pwm2"]
     test.results = {
         test.paths[0]: {"status": "failed", "error": "Fan is not moving at maximum speed", "reason": "not_moving"},
-        test.paths[1]: {"status": "failed", "error": "Something else"},
+        test.paths[1]: {"status": "failed", "error": "Something else."},
     }
-    why = TEXTS["pwmtest.reason_not_moving"].replace("{start}", "200").replace("{stop}", "110")
-    told = {f"Front: {why}", "nct6798 · pwm2: Something else"}
+    why, other = (
+        TEXTS[f"pwmtest.reason_{reason}"].replace("{start}", "200").replace("{stop}", "110")
+        for reason in ("not_moving", "other")
+    )
+    told = {f"Front: {why}", f"nct6798 · pwm2: {other.replace('{error}', 'Something else')}"}
     await windows("open", "one", tab="pwmtest")
     seen = await windows.shown_by("one")
     assert told <= set(seen) and seen.count(TEXTS["pwmtest.failed"]) == 2
@@ -702,6 +715,34 @@ async def test_fans_that_their_driver_only_shows(windows: Windows) -> None:
     assert TEXTS["banner.waiting"] in await windows.shown_by("five")
     await windows("run", "five", code="showTab('pwmtest');")
     assert TEXTS["pwmtest.unwatched"] in await windows.shown_by("five")
+
+
+async def test_a_host_whose_fans_have_no_driver(windows: Windows) -> None:
+    """As on a Minisforum N5: wherever a fan could be chosen the page says so, and not that a module may be missing."""
+    unknown = {TEXTS["banner.no_pwm"], TEXTS["wizard.no_pwm"]}
+    note = TEXTS["fans.no_driver"].replace("{chip}", "ITE IT5571")
+    shutil.rmtree(windows.root / "sys/class/hwmon/hwmon2")
+    lists = {"fans": "#tab-fans", "pwmtest": "#pwmtest-notes", "settings": "#pwm-notes"}
+    said = "return [...document.querySelectorAll('{where} p')].filter((one) => !one.closest('[hidden]')).map((one) => one.textContent);"
+    for tab in lists:
+        await windows("open", tab, tab=tab)
+        assert TEXTS["banner.no_pwm"] in await windows("run", tab, code=said.format(where=lists[tab]))
+    await windows("open", "setup", tab="overview")
+    await windows("run", "setup", code="startWizard();")
+    assert TEXTS["wizard.no_pwm"] in await windows.shown_by("setup")
+    # The scan that ends now finds the controller: the pages that are open follow.
+    chip = DetectedChip(name="ITE IT5571", driver=NO_DRIVER, chip_id=0x5571, family="National Semiconductor/ITE")
+    windows.client.app[STATE]["sensors"] = SensorReport(state="done", chips=[chip])
+    for tab in lists:
+        await windows("advance", tab, ms=31_000)
+        await windows("open", "new", tab=tab)
+        for page in (tab, "new"):
+            shown = await windows("run", page, code=said.format(where=lists[tab]))
+            assert note in shown and not unknown & set(shown), (tab, page)
+    await windows("open", "setup", tab="overview")
+    await windows("run", "setup", code="startWizard();")
+    seen = await windows.shown_by("setup")
+    assert note in seen and TEXTS["wizard.no_pwm"] not in seen and TEXTS["wizard.start"] not in seen
 
 
 # The fields and the buttons in sight that have no name for a screen reader, or one without the words that are on them: who
@@ -1022,6 +1063,51 @@ async def test_the_fans_are_tested_and_the_results_go_in_the_settings(windows: W
     assert (pwm["start"], pwm["stop"]) == (120, 60)
 
 
+async def test_the_card_of_a_sas_drive(windows: Windows) -> None:
+    """Its defects, its errors, its risk and its self-test, as for the other drives; an ID of an attribute it has none."""
+    counters = {"scsi_grown_defect_list": 773, "scsi_error_counter_log": {"read": {"total_uncorrected_errors": 39}}}
+    test = {"code": {"string": "Background long"}, "result": {"value": 5, "string": "Failed in first segment"}}
+    said = {
+        "device": {"protocol": "SCSI"},
+        "scsi_model_name": "HP MB4000JVYZQ",
+        "scsi_transport_protocol": {"value": 6},
+        "rotation_rate": 7200,
+        "power_on_time": {"hours": 63802},
+        "smart_status": {"passed": True},
+        "scsi_self_test_0": {**test, "power_on_time": {"hours": 63000}},
+    }
+    windows.smart[A] = summarize({**said, **counters}, 0)
+    await windows.read_smart()
+    await windows("open", "one", tab="smart")
+    seen = await windows.shown_by("one")
+    for warning in ("reallocated_sectors", "reported_uncorrectable", "selftest_failed"):
+        assert TEXTS[f"smart.warn.{warning}"] in seen
+    assert {"773", "39"} <= set(seen)
+    card = f"""document.querySelector('#smart-list [title="{A}"]').closest('article')"""
+    await windows("run", "one", code=f"{card}.querySelector('.details-open').click();")
+    dialog = await windows("run", "one", code="return document.querySelector('dialog').textContent;")
+    assert "Long · Failed · Failed in first segment · 63000 hours" in dialog and TEXTS["health.title"] in dialog
+    assert "null" not in dialog and "undefined" not in dialog
+
+
+async def test_the_card_of_an_ssd(windows: Windows) -> None:
+    """No failure rate, which is of hard drives: whether the drive reports a problem, and no note on where a rate is from."""
+    table = [{"id": 5, "name": "Reallocate_NAND_Blk_Cnt", "raw": {"value": 5, "string": "5"}}]
+    said = {"model_name": "CT500MX500SSD1", "rotation_rate": 0, "power_on_time": {"hours": 20000}}
+    windows.smart[A] = summarize({**said, "smart_status": {"passed": True}, "ata_smart_attributes": {"table": table}}, 0)
+    await windows.read_smart()
+    await windows("open", "one", tab="smart")
+    card = f"""document.querySelector('#smart-list [title="{A}"]').closest('article')"""
+    seen = await windows("run", "one", code=f"return {card}.textContent;")
+    assert TEXTS["health.nvme_warn"] in seen and TEXTS["health.like_average"] not in seen
+    await windows("run", "one", code=f"{card}.querySelector('.details-open').click();")
+    dialog = await windows("run", "one", code="return document.querySelector('dialog').textContent;")
+    assert "Reallocate_NAND_Blk_Cnt" in dialog
+    assert not any(
+        TEXTS[text] in dialog for text in ("health.title", "health.note_risk", "health.note_age", "health.note_wear")
+    )
+
+
 async def test_a_drive_from_its_card(windows: Windows) -> None:
     """Its details with their trend; once it is gone: archived, monitored again, and deleted at the second press only."""
     attribute = {"id": 5, "name": "Reallocated_Sector_Ct", "value": 99, "worst": 99, "thresh": 10, "raw": "8", "failed": ""}
@@ -1207,6 +1293,44 @@ async def test_the_login_from_the_security_tab(windows: Windows) -> None:
     )
 
 
+async def test_each_code_leads_to_what_it_means(windows: Windows) -> None:
+    """In a banner, beside a field, after a button: a link to its line of docs/errors.md. In the log it can be looked for."""
+    app = windows.client.app
+    app[STATE]["checks"] = [{"code": "time_zone_unknown", "params": {"tz": "Rome"}}]
+    links = "return [...document.querySelectorAll('{}')].map((one) => [one.textContent, one.href, one.getAttribute('rel'), one.getAttribute('target')]);"
+    page = "https://github.com/anto294/hddfancontrol_webui/blob/main/docs/errors.md"
+    outside = ["noopener noreferrer", "_blank"]
+    await windows("open", "one", tab="settings")
+    assert await windows("run", "one", code=links.format("#banners a.code")) == [["HFC-110", f"{page}#hfc-110", *outside]]
+    await windows.fill("one", "#settings-form [name=drive_temp_max]", "20")
+    await windows("run", "one", code="document.querySelector('#settings-form [type=submit]').click();")
+    await windows("advance", "one", ms=1_000)
+    beside = await windows("run", "one", code=links.format("[data-error=drive_temp_max] a.code, #save-result a.code"))
+    assert sorted(beside) == [[f"HFC-{code}", f"{page}#hfc-{code}", *outside] for code in (510, 513)]
+    # In a text that every poll looks at, and that stays as it was when nothing has changed.
+    app[SUPERVISOR].test.stopped_by = "hot"
+    await windows("run", "one", code="showTab('pwmtest');")
+    await windows("advance", "one", ms=4_000)
+    stopped = await windows("run", "one", code=links.format("#pwmtest-stopped a.code"))
+    assert stopped == [["HFC-225", f"{page}#hfc-225", *outside]]
+    await windows("run", "one", code="window.link = document.querySelector('#pwmtest-stopped a.code');")
+    await windows("advance", "one", ms=4_000)
+    assert await windows("run", "one", code="return window.link === document.querySelector('#pwmtest-stopped a.code');")
+    logs = app[SUPERVISOR].logs
+    logs.add("sensors", "Loaded module nct6775")
+    logs.add("sensors", "WARNING: cannot load module it87 (HFC-112)")
+    await windows("run", "one", code="showTab('logs');")
+    await windows("advance", "one", ms=4_000)
+    assert "nct6775" in await windows.text("one", "log")
+    await windows.fill("one", "#log-source", "problems")
+    told = (await windows.text("one", "log")).splitlines()
+    assert told and all("HFC-" in line for line in told) and any("it87 (HFC-112)" in line for line in told)
+    logs.add("sensors", "Nothing to say")
+    logs.add("fan-control", "ERROR: cannot write (HFC-202)")
+    await windows("advance", "one", ms=4_000)
+    assert len((await windows.text("one", "log")).splitlines()) == len(told) + 1
+
+
 async def test_what_the_page_says_above_the_tabs(windows: Windows) -> None:
     """An alert that is taken note of, a check that is hidden until it says something else, a newer release, and the report."""
     app = windows.client.app
@@ -1370,3 +1494,95 @@ async def test_the_words_of_a_browser_that_translates_stay(windows: Windows) -> 
         code = f"const range = document.querySelector('#fan-list input[type=range]'); range.value = {value};"
         code += "range.dispatchEvent(new Event('input')); return range.closest('.fan-line').querySelector('.pct').textContent;"
         assert await windows("run", "fans", code=code) == percent
+
+
+async def send(windows: Windows, page: str, **fields: str) -> str:
+    """Fill the form of the login page and press its button; return the error that it shows."""
+    for name, value in fields.items():
+        await windows.fill(page, f"[name={name}]", value)
+    await windows("run", page, code="FIELD('login-button').click();")
+    return await windows.text(page, "login-error")
+
+
+async def test_the_login_page_of_a_first_start(aiohttp_client: Any, tmp_path: Path) -> None:
+    """It asks for the code of the log, and for a username and a password. An error has its code, which leads to what to do."""
+    gateway = await aiohttp_client(create_gateway(aiohttp.ClientSession, AuthStore(tmp_path, {}), lambda _: None))
+    async with browser(gateway, gateway, tmp_path) as windows:
+        await windows("open", "one", file="login.html")
+        seen = await windows.shown_by("one")
+        assert {TEXTS[f"setup.{text}"] for text in ("title", "text", "code", "code_help", "confirm", "create")} <= set(seen)
+        assert not {TEXTS["login.code"], TEXTS["reset.forgot"]} & set(seen)
+        warning = "const link = FIELD('plain-http-link'); return [FIELD('plain-http').hidden, link.href];"
+        assert await windows("run", "one", code=warning) == [False, "https://nas.lan:28462/login"]
+        password = LOGIN["password"]
+        assert await send(windows, "one", code="nope", password=password, confirm="else") == TEXTS["error.password_mismatch"]
+        assert await send(windows, "one", confirm=password) == TEXTS["error.wrong_setup_code"]
+        link = "const link = document.querySelector('#login-error a.code'); return [link.textContent, link.href, link.getAttribute('target')];"
+        page = "https://github.com/anto294/hddfancontrol_webui/blob/main/docs/errors.md#hfc-707"
+        assert await windows("run", "one", code=link) == ["HFC-707", page, "_blank"]
+        await windows("down", "one", on=True)
+        assert await send(windows, "one") == TEXTS["error.network"]
+        await windows("down", "one", on=False)
+        # A reverse proxy answers for a web UI that starts again.
+        await windows(
+            "run", "one", code="window.ours = fetch; fetch = async () => new Response('<h1>502</h1>', { status: 502 });"
+        )
+        assert await send(windows, "one") == TEXTS["error.network"]
+        await windows("run", "one", code="fetch = window.ours;")
+        assert await send(windows, "one", code=str(gateway.app[SETUP].code)) == "" and await windows("left", "one") == "/"
+        # From now on it is a login, with the name that the form proposed.
+        await windows("open", "other", file="login.html")
+        assert TEXTS["reset.forgot"] in await windows.shown_by("other")
+        assert await send(windows, "other", username="admin", password="guess") == TEXTS["error.wrong_credentials"]
+        assert await send(windows, "other", password=password) == "" and await windows("left", "other") == "/"
+
+
+async def test_the_login_page_with_the_two_factor_login(aiohttp_client: Any, tmp_path: Path) -> None:
+    """A code of the app or a recovery code, also in a page that was open before it was turned on."""
+    auth = AuthStore(tmp_path, {})
+    auth.replace_credentials(*LOGIN.values())
+    gateway = await aiohttp_client(create_gateway(aiohttp.ClientSession, auth, lambda _: None))
+    async with browser(gateway, gateway, tmp_path) as windows:
+        await windows("open", "before", file="login.html")
+        assert TEXTS["login.code"] not in await windows.shown_by("before")
+        secret = base64.b32decode(gateway.app[TWO_FACTOR].begin())
+        step = int(time.time() // 30)
+        recovery = gateway.app[TWO_FACTOR].confirm(app_code(secret, step))
+        assert await send(windows, "before", **LOGIN) == TEXTS["error.code_required"]
+        assert TEXTS["login.code"] in await windows.shown_by("before")
+        assert await send(windows, "before", otp=app_code(secret, step + 1)) == "" and await windows("left", "before") == "/"
+        await windows("open", "one", file="login.html")
+        assert TEXTS["login.code"] in await windows.shown_by("one")
+        wrong = TEXTS["error.wrong_code_or_credentials"]
+        assert await send(windows, "one", **LOGIN, otp="nonsense") == wrong
+        # The clock of this device is an hour behind: that is why the codes of the app are refused.
+        await windows("run", "one", code="const now = Date.now; Date.now = () => now() - 3600e3;")
+        assert (await send(windows, "one", otp="nonsense")).startswith(f"{wrong} ")
+        assert await windows("run", "one", code="return document.querySelectorAll('#login-error a.code').length;") == 1
+        assert TEXTS["login.recovery"] in await windows.click("one", "#otp-other")
+        assert await send(windows, "one", otp=recovery[0]) == "" and await windows("left", "one") == "/"
+
+
+@pytest.mark.parametrize("from_env", [False, True])
+async def test_the_login_page_when_nobody_can_log_in(aiohttp_client: Any, tmp_path: Path, from_env: bool) -> None:
+    """The code of the log gives a new username and password, or, with those of the environment, ends the second step alone."""
+    lines: list[str] = []
+    auth = AuthStore(tmp_path, {"WEBUI_USERNAME": "anto", "WEBUI_PASSWORD": "a-long-password"} if from_env else {})
+    if not from_env:
+        auth.replace_credentials(*LOGIN.values())
+    gateway = await aiohttp_client(create_gateway(aiohttp.ClientSession, auth, lines.append))
+    second = gateway.app[TWO_FACTOR]
+    second.confirm(app_code(base64.b32decode(second.begin()), int(time.time() // 30)))
+    async with browser(gateway, gateway, tmp_path) as windows:
+        await windows("open", "one", file="login.html")
+        seen = await windows.click("one", "#forgot")
+        text = "reset.text_environment" if from_env else "reset.text"
+        assert {TEXTS[key] for key in ("reset.title", text, "reset.code", "reset.back")} <= set(seen)
+        assert TEXTS["login.code"] not in seen and (TEXTS["security.password"] in seen) is not from_env
+        found = LOGIN_CODE.search(lines[-1])
+        assert lines[-1].startswith("LOGIN RESET") and found is not None
+        new = {} if from_env else {"username": "new", "password": "another-password", "confirm": "another-password"}
+        assert await send(windows, "one", **new, code="0000-0000-0000-0000") == TEXTS["error.wrong_reset_code"]
+        assert await send(windows, "one", code=found.group()) == ""
+        assert await windows("left", "one") == ("reload" if from_env else "/")
+        assert not second.enabled and auth.username == ("anto" if from_env else "new")

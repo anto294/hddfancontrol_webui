@@ -216,8 +216,7 @@ function stepWelcome(body) {
   if (state.status && state.status.read_only) {
     body.append(banner("error", t("wizard.read_only")), wizardNav(false));
   } else if (!pwmChoices().length) {
-    const notes = readOnlyNotes();
-    body.append(...(notes.length ? notes : [t("wizard.no_pwm")]).map((text) => banner("warning", text)), wizardNav(false));
+    body.append(...choiceNotes("wizard.no_pwm").map((text) => banner("warning", text)), wizardNav(false));
   } else {
     body.append(el("p", { class: "muted small", text: t("wizard.welcome_safe") }), wizardNav(true, t("wizard.start")));
   }
@@ -510,7 +509,7 @@ async function saveWizard(result) {
     takeSettings(await api("PUT", "/api/settings", { ...doc, revision: state.settingsRevision }));
   } catch (error) {
     const problems = error.data && error.data.problems ? error.data.problems.map((p) => `${problemPlace(p.field, doc)}: ${t(`error.${p.code}`, p.params || {})}`) : [];
-    result.textContent = [errorText(error), ...problems].join(" ");
+    say(result, [errorText(error), ...problems].join(" "));
     return;
   }
   closeWizard();

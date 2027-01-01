@@ -116,7 +116,7 @@ function el(tag, attrs = {}, ...children) {
   for (const [key, value] of Object.entries(attrs)) {
     if (value === undefined || value === null || value === false) continue;
     if (key === "class") node.className = value;
-    else if (key === "text") node.textContent = value;
+    else if (key === "text") say(node, value);
     else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
     else if (value === true) node.setAttribute(key, "");
     else node.setAttribute(key, String(value));
@@ -152,7 +152,7 @@ function putNodes(box, nodes) {
 function setText(node, text) {
   if (pageWrote.texts.get(node) === text) return;
   pageWrote.texts.set(node, text);
-  if (node.textContent !== text) node.textContent = text;
+  if (node.textContent !== text) say(node, text);
 }
 
 function row(...cells) {
@@ -303,11 +303,21 @@ function readOnlyNotes() {
   return [...chips].map((chip) => t("fans.read_only", { chip }));
 }
 
-// Under a list of fans to choose from: why some are not in it, or why it is empty.
+// One text for each fan chip that no driver of this kernel reads: its fans are nowhere to be seen.
+function noDriverNotes() {
+  return (state.hardware.no_driver || []).map((chip) => t("fans.no_driver", { chip }));
+}
+
+// Why some fans are not among those to choose from, or why there is none: for their chips, else for what this key says.
+function choiceNotes(otherwise) {
+  if (pwmChoices().length) return readOnlyNotes();
+  const notes = [...noDriverNotes(), ...readOnlyNotes()];
+  return notes.length ? notes : [t(otherwise)];
+}
+
+// The same, under a list of fans.
 function renderChoiceNotes(id) {
-  const notes = readOnlyNotes();
-  if (!notes.length && !pwmChoices().length) notes.push(t("banner.no_pwm"));
-  putNodes($(id), notes.map((text) => el("p", { class: "muted small", text })));
+  putNodes($(id), choiceNotes("banner.no_pwm").map((text) => el("p", { class: "muted small", text })));
 }
 
 // Copy a text, that of a node if no other is given, and say so in result. Over plain HTTP the clipboard is not
@@ -729,7 +739,7 @@ function renderBmc() {
   $("bmc-card").hidden = !bmc;
   if (!bmc) return;
   $("bmc-title").textContent = [bmc.name, bmc.product].filter(Boolean).join(" · ");
-  $("bmc-state").textContent = bmcStateText(bmc);
+  setText($("bmc-state"), bmcStateText(bmc));
   setText($("bmc-error"), bmc.error ? t("bmc.error", { error: bmc.error }) : "");
 }
 

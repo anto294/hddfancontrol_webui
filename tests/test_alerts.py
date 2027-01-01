@@ -212,7 +212,7 @@ async def test_alerts_start_and_end() -> None:
     await alerts.update(hot)
     await alerts.flush()
     assert len(sent) == 1 and sent[0][3] is True and "51 °C" in sent[0][2] and "massima" in sent[0][2]
-    assert logs == ["ALERT: sda is at 51 °C, at or above the maximum of 50 °C."]
+    assert logs == ["ALERT: sda is at 51 °C, at or above the maximum of 50 °C. (HFC-304)"]
     assert alerts.status()[0]["kind"] == "drive_hot"
     await alerts.update({})
     await alerts.flush()
@@ -238,7 +238,7 @@ async def test_alerts_without_address_or_with_a_failing_one() -> None:
     settings = Settings(notify_url="https://x.example/")
     await alerts.update({})
     await alerts.flush()
-    assert logs[-1] == "WARNING: cannot send the notification: down"
+    assert logs[-1] == "WARNING: cannot send the notification (HFC-801): down"
     await alerts.stop()
 
 
@@ -281,7 +281,7 @@ async def test_a_message_that_cannot_be_delivered_now_is_tried_again(monkeypatch
     assert [url for url, _ in tries] == ["https://x.example/b"] * 2
     assert tries[0][1].startswith(f"{late}sda is at 51") and tries[1][1].startswith(f"{late}Back to normal")
     assert [line for line in logs if "notification" in line] == [
-        "WARNING: cannot send the notification, trying again: cannot connect",
+        "WARNING: cannot send the notification, trying again (HFC-801): cannot connect",
         "The notification that could not be sent was delivered",
     ]
     await alerts.stop()
@@ -329,18 +329,18 @@ async def test_a_message_is_given_up_in_the_end(monkeypatch: pytest.MonkeyPatch)
     assert len(tries) >= 2 and len(logs) == 2  # the alert, and the first failure alone
     clock["up"] = GIVE_UP_S
     await alerts.flush()
-    assert logs[-1] == "WARNING: cannot send the notification: HTTP 503"
+    assert logs[-1] == "WARNING: cannot send the notification (HFC-801): HTTP 503"
     tries.clear()
     error = NotifyError("HTTP 404")
     await alerts.update({})
     await alerts.flush()
-    assert len(tries) == 1 and logs[-1] == "WARNING: cannot send the notification: HTTP 404"
+    assert len(tries) == 1 and logs[-1] == "WARNING: cannot send the notification (HFC-801): HTTP 404"
     error = NotifyError("cannot connect", again=True)
     await alerts.update({"safety": ("safety", {})})
     await asyncio.sleep(0.03)
     settings = Settings()
     await alerts.flush()
-    assert logs[-1] == "WARNING: cannot send the notification, trying again: cannot connect"
+    assert logs[-1] == "WARNING: cannot send the notification, trying again (HFC-801): cannot connect"
     await alerts.stop()
 
 
@@ -382,7 +382,7 @@ async def test_a_message_that_may_have_arrived_does_not_come_all_day(
     async with asyncio.timeout(10):
         await alerts.flush()
     assert [text[:14] for text in got] == ["sda is at 51 °"] * copies + ["Back to normal"] * copies
-    assert len([line for line in logs if line.startswith("WARNING: cannot send the notification:")]) == 2  # given up
+    assert len([line for line in logs if line.startswith("WARNING: cannot send the notification (HFC-801):")]) == 2  # given up
     await alerts.stop()
     server.close()
 
@@ -1319,10 +1319,10 @@ async def test_a_restart_does_not_send_what_was_taken_note_of(tmp_path: Path) ->
 def test_render_writes_a_temperature_as_the_language_does() -> None:
     """The temperatures of a message have the comma of the languages that write it; a name keeps its points."""
     params = {"drive": "WD 4.0", "temp": "48.5", "max": "48"}
-    assert render("en", "alert.drive_hot", params) == "WD 4.0 is at 48.5 °C, at or above the maximum of 48 °C."
+    assert render("en", "alert.drive_hot", params) == "WD 4.0 is at 48.5 °C, at or above the maximum of 48 °C. (HFC-304)"
     assert (
         render("it", "alert.drive_hot", params)
-        == "WD 4.0 è a 48,5 °C: ha raggiunto o superato la temperatura massima di 48 °C."
+        == "WD 4.0 è a 48,5 °C: ha raggiunto o superato la temperatura massima di 48 °C. (HFC-304)"
     )
     assert "48.5 °C" in render("ja", "alert.drive_hot", params)
 
@@ -1330,7 +1330,7 @@ def test_render_writes_a_temperature_as_the_language_does() -> None:
 def test_render_smart_problems() -> None:
     """SMART warning codes become the sentences of the web UI."""
     text = render("it", "alert.smart_warning", {"drive": "sda", "warnings": ["crc_errors"]})
-    assert text == "sda: Errori CRC dell'interfaccia: controlla il cavo. (SMART)"
+    assert text == "sda: Errori CRC dell'interfaccia: controlla il cavo. (HFC-427) (SMART)"
 
 
 def local(hour: int, day: int = 2) -> float:

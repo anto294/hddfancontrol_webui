@@ -110,6 +110,9 @@ What it cannot cover: if the whole container is killed while the fans are in man
 mode, they stay at their speed until the web UI starts again (Docker's restart policy
 restarts it) or the server is power cycled. Keep the minimum speed reasonable.
 
+The problems of the BMC have the codes HFC-241 to HFC-250, in the page and in the log:
+[errors.md](errors.md#the-fans-of-a-server-through-its-bmc) says what to do about each.
+
 ## Trying it on a Dell
 
 1. On the host (TrueNAS: **System → Shell**), check that the BMC answers:

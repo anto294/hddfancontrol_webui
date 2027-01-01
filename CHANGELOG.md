@@ -24,6 +24,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   to set a fan speed. The image now has `ipmitool`; `BMC=false` turns it
   off. The hardware support request carries what the web UI knows of the
   BMC: model, firmware, configuration, who drives the fans, every sensor.
+- **Every problem has a code**, such as **HFC-201**: the same in the page, in the notifications, in
+  the log and in the answers of the API (`ref`). In the page, that of the login included, it is a
+  link to [the list of the codes](docs/errors.md), which says what has happened and what to do. In
+  the **Logs** tab **Only problems** shows the lines that have one, and a support request begins
+  with the codes of the moment. Some lines of the log are worded a little differently, to make room
+  for the code: whoever looks for a certain one had better look for its code.
 - **The address of the browser behind a reverse proxy.** Every browser behind one has the address
   of the proxy for the web UI: the log cannot tell who logged in, and ten wrong passwords of
   anybody stop the logins of everybody. Write the address of the proxy in the new variable
@@ -34,10 +40,47 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- **The fans of many recent motherboards show up by themselves.** Many of ASUS and ASRock since 2022
+  have a Nuvoton NCT6799D, or its sisters NCT6796D-S and NCT6701D. Linux has a driver for them since
+  version 6.5, but `sensors-detect` does not know these chips and names none: the web UI said that
+  there was no fan, until you loaded `nct6775` on the host yourself. Now it loads the driver. So it
+  does for the NCT6686D of MSI and ASRock, for three chips of Fintek, and for the ITE IT8613E of
+  small NAS such as the UGREEN DXP4800 and the TerraMaster F4-424 Pro, which Linux drives since
+  version 7.4.
+- **The page says why a NAS with an embedded controller shows no fan.** On many QNAP NAS, on the
+  Minisforum N5 and on the ZimaCube the fans belong to an ITE IT8528, IT5571 or IT5570, which no
+  driver of the Linux kernel reads, and the web UI only said that it found no fan output. Now the
+  **Fans** tab names the controller, and the README has the drivers that others have written for
+  these machines. Nor do the guided setup, **Settings** and **PWM test** advise to load a module any
+  more, where there is no fan to choose because the kernel has no driver for the chip, whatever it
+  is: they say so.
+- **A SAS drive with errors is no longer said to be OK.** The web UI went by the verdict of the drive
+  alone, which comes late or never: one with hundreds of defects, or with data that it could not
+  read, was OK, and a self-test that had failed was told nowhere. Now it gives the same warnings and
+  alerts as a SATA drive, and its card has its failure risk, the wear of an SSD and the result of
+  its last self-test. **A SAS drive with old errors gives a SMART warning after the update:** take
+  note of it, and it shows again only when there are more.
+- **A drive that always sleeps when SMART is read is read too.** The readings are at fixed hours and
+  do not wake a drive: one that is used only at night, for the backups, was never read again, and
+  would have failed without an alert. Now it is read within a minute of its next use.
+- **A SATA SSD is no longer judged by the statistics of hard drives.** Backblaze's figures, which give
+  the failure risk in the **Drives** tab, are of hard drives: five blocks put aside, which are little
+  for an SSD, made it three times as likely to fail. Its card now says whether the drive reports a
+  problem, as that of an NVMe drive does.
+- The card of some SSDs no longer says that the highest temperature that they have seen is 0 °C, or
+  -127 °C: they do not keep it.
+- **No SMART warnings for nothing with some SSDs and some old drives.** A Crucial MX500 shows one
+  pending sector now and then, and none a moment later: a quirk of the drive, and each time an alert
+  came and went. The OCZ Vector and Vertex 450 keep the gigabytes that they have read and written
+  where other drives count errors: the page said thousands of CRC errors, more every day. And of some
+  old drives of Fujitsu and Hitachi it gave a number of reallocated sectors with thirteen digits,
+  where `smartctl` says 0.
 - **The fans of a USB fan controller stay under control** (Corsair Commander Pro, NZXT,
   Aquacomputer). Linux gives such a device a number of its own, another one at some boots and each
   time it is plugged in or reset, and the web UI then took it for gone: its fans stayed at their
   last speed until you chose them again in **Settings**. Now it is known by its USB port.
+- The login page says that the web UI cannot be reached when a reverse proxy answers in its place, as
+  while it starts again. It said `error.unknown`.
 - **Settings can be saved again while a drive does not answer.** hddfancontrol may hang in the kernel
   with a dying drive, where nothing ends it, not even a kill. A save or **Restart** then waited for as
   long as the drive was silent, minutes or for good, and so the drive could not be taken out of the
@@ -222,6 +265,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   up to Linux 6.12 whoever reads its fan or its temperature wakes it up. The web UI did so every 30
   seconds, even if that fan is not among yours: the card used more power, and each wake-up left its
   lines in the log of the kernel. Now a card that sleeps shows without a speed or a temperature.
+- **The fans of server boards are given back every time.** On many boards, such as those of
+  Supermicro, the fan chip is on the SMBus, which the BMC uses too: what the web UI asks of the chip
+  just then is lost. One such moment was enough, and a fan stayed at full speed after the web UI was
+  stopped, until the host started again, or even at its last speed, with nobody to drive it. Now it
+  is asked again. So is an extra temperature sensor there, which counted as gone for a minute, with
+  every fan at full speed.
 - **A drive that comes back under another letter is spun down again.** One that loses its
   connection for a moment, for a bad cable or a reset of its controller, can be `sdh` afterwards
   instead of `sdc`. hd-idle and hddfancontrol look at the names of the drives only when they start:

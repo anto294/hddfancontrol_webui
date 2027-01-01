@@ -197,6 +197,84 @@ async def test_a_drive_just_added_is_read_without_waiting_for_the_schedule(
     monitor.history.close()
 
 
+async def test_a_drive_that_sleeps_at_every_run_is_read_once_it_works(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One that is used for an hour a night would never be read again, and fail unseen. Nothing is asked while it sleeps."""
+    stat, read = fake_sys / "class/block/sda/stat", 0
+    answer: dict[str, Any] = {"status": "ok", "reallocated_sectors": 0}
+
+    async def reader(device: str) -> dict[str, Any]:
+        nonlocal read
+        assert device == DRIVE
+        read += 1
+        return dict(answer)
+
+    def used(sectors: int) -> None:
+        stat.write_text(f"1 0 {sectors - 8} 9 1 0 8 9 0 9 9\n")
+
+    monitored = {"now": (DRIVE,)}
+    monitor = make_monitor(tmp_path, fake_sys, fake_dev, Settings(), reader)
+    monitor._settings = lambda: Settings(monitor_drives=monitored["now"], smart_schedule="0 0 1 1 *")
+    used(1000)
+    await monitor.refresh_smart()
+    await monitor.read_woken_drives()
+    assert read == 1  # it was awake
+    answer = {"status": "standby"}
+    await monitor.refresh_smart()
+    for sectors, readings in ((1000, 2), (1063, 2), (1064, 3), (1127, 3), (5000, 4)):  # awake for a moment, twice
+        used(sectors)
+        await monitor.read_woken_drives()
+        assert read == readings, sectors
+    assert monitor.smart()[DRIVE]["asleep"] is True
+    answer = {"status": "warning", "reallocated_sectors": 8, "warnings": ["reallocated_sectors"]}
+    used(9000)
+    await monitor.read_woken_drives()
+    data = monitor.smart()[DRIVE]
+    assert read == 5 and data["reallocated_sectors"] == 8 and "asleep" not in data
+    used(99000)
+    await monitor.read_woken_drives()
+    assert read == 5  # the next time is that of the schedule
+    # Put back after it was taken out, it counts from 0 again. One that is gone, or not monitored any more, is not read.
+    answer = {"status": "standby"}
+    await monitor.refresh_smart()
+    stat.unlink()
+    await monitor.read_woken_drives()
+    assert read == 6
+    used(500)
+    await monitor.read_woken_drives()
+    assert read == 7
+    # Nobody knows what it had read by then: it is read as soon as the kernel counts.
+    stat.unlink()
+    await monitor.refresh_smart()
+    await monitor.read_woken_drives()
+    assert read == 8
+    used(1)
+    await monitor.read_woken_drives()
+    assert read == 9
+    used(9000)
+    monitored["now"] = ()
+    await monitor.read_woken_drives()
+    monitored["now"] = (DRIVE,)
+    await monitor.read_woken_drives()
+    assert read == 9
+    # The loop looks every minute.
+    await monitor.refresh_smart()
+    looks: list[int] = []
+
+    async def next_look(_: float) -> None:
+        looks.append(read)
+        used(9000 + 1000 * len(looks))
+        if len(looks) == 4:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(monitor_module.asyncio, "sleep", next_look)
+    with pytest.raises(asyncio.CancelledError):
+        await monitor._smart_loop()
+    assert looks == [10, 11, 12, 13]
+    monitor.history.close()
+
+
 async def test_smart_reading_in_the_background(tmp_path: Path, fake_sys: Path, fake_dev: Path) -> None:
     """refresh_smart_soon reads once at a time, logs a failure, and stop() ends a reading under way."""
     lines: list[str] = []
@@ -222,6 +300,14 @@ async def test_smart_reading_in_the_background(tmp_path: Path, fake_sys: Path, f
     await asyncio.sleep(0)
     await monitor.stop()
     assert monitor._smart_task is not None and monitor._smart_task.cancelled()
+
+    async def broken() -> None:
+        raise RuntimeError("no history")
+
+    monitor.refresh_smart = broken
+    monitor.refresh_smart_soon()
+    await monitor._smart_task
+    assert lines[-1] == "ERROR: cannot read the SMART data (HFC-411): RuntimeError('no history')"
     monitor.history.close()
 
 
@@ -457,7 +543,7 @@ async def test_one_drive_never_keeps_the_others_from_being_read(tmp_path: Path, 
     assert {device: data["status"] for device, data in monitor.smart().items()} == {odd: "error", failing: "failing"}
     assert {kind for kind, _ in monitor.conditions({}).values()} == {"smart_error", "smart_failing"}
     assert [line for line in lines if "failed" in line] == [
-        f"ERROR: reading the SMART data of {Path(odd).name} failed, trying again: "
+        f"ERROR: reading the SMART data of {Path(odd).name} failed, trying again (HFC-904): "
         "AttributeError: 'NoneType' object has no attribute 'get'"
     ]
     broken["on"] = False
@@ -1129,7 +1215,7 @@ async def test_what_has_run_does_not_run_again_on_a_full_disk(
     assert [text.splitlines()[0] for text in sent] == [
         f"hddfancontrol: from 2026-11-{day - 1} 09:00 to 2026-11-{day} 09:00" for day in (17, 18)
     ]
-    error = "ERROR: saving the times of the summary and the self-tests failed, trying again: OperationalError: "
+    error = "ERROR: saving the times of the summary and the self-tests failed, trying again (HFC-904): OperationalError: "
     assert lines[:1] == [error + "attempt to write a readonly database"] and sum("ERROR" in line for line in lines) == 1
     # Room again: they are saved within the hour, for the next start of the web UI.
     history._disk.call(lambda: history._db.execute("PRAGMA query_only=OFF"))
@@ -1175,7 +1261,7 @@ async def test_smart_data_that_cannot_be_saved_count(tmp_path: Path, fake_sys: P
     view = monitor.smart_view()
     assert view[DRIVE]["reallocated_sectors"] == 9 and view[DRIVE]["health"]["risk"] == "high"
     assert "missing" not in monitor.smart()[DRIVE] and "health" not in monitor.smart()[DRIVE]
-    assert len(lines) == 1 and lines[0].startswith("ERROR: saving the SMART data failed, trying again: ")
+    assert len(lines) == 1 and lines[0].startswith("ERROR: saving the SMART data failed, trying again (HFC-904): ")
     assert history.smart()[DRIVE]["status"] == "ok" and history.smart_history(DRIVE)["reallocated_sectors"][0][1] == 0
     # Room again: the next reading is saved, with its counters in the trend.
     full("OFF")

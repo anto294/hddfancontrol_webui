@@ -102,7 +102,7 @@ async function loadIpmi() {
     ipmi.revision = revision;
   } catch (error) {
     // The next status tries again. What was read before stands on the page meanwhile.
-    if (!ipmi.data) $("ipmi-result").textContent = errorText(error);
+    if (!ipmi.data) say($("ipmi-result"), errorText(error));
     return;
   }
   ipmi.draft = structuredClone(ipmi.data.config);
@@ -134,7 +134,7 @@ function renderIpmi() {
   );
   select.value = draft.model;
   const mismatch = ipmiMismatch();
-  $("ipmi-model-error").textContent = mismatch ? t("error.bmc_model_vendor", { name: state.status.bmc ? state.status.bmc.name : "BMC" }) : "";
+  say($("ipmi-model-error"), mismatch ? t("error.bmc_model_vendor", { name: state.status.bmc ? state.status.bmc.name : "BMC" }) : "");
   $("ipmi-model-note").textContent = mismatch ? "" : t(model.control ? "ipmi.note_dell" : model.vendor === "hpe" ? "ipmi.note_hpe" : "ipmi.note_other");
   $("ipmi-save").disabled = mismatch;
 
@@ -213,7 +213,7 @@ function renderIpmiPoints() {
       node.addEventListener("input", () => {
         point[which] = node.value === "" ? NaN : Number(node.value);
         ipmi.customCurve = structuredClone(curve);
-        $("ipmi-points-error").textContent = curveProblem(curve);
+        say($("ipmi-points-error"), curveProblem(curve));
         renderIpmiChart();
       });
       return node;
@@ -327,7 +327,7 @@ async function saveIpmi() {
   if (draft.profile !== "custom") draft.curve = curveProblem(ipmi.customCurve) ? ipmi.data.config.curve : ipmi.customCurve;
   const problem = draft.profile === "custom" ? curveProblem(draft.curve) : "";
   if (problem) {
-    result.textContent = problem;
+    say(result, problem);
     return;
   }
   try {
@@ -338,8 +338,8 @@ async function saveIpmi() {
   } catch (error) {
     const problems = (error.data && error.data.problems) || [];
     const min = problems.find((p) => p.field === "min_percent");
-    if (min) $("ipmi-min-error").textContent = t(`error.${min.code}`, min.params);
-    result.textContent = problems.length ? t(`error.${problems[0].code}`, problems[0].params) : errorText(error);
+    if (min) say($("ipmi-min-error"), t(`error.${min.code}`, min.params));
+    say(result, problems.length ? t(`error.${problems[0].code}`, problems[0].params) : errorText(error));
     return;
   }
   renderIpmi();

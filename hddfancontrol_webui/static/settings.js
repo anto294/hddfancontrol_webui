@@ -472,7 +472,7 @@ function showProblems(problems, doc) {
     const target = exact || document.querySelector(`[data-error="${CSS.escape(problem.field.split(".")[0])}"]`);
     const text = t(`error.${problem.code}`, problem.params || {});
     // One line each. Under its own field it needs no name.
-    if (target) target.textContent += `${target.textContent && "\n"}${exact ? text : `${problemPlace(problem.field, doc)}: ${text}`}`;
+    if (target) target.append(...linked(`${target.textContent && "\n"}${exact ? text : `${problemPlace(problem.field, doc)}: ${text}`}`));
   }
   openFoldsWithErrors();
 }
@@ -530,7 +530,7 @@ async function saveSettings(event) {
     result.className = "small ok";
   } catch (error) {
     if (error.data && error.data.problems) showProblems(error.data.problems, doc);
-    result.textContent = errorText(error);
+    say(result, errorText(error));
     result.className = "small error";
   }
   pollStatus();
@@ -565,7 +565,7 @@ async function resetSettings() {
     result.textContent = t("settings.reset_done");
     result.className = "small ok";
   } catch (error) {
-    result.textContent = errorText(error);
+    say(result, errorText(error));
     result.className = "small error";
   }
 }
@@ -605,7 +605,7 @@ async function testNotify() {
     result.textContent = t("settings.notify_sent");
     result.className = "small ok";
   } catch (error) {
-    result.textContent = errorText(error);
+    say(result, errorText(error));
     result.className = "small error";
   } finally {
     button.disabled = false;
@@ -627,7 +627,7 @@ async function importSettings(file) {
   try {
     doc = JSON.parse(await file.text());
   } catch {
-    result.textContent = t("error.backup_invalid");
+    say(result, t("error.backup_invalid"));
     return;
   }
   try {
@@ -637,7 +637,7 @@ async function importSettings(file) {
     state.labels = applied.labels;
   } catch (error) {
     if (error.data && error.data.problems) showProblems(error.data.problems, doc.settings);
-    result.textContent = errorText(error);
+    say(result, errorText(error));
     return;
   }
   renderSettings();
@@ -690,7 +690,7 @@ async function previewCron(name) {
     if (input.value.trim() !== expr) return;
     out.textContent = "";
     const problem = err.data && err.data.problems && err.data.problems[0];
-    error.textContent = problem ? t(`error.${problem.code}`, problem.params || {}) : errorText(err);
+    say(error, problem ? t(`error.${problem.code}`, problem.params || {}) : errorText(err));
   }
 }
 

@@ -10,6 +10,7 @@ installing and using it, start from the [README](../README.md).
 | [monitoring.md](monitoring.md) | History, SMART and self-tests, alerts, notifications, schedules, the simulated host that checks them, the hardware support request |
 | [security.md](security.md) | The trust boundary, a request step by step, credentials, TLS, the page |
 | [web-ui.md](web-ui.md) | The page: files, rules, languages, theme, tabs |
+| [errors.md](errors.md) | Every error code (`HFC-201`…): what has happened and what to do |
 | [decisions.md](decisions.md) | Every choice that shapes the program, with its reason |
 | [bmc.md](bmc.md) | EXPERIMENTAL: server fans through a Dell iDRAC or HPE iLO |
 

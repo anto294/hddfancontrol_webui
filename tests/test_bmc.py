@@ -318,7 +318,7 @@ async def test_dell_cpu_temperature_from_the_bmc(tmp_path: Path) -> None:
     await bmc._poll()
     await bmc._apply()
     assert bmc.state.handback == "no_cpu_temp" and fake.take_calls() == ["sensor", "raw 0x30 0x30 0x01 0x01"]
-    assert "go back to the iDRAC: no_cpu_temp" in logged[-1]
+    assert "go back to the iDRAC (HFC-244): no_cpu_temp" in logged[-1]
 
     def broken() -> float | None:
         raise OSError("gone")

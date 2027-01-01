@@ -37,6 +37,7 @@ from .aio import cancel_and_wait
 from .backup import BackupError, make_backup, place_labels, read_backup
 from .bays import BayError, Bays
 from .bmc import Bmc, BmcConfigError
+from .codes import code_of
 from .const import (
     BMC_PWM,
     HEADER_CLIENT,
@@ -51,6 +52,7 @@ from .const import (
     VERSION,
 )
 from .cron import CronError, parse, windows
+from .fancontrol import SAFETY_HOT, SAFETY_STALE
 from .hardware import Hardware
 from .history import History, time_window
 from .httputil import json_error as _json_error
@@ -210,7 +212,7 @@ async def _answer(request: web.Request, handler: Handler) -> web.StreamResponse:
         said, at = state.get("history_error", ("", 0.0))
         if str(err) != said or now - at >= HISTORY_ERROR_S:
             state["history_error"] = str(err), now
-            _LOGGER.error("Cannot read history.db: %s", err)
+            _LOGGER.error("Cannot read history.db (HFC-605): %s", err)
         return _json_error(503, "history_unavailable")
 
 
@@ -286,7 +288,7 @@ def _hardware_snapshot(app: web.Application) -> dict[str, Any]:
     """
     hardware = app[HARDWARE]
     report: SensorReport = app[STATE]["sensors"]
-    chips = without_driver(report.chips, hardware.hwmon_chips)
+    chips = without_driver(report.chips, hardware)
     return {**hardware.snapshot(), "no_driver": [chip.title for chip in chips]}
 
 
@@ -415,7 +417,7 @@ async def get_history_csv(request: web.Request) -> web.StreamResponse:
     except sqlite3.Error as err:
         # Too late for another answer. The connection closes without the end of this one, as in
         # gateway.forward, or the part of the file that was sent would pass for the whole.
-        _LOGGER.error("Cannot read the rest of the history: %s", err)
+        _LOGGER.error("Cannot read the rest of the history (HFC-605): %s", err)
         if request.transport is not None:
             request.transport.abort()
     return response
@@ -545,7 +547,7 @@ async def _drive_answer(request: web.Request, change: Callable[[], Awaitable[Non
     except SettingsError as err:  # a list that the next start could not read
         return _json_error(400, "invalid_settings", err.problems)
     except (OSError, sqlite3.Error) as err:  # /config, or history.db (forget_drive, the archive marks)
-        _LOGGER.error("Cannot change the monitored drives: %s", err)
+        _LOGGER.error("Cannot change the monitored drives (HFC-103): %s", err)
         return _json_error(500, "save_failed")
     return await get_archived(request)
 
@@ -662,7 +664,7 @@ async def put_labels(request: web.Request) -> web.Response:
     except LabelError as err:
         return _json_error(400, err.code)
     except OSError as err:
-        _LOGGER.error("Cannot save the labels: %s", err)
+        _LOGGER.error("Cannot save the labels (HFC-103): %s", err)
         return _json_error(500, "save_failed")
     return web.json_response(labels)
 
@@ -694,23 +696,58 @@ def mask_drives(text: str, names: dict[str, str]) -> str:
 
 
 # ---------------------------
+#   _codes_now
+# ---------------------------
+async def _codes_now(app: web.Application) -> list[str]:
+    """The codes of what is wrong now, as the banners and the Fans tab tell it, for whoever reads a support request."""
+    status, state, alerts = app[SUPERVISOR].status(), app[STATE], app[MONITOR].alerts
+    sensors, hardware, fans = state["sensors"], app[HARDWARE], status["fans"]
+    keys = [f"check.{problem['code']}" for problem in state["checks"]]
+    for alert in alerts.status() if alerts is not None else []:
+        keys += [f"alert.{alert['kind']}", *(f"smart.warn.{code}" for code in alert["params"].get("warnings", []))]
+    outputs = await asyncio.to_thread(hardware.pwm_paths)
+    shown = {
+        "banner.settings_error": "file" in status["settings_unusable"],
+        "banner.environment_error": "environment" in status["settings_unusable"],
+        "banner.module_failed": sensors.failed,
+        "banner.no_pwm": sensors.state == "done" and not outputs,
+        "fans.no_driver": await asyncio.to_thread(without_driver, sensors.chips, hardware),
+        "banner.read_only": status["read_only"],
+        "banner.missing_pwms": status["missing_pwms"],
+        "banner.failsafe": fans["auto"]["failsafe"],
+        "banner.control_error": fans["error"],
+        "banner.safety": fans["safety"] and fans["safety_reason"] == SAFETY_HOT,
+        "banner.safety_stale": fans["safety"] and fans["safety_reason"] == SAFETY_STALE,
+    }
+    keys += [key for key, there in shown.items() if there]
+    server = app[BMC]  # experimental
+    if server is not None and (bmc := server.status()) is not None:
+        keys += ["bmc.error"] if bmc["error"] else []
+        back = {None: "", "stale": "bmc.stale", "no_cpu_temp": "bmc.no_cpu_temp"}
+        keys.append(back.get(bmc["handback"], "bmc.handback"))
+    return sorted({code for key in keys if (code := code_of(key))})
+
+
+# ---------------------------
 #   get_support
 # ---------------------------
 async def get_support(request: web.Request) -> web.Response:
     """What a hardware support request needs, for the issue form the page opens on GitHub.
 
     The fields are named as the form's (hardware_support.yml): system, host
-    (the chips of the sensor scan, then the same lines as the form's shell
-    block), bmc (what the web UI knows of the BMC, experimental) and logs.
-    The chips come first because the page cuts the host part from its end
-    when the link gets too long. Nothing leaves the host here: the page shows
-    it all, and the user decides to send it. The log lines lose their
-    addresses and the serial numbers in the by-id names of the drives, as the
-    form promises.
+    (the codes of what is wrong now, the chips of the sensor scan, then the
+    same lines as the form's shell block), bmc (what the web UI knows of the
+    BMC, experimental) and logs. What the shell block does not have comes
+    first because the page cuts the host part from its end when the link gets
+    too long. Nothing leaves the host here: the page shows it all, and the
+    user decides to send it. The log lines lose their addresses and the
+    serial numbers in the by-id names of the drives, as the form promises.
     """
     app = request.app
     report: SensorReport = app[STATE]["sensors"]
-    host = f"== sensors-detect\n{report.describe_chips()}\n{await asyncio.to_thread(app[HARDWARE].report)}"
+    codes = " ".join(await _codes_now(app)) or "none"
+    host = f"== problems now\n{codes}\n== sensors-detect\n{report.describe_chips()}\n"
+    host += await asyncio.to_thread(app[HARDWARE].report)
     names = await asyncio.to_thread(app[HARDWARE].kernel_names)
     in_container = await asyncio.to_thread(lambda: any(mark.exists() for mark in CONTAINER_MARKS))
     runs_in = "Docker image" if in_container else "bare metal"
@@ -751,7 +788,7 @@ async def put_bays(request: web.Request) -> web.Response:
     except BayError as err:
         return _json_error(400, err.code, err.problems)
     except OSError as err:
-        _LOGGER.error("Cannot save the bay map: %s", err)
+        _LOGGER.error("Cannot save the bay map (HFC-103): %s", err)
         return _json_error(500, "save_failed")
     return web.json_response(bays)
 
@@ -782,7 +819,7 @@ async def put_bmc(request: web.Request) -> web.Response:
     except BmcConfigError as err:
         return _json_error(400, err.problems[0]["code"], err.problems)
     except OSError as err:
-        _LOGGER.error("Cannot save the BMC configuration: %s", err)
+        _LOGGER.error("Cannot save the BMC configuration (HFC-103): %s", err)
         return _json_error(500, "save_failed")
     return web.json_response(config.to_dict())
 
@@ -877,7 +914,7 @@ async def _apply(app: web.Application, settings: Settings, **how: Any) -> Settin
     except Busy:
         return _json_error(409, "busy")
     except OSError as err:
-        _LOGGER.error("Cannot save the settings: %s", err)
+        _LOGGER.error("Cannot save the settings (HFC-103): %s", err)
         return _json_error(500, "save_failed")
     await _unarchive_monitored(app)
     return applied
@@ -919,7 +956,7 @@ async def post_backup(request: web.Request) -> web.Response:
         placed = await asyncio.to_thread(place_labels, backup, applied, app[HARDWARE])
         labels = await asyncio.to_thread(app[LABELS].update, placed)
     except OSError as err:
-        _LOGGER.error("Cannot save the labels: %s", err)
+        _LOGGER.error("Cannot save the labels (HFC-103): %s", err)
         return _json_error(500, "save_failed")
     return _settings_answer(supervisor, labels=labels)
 
@@ -944,7 +981,7 @@ async def _unarchive_monitored(app: web.Application) -> None:
     try:
         await asyncio.to_thread(unarchive)
     except sqlite3.Error as err:
-        _LOGGER.error("Cannot take the archive mark off the monitored drives: %s", err)
+        _LOGGER.error("Cannot take the archive mark off the monitored drives (HFC-605): %s", err)
 
 
 # ---------------------------
@@ -959,7 +996,7 @@ async def delete_settings(request: web.Request) -> web.Response:
     except Busy:
         return _json_error(409, "busy")
     except OSError as err:
-        _LOGGER.error("Cannot delete the settings: %s", err)
+        _LOGGER.error("Cannot delete the settings (HFC-103): %s", err)
         return _json_error(500, "save_failed")
     await _unarchive_monitored(request.app)
     return _settings_answer(supervisor)
@@ -995,7 +1032,7 @@ async def put_alert_ack(request: web.Request) -> web.Response:
         else:
             await asyncio.to_thread(alerts.unack, data["key"])
     except (OSError, sqlite3.Error) as err:  # the notes are in history.db
-        _LOGGER.error("Cannot save the notes on alerts: %s", err)
+        _LOGGER.error("Cannot save the notes on alerts (HFC-605): %s", err)
         return _json_error(500, "save_failed")
     return web.json_response({"ok": True})
 
@@ -1134,7 +1171,7 @@ async def _scan_sensors(app: web.Application) -> None:
     try:
         await supervisor.recheck_fans()
     except Exception as err:  # the scan task ends quietly; the periodic look tries again
-        supervisor.logs.add(SOURCE_WEBUI, f"ERROR: cannot look for the missing fan chips: {err!r}")
+        supervisor.logs.add(SOURCE_WEBUI, f"ERROR: cannot look for the missing fan chips (HFC-210): {err!r}")
 
 
 # ---------------------------

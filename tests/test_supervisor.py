@@ -560,11 +560,12 @@ async def test_daemon_restarts(tmp_path: Path, make_script: ScriptMaker, monkeyp
     # wait_for sleeps too: keep only the restart delays.
     assert [d for d in delays if d >= 1][:3] == [5.0, 10.0, 20.0]
     assert daemon.last_exit == 1 and daemon.state == "stopped"
+    assert [line["text"] for line in logs.since(0)].count("Exited with code 1 (HFC-308)") >= 3
 
     missing = Daemon("y", str(tmp_path / "missing"), logs)
     missing.start([])
     await wait_for(lambda: missing.restarts >= 1)
-    assert any("Cannot start" in line["text"] for line in logs.since(0))
+    assert any(line["text"].startswith(f"Cannot start {tmp_path / 'missing'} (HFC-109): ") for line in logs.since(0))
     await missing.stop()
 
 
@@ -1057,6 +1058,19 @@ async def test_manual_ends_without_a_page(
     clock.now += 1.1 * supervisor._manual_timeout
     await wait_for(lambda: not supervisor.manual and supervisor.fans.mode == "curve")
     assert any("leaving manual control" in line["text"] for line in supervisor.logs.since(0))
+    await supervisor.stop()
+
+
+async def test_manual_control_when_hddfancontrol_ends(setup: tuple[Supervisor, Path]) -> None:
+    """Nobody watches the drives any more: every fan goes to full speed, and the log says why."""
+    supervisor, _ = setup
+    await supervisor.start()
+    await supervisor.set_manual(True)
+    supervisor.set_pwm(PWM1, 99)
+    supervisor._measuring_lost()
+    told = "WARNING: hddfancontrol stopped, so the drives are not watched: every fan goes to full speed (HFC-207)"
+    assert [line["text"] for line in supervisor.logs.since(0)].count(told) == 1
+    await wait_for(lambda: supervisor.fans.safety and supervisor.fans.writer.values[PWM1] == 255)
     await supervisor.stop()
 
 
@@ -1638,6 +1652,8 @@ async def test_pwm_test_stops_when_the_temperatures_stop(
     await supervisor.start_pwm_test([PWM1])
     await wait_for(lambda: not supervisor.test.running, 6)
     assert supervisor.test.stopped_by == "stale"
+    told = "WARNING: no recent drive temperature: the PWM test stops, the fans go back to their control (HFC-226)"
+    assert told in [line["text"] for line in supervisor.logs.since(0)]
     await supervisor.stop()
 
 
@@ -1651,6 +1667,21 @@ async def test_each_output_has_a_time_limit(
     await supervisor.start_pwm_test([PWM1])
     await wait_for(lambda: not supervisor.test.running, 4)
     assert supervisor.test.results[PWM1] == {"status": "failed", "error": "timeout", "reason": "timeout"}
+    told = f"The test of {PWM1} took longer than {0.5 / 60:g} minutes: stopped (HFC-224)"
+    assert told in [line["text"] for line in supervisor.logs.since(0)]
+    await supervisor.stop()
+
+
+async def test_a_pwm_test_without_hddfancontrol(setup: tuple[Supervisor, Path], tmp_path: Path) -> None:
+    """The program is not there: each fan has its reason, the log too, and the fans go back to their control."""
+    supervisor, _ = setup
+    supervisor.hddfancontrol.binary = str(tmp_path / "none")
+    await supervisor.start_pwm_test([PWM1, PWM2])
+    await wait_for(lambda: not supervisor.test.running)
+    for path in (PWM1, PWM2):
+        assert supervisor.test.results[path]["status"] == "failed" and "none" in supervisor.test.results[path]["error"]
+    lines = [line["text"] for line in supervisor.logs.since(0) if line["source"] == "pwm-test"]
+    assert sum(text.startswith(f"Cannot start {tmp_path / 'none'} (HFC-109): ") for text in lines) == 2
     await supervisor.stop()
 
 
@@ -1961,7 +1992,7 @@ async def test_a_drive_that_is_gone_is_not_measured(
     await wait_for(lambda: fans.active)
     assert not fans._drive_lost
     lines = [entry["text"] for entry in supervisor.logs.since(0)]
-    assert f"WARNING: these drives are gone, they are not measured: {other}" in lines
+    assert f"WARNING: these drives are gone, they are not measured (HFC-302): {other}" in lines
     assert any(line.startswith("These drives came back") and DRIVE in line for line in lines)
     # None is left.
     await supervisor.apply(replace(supervisor.settings, drives=(DRIVE,)))
@@ -2122,7 +2153,9 @@ async def test_a_drive_that_does_not_answer_is_left_out(muted: Mute, monkeypatch
     assert supervisor.settings.drives == (DRIVE, SECOND)  # they keep it
     status = supervisor.status()
     assert status["missing_drives"] == [DRIVE] and status["leave_out"] and status["mode"] == "running"
-    assert f"WARNING: these drives do not answer any more, they are not measured: {DRIVE}" in muted.lines()
+    assert f"WARNING: these drives do not answer any more, they are not measured (HFC-303): {DRIVE}" in muted.lines()
+    asking = "hddfancontrol does not measure the drives: asking each one alone, to find one that does not answer (HFC-311)"
+    assert asking in muted.lines()
     await wait_for(
         lambda: any(call.startswith("-v INFO daemon --drives /dev/nvme0n1 ") for call in read(muted.calls).split("\n"))
     )
@@ -2780,7 +2813,10 @@ time.sleep(60)
         await wait_for(lambda: f"--hwmons {back}:40:80" in read(calls))
         assert supervisor.missing_hwmons == []
         told = [line["text"] for line in supervisor.logs.since(0) if "extra sensors" in line["text"]]
-        assert told[0] == f"WARNING: these extra sensors are gone or give no temperature, they are not measured: {SENSOR}"
+        assert (
+            told[0]
+            == f"WARNING: these extra sensors are gone or give no temperature, they are not measured (HFC-306): {SENSOR}"
+        )
         assert told[-1] == f"These extra sensors are back, they are measured again: {back}"
     finally:
         await supervisor.stop()
@@ -3159,7 +3195,7 @@ async def test_recheck_says_which_fans_came_back_and_which_are_gone(
     assert await supervisor.recheck_fans()
     assert supervisor.missing_pwms == [PWM1, pwm_b]
     assert not any("came back" in text for text in lines())
-    assert any(text.endswith("is gone, they are not controlled: " + PWM1) for text in lines())
+    assert any(text.endswith("is gone, they are not controlled (HFC-201): " + PWM1) for text in lines())
 
     (tmp_path / "gone_a").rename(fake_sys / "class/hwmon/hwmon3")
     assert await supervisor.recheck_fans()
@@ -3379,6 +3415,24 @@ async def test_cancel_while_the_pwm_test_ends(setup: tuple[Supervisor, Path], mo
     await supervisor.stop()
 
 
+async def test_a_pwm_test_whose_watch_ends_badly(setup: tuple[Supervisor, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Whatever the watch did at the end of the test, the outputs are given back and the fans are under control again."""
+    supervisor, _ = setup
+    real = supervisor_module.cancel_and_wait
+
+    async def bad(task: asyncio.Task[Any]) -> None:
+        await real(task)
+        if task.get_name() == "pwm-test-watch":
+            raise RuntimeError("the watch is broken")
+
+    monkeypatch.setattr(supervisor_module, "cancel_and_wait", bad)
+    await supervisor.start_pwm_test([PWM1])
+    await wait_for(lambda: not supervisor.test.running and supervisor.fans.active)
+    told = "ERROR: the watch of the PWM test failed (HFC-227): RuntimeError('the watch is broken')"
+    assert told in [line["text"] for line in supervisor.logs.since(0)]
+    await supervisor.stop()
+
+
 @pytest.mark.parametrize("change", ["chip", "page", "test"])
 async def test_a_restart_that_fails_with_nobody_there_is_tried_again(
     tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch, change: str
@@ -3512,8 +3566,16 @@ async def test_a_pwm_test_cancelled_as_an_output_ends(setup: tuple[Supervisor, P
 @pytest.mark.parametrize(
     ("err", "error", "line"),
     [
-        (RuntimeError("can't start new thread"), 'RuntimeError("can\'t start new thread")', "ERROR: the test of {} failed: "),
-        (OSError(22, "Invalid argument"), "[Errno 22] Invalid argument", "Cannot put {} in manual mode: "),  # its chip refuses
+        (
+            RuntimeError("can't start new thread"),
+            'RuntimeError("can\'t start new thread")',
+            "ERROR: the test of {} failed (HFC-228): ",
+        ),
+        (
+            OSError(22, "Invalid argument"),
+            "[Errno 22] Invalid argument",
+            "Cannot put {} in manual mode (HFC-228): ",
+        ),  # its chip refuses
     ],
 )
 async def test_a_pwm_test_goes_on_after_an_output_that_fails(

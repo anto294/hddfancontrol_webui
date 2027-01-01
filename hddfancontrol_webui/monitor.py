@@ -84,6 +84,9 @@ MAX_SUMMARY_DAYS = 31
 SELFTEST_GRACE = 3 * 3600
 # No test starts on a drive whose long test started less than this ago: it would abort it.
 LONG_TEST_GUARD = 86400
+# What a drive that slept reads and writes, in sectors, before it counts as awake (32 KiB). Not the first one: on Linux 5.5
+# to 5.17 the commands that ask whether it sleeps are counted too.
+AWAKE_SECTORS = 64
 # A drive under a self-test is read again after this long, until the test is over.
 SELFTEST_POLL = 300.0
 # A test that still runs this long after it was first seen does not keep its drive awake any more: a long one takes
@@ -219,6 +222,8 @@ class Monitor:
         self._introduced: set[str] = set()
         # The monitored drives whose last long self-test was looked up, as it may still be under way (_recall_selftests).
         self._recalled: set[str] = set()
+        # The drives that slept at their last reading, with what they had read and written by then (read_woken_drives).
+        self._sleepers: dict[str, int | None] = {}
         # Fans turning slower than their baseline: {path: drop}, checked daily.
         self.wear: dict[str, float] = {}
         self._wear_at = -WEAR_PERIOD
@@ -386,9 +391,9 @@ class Monitor:
         text = f"{type(err).__name__}: {err}"
         if self._errors.get(job) != text:
             self._errors[job] = text
-            _LOGGER.error("Failed: %s", job, exc_info=err, extra=TOLD)
+            _LOGGER.error("Failed: %s (HFC-904)", job, exc_info=err, extra=TOLD)
             if self._log is not None:
-                self._log(f"ERROR: {job} failed, trying again: {text}")
+                self._log(f"ERROR: {job} failed, trying again (HFC-904): {text}")
 
     def _worked(self, job: str) -> None:
         """A job worked: say so if it had failed."""
@@ -450,7 +455,9 @@ class Monitor:
         self._save_runs(dict(self._runs_unsaved))  # the disk may have room again
         if not self._settings_ok():
             if not self._tidy_held and self._log is not None:
-                self._log("WARNING: the settings cannot be used: old samples and SMART data are kept until they are fixed")
+                self._log(
+                    "WARNING: the settings cannot be used: old samples and SMART data are kept until they are fixed (HFC-603)"
+                )
             self._tidy_held = True
             return
         self._tidy_held = False
@@ -1012,7 +1019,7 @@ class Monitor:
             await self.refresh_smart()
         except Exception as err:  # reported, never raised: the page sees the reading over
             if self._log is not None:
-                self._log(f"ERROR: cannot read the SMART data: {err!r}")
+                self._log(f"ERROR: cannot read the SMART data (HFC-411): {err!r}")
 
     async def refresh_smart(self) -> dict[str, dict[str, Any]]:
         """Read the monitored drives now. A sleeping drive keeps its previous data, marked as asleep."""
@@ -1034,6 +1041,7 @@ class Monitor:
                 self._under_test.pop(device, None)
                 continue
             job = f"reading the SMART data of {os.path.basename(device)}"
+            used = await asyncio.to_thread(self.hardware.sectors, device)
             try:
                 data = await self._smart_reader(device)
                 self._worked(job)
@@ -1041,6 +1049,9 @@ class Monitor:
                 self._failed(job, err)
                 data = {"status": STATUS_ERROR, "messages": [f"{type(err).__name__}: {err}"]}
             self._note_test(device, data, now)
+            self._sleepers.pop(device, None)
+            if data.get("status") == STATUS_STANDBY:
+                self._sleepers[device] = used
             old = previous.get(device)
             # That it could not be read before is nothing to keep: it answers that it sleeps.
             if data.get("status") == STATUS_STANDBY and old is not None and old.get("status") != STATUS_ERROR:
@@ -1074,6 +1085,27 @@ class Monitor:
             async with self._smart_lock:
                 await self._read_drives(new, time.time())
             self._introduced.update(new)
+
+    async def read_woken_drives(self) -> None:
+        """Read the monitored drives that slept at their last reading and have been used since.
+
+        One that works for an hour a night sleeps at every run of
+        smart_schedule: it would never be read again, and fail unseen. What
+        it has read and written tells that it woke up: nothing is asked of
+        one that sleeps.
+        """
+        monitored, woken = self._settings().monitor_drives, []
+        for device, before in list(self._sleepers.items()):
+            if device not in monitored:
+                del self._sleepers[device]
+                continue
+            used = await asyncio.to_thread(self.hardware.sectors, device)
+            # Less than before: it was taken out and put back, and counts from 0 again.
+            if used is not None and (before is None or not 0 <= used - before < AWAKE_SECTORS):
+                woken.append(device)
+        if woken:
+            async with self._smart_lock:
+                await self._read_drives(woken, time.time())
 
     def gone(self, devices: Iterable[str]) -> set[str]:
         """Those of these drives that are not on the host. None without any drive listed: /dev is not readable then. Blocking."""
@@ -1182,7 +1214,7 @@ class Monitor:
                 elif self._log is not None:
                     # Not tried again before the next run: a drive that cannot test would be tried for hours.
                     self._log(
-                        f"WARNING: cannot start the SMART {kind} self-test on {name}: {'; '.join(result.get('messages', []))}"
+                        f"WARNING: cannot start the SMART {kind} self-test on {name} (HFC-412): {'; '.join(result.get('messages', []))}"
                     )
                 await self._note_runs(runs)
         if started:
@@ -1195,7 +1227,8 @@ class Monitor:
         The expression is read again every SMART_CHECK_PERIOD, so a new one
         applies at once. The first read comes SMART_CHECK_PERIOD after the
         start; after it, a read is due when the expression ran since the last.
-        A drive added in between does not wait for that (read_new_drives).
+        A drive added in between does not wait for that (read_new_drives),
+        nor does one that slept then and is awake now (read_woken_drives).
         """
         last: float | None = None
         while True:
@@ -1217,6 +1250,7 @@ class Monitor:
                 if due is None or due <= last:
                     try:
                         await self.read_new_drives()
+                        await self.read_woken_drives()
                         self._worked("reading the SMART data of a new drive")
                     except Exception as err:  # the loop must outlive any error
                         self._failed("reading the SMART data of a new drive", err)

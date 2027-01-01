@@ -631,6 +631,23 @@ as the page is open, and a PWM test stops each one, for `PWM_TEST_MAX_S` (10 min
 most. With an interval as long as that the watch of the test had not looked once before it
 was over. It costs a start of hddfancontrol that was due anyway. (2026-12-26)
 
+**What is asked of a chip on a busy bus is asked again.** On an I2C bus the fan chip is not alone:
+the BMC of a server asks things there all the time, and what Linux asks just then fails. `i2c-i801`
+says "SMBus is busy, can't use it!", and the driver of the chip gets `err -16`, again and again in
+[the log of an Unraid server](https://forums.unraid.net/topic/74362-logs-spammed-with-errors-for-w83795-and-i801_smbus).
+nct7904 hands the error over to whoever asked. Most drivers of such chips (13 of the 17 looked at
+in Linux 7.3) say nothing of some of the writes that are lost, or of any: w83795, dme1737, lm85.
+One such moment was enough. While the mode of a fan was read to take it, the fan stayed at full
+speed after every stop of the web UI, until the host started again. While it was given back, it
+stayed in manual mode: at full speed, or without a word at its last one, with nobody to drive it.
+A value for a hot drive waited for the next measure, and an extra sensor counted as gone for a
+minute, with every fan at full speed. Now a write that fails is tried again at once, and on such a
+bus it is made more than once (`PwmWriter._put`). Elsewhere one that worked is done: nobody else
+is on the way to the chip. Rejected: to read back what was written, since w83795 answers what it
+was told and not what the chip has; and more tries, since a chip that is gone would keep the
+control of the others waiting at every step. The simulated host has chips on a bus that is busy
+now and then: with the code of before, ten of twelve half days break a rule. (2027-01-01)
+
 **Only the ceiling stops a PWM test, never the maximum of the settings.** (`_watch_test`:
 `DRIVE_CEILING`, 65 °C, and `NVME_CEILING`, 80 °C.) Why: the maximum is the temperature for full
 speed, 50 °C unless somebody changes it, and the test stopped at once with a drive over it. So
@@ -813,9 +830,53 @@ table comes with an ID and no address: an ITE one is looked for by its hwmon nam
 follows the ID (`it8688`, with `it87952` for 0x8695; the driver from outside the kernel adds
 the model of the motherboard, `it8689_90080909`), and the IT8883 (0x8883), a bridge
 without sensors, is left out. Of the other families nothing is said, because the kernel
-may read a chip that sensors-detect does not know (the Nuvoton NCT6799D): only the
-support request has them. A chip of the SMBus, told by a few registers, and the interface
-of a BMC (`IPMI BMC KCS`, also `to-be-written`) are never named. (2026-12-24)
+may read a chip that sensors-detect does not know: only the support request has them, but
+for those of `_NEWER_CHIPS` (the next entry). A chip of the SMBus, told by a few registers,
+and the interface of a BMC (`IPMI BMC KCS`, also `to-be-written`) are never named.
+(2026-12-24)
+
+**The driver that may know a chip is tried when sensors-detect names none.** Its version
+3.6.2 is of January 2024, and does not know the Nuvoton NCT6799D and its sisters (NCT6796D-S,
+NCT6701D), which many motherboards of ASUS and ASRock have since 2022: it prints `Found unknown
+chip with ID 0xd806` and names no driver, while `nct6775` drives them since Linux 6.5
+(lm-sensors [462](https://github.com/lm-sensors/lm-sensors/issues/462) and
+[544](https://github.com/lm-sensors/lm-sensors/issues/544)). So nobody loaded that driver,
+and the page said that there was no fan. It says `to-be-written` for the ITE IT8613E of many
+small NAS (UGREEN DXP4800, TerraMaster F4-424 Pro), which `it87` drives since Linux 7.4, and
+[outside the kernel](https://github.com/frankcrawford/it87) for longer; there the **Fans** tab
+said that the kernel had no driver, whichever it was. Now, after sensors-detect, the scan loads
+the driver that may know each chip that nothing in hwmon reads (`_try_drivers`):
+
+- for any ITE chip, `it87`: it learns new ones in many releases, and the one from outside
+  the kernel has the same name;
+- for the others, the driver in `_NEWER_CHIPS`, by the ID: the NCT6799D and its sisters, the
+  NCT6686D (`nct6683`, Linux 5.13), and the Fintek F71858AD (6.0), F81966 (5.17) and F81968
+  (7.0), all of `f71882fg`.
+
+These drivers read the ID of the chip before anything else, as sensors-detect did a moment
+before. One that does not know it answers `No such device`, and then the kernel has no driver:
+the note of the Fans tab says so. A module that cannot be loaded gets its banner like any
+other, but not `it87`: most kernels do not know those chips, and a banner would ask for good to
+load a module that does not help, so only the log says it. With `Device or resource busy` it
+has found its chip, and ACPI keeps it: the banner is right. Rejected: to try `nct6775` and
+`nct6683` for every unknown chip of their family, since nobody could tell which one to load on
+the host when the container cannot; to wait for a newer sensors-detect, whose development
+version has the NCT6799D since April 2026, but not the others. Tried with the real modprobe on a
+VM, which has none of these chips, never with one of them. (2027-01-01)
+
+**The embedded controller of a NAS is named, as long as the host shows no fan output.**
+(`_CONTROLLERS` in `sensors.py`.) On many QNAP NAS (ITE IT8528), on the Minisforum N5 (IT5571), on
+the ZimaCube and on some mini PCs (IT5570) no fan chip drives the fans but a small computer with a
+program of the maker. sensors-detect says `Found unknown chip with ID 0x5571`, and the page said
+that there was no fan output, maybe for a module that was not loaded. No driver of Linux reads these
+controllers, and none will read them all, since each maker keeps other things at other places: the
+drivers that people write refuse, or should, every machine but one. So `it87` is not tried, and the
+README names those drivers. Once one is loaded nothing tells that it reads the controller, since its
+hwmon name is its own: so the note is there only while the host has no fan output at all. A board
+with a fan chip too, as the UGREEN iDX6011 (IT8622E and IT5571), says nothing of its controller.
+Their code takes the fans and gives them back as ours asks (1 in `pwmN_enable` for manual, 2 for
+automatic): read, never tried. Rejected: every ID that looks like one of these, mostly of
+laptops, whose fans nobody would drive from here. (2027-01-01)
 
 **On a Gigabyte motherboard the driver `it87` looks for the fan chips, not sensors-detect.**
 Is it safe to run `sensors-detect --auto` at every start there? No. Many of these
@@ -1035,8 +1096,48 @@ writes a sample, so the fans stay at full speed until somebody empties the folde
 hddfancontrol 2.1.2). With one file it renames nothing. The option is as old as `--temp-log`
 (2.1.0). (2026-12-25)
 
+**A drive that slept at a SMART reading is read once it works.** (`read_woken_drives`.) The
+readings are at fixed hours, every 6 by default, and leave a sleeping drive alone. One that is
+used for an hour a night, as a backup drive, slept at all of them: it was never read again
+after the start of the web UI, and would have failed unseen. Now what it has read and written,
+which the kernel counts, tells that it woke up. Rejected: to wake it after some readings missed,
+as smartd can, since nothing here may wake a drive; to ask every minute whether it sleeps,
+which is a program each time for what a counter says. 32 KiB and not the first sector, since
+Linux 5.5 to 5.17 counts also the commands that ask. (2027-01-01)
+
 **SMART with `-n standby`.** Why: reading SMART must never be the reason a drive spins
 up. A sleeping drive keeps its previous data. (2026-11-16)
+
+**An attribute is what smartctl calls it, not its number.** (`_counted` of `smart.py`.) The
+numbers of the SMART attributes have no standard, and the web UI went by them alone: 199 was
+always the CRC errors. Read with the outputs of about 300 models of drives that other projects
+publish, three kinds of drives got warnings for nothing. The OCZ Vector and Vertex 450 keep the
+gigabytes that they have read and written in 198 and 199: thousands of errors, more at each
+reading, so the alert came back every day. Old drives of Fujitsu and Hitachi keep other
+numbers in the upper bytes of 5 and 196: smartctl prints `0 (2000 0)` and the page said
+8589934592000 reallocated sectors. The Crucial MX500 shows one pending sector now and then, and
+none a moment later: smartmontools knows (`MX500: May flip 0 <> 1` in its
+[drive database](https://github.com/smartmontools/smartmontools/blob/v8.0/drivedb/drivedb.h)),
+and has called the attribute `Current_Pending_ECC_Cnt`, or `Bogus_Current_Pend_Sect`. So the
+name given by that database decides (`_OTHER_MEANING`, from every name that it gives to the
+numbers we watch), and the count is the number that smartctl prints. A name that we do not
+know still counts: a false alarm is better than a silence. Rejected: a list of models of our
+own, since smartctl has one that grows. (2027-01-01)
+
+**The errors of a SAS drive count as those of a SATA one.** (`_scsi_counters` of `smart.py`.) It
+has no attributes, and the web UI went by them alone: a drive with 773 grown defects, or with 39
+errors that it could not correct, was OK until the drive itself said that it was failing, which
+comes late or never, and a self-test that failed was told nowhere. smartctl gives the numbers
+with the command that we run already. They go under the names of the attributes that count the same
+thing (reallocated sectors, reported uncorrectable errors, wear), so the page, the alerts, the
+trend and the failure rate had them without a word more in eleven languages. Backblaze's tables
+are of SATA drives, but a sector put aside is the same thing in both, and they are used as a
+ratio only. A drive with old errors gets its warning at the first reading after the update: one
+takes note of it, and it shows again when there are more. Rejected: names of their own, which
+Backblaze's tables do not have; `smartctl -x`, for the defects that wait, which few drives
+count and which costs each of them more commands; the counters of a drive on USB, where the
+enclosure answers zero for a drive that it hides. Tried on the outputs of some 40 real drives,
+never on one of ours. (2027-01-01)
 
 **sdparm says whether a SAS drive that is not ready only sleeps.** Of a SAS drive that
 was stopped, or a USB enclosure without ATA commands, smartctl gives up with "device is
@@ -1133,6 +1234,16 @@ it against a clean drive. A hard drive's life is the chance it still works in 1,
 seven colour bands from green to red replace three levels, so a small count looks small.
 Why: an estimate that scares owners of healthy drives teaches them to ignore it; one
 that matches the fleet's numbers keeps red for drives that need it. (2026-11-27)
+
+**The statistics of hard drives are for hard drives.** (`ssd`.) Backblaze's tables are of a fleet
+of hard drives, and we used them for SATA SSDs too: five blocks put aside, which an SSD does as it
+wears, made "4.1 % a year, 3× an average drive". Scrutiny, where the table comes from, has stopped
+using it for SSDs as well ([1170](https://github.com/AnalogJ/scrutiny/issues/1170), December 2026).
+An SSD now goes by what it reports, as NVMe drives did already: no warning, or a problem, without a
+number. A drive that does not say how fast it turns counts as a hard drive, since an old one may not
+say it. Rejected: the wear of a SATA SSD from `endurance_used` of smartctl 7.5, which is a guess
+from an attribute that each maker fills in its own way: a wrong one would call a good drive worn
+out. (2027-01-01)
 
 **Nothing is deleted while `settings.json` is broken.** The hourly `tidy` skips `purge`
 and `forget_smart` while the store reports an error (`Monitor(settings_ok=...)`) and
@@ -1484,6 +1595,24 @@ and log lines cannot inject HTML. See [web-ui.md](web-ui.md). (2026-11-16)
 **Rates are computed by the page from counters.** Why: the server keeps no state per
 client, and the network delay does not skew the rates. (0.10.0, 2026-11-18)
 
+**Every problem has a code, and a page explains each.** (`codes.py`, `static/codes.json`,
+[errors.md](errors.md).) Why: the same problem was told in eleven languages in the page and in
+English in the log, and who asked for help had to describe it. Now `HFC-201` is in the banner, the
+notification, the log and the answer of the API, can be searched for, and leads to what has
+happened and what to do; a support request begins with the codes of that moment. The number of a
+text is kept by its key, in one file that the page and the server read, so the translations know
+nothing of it; a line of the log that is about no text of the page has its code written in it,
+where a search for the number finds the code that wrote it. Two texts about one problem, as a
+banner and its alert, have one code, and so have the values of the settings that are wrong in the
+same way: a code stands for what there is to do, not for a line of the program. Three digits, the
+first for the area, and none of those that HTTP uses (404, 500). A number is never given to
+another problem, since the page explains also an older release. `tests/test_codes.py` fails when a
+problem has no code, or a code has no explanation. Rejected: the code inside each translated text,
+eleven times the same number; the explanations in the page, in eleven languages, since each text
+already says in a sentence what to do, and the rest is better read where it can be corrected
+without a release. A refusal before the login, a bare `403`, stays bare: a code would tell a
+stranger what answers there. (2027-01-01)
+
 **Every text can be read on every background of its theme.** At 4.5 to 1 at least, level AA
 of WCAG 2. In the light theme the links, the badges and the text of the warnings had 3.5 to
 4.4: orange on cream, the one text that must be read, was the hardest to read, more so
@@ -1570,12 +1699,13 @@ as it is with a session. (2027-01-01)
 
 **The page is tested in a small browser of our own.** Its functions were tested one by one, with
 the rest around them written by hand, and nothing in CI saw the whole: the start, the polls, a page
-left open. `tests/page.js` gives index.html and its scripts a DOM of some 300 lines, in node, which
-the CI machines have, and a clock that the test moves, so that a minute of polls takes a tenth of a
-second and always goes the same way; behind it there are the real gateway and the real core. Rejected: a browser driven by
-Playwright or Selenium in CI, hundreds of megabytes to download, real seconds to wait and tests that
-fail now and then; jsdom, the npm packages of others where the project has none. What only a browser
-shows, the layout and the colours, is looked at in one before a release. (2027-01-01)
+left open. `tests/page.js` gives index.html and login.html, with their scripts, a DOM of some 300
+lines, in node, which the CI machines have, and a clock that the test moves, so that a minute of
+polls takes a tenth of a second and always goes the same way; behind it there are the real gateway
+and the real core. Rejected: a browser driven by Playwright or Selenium in CI, hundreds of megabytes
+to download, real seconds to wait and tests that fail now and then; jsdom, the npm packages of
+others where the project has none. What only a browser shows, the layout and the colours, is looked
+at in one before a release. (2027-01-01)
 
 **What hddfancontrol repeats at every measure stays out of the log.** With an interval of 20
 seconds it was a line every time, "Fan /bin/true speed set to 33.3%", and one more for each

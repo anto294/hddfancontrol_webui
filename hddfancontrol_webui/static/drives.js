@@ -34,10 +34,10 @@ function selftestResult(test) {
 
 // "Long · Failed · Completed: read failure · 30960 hours": the kind, the result, smartctl's words for the reason when
 // the test did not pass, and the power-on time it ran at. smartctl calls the kinds "Short offline", "Extended captive"
-// (ATA) or "Short", "Extended" (NVMe); any other is shown as it is.
+// (ATA), "Short", "Extended" (NVMe) or "Background short", "Background long" (SAS); any other is shown as it is.
 function selftestText(test) {
   const type = test.type || "";
-  const kind = type.startsWith("Short") ? t("smart.selftest_short") : type.startsWith("Extended") ? t("smart.selftest_long") : type;
+  const kind = /^Short| short$/.test(type) ? t("smart.selftest_short") : /^Extended| long$/.test(type) ? t("smart.selftest_long") : type;
   const result = selftestResult(test);
   const reason = test.passed === true || test.result === result ? "" : test.result;
   return [kind, result, reason, present(test.hours) ? fmtUnit(test.hours, "hour") : ""].filter(Boolean).join(" · ");
@@ -89,7 +89,7 @@ function smartCard(device, data) {
     const attr = health ? health.attributes.find((a) => a.key === key) : null;
     fact(t(`smart.${key}`), String(data[key]), `band-${attr ? attr.band : WARNING_BAND}`);
   }
-  // testing is there also while the log is empty (the first test of a drive) and for SAS drives, whose log is not shown.
+  // testing is there also while the log is empty (the first test of a drive).
   const test = data.selftest;
   if (test || data.testing) {
     const running = data.testing ?? test.running;
@@ -112,7 +112,7 @@ function smartCard(device, data) {
   }
   for (const warning of data.warnings || []) card.append(el("p", { class: "warning small", text: t(`smart.warn.${warning}`) }));
   if (data.failed_past && data.failed_past.length) card.append(el("p", { class: "muted small", text: t("smart.failed_past", { attributes: data.failed_past.join(", ") }) }));
-  for (const message of data.messages || []) card.append(el("p", { class: "error small", text: message }));
+  for (const message of data.messages || []) card.append(el("p", { class: "error small", text: coded("alert.smart_error", message) }));
   // A drive that is gone: archive it (its data kept) or delete it.
   if (data.missing) {
     card.append(el("p", { class: "error small", text: t("drive.gone") }));
@@ -170,13 +170,15 @@ function smartCard(device, data) {
   if (health && health.attributes.length) {
     const risks = el("table", { class: "list attrs" }, headRow("ID", t("smart.attribute"), t("smart.raw"), t("health.ratio_head")));
     for (const attr of health.attributes) {
-      const line = row(String(attr.id), t(`smart.${attr.key}`), String(attr.value), fmtRatio(attr.ratio));
+      const line = row(String(attr.id ?? ""), t(`smart.${attr.key}`), String(attr.value), fmtRatio(attr.ratio));
       line.lastChild.className = `band-${attr.band}`;
       risks.append(line);
     }
     details.append(el("h4", { text: t("health.title") }), el("div", { class: "attrs-scroll" }, risks));
   }
-  if (health && health.band !== null) details.append(el("p", { class: "muted small", text: t(`health.note_${health.life && health.life.basis !== "risk" ? health.life.basis : "risk"}`) }));
+  // Where the numbers come from, when the card has any.
+  const basis = health && health.life && health.life.basis !== "risk" ? health.life.basis : health && health.afr !== null ? "risk" : "";
+  if (basis) details.append(el("p", { class: "muted small", text: t(`health.note_${basis}`) }));
   // The trend of the counters, read when the details are opened.
   const trend = el("div", { class: "smart-trend" });
   details.append(el("h4", { text: t("smart.trend") }), trend);
@@ -827,7 +829,7 @@ async function saveBays() {
     $("bay-result").textContent = t("bays.saved");
     renderBays();
   } catch (error) {
-    $("bay-result").textContent = errorText(error);
+    say($("bay-result"), errorText(error));
   }
 }
 

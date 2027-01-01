@@ -120,6 +120,11 @@ A monitored drive without any SMART data, as one just added, is read within a mi
 the **Drives** tab. Once only: one that sleeps, or does not answer, waits for its turn. With
 an empty `smart_schedule` nothing is read but on demand, new drives included.
 
+A drive that slept at a reading is read once it is awake, within a minute
+(`read_woken_drives`, [why](decisions.md#data)). Nothing is asked of it meanwhile: the sectors
+that it has read and written since the boot (`Hardware.sectors`, a counter of the kernel) tell
+that it has been used, when they are `AWAKE_SECTORS` (64, 32 KiB) more than at that reading.
+
 - A drive that is gone is not read: it keeps its last data (`Monitor.gone`). Its card says
   that it is not there, with no word on its risk, the summary leaves it out, and in
   `/metrics` its `smart_ok` is 0 with the status `missing`.
@@ -131,7 +136,17 @@ an empty `smart_schedule` nothing is read but on demand, new drives included.
   tells which (`_not_ready`): "initializing command required" is a drive that was
   stopped, any other reason is an error, and the alert names it.
 - `summarize` keeps what the page shows and the attribute table; warnings are codes
-  translated by the page (`smart.warn.<code>`).
+  translated by the page (`smart.warn.<code>`). An attribute counts for what smartctl says
+  that it is (`_counted`, [why](decisions.md#data)): not when its name is of something else
+  (`_OTHER_MEANING`), and with the number that smartctl prints, not the raw value, where
+  some drives keep other numbers too.
+- A SAS drive has no attributes. Its grown defects, the sectors that it has put aside since it
+  left the factory, count as reallocated sectors; its uncorrected errors, of reads, writes and
+  verifies together, as reported uncorrectable ones; the endurance indicator of an SSD as wear
+  (`_scsi_counters`, [why](decisions.md#data)). So they have the same warnings, alerts, trend and
+  failure rate. Only where smartctl names the transport of such a drive (`_SCSI_TRANSPORTS`, from
+  its version 7.3): behind USB it is the enclosure that answers, and its zeros say nothing of the
+  drive in it.
 - `-l scttemp` gives the temperature limits the drive itself recommends, shown as a
   hint, never applied by itself (some drives report limits well under their
   datasheet).
@@ -177,23 +192,26 @@ drives, not a forecast, and the Drives tab says so above the cards (`health.esti
   count over the rate at 0 (`relative_risk`, at least 1). The drive takes its worst
   counter (counters move together, so they are not multiplied), and at least
   `GROWING_RATIO` (4) when a critical counter grew in the last `GROWTH_DAYS` (30) of
-  the trend.
-- **The drive's rate** is the rate of its age times that ratio (`AFR_MAX` at most); an
-  SSD with ATA counters takes the rate of a young drive, since the age curve is the one
-  of hard drives. The page shows it as "1.4 % a year", like an average drive, or
-  "13 % a year", 9.4× an average drive (`times`, the rate over `FLEET_AFR`).
+  the trend. A SAS drive goes by the same tables: the drives of Backblaze are SATA ones, but
+  what is counted is the same.
+- **The drive's rate** is the rate of its age times that ratio (`AFR_MAX` at most); a drive
+  that does not say how fast it turns takes the rate of a young one. The page shows it as
+  "1.4 % a year", like an average drive, or "13 % a year", 9.4× an average drive (`times`,
+  the rate over `FLEET_AFR`).
+- **An SSD has no rate** (`ssd` in the summary): both tables are of hard drives, and say nothing
+  of one that puts blocks aside as it wears ([why](decisions.md#data)).
 - **Colour**: seven bands from green to red (`band`, 0 to 6): the rate over
   `FLEET_AFR` moves up one band at each of `BAND_LIMITS` (1.5, 2.5, 4, 8, 16, 32). The
   card shows a scale of the seven with the drive's band lit, and each counter above 0
-  takes the band of its own ratio, not always red. An NVMe drive (no ATA counters) is
-  in band 0, or `WARNING_BAND` (4) when it reports a warning; a drive SMART itself says
+  takes the band of its own ratio, not always red. An SSD, NVMe or not, is in band 0, or
+  `WARNING_BAND` (4) when it reports a warning; a drive SMART itself says
   is failing is in `FAILING_BAND` (6), "replace soon". `risk` (low for bands 0–2,
   medium 3–4, high 5–6) is kept in the answer for other readers.
 - **Life**: a hard drive with its power-on hours gets the chance it still works in 1, 3
   and 5 years (`SURVIVAL_YEARS`), from the same rates rising with its age year by year
   (`survival`). SSD/NVMe: the years of wear left (`percentage_used`) at the pace of the
   drive's own hours, and of its trend when it covers `WEAR_PACE_DAYS` and moved; the two
-  give the range. A SATA SSD gets a rate but no life (its wear is in vendor attributes).
+  give the range. A SATA SSD gets no life (its wear is in vendor attributes).
 
 **Self-tests.** Every minute the SMART loop starts the short or long tests that are due
 (`selftest_short`, `selftest_long`, cron), with `smartctl -n standby -i -t short|long`
@@ -213,11 +231,12 @@ drive after its idle time and so interrupt it. The monitor knows the drives unde
 `LONG_TEST_GUARD` when it begins to monitor them: after a start of the web UI, and after a
 drive was taken out of the settings and put back (`_recall_selftests`). They count until a
 reading says otherwise. It reads each of them again every `SELFTEST_POLL` (5 min) until the
-test is over (`follow_selftests`); that last reading has the result, so the page shows it at
-once. A reading that fails says nothing, for up to `LONG_TEST_GUARD`. A test that still runs
-after `SELFTEST_MAX` (3 days) does not count any more: some old drives say forever that one
-is running. `Supervisor.keep_awake` takes the list and starts hd-idle again without those
-drives, and nothing else.
+test is over (`follow_selftests`); that last reading has the result (`_selftest`, from the log
+of an ATA, NVMe or SAS drive), so the page shows it at once. A reading that fails says
+nothing, for up to `LONG_TEST_GUARD`. A test that still runs after `SELFTEST_MAX` (3 days)
+does not count any more: some old drives say forever that one is running.
+`Supervisor.keep_awake` takes the list and starts hd-idle again without those drives, and
+nothing else.
 
 **Drives that are gone.** A monitored drive no longer in `/dev` shows on its card as gone
 (`GET /api/smart` marks it `missing`, by the same rule as the `drive_missing` alert:
@@ -433,17 +452,19 @@ button in the "No PWM output" banner):
   (only the DMI fields named in `_REPORT_DMI`, never a `*_serial` or `product_uuid`),
   the kernel, every hwmon chip with its `pwm`, `fan` and `temp` files, the usual sensor
   modules, the drives (name, bus, model) and whether `/dev/ipmi0` is there.
-- `GET /api/support` puts before them the chips of the last sensor scan
-  (`== sensors-detect`: every Super I/O chip with its address and the driver
-  sensors-detect names, the unknown ones by their ID, or why there are none), which the
-  shell block of the form does not have. They come first because a long link is cut from
-  the end of the host part. It adds the system (Docker image or bare metal, version,
-  kernel) and the last `SUPPORT_LOG_LINES` (30) log lines of `SUPPORT_SOURCES` (sensors,
-  hddfancontrol, fan-control, webui; never the gateway's or the audit's, which name
-  users and addresses, nor what is said of a certificate, whose path often has the name
-  of the host). Addresses are masked anyway (`mask_addresses`), and so are the
-  `/dev/disk/by-id` names of the drives, which hold their serial numbers (the
-  `hddfancontrol` command line, the own limits of the fan control): each becomes its
+- `GET /api/support` puts before them the codes of what is wrong at that moment
+  (`== problems now`, `_codes_now`: the checks of the start, the alerts and what the
+  banners say, each explained in [errors.md](errors.md)) and the chips of the last sensor
+  scan (`== sensors-detect`: every Super I/O chip with its address and the driver that
+  sensors-detect or `_NEWER_CHIPS` names, the unknown ones by their ID, or why there are
+  none), which the shell block of the form does not have. They come first because a long
+  link is cut from the end of the host part. It adds the system (Docker image or bare
+  metal, version, kernel) and the last `SUPPORT_LOG_LINES` (30) log lines of
+  `SUPPORT_SOURCES` (sensors, hddfancontrol, fan-control, webui; never the gateway's or
+  the audit's, which name users and addresses, nor what is said of a certificate, whose
+  path often has the name of the host). Addresses are masked anyway (`mask_addresses`),
+  and so are the `/dev/disk/by-id` names of the drives, which hold their serial numbers
+  (the `hddfancontrol` command line, the own limits of the fan control): each becomes its
   kernel name (`sda`), or `<drive>` when it is not on the host (`mask_drives`).
 - EXPERIMENTAL ([bmc.md](bmc.md)): with a BMC, `Bmc.report()` fills the form's
   `ipmitool` field (`bmc`): the BMC and its firmware, the server's product name (never

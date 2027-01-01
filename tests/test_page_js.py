@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import page_texts
 
 from hddfancontrol_webui import const, settings
 from hddfancontrol_webui.alerts import DECIMAL_COMMA
@@ -33,13 +34,17 @@ def function_source(script: str, name: str) -> str:
 
 
 def language_source(lang: str) -> str:
-    """The translation function of the page for node, with the texts and the locale of a language."""
+    """The functions of the page that make a text, for node, with the texts and the locale of a language."""
     locales = re.search(r"^const LOCALES = .*$", (STATIC / "i18n.js").read_text(encoding="utf-8"), re.MULTILINE)
     assert locales is not None
     texts = (STATIC / "i18n" / f"{lang}.json").read_text(encoding="utf-8")
+    codes = (STATIC / "codes.json").read_text(encoding="utf-8")
     rtl = "true" if lang == "ar" else "false"
-    language = f'const I18N = {{ strings: {texts}, locale: LOCALES["{lang}"] || "{lang}", rtl: {rtl} }};'
-    return "\n".join([locales.group(0), language, function_source("i18n.js", "t"), ""])
+    language = f'const I18N = {{ strings: {texts}, codes: {codes}, locale: LOCALES["{lang}"] || "{lang}", rtl: {rtl} }};'
+    page = re.search(r"^const CODES_PAGE = .*$", (STATIC / "i18n.js").read_text(encoding="utf-8"), re.MULTILINE)
+    assert page is not None
+    functions = (function_source("i18n.js", name) for name in ("isolated", "coded", "t", "linked", "say"))
+    return "\n".join([locales.group(0), language, page.group(0), *functions, ""])
 
 
 def run_node(program: str) -> Any:
@@ -651,9 +656,15 @@ const answer = (...problems) => ({ data: { error: "out_of_range", problems } });
 const texts = [answer({ field: "rows", code: "out_of_range", params: { min: 0, max: 12 } }), { data: { error: "busy", problems: [] } }, { data: { error: "busy" } }, new TypeError("x"), null];
 process.stdout.write(JSON.stringify(texts.map(errorText)));
 """
-    texts = json.loads((STATIC / "i18n" / "en.json").read_text(encoding="utf-8"))
+    texts = page_texts()
     network = texts["error.network"]
-    assert run_node(program) == ["Must be between 0 and 12.", texts["error.busy"], texts["error.busy"], network, network]
+    assert run_node(program) == [
+        "Must be between 0 and 12. (HFC-513)",
+        texts["error.busy"],
+        texts["error.busy"],
+        network,
+        network,
+    ]
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
@@ -963,7 +974,7 @@ process.stdout.write(JSON.stringify(out));
 def test_the_fans_tab_names_a_chip_without_driver() -> None:
     """One note for each fan chip that no driver reads, or whose driver only reads it; drawn again only when the chips change."""
     program = language_source("en") + function_source("fans.js", "renderFanNotes")
-    program += function_source("app.js", "allPwms") + function_source("app.js", "readOnlyNotes") + """
+    program += "".join(function_source("app.js", name) for name in ("allPwms", "noDriverNotes", "readOnlyNotes")) + """
 let drawn = 0;
 const box = { children: [], replaceChildren(...notes) { drawn += 1; this.children = notes; } };
 const $ = () => box;
@@ -1012,6 +1023,7 @@ process.stdout.write(JSON.stringify(out));
 def test_an_import_is_the_server_s_work() -> None:
     """The page sends the file as it is to POST /api/backup, and takes the settings and the names that it answers."""
     program = "".join(function_source("settings.js", name) for name in ("takeSettings", "importSettings")) + """
+const say = (node, text) => (node.textContent = text);
 const nodes = {};
 const $ = (id) => (nodes[id] = nodes[id] || {});
 const t = (key) => key;
@@ -1375,7 +1387,7 @@ def test_the_fans_are_those_of_a_page_opened_now() -> None:
 const path = (hwmon, number) => `/sys/class/hwmon/${hwmon}/pwm${number}`;
 const fanChip = (hwmon, name, ...speeds) => ({ hwmon, name, temps: [], pwms: speeds.map((rpm, index) => ({ path: path(hwmon, index + 1), value: 100, rpm })) });
 const said = (line) => [line.dataset.path, line.querySelector(".rpm").textContent, line.querySelector(".label-input").value];
-const shown = () => $("fan-list").children.map((group) => [group.children.length ? group.querySelector("h3").textContent : group.textContent, ...group.querySelectorAll(".fan-line").map(said)]);
+const shown = () => $("fan-list").children.map((group) => [(group.querySelector("h3") || group).textContent, ...group.querySelectorAll(".fan-line").map(said)]);
 const out = [];
 const step = (...hwmons) => {
   state.hardware = { drives: [], hwmons: [fanChip("hwmon0", "acpitz"), ...hwmons] };
@@ -1417,7 +1429,7 @@ process.stdout.write(JSON.stringify([out, typed]));
 """
     (nothing, again, stays, one, two, unmoved, swapped, alone, gone), typed = run_node(program)
     front, back = (f"/sys/class/hwmon/{hwmon}/pwm1" for hwmon in ("hwmon1", "hwmon2"))
-    none = [[json.loads((STATIC / "i18n" / "en.json").read_text(encoding="utf-8"))["banner.no_pwm"]]]
+    none = [[page_texts()["banner.no_pwm"]]]
     assert (nothing, again, stays, unmoved) == ([none, True], [none, True], True, True)
     second = "/sys/class/hwmon/hwmon2/pwm2"
     assert one == [[["nct6798 (hwmon2)", [back, "900 RPM", ""], [second, "0 RPM", ""]]], True]
@@ -1498,7 +1510,7 @@ state.status.version = "edge-1";
 process.stdout.write(JSON.stringify([texts, same, now - written, poll()[1] - now]));
 """
     texts, same, again, changed = run_node(program)
-    en = json.loads((STATIC / "i18n" / "en.json").read_text(encoding="utf-8"))
+    en = page_texts()
     assert texts[:3] == [en["mode.running"], "v0.20.0", en["footer.update"].replace("{version}", "v0.21.0")]
     assert "2026" in texts[3] and "90" in texts[4]
     assert (same, again) == (True, 0) and changed == 3  # the version, and the speed on two tabs
@@ -1680,6 +1692,8 @@ process.stdout.write(JSON.stringify(options.map((option) => option.textContent))
                 "Short · Passed · 20960 hours",
                 "Long · Failed · Completed: read failure · 1 hour",
                 "Long · Interrupted · Aborted: Self-test command · 0 hours",
+                "Long · Failed · Failed in first segment · 21000 hours",
+                "Short · Passed · 5 hours",
                 "Conveyance offline · Running · Self-test routine in progress",
                 "Unknown status (0x9)",
                 "Failed",
@@ -1692,6 +1706,8 @@ process.stdout.write(JSON.stringify(options.map((option) => option.textContent))
                 "Breve · Superato · 20960 ore",
                 "Lungo · Fallito · Completed: read failure · 1 ora",
                 "Lungo · Interrotto · Aborted: Self-test command · 0 ore",
+                "Lungo · Fallito · Failed in first segment · 21000 ore",
+                "Breve · Superato · 5 ore",
                 "Conveyance offline · In corso · Self-test routine in progress",
                 "Unknown status (0x9)",
                 "Fallito",
@@ -1715,6 +1731,8 @@ const tests = [
   { type: "Short offline", result: "Completed without error", passed: true, hours: 20960 },
   { type: "Extended captive", result: "Completed: read failure", passed: false, hours: 1 },
   { type: "Extended", result: "Aborted: Self-test command", passed: null, hours: 0 },
+  { type: "Background long", result: "Failed in first segment", passed: false, hours: 21000 },
+  { type: "Foreground short", result: "Completed", passed: true, hours: 5 },
   { type: "Conveyance offline", result: "Self-test routine in progress", passed: null, hours: null },
   { type: "", result: "Unknown status (0x9)", passed: null },
   { passed: false },
@@ -1732,12 +1750,12 @@ process.stdout.write(JSON.stringify([tests.map(selftestText), factors.map(formFa
         (
             "en",
             ["48.3 °C", "–", "1249.5", "4.0 TB", "16 TB", "47.5°", "47°", "1068", "812 RPM", "61.5 %", "1.4 %", "×28.3"],
-            "sda 4.0 is at 48.5 °C, at or above the maximum of 48 °C.",
+            "sda 4.0 is at 48.5 °C, at or above the maximum of 48 °C. (HFC-304)",
         ),
         (
             "it",
             ["48,3 °C", "–", "1249,5", "4,0 TB", "16 TB", "47,5°", "47°", "1068", "812 RPM", "61,5 %", "1,4 %", "×28,3"],
-            "sda 4.0 è a 48,5 °C: ha raggiunto o superato la temperatura massima di 48 °C.",
+            "sda 4.0 è a 48,5 °C: ha raggiunto o superato la temperatura massima di 48 °C. (HFC-304)",
         ),
         (
             "de",
@@ -1955,7 +1973,7 @@ process.stdout.write(JSON.stringify(out));
 @pytest.mark.skipif(NODE is None, reason="needs node")
 def test_a_slider_is_there_only_while_it_can_be_moved() -> None:
     """In manual control, but not at full speed for safety, nor for an output only shown; otherwise a bar shows the speed."""
-    names = (("app.js", "setText"), ("app.js", "allPwms"), ("app.js", "pwmChoices"))
+    names = (("i18n.js", "say"), ("app.js", "setText"), ("app.js", "allPwms"), ("app.js", "pwmChoices"))
     names += (("fans.js", "renderFansState"), ("fans.js", "showSlider"))
     program = written_source() + "".join(function_source(script, name) for script, name in names) + """
 const range = { disabled: false, hidden: false };
@@ -1992,7 +2010,7 @@ process.stdout.write(JSON.stringify(out));
 @pytest.mark.skipif(NODE is None, reason="needs node")
 def test_the_results_of_a_pwm_test_show_once_there_are_some() -> None:
     """Before the first test there is no empty table, with a button that does nothing."""
-    names = (("app.js", "setText"), ("fans.js", "testFailures"), ("fans.js", "renderPwmTest"))
+    names = (("i18n.js", "say"), ("app.js", "setText"), ("fans.js", "testFailures"), ("fans.js", "renderPwmTest"))
     program = written_source() + "".join(function_source(script, name) for script, name in names) + """
 const nodes = {};
 globalThis.$ = (id) => (nodes[id] ||= {});
@@ -2033,12 +2051,12 @@ globalThis.document = { documentElement: { dir: "ltr" } };
 const WARNING_BAND = 4;
 const words = (node) => (typeof node === "string" ? node : [node.text || "", ...node.children.map(words)].filter((text) => text.length).flat());
 globalThis.el = (tag, attrs, ...children) => ({ text: attrs.text, children });
-const say = (data, health) => [riskText(data, health), riskVersus(data, health)];
+const both = (data, health) => [riskText(data, health), riskVersus(data, health)];
 process.stdout.write(JSON.stringify([
-  say({ status: "ok" }, { afr: 0.0136, times: 1, band: 0 }),
-  say({ status: "warning" }, { afr: 0.05, times: 3.7, band: 2 }),
-  say({ status: "failing" }, { afr: 0.4, times: 30, band: 6 }),
-  say({ status: "ok" }, { afr: null, band: 0 }),
+  both({ status: "ok" }, { afr: 0.0136, times: 1, band: 0 }),
+  both({ status: "warning" }, { afr: 0.05, times: 3.7, band: 2 }),
+  both({ status: "failing" }, { afr: 0.4, times: 30, band: 6 }),
+  both({ status: "ok" }, { afr: null, band: 0 }),
   words(survivalFact({ survival: [[1, 0.986], [3, 0.96], [5, 0.0934]] })),
   [lifeText({ years: [11.3, 11.3] }), lifeText({ years: [2, 4.5] }), lifeText({ years: [0, 0] })],
 ]));

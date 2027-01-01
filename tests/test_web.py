@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import sqlite3
 import threading
 import time
@@ -30,7 +31,7 @@ from hddfancontrol_webui.const import BMC_PWM, HEADER_PROGRAM, HISTORY_MAX_HOURS
 from hddfancontrol_webui.history import History
 from hddfancontrol_webui.labels import Labels
 from hddfancontrol_webui.notify import NotifyError
-from hddfancontrol_webui.sensors import DetectedChip, SensorReport
+from hddfancontrol_webui.sensors import DetectedChip, ModuleResult, SensorReport
 from hddfancontrol_webui.settings import NOTIFY_MASK, Hwmon, SettingsError, SettingsStore
 from hddfancontrol_webui.supervisor import Busy, SettingsBroken, Supervisor
 from hddfancontrol_webui.updates import RELEASE_PAGE, UpdateCheck
@@ -147,7 +148,12 @@ async def test_settings_api(make_client: ClientMaker) -> None:
 
     bad = await client.put("/api/settings", json={"drives": ["/etc/passwd"]}, headers=FETCH)
     assert bad.status == 400
-    assert (await bad.json())["problems"][0] == {"field": "drives.0", "code": "invalid_drive", "params": {}}
+    assert (await bad.json())["problems"][0] == {
+        "field": "drives.0",
+        "code": "invalid_drive",
+        "ref": "HFC-515",
+        "params": {},
+    }
     broken = await client.put("/api/settings", data="{", headers={**FETCH, "Content-Type": "application/json"})
     assert broken.status == 400 and (await broken.json())["error"] == "invalid_json"
     deep = await client.put("/api/settings", data="[" * 60000, headers={**FETCH, "Content-Type": "application/json"})
@@ -197,7 +203,7 @@ async def test_a_full_config_is_said_for_each_thing_that_is_saved(
         caplog.clear()
         response = await client.request(method, path, json=document, headers=FETCH)
         assert (response.status, (await response.json())["error"]) == (500, "save_failed"), path
-        assert f"{line}: [Errno 28] No space left on device" in caplog.text
+        assert f"{line} (HFC-103): [Errno 28] No space left on device" in caplog.text
     assert supervisor.settings.interval_s != 77
 
     # An import whose settings were saved, but not the names.
@@ -205,7 +211,7 @@ async def test_a_full_config_is_said_for_each_thing_that_is_saved(
     caplog.clear()
     response = await client.post("/api/backup", json=backup, headers=FETCH)
     assert (response.status, (await response.json())["error"]) == (500, "save_failed")
-    assert "Cannot save the labels: [Errno 28] No space left on device" in caplog.text
+    assert "Cannot save the labels (HFC-103): [Errno 28] No space left on device" in caplog.text
 
 
 async def test_settings_follow_the_fans_that_moved(make_client: ClientMaker, fake_sys: Path) -> None:
@@ -672,7 +678,7 @@ async def test_notify_test_api(make_client: ClientMaker) -> None:
     fail = True
     response = await client.post("/api/notify/test", headers=FETCH)
     assert response.status == 502 and (await response.json())["error"] == "notify_failed"
-    assert log == ["WARNING: cannot send the test notification: down"]
+    assert log == ["WARNING: cannot send the test notification (HFC-801): down"]
     forbidden = NotifyError("forbidden address", "notify_address_forbidden")
 
     async def refusing(url: str, fmt: str, text: str, urgent: bool) -> None:
@@ -713,7 +719,7 @@ async def test_alert_notes_api(make_client: ClientMaker, tmp_path: Path, caplog:
     client.app[MONITOR].history.save_note = full
     response = await client.put("/api/alerts/ack", json={"key": "hot:sda", "acknowledged": True}, headers=FETCH)
     assert response.status == 500 and (await response.json())["error"] == "save_failed"
-    assert "Cannot save the notes on alerts: database or disk is full" in caplog.text
+    assert "Cannot save the notes on alerts (HFC-605): database or disk is full" in caplog.text
     status = await (await client.get("/api/status")).json()
     assert status["alerts"][0]["acknowledged"] is False  # what was not saved is not shown as noted
 
@@ -866,7 +872,7 @@ async def test_history_csv_that_stops_in_the_middle(
     assert response.status == 200
     with pytest.raises(ClientPayloadError):
         await response.text()
-    assert "Cannot read the rest of the history: the disk does not answer" in caplog.text
+    assert "Cannot read the rest of the history (HFC-605): the disk does not answer" in caplog.text
     assert "Error handling request" not in caplog.text
     assert (await client.get("/api/status")).status == 200
 
@@ -890,7 +896,7 @@ async def test_a_database_that_does_not_answer(
     for path in ("history", "history.csv", "smart", f"smart/history?device={DRIVE}", "drives/archived"):
         answer = await client.get(f"/api/{path}")
         assert answer.status == 503 and (await answer.json())["error"] == "history_unavailable", path
-    said = "Cannot read history.db: the disk does not answer"
+    said = "Cannot read history.db (HFC-605): the disk does not answer"
     assert caplog.text.count(said) == 1  # a page that is open asks again and again: once an hour will do
     monkeypatch.setattr(web_module, "HISTORY_ERROR_S", 0.0)
     await client.get("/api/smart")
@@ -901,7 +907,9 @@ async def test_a_database_that_does_not_answer(
     assert lines == ["POST /api/drives/archive by '?' from ?: 503"]
     metrics = await client.get("/metrics")
     assert metrics.status == 200 and failing in await metrics.text()
-    assert logged == ["ERROR: reading the SMART data failed, trying again: OperationalError: the disk does not answer"]
+    assert logged == [
+        "ERROR: reading the SMART data failed, trying again (HFC-904): OperationalError: the disk does not answer"
+    ]
     monkeypatch.undo()
     assert (await client.get("/api/smart")).status == 200
     assert logged[1:] == ["reading the SMART data works again"]
@@ -1170,15 +1178,25 @@ async def test_support(make_client: ClientMaker, tmp_path: Path, monkeypatch: py
         monkeypatch.setattr(web_module, "CONTAINER_MARKS", (tmp_path / "none", mark))
         data = await (await client.get("/api/support")).json()
         assert data["system"] == f"{runs_in} {VERSION}, kernel {os.uname().release}"
-    # The chips of the scan first, where a link that is too long is not cut, then the report of the form.
-    assert data["host"] == f"== sensors-detect\nnot run\n{client.app[HARDWARE].report()}"
+    # What is wrong and the chips of the scan first, where a link that is too long is not cut, then the report of the form.
+    assert data["host"] == f"== problems now\nnone\n== sensors-detect\nnot run\n{client.app[HARDWARE].report()}"
     chips = [
         DetectedChip("ITE IT8686E Super IO Sensors", "to-be-written", 0xA40),
         DetectedChip(chip_id=0xD802, family="Nuvoton"),
     ]
-    client.app[STATE]["sensors"] = SensorReport(state="done", chips=chips)
+    modules = [ModuleResult("nct6775", "failed", "not found"), ModuleResult("coretemp", "loaded")]
+    client.app[STATE]["sensors"] = SensorReport(state="done", chips=chips, modules=modules)
+    client.app[STATE]["checks"] = [{"code": "time_zone_unknown", "params": {"tz": "Rome"}}]
+    alerts = client.app[MONITOR].alerts = Alerts(client.app[MONITOR]._settings, lambda _: None)
+    await alerts.update(
+        {"a": ("fan_stalled", {"fan": "Front"}), "b": ("smart_warning", {"warnings": ["crc_errors", "worn_out"]})}
+    )
+    client.app[SUPERVISOR].store.unusable = ("environment",)
+    client.app[SUPERVISOR].read_only = True
+    client.app[SUPERVISOR].fans.error, client.app[SUPERVISOR].fans.auto.failsafe = "ValueError: x", True
     host = (await (await client.get("/api/support")).json())["host"]
     assert host.startswith(
+        "== problems now\nHFC-110 HFC-111 HFC-112 HFC-114 HFC-203 HFC-207 HFC-208 HFC-427 HFC-430 HFC-602\n"
         "== sensors-detect\nITE IT8686E at 0xa40: driver to-be-written\nNuvoton (ID 0xd802): unknown chip\n== board\n"
     )
     assert "[sensors] Loaded nct6775" in data["logs"] and "gateway" not in data["logs"]
@@ -1195,6 +1213,39 @@ async def test_support_with_a_bmc(make_client: ClientMaker, tmp_path: Path, monk
     client = await make_client(bmc=bmc)
     data = await (await client.get("/api/support")).json()
     assert data["bmc"].startswith("== bmc, as the web UI sees it\niDRAC 2.83.83.83 on ?\n")
+    assert data["host"].startswith("== problems now\nnone\n")
+    for handback, code in {"stale": 242, "no_cpu_temp": 244, "Inlet Temp 43 °C": 243}.items():
+        bmc.state.handback, bmc.state.error = handback, "no answer" if handback == "stale" else None
+        data = await (await client.get("/api/support")).json()
+        assert data["host"].startswith(f"== problems now\nHFC-{code}\n")
+
+
+async def test_support_begins_with_the_codes_of_now(make_client: ClientMaker, fake_sys: Path) -> None:
+    """Those of every banner: also of manual control, of fans whose chip is gone, and of a host where no fan was found."""
+    client = await make_client()
+    supervisor, state = client.app[SUPERVISOR], client.app[STATE]
+
+    async def codes() -> str:
+        """The codes of a support request made now."""
+        first, told = (await (await client.get("/api/support")).json())["host"].splitlines()[:2]
+        assert first == "== problems now"
+        return str(told)
+
+    state["sensors"] = SensorReport(state="done")
+    assert await codes() == "none"
+    supervisor.fans.safety = True
+    for reason, code in {"hot": "HFC-206", "stale": "HFC-207"}.items():
+        supervisor.fans.safety_reason = reason
+        assert await codes() == code
+    supervisor.fans.safety = False
+    supervisor.missing_pwms = ["/sys/class/hwmon/hwmon9/pwm1"]
+    supervisor.store.unusable = ("file",)
+    assert await codes() == "HFC-201 HFC-601"
+    supervisor.missing_pwms, supervisor.store.unusable = [], ()
+    shutil.rmtree(fake_sys / "class/hwmon/hwmon2")
+    assert await codes() == "HFC-113"
+    state["sensors"] = SensorReport(state="running")  # nobody knows yet
+    assert await codes() == "none"
 
 
 async def test_support_hides_the_serial_numbers(make_client: ClientMaker) -> None:
@@ -1264,7 +1315,10 @@ async def test_archive_restore_and_delete_a_drive_that_is_gone(make_client: Clie
 
     for body in ({}, {"device": 1}, {"device": "/etc/passwd"}, []):
         assert (await post("archive", body))[0] == 400
-    assert await post("archive", {"device": "/dev/disk/by-id/ata-NONE"}) == (404, {"error": "unknown_drive", "problems": []})
+    assert await post("archive", {"device": "/dev/disk/by-id/ata-NONE"}) == (
+        404,
+        {"error": "unknown_drive", "ref": "HFC-314", "problems": []},
+    )
     assert (await post("archive", {"device": DRIVE}))[1]["error"] == "drive_present"
     assert (await post("archive", {"device": controlled}))[1]["error"] == "drive_controlled"
     assert (await post("delete", {"device": DRIVE}))[0] == 409
@@ -1581,7 +1635,7 @@ async def test_the_settings_are_saved_also_when_the_database_fails(
     monkeypatch.setattr(client.app[MONITOR].history, "archived", locked)
     response = await client.put("/api/settings", json={"monitor_drives": [DRIVE]}, headers=FETCH)
     assert response.status == 200 and client.app[SUPERVISOR].settings.monitor_drives == (DRIVE,)
-    assert "Cannot take the archive mark off the monitored drives: database is locked" in caplog.text
+    assert "Cannot take the archive mark off the monitored drives (HFC-605): database is locked" in caplog.text
 
 
 async def test_a_database_error_on_delete_is_answered(
@@ -1599,7 +1653,7 @@ async def test_a_database_error_on_delete_is_answered(
     monkeypatch.setattr(monitor, "forget_drive", locked)
     response = await client.post("/api/drives/delete", json={"device": gone}, headers=FETCH)
     assert response.status == 500 and (await response.json())["error"] == "save_failed"
-    assert "Cannot change the monitored drives: database is locked" in caplog.text
+    assert "Cannot change the monitored drives (HFC-103): database is locked" in caplog.text
 
 
 async def test_no_drive_is_gone_while_dev_lists_none(make_client: ClientMaker, monkeypatch: pytest.MonkeyPatch) -> None:

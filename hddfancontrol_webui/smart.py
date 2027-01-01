@@ -28,7 +28,17 @@ WATCHED_ATTRIBUTES = {
     199: "crc_errors",
 }
 COUNTERS = {4: "start_stop_count", 193: "load_cycle_count"}
-NVME_WEAR_WARNING = 90
+# What smartctl calls one of these where the drive uses its number for something else, or for nothing: the names of its drive
+# database (drivedb.h of smartmontools 8.0). The gigabytes that some SSDs have read and written are no CRC errors.
+_OTHER_MEANING = re.compile(
+    r"Not_In_Use|Unknown_|Bogus_|Host_|_Sectors_Tot_|Spare_Block|ECC_Error_Count|Dynamic_Remaps|Power_Fail"
+)
+# The pending sectors of the SSDs of Crucial. Of an MX500 they go from 0 to 1 and back by themselves, as drivedb.h says.
+_FLIPS = "Current_Pending_ECC_Cnt"
+WEAR_WARNING = 90
+# The transports of a drive that speaks SCSI itself, as smartctl numbers them: Fibre Channel, parallel SCSI, SAS. On USB it is
+# the enclosure that answers, and its zeros say nothing of the drive in it.
+_SCSI_TRANSPORTS = (0, 1, 6)
 # The fields of a summary kept day by day in the trend (History.record_smart).
 TREND_KEYS = (
     "reallocated_sectors",
@@ -142,6 +152,7 @@ def _testing(data: dict[str, Any]) -> bool:
     return (
         "remaining_percent" in ata
         or data.get("scsi_self_test_0", {}).get("self_test_in_progress") is True
+        or data.get("scsi_self_test_status", {}).get("in_progress") is True  # smartctl 8.0
         or bool(nvme.get("current_self_test_operation", {}).get("value"))
     )
 
@@ -149,9 +160,10 @@ def _testing(data: dict[str, Any]) -> bool:
 # ---------------------------
 #   _selftest
 # ---------------------------
-# Results of an ATA self-test that mean the drive failed it; NVMe the same.
+# Results of an ATA self-test that mean the drive failed it; NVMe and SCSI the same.
 ATA_TEST_FAILED = range(3, 9)
 NVME_TEST_FAILED = (5, 6, 7)
+SCSI_TEST_FAILED = range(3, 8)
 
 
 def _selftest(data: dict[str, Any]) -> dict[str, Any] | None:
@@ -185,7 +197,65 @@ def _selftest(data: dict[str, Any]) -> dict[str, Any] | None:
             "hours": entry.get("power_on_hours"),
             "running": _testing(data),
         }
+    scsi = data.get("scsi_self_test_0")
+    if scsi:
+        result = scsi.get("result", {})
+        value = result.get("value")
+        return {
+            "type": scsi.get("code", {}).get("string", ""),
+            "result": result.get("string", ""),
+            # 0 passed, 3 to 7 failed; aborted (1, 2) and under way (15) say nothing.
+            "passed": False if value in SCSI_TEST_FAILED else True if value == 0 else None,
+            "hours": scsi.get("power_on_time", {}).get("hours"),
+            "running": _testing(data),
+        }
     return None
+
+
+# ---------------------------
+#   _counted
+# ---------------------------
+def _counted(attribute: dict[str, Any]) -> int | None:
+    """What an attribute of WATCHED_ATTRIBUTES or COUNTERS counts; None when it is something else for this drive.
+
+    It is the number that smartctl prints, not the raw value: some drives
+    keep other numbers in its upper bytes, and smartctl, which knows, prints
+    "0 (2000 0)" for 8589934592000.
+    """
+    name, raw = str(attribute.get("name", "")), attribute.get("raw", {})
+    if _OTHER_MEANING.search(name):
+        return None
+    printed = re.match(r"\d+(?![\dx])", str(raw.get("string", "")))
+    number = int(printed.group()) if printed else raw.get("value")
+    if name == _FLIPS and number == 1:
+        return 0
+    return number if isinstance(number, int) else None
+
+
+# ---------------------------
+#   _scsi_counters
+# ---------------------------
+def _scsi_counters(data: dict[str, Any]) -> dict[str, int]:
+    """The counters of a SAS drive, which has no ATA attributes, by the names of those that count the same thing.
+
+    Its grown defects are the sectors that it has put aside since it left
+    the factory; its uncorrected errors, those of reads, writes and
+    verifies. Empty for any other drive, and behind USB (_SCSI_TRANSPORTS).
+    """
+    if data.get("scsi_transport_protocol", {}).get("value") not in _SCSI_TRANSPORTS:
+        return {}
+    log = data.get("scsi_error_counter_log", {})
+    errors = [n for page in log.values() if isinstance(n := page.get("total_uncorrected_errors"), int)]
+    cycles = data.get("scsi_start_stop_cycle_counter", {})
+    counters = {
+        "reallocated_sectors": data.get("scsi_grown_defect_list"),
+        "reported_uncorrectable": sum(errors) if errors else None,
+        # Some hard drives answer this too, with a 0.
+        "percentage_used": data.get("scsi_percentage_used_endurance_indicator") if data.get("rotation_rate") == 0 else None,
+        "start_stop_count": cycles.get("accumulated_start_stop_cycles"),
+        "load_cycle_count": cycles.get("accumulated_load_unload_cycles"),
+    }
+    return {key: count for key, count in counters.items() if isinstance(count, int)}
 
 
 # ---------------------------
@@ -220,17 +290,19 @@ def summarize(data: dict[str, Any], exit_code: int) -> dict[str, Any]:
     summary.update(
         family=data.get("model_family", ""),
         rpm=rpm if isinstance(rpm, int) and rpm > 0 else None,
+        ssd=rpm == 0,
         form_factor=data.get("form_factor", {}).get("name", ""),
         protocol=data.get("device", {}).get("protocol", ""),
         link_max=speed.get("max", {}).get("string", ""),
         link_now=speed.get("current", {}).get("string", ""),
         temp_limit=limits.get("op_limit_max", sct.get("op_limit_max", data.get("temperature", {}).get("op_limit_max"))),
-        temp_lifetime_max=sct.get("lifetime_max"),
+        # Some SSDs keep none, and say 0 or -127.
+        temp_lifetime_max=hottest if isinstance(hottest := sct.get("lifetime_max"), int) and hottest > 0 else None,
         catalog=lookup(summary["model"], None if rpm is None else rpm > 0),
     )
     for attribute in data.get("ata_smart_attributes", {}).get("table", []):
         attr_id = attribute.get("id")
-        raw = attribute.get("raw", {}).get("value")
+        raw = attribute.get("raw", {})
         summary["attributes"].append(
             {
                 "id": attr_id,
@@ -238,21 +310,27 @@ def summarize(data: dict[str, Any], exit_code: int) -> dict[str, Any]:
                 "value": attribute.get("value"),
                 "worst": attribute.get("worst"),
                 "thresh": attribute.get("thresh"),
-                "raw": attribute.get("raw", {}).get("string", raw),
+                "raw": raw.get("string", raw.get("value")),
                 "failed": attribute.get("when_failed", ""),
                 "failed_now": failed_now(attribute.get("when_failed")),
             }
         )
-        if attr_id in WATCHED_ATTRIBUTES:
-            summary[WATCHED_ATTRIBUTES[attr_id]] = raw
-            if isinstance(raw, int) and raw > 0:
-                summary["warnings"].append(WATCHED_ATTRIBUTES[attr_id])
-        elif attr_id in COUNTERS:
-            summary[COUNTERS[attr_id]] = raw
+        key = WATCHED_ATTRIBUTES.get(attr_id) or COUNTERS.get(attr_id)
+        if key and (count := _counted(attribute)) is not None:
+            summary[key] = count
+            if count > 0 and attr_id in WATCHED_ATTRIBUTES:
+                summary["warnings"].append(key)
         if failed_now(attribute.get("when_failed")):
             summary["warnings"].append("attribute_failed")
         elif attribute.get("when_failed"):
             summary["failed_past"].append(attribute.get("name") or str(attr_id))
+
+    for key, count in _scsi_counters(data).items():
+        summary[key] = count
+        if count > 0 and key in WATCHED_ATTRIBUTES.values():
+            summary["warnings"].append(key)
+        elif key == "percentage_used" and count >= WEAR_WARNING:
+            summary["warnings"].append("worn_out")
 
     test = _selftest(data)
     if test is not None:
@@ -264,7 +342,7 @@ def summarize(data: dict[str, Any], exit_code: int) -> dict[str, Any]:
     if isinstance(nvme, dict):
         for key in ("percentage_used", "available_spare", "media_errors", "critical_warning", "unsafe_shutdowns"):
             summary[key] = nvme.get(key)
-        if (nvme.get("percentage_used") or 0) >= NVME_WEAR_WARNING:
+        if (nvme.get("percentage_used") or 0) >= WEAR_WARNING:
             summary["warnings"].append("worn_out")
         if (nvme.get("media_errors") or 0) > 0:
             summary["warnings"].append("media_errors")

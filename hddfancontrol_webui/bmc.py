@@ -81,6 +81,8 @@ APPLY_S = 1.0
 CPU_STEP_DOWN = 1.0
 HANDBACK_MARGIN = 5.0
 HANDBACK_HYSTERESIS = 3.0
+# The codes of why the BMC has its fans back (docs/errors.md); HFC-243 is a temperature near its limit.
+HANDBACK_CODES = {"stale": "HFC-242", "no_cpu_temp": "HFC-244"}
 FALLBACK_LIMIT = 80.0
 PWM_MAX = 255
 
@@ -503,7 +505,7 @@ class Bmc:
         except FileNotFoundError:
             return BmcConfig()
         except Exception as err:  # unreadable or refused: never a failed start, the iDRAC keeps its fans
-            self._log(f"ERROR: cannot read {self._path}, the BMC keeps its fans: {reason(err)}")
+            self._log(f"ERROR: cannot read {self._path}, the BMC keeps its fans (HFC-248): {reason(err)}")
             return BmcConfig()
 
     @property
@@ -610,7 +612,7 @@ class Bmc:
         try:
             info = await self._run("mc", "info")
         except BmcError as err:
-            self._log(f"WARNING: {self._device} is there, but the BMC does not answer: {err}")
+            self._log(f"WARNING: {self._device} is there, but the BMC does not answer (HFC-241): {err}")
             return
         self.vendor, self.product = parse_vendor(info)
         self.firmware = parse_fields(info).get("firmware revision", "")
@@ -658,7 +660,7 @@ class Bmc:
                 if self.vendor == DELL:
                     await self._apply()
             except Exception as err:  # any bug: the iDRAC gets its fans back, and the loop goes on
-                self._log(f"ERROR: unexpected error, the fans go back to the {self.name}: {err!r}")
+                self._log(f"ERROR: unexpected error, the fans go back to the {self.name} (HFC-247): {err!r}")
                 if self.vendor == DELL:
                     await self._auto()
 
@@ -668,7 +670,7 @@ class Bmc:
             readings = parse_sensors(await self._run("sensor"))
         except BmcError as err:
             if self.state.error is None:
-                self._log(f"ERROR: cannot read the sensors of the {self.name}: {err}")
+                self._log(f"ERROR: cannot read the sensors of the {self.name} (HFC-242): {err}")
             self.state.error = str(err)
             return
         if self.state.error is not None:
@@ -747,7 +749,8 @@ class Bmc:
             cpu = self.state.cpu_temp = self.state.cpu_percent = None
         percent, reason = self._target(desired, cpu)
         if reason is not None and self.state.handback is None:
-            self._log(f"The fans go back to the {self.name}: {reason}")
+            code = HANDBACK_CODES.get(reason, "HFC-243")
+            self._log(f"The fans go back to the {self.name} ({code}): {reason}")
         elif reason is None and self.state.handback is not None and percent is not None:
             self._log(f"The web UI drives the fans again ({self.state.handback} is over)")
         self.state.handback = reason
@@ -762,7 +765,7 @@ class Bmc:
                 await self._run(*DELL_SPEED, f"0x{percent:02x}")
                 self.state.percent = percent
         except BmcError as err:
-            self._log(f"ERROR: {err}")
+            self._log(f"ERROR: the {self.name} did not take the speed of the fans (HFC-245): {err}")
             # Unknown state: the next round tries again from scratch.
             self.state.percent = None
 
@@ -787,7 +790,7 @@ class Bmc:
         try:
             await self._run(*DELL_AUTO)
         except BmcError as err:
-            self._log(f"ERROR: cannot give the fans back to the {self.name}: {err}")
+            self._log(f"ERROR: cannot give the fans back to the {self.name} (HFC-246): {err}")
             return
         self.state.manual = False
         self.state.percent = None

@@ -41,7 +41,7 @@ def env_flag(env: Mapping[str, str], name: str, default: bool = False) -> bool:
     if not value:
         return default
     if value not in TRUE_WORDS + FALSE_WORDS:
-        _LOGGER.error("%s is neither true nor false (%r): taken for false", name, value)
+        _LOGGER.error("%s is neither true nor false (%r): taken for false (HFC-118)", name, value)
     return value in TRUE_WORDS
 
 

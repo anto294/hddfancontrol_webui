@@ -10,6 +10,7 @@ import shutil
 import stat
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -237,6 +238,20 @@ async def test_stop_restores_even_when_the_loop_failed(fake_sys: Path) -> None:
     with pytest.raises(RuntimeError):
         await fans.stop()
     assert read(fake_sys, "pwm1_enable") == "5" and fans.mode is None
+
+
+async def test_a_stop_goes_on_when_the_fans_cannot_be_given_back(fake_sys: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its reason is in the log: the programs are stopped all the same, and the web UI ends."""
+    lines: list[str] = []
+    fans = FanController(PwmWriter(fake_sys), lambda: None, lines.append)
+    fans.mode = "manual"
+
+    def refuse() -> None:
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(fans.writer, "restore", refuse)
+    await fans.stop()
+    assert lines[-1] == "Cannot restore the fans (HFC-211): [Errno 5] Input/output error" and fans.mode is None
 
 
 async def test_auto_mode_drives_the_fans(fake_sys: Path, fast: None) -> None:
@@ -549,7 +564,7 @@ def test_drive_danger_checks_the_last_reading(fake_sys: Path) -> None:
     assert fans.drive_danger(SETTINGS, DriveTemps(60), started, 3600) == ("hot", 58.0)  # the hottest of them
 
 
-async def test_auto_mode_survives_an_error(fake_sys: Path, fast: None) -> None:
+async def test_auto_mode_survives_an_error(fake_sys: Path, fast: None, caplog: pytest.LogCaptureFixture) -> None:
     """An unexpected error puts the fans at full speed, the loop goes on, and control resumes."""
     current: dict[str, Any] = {"value": "broken"}
     lines: list[str] = []
@@ -559,6 +574,9 @@ async def test_auto_mode_survives_an_error(fake_sys: Path, fast: None) -> None:
     assert fans.active and fans.error is not None and fans.status()["error"] == fans.error
     assert read(fake_sys, "pwm1") == "255"
     assert sum("fan control failed" in line for line in lines) == 1
+    # And once with the lines of code that led to it, for whoever opens an issue.
+    (record,) = [one for one in caplog.records if one.getMessage() == "Fan control failed (HFC-208)"]
+    assert record.exc_info is not None and record.exc_info[1] is not None
     current["value"] = sample({"sda": 30.0, "coretemp.0/1": 50.0})
     await asyncio.sleep(0.1)
     assert fans.error is None and any("works again" in line for line in lines)
@@ -1243,11 +1261,12 @@ def test_writer_gives_full_speed_to_an_output_found_in_manual_mode(fake_sys: Pat
     assert read(fake_sys, "pwm2") == "255"
 
 
-def test_writer_survives_a_broken_state_file(fake_sys: Path, tmp_path: Path) -> None:
+def test_writer_survives_a_broken_state_file(fake_sys: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     """An unreadable state file is ignored: the outputs are taken as they are now."""
     state = tmp_path / "pwm-state.json"
     state.write_text("[" * 100000)
     writer = PwmWriter(fake_sys, state, boot(tmp_path, "boot-1"))
+    assert f"Cannot read {state}, ignoring it (HFC-213): " in caplog.text
     writer.write(PWM1, 60)
     writer.restore()
     assert read(fake_sys, "pwm1_enable") == "5"
@@ -1574,6 +1593,143 @@ def test_a_fan_on_an_i2c_bus_whose_number_is_another(fake_sys: Path, tmp_path: P
         after.write(PWM1, 90, saved.replace("002e", "002f"))
 
 
+@pytest.mark.parametrize("with_mode", [True, False])
+@pytest.mark.parametrize("silent", [False, True])
+def test_a_chip_whose_bus_is_busy_for_a_moment(
+    fake_sys: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, silent: bool, with_mode: bool
+) -> None:
+    """Whatever is asked of it just while the BMC of a server has the bus is lost, with an error or without a word.
+
+    One read of its mode, or of its value where the driver has no modes
+    (emc2305), and the fan stayed at full speed for good after the stop; one
+    write at the end, and nobody drove it any more.
+    """
+    monkeypatch.setattr(fancontrol, "PAUSE_S", 0)
+    real = {"read_text": Path.read_text, "write_text": Path.write_text}
+    chip, asked, lost = fake_sys / "class/hwmon/hwmon2", 0, 0
+    device = fake_sys / "devices/pci0000:00/0000:00:1f.4/i2c-0/0-002d"
+    device.mkdir(parents=True)
+    (chip / "device").unlink()
+    (chip / "device").symlink_to(device)
+    if not with_mode:
+        (chip / "pwm1_enable").unlink()
+
+    def asking(what: str) -> Callable[..., Any]:
+        """Path.read_text or Path.write_text, of which one thing that is asked of the chip is lost: number lost."""
+
+        def ask(self: Path, *args: Any, **options: Any) -> Any:
+            nonlocal asked
+            there = self.parent == chip and self.name.startswith("pwm1") and self.exists()
+            if there and not (silent and what == "read_text"):
+                asked += 1
+                if asked == lost:
+                    if silent:
+                        return 0
+                    raise OSError(errno.EBUSY, os.strerror(errno.EBUSY))
+            return real[what](self, *args, **options)
+
+        return ask
+
+    def held() -> list[str]:
+        """The value of the output, and its mode when the driver has one."""
+        return [real["read_text"](file).strip() for file in (chip / "pwm1", chip / "pwm1_enable") if file.exists()]
+
+    def life() -> tuple[int, list[list[str]]]:
+        """Three values by a run of the web UI, which then gives the fan back: how much it asked, and what the chip had after each."""
+        nonlocal asked
+        asked = 0
+        writer, had = PwmWriter(fake_sys, tmp_path / "pwm-state.json", boot(tmp_path, "boot-1")), []
+        for value in (60, 255, 80):
+            assert writer.write(PWM1, value) is False
+            had.append(held())
+        writer.restore()
+        assert not writer.owed
+        return asked, [*had, held()]
+
+    before = held()
+    for what in real:
+        monkeypatch.setattr(Path, what, asking(what))
+    everything, right = life()
+    manual = ["1"] if with_mode else []
+    assert right == [["60", *manual], ["255", *manual], ["80", *manual], ["80", "5"] if with_mode else before]
+    for lost in range(1, everything + 1):
+        assert life()[1] == right, lost
+
+
+@pytest.mark.parametrize(("device", "mode", "value"), [("platform/nct6775.656", 1, 1), ("0000:00:1f.4/i2c-0/0-002d", 3, 2)])
+def test_how_many_times_a_chip_is_told(
+    fake_sys: Path, monkeypatch: pytest.MonkeyPatch, device: str, mode: int, value: int
+) -> None:
+    """Once, but on a bus that others use, where nobody may hear that it did not: most of all what is not said again."""
+    monkeypatch.setattr(fancontrol, "PAUSE_S", 0)
+    chip, told, write_text = fake_sys / "class/hwmon/hwmon2", [], Path.write_text
+    (fake_sys / "devices" / device).mkdir(parents=True, exist_ok=True)
+    (chip / "device").unlink()
+    (chip / "device").symlink_to(fake_sys / "devices" / device)
+
+    def note(self: Path, data: str, *args: Any, **options: Any) -> int:
+        told.append(f"{self.name} {data.strip()}")
+        return write_text(self, data, *args, **options)
+
+    monkeypatch.setattr(Path, "write_text", note)
+    writer = PwmWriter(fake_sys)
+    writer.write(PWM1, 90)
+    writer.write(PWM1, 80)
+    writer.restore()
+    assert told == ["pwm1_enable 1"] * mode + ["pwm1 90"] * value + ["pwm1 80"] * value + ["pwm1_enable 5"] * mode
+
+
+@pytest.mark.parametrize(
+    ("state", "last"),
+    [
+        (("2", "127"), ["pwm1_enable 2"]),
+        ((None, "127"), ["pwm1 127"]),  # a driver without modes
+        (("1", "127"), ["pwm1 255"]),  # found in manual mode: nobody knows who drove it
+        (("7", "127"), ["pwm1 255"]),  # a mode that the chip refuses
+    ],
+)
+def test_what_is_given_back_is_said_three_times_on_a_bus(
+    fake_sys: Path, monkeypatch: pytest.MonkeyPatch, state: tuple[str | None, str], last: list[str]
+) -> None:
+    """Nobody drives the fan any more: there is no next step to put right a write that was lost."""
+    chip, told, write_text = fake_sys / "class/hwmon/hwmon2", [], Path.write_text
+    device = fake_sys / "devices/0000:00:1f.4/i2c-0/0-002d"
+    device.mkdir(parents=True)
+    (chip / "device").unlink()
+    (chip / "device").symlink_to(device)
+
+    def note(self: Path, data: str, *args: Any, **options: Any) -> int:
+        if data == "7\n":
+            raise OSError(errno.EINVAL, os.strerror(errno.EINVAL))
+        told.append(f"{self.name} {data.strip()}")
+        return write_text(self, data, *args, **options)
+
+    monkeypatch.setattr(fancontrol, "PAUSE_S", 0)
+    monkeypatch.setattr(Path, "write_text", note)
+    PwmWriter(fake_sys)._give_back(PWM1, state)
+    assert told == last * 3
+
+
+@pytest.mark.parametrize(("error", "tries"), [(errno.EBUSY, 3), (errno.ETIMEDOUT, 3), (errno.EINVAL, 1), (errno.EACCES, 1)])
+def test_a_write_is_tried_again_only_when_that_can_help(
+    fake_sys: Path, monkeypatch: pytest.MonkeyPatch, error: int, tries: int
+) -> None:
+    """One that the driver refuses is refused at once: the other fans wait for it."""
+    asked, waits = 0, []
+
+    def refuse(_path: Path, *_args: Any, **_options: Any) -> int:
+        nonlocal asked
+        asked += 1
+        raise OSError(error, os.strerror(error))
+
+    monkeypatch.setattr(fancontrol.time, "sleep", waits.append)
+    monkeypatch.setattr(Path, "write_text", refuse)
+    with pytest.raises(OSError, match=os.strerror(error)):
+        PwmWriter(fake_sys)._put(PWM1, 90)
+    # A moment between them, and never long: nothing else of the web UI goes on meanwhile.
+    assert asked == tries and waits == [fancontrol.PAUSE_S] * (tries - 1) and 0.01 <= fancontrol.PAUSE_S <= 0.05
+
+
 @pytest.mark.parametrize(("value", "left"), [("255", True), ("254", True), ("253", False), ("", False)])
 def test_leftovers_at_full_speed_can_stay_there(fake_sys: Path, tmp_path: Path, value: str, left: bool) -> None:
     """keep_full leaves alone what a stop without restore_fan_settings left: 255, or the 254 that it87 gives back for it."""
@@ -1585,6 +1741,21 @@ def test_leftovers_at_full_speed_can_stay_there(fake_sys: Path, tmp_path: Path, 
     assert read(fake_sys, "pwm1_enable") == ("1" if left else "5") and (PWM1 in writer._original) is left
     chip.rename(tmp_path / "gone")  # nothing to read there: owed, as at a start
     assert writer.restore_leftovers(keep_full=True) == [] and writer.owed is left
+
+
+def test_a_leftover_at_full_speed_on_a_busy_bus(
+    fake_sys: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """One read that fails does not make a fan that was left at full speed go back to its chip."""
+    waits: list[float] = []
+    monkeypatch.setattr(fancontrol.time, "sleep", waits.append)
+    state, answers = tmp_path / "pwm-state.json", [None, None, "255"]
+    PwmWriter(fake_sys, state, boot(tmp_path, "boot-1")).write(PWM1, 255)
+    writer = PwmWriter(fake_sys, state, tmp_path / "boot_id")
+    monkeypatch.setattr(writer, "_read", lambda path: answers.pop(0))
+    assert writer.restore_leftovers(keep_full=True) == [] and not answers and waits == [fancontrol.PAUSE_S] * 2
+    assert read(fake_sys, "pwm1_enable") == "1" and PWM1 in writer._original
+    assert f"The last run did not give the fans back (HFC-212): using the state it saved for {PWM1}" in caplog.text
 
 
 def test_writer_leaves_full_speed_when_the_mode_is_refused(
@@ -1766,7 +1937,9 @@ def test_writer_saves_nothing_for_an_output_that_is_not_there(fake_sys: Path, tm
     assert writer.restore_leftovers() == [] and output(other) == ("2", "100")
 
 
-def test_writer_keeps_only_pwm_outputs_of_the_state_file(fake_sys: Path, tmp_path: Path) -> None:
+def test_writer_keeps_only_pwm_outputs_of_the_state_file(
+    fake_sys: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     """A state file written by someone else never makes root write outside the PWM files, nor a value that is no number."""
     state = tmp_path / "pwm-state.json"
     target = tmp_path / "etc" / "core_pattern"
@@ -1781,13 +1954,14 @@ def test_writer_keeps_only_pwm_outputs_of_the_state_file(fake_sys: Path, tmp_pat
     }
     state.write_text(json.dumps({"boot": "boot-1", "outputs": outputs}))
     writer = PwmWriter(fake_sys, state, boot(tmp_path, "boot-1"))
+    assert f"Ignoring entries of {state} that are no PWM output or no number (HFC-213): " in caplog.text
     assert writer.restore_leftovers() == []
     assert target.read_text() == "core\n"
     assert read(fake_sys, "pwm1_enable") == "5" and read(fake_sys, "pwm2") == "255"
     assert fancontrol._sysfs_number("255") and not fancontrol._sysfs_number("256")
     # Given back by hand, an entry that is no PWM output is refused too.
     writer._give_back(str(target), (None, "x"))
-    assert target.read_text() == "core\n"
+    assert target.read_text() == "core\n" and f"Not restoring {target}: it is no PWM output (HFC-211)" in caplog.text
     assert BMC_PWM not in writer._original
 
 
@@ -1901,7 +2075,7 @@ def test_a_host_that_slept_is_no_failure(monkeypatch: pytest.MonkeyPatch, fake_s
     # Again, and hddfancontrol says nothing more.
     clock["wall"] += leap
     assert later(100) == ("255", False) and later(30) == ("255", True)
-    assert lines == ["WARNING: no recent drive temperature, fans at full speed"]
+    assert lines == ["WARNING: no recent drive temperature, fans at full speed (HFC-207)"]
     # A sample that is old already when it comes ends nothing: it was written before the clock was set once more.
     measured()
     clock["wall"] += leap

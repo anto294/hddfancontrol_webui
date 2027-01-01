@@ -227,7 +227,9 @@ def build(logs: LogBuffer) -> Core:
             socket_path = socket_dir(user) / SOCKET_FILE
             temporary.append(socket_path.parent)
         except OSError as err:
-            log.error("Cannot make the folder of the core's socket: %s: no web UI, the core alone controls the fans", err)
+            log.error(
+                "Cannot make the folder of the core's socket: %s: no web UI, the core alone controls the fans (HFC-903)", err
+            )
             user = None
     if user is not None and web_dir is not None and socket_path is not None:
         cert, key = given_tls(config_dir, user, env.get("TLS_CERT", "").strip(), env.get("TLS_KEY", "").strip(), log)
@@ -259,7 +261,7 @@ def build(logs: LogBuffer) -> Core:
             logs.add(
                 SOURCE_WEBUI,
                 f"ERROR: hddfancontrol-webui {VERSION}: the gateway cannot run (the lines above say why), "
-                "so no web UI; the fans are controlled",
+                "so no web UI; the fans are controlled (HFC-903)",
             )
         else:
             logs.add(SOURCE_WEBUI, f"hddfancontrol-webui {VERSION}: core started, the gateway runs as {user.name}")
@@ -286,7 +288,7 @@ def build(logs: LogBuffer) -> Core:
                         SOURCE_WEBUI, f"Deleted {dropped} temperature logs in {log_on_disk.parent}: they are in memory now"
                     )
             except OSError as err:  # they only take room
-                logs.add(SOURCE_WEBUI, f"Cannot delete the old temperature logs in {log_on_disk.parent}: {err}")
+                logs.add(SOURCE_WEBUI, f"Cannot delete the old temperature logs in {log_on_disk.parent} (HFC-607): {err}")
 
         async def start_all() -> None:
             # The BMC first: a Dell gets its fans back before anything may take them.
@@ -294,7 +296,7 @@ def build(logs: LogBuffer) -> Core:
                 try:
                     await bmc.start()
                 except Exception as err:  # any failure: report it and go on without it
-                    logs.add(SOURCE_BMC, f"ERROR: the BMC cannot be used: {err!r}")
+                    logs.add(SOURCE_BMC, f"ERROR: the BMC cannot be used (HFC-247): {err!r}")
             await startup(
                 app[STATE],
                 checks,
@@ -404,7 +406,7 @@ async def startup(
             if check_config is not None:
                 await watch_config(state, check_config, log)
         except Exception as err:  # the checks only report: they never stop the start
-            log(SOURCE_WEBUI, f"WARNING: the startup checks failed: {err!r}")
+            log(SOURCE_WEBUI, f"WARNING: the startup checks failed (HFC-119): {err!r}")
 
     state["checks_task"] = asyncio.create_task(run_checks_now(), name="checks")
     if scan is not None:
@@ -412,7 +414,7 @@ async def startup(
         try:
             state["sensors"] = await scan()
         except Exception as err:  # any failure: report it and go on
-            log(SOURCE_SENSORS, f"WARNING: the sensor scan failed: {err!r}")
+            log(SOURCE_SENSORS, f"WARNING: the sensor scan failed (HFC-117): {err!r}")
             state["sensors"] = SensorReport(state="done", detect_error=repr(err))
     monitoring = False
     failed = ""
@@ -422,7 +424,7 @@ async def startup(
         except Exception as err:  # whatever it is, the fans must not stay uncontrolled for good
             if repr(err) != failed:
                 failed = repr(err)
-                log(SOURCE_WEBUI, f"ERROR: cannot start fan control, trying again until it works: {failed}")
+                log(SOURCE_WEBUI, f"ERROR: cannot start fan control, trying again until it works (HFC-210): {failed}")
         else:
             if failed:
                 log(SOURCE_WEBUI, "The start of fan control works again")

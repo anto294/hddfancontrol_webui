@@ -94,7 +94,7 @@ function placeLines(container, lines) {
 // Drawn only when it changes, so that the name of a chip can be selected and copied between two rounds.
 function renderFanNotes() {
   const box = $("fan-notes");
-  const notes = [...(state.hardware.no_driver || []).map((chip) => t("fans.no_driver", { chip })), ...readOnlyNotes()];
+  const notes = [...noDriverNotes(), ...readOnlyNotes()];
   if (notes.join("\n") === [...box.children].map((note) => note.textContent).join("\n")) return;
   box.replaceChildren(...notes.map((text) => el("p", { class: "small", text })));
 }
@@ -105,9 +105,11 @@ function renderFans() {
   const manual = state.status ? state.status.manual : false;
   const configured = new Set((state.settings ? state.settings.pwms : []).map((pwm) => pwm.path));
   const chips = state.hardware.hwmons.filter((device) => device.pwms.length);
+  // With a chip that has no driver the notes above say why there is none.
+  const unexplained = !chips.length && !noDriverNotes().length;
   // A chip that is gone, or has another number now, leaves the list; and so does what is said while there is none.
   for (const node of [...list.children]) {
-    if (node.dataset.hwmon ? !chips.some((device) => device.hwmon === node.dataset.hwmon) : chips.length) node.remove();
+    if (node.dataset.hwmon ? !chips.some((device) => device.hwmon === node.dataset.hwmon) : !unexplained) node.remove();
   }
   for (const [index, device] of chips.entries()) {
     let group = list.querySelector(`[data-hwmon="${device.hwmon}"]`);
@@ -153,7 +155,7 @@ function renderFans() {
     others.hidden = rest.length === 0;
     setText(others.querySelector("summary"), t("fans.others", { count: rest.length }));
   }
-  if (!list.children.length) list.replaceChildren(el("p", { class: "muted", text: t("banner.no_pwm") }));
+  if (!list.children.length && unexplained) list.replaceChildren(el("p", { class: "muted", text: t("banner.no_pwm") }));
 }
 
 async function toggleManual() {
@@ -188,14 +190,15 @@ function renderPwmTestList() {
   renderChoiceNotes("pwmtest-notes");
 }
 
-// Why the test of these fans failed, a line each: in words for what happens with many fans (the reason), else as
-// hddfancontrol says it.
+// Why the test of these fans failed, a line each: in words for what happens with many fans (the reason), else with those
+// of hddfancontrol.
 function testFailures(paths) {
   const results = state.status.pwm_test.results;
   const failed = paths.filter((path) => results[path] && results[path].status === "failed");
   return failed.map((path) => {
-    const { reason, error } = results[path];
-    return el("p", { class: "small", text: `${pwmLabel(path)}: ${reason ? t(`pwmtest.reason_${reason}`, { start: SAFE_START, stop: SAFE_STOP }) : error}` });
+    const { reason = "other", error = "" } = results[path];
+    const why = t(`pwmtest.reason_${reason}`, { error: error.replace(/\.$/, ""), start: SAFE_START, stop: SAFE_STOP });
+    return el("p", { class: "small", text: `${pwmLabel(path)}: ${why}` });
   });
 }
 
@@ -306,7 +309,7 @@ async function prepareSupport(fromBanner) {
     support = await api("GET", "/api/support");
   } catch (error) {
     $("support-preview").hidden = false;
-    result.textContent = errorText(error);
+    say(result, errorText(error));
     return;
   }
   // The whole report shows (and is copied); only the link may carry less.

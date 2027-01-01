@@ -12,7 +12,17 @@ import pytest
 from conftest import old_driver, only_shown
 
 from hddfancontrol_webui import hardware as hardware_module
-from hddfancontrol_webui.hardware import DriveIo, Hardware, HwmonDevice, PwmOutput, TempInput, _read, _read_int, stable_chip
+from hddfancontrol_webui.hardware import (
+    DriveIo,
+    Hardware,
+    HwmonDevice,
+    PwmOutput,
+    TempInput,
+    _read,
+    _read_int,
+    on_i2c,
+    stable_chip,
+)
 from hddfancontrol_webui.settings import is_chip_path
 
 
@@ -316,6 +326,32 @@ def test_a_chip_on_one_of_several_i2c_buses_is_known_by_its_name(fake_sys: Path,
     assert hardware.chip_of(four) == f"/sys/devices/pci0000:00/{device}/i2c-6/6-002e"  # with one, as ever
 
 
+def test_a_sensor_on_a_busy_bus_is_looked_at_again(fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One error is no sensor that is gone: every fan would go to full speed for it until the next look."""
+    waits: list[float] = []
+    monkeypatch.setattr(hardware_module.time, "sleep", waits.append)
+    hardware, answers = Hardware(fake_dev, fake_sys), [None, "41000", None, None, None, "-3000", "41000"]
+    monkeypatch.setattr(hardware_module, "_read", lambda path: answers.pop(0))
+    assert [hardware.measurable("/sys/class/hwmon/hwmon3/temp1_input") for _ in range(3)] == [True, False, False]
+    assert answers == ["41000"]  # a temperature below zero is an answer
+    assert waits == [hardware_module.PAUSE_S] * 3  # one before the second try that worked, two between the three that did not
+
+
+@pytest.mark.parametrize(
+    ("chip", "shared"),
+    [
+        ("/sys/devices/pci0000:00/0000:00:1f.4/i2c-1/1-002e", True),
+        ("/sys/devices/pci0000:00/0000:00:14.0/i2c-SMBus_PIIX4_adapter_port_0_at_0b00/002f", True),
+        ("/sys/devices/platform/nct6775.656", False),
+        ("/sys/devices/pci0000:00/0000:00:14.0/usb1/1-9/1-9:1.0/0003:1B1C:0C10", False),
+        (None, False),
+    ],
+)
+def test_which_chips_share_their_bus(chip: str | None, shared: bool) -> None:
+    """Those on I2C, by the number of the bus or by its name."""
+    assert on_i2c(chip) is shared
+
+
 @pytest.mark.parametrize("names", [("", ""), ("DDI A", "DDI/A"), ("SMBus", "")])
 def test_an_i2c_bus_without_a_name_of_its_own_has_its_number(fake_sys: Path, fake_dev: Path, names: tuple[str, str]) -> None:
     """Nothing tells two buses of one device apart then: a chip whose bus gets another number is missing."""
@@ -431,8 +467,11 @@ def test_drive_io(fake_sys: Path, fake_dev: Path) -> None:
     drives = {d.name: d for d in Hardware(fake_dev, fake_sys).drives()}
     assert drives["sda"].io == DriveIo(busy_ms=15230, read_sectors=821344, write_sectors=409600, in_flight=2)
     assert drives["nvme0n1"].io is None
+    name, hardware = "/dev/disk/by-id/ata-ST4000VN006-3CW104_ZW627CWW", Hardware(fake_dev, fake_sys)
+    assert hardware.sectors(name) == hardware.sectors("/dev/sda") == 821344 + 409600
+    assert hardware.sectors("/dev/nvme0n1") is None and hardware.sectors("/dev/disk/by-id/ata-Gone") is None
     (block / "sda" / "stat").write_text("1 2 3\n")
-    assert Hardware(fake_dev, fake_sys).drives()[1].io is None
+    assert Hardware(fake_dev, fake_sys).drives()[1].io is None and hardware.sectors(name) is None
     (block / "sda" / "stat").write_text("a b c d e f g h i j\n")
     assert Hardware(fake_dev, fake_sys).drives()[1].io is None
 

@@ -314,7 +314,7 @@ class Daemon:
                     **extra,
                 )
             except Exception as err:  # not only an OSError: no thread for it is a RuntimeError
-                log(f"Cannot start {self.binary}: {err}")
+                log(f"Cannot start {self.binary} (HFC-109): {err}")
                 self.state = "failed"
             else:
                 self.state = MODE_RUNNING
@@ -326,15 +326,17 @@ class Daemon:
                 finally:
                     # Cancelled by stop(): the program must not outlive it.
                     if not await asyncio.shield(_terminate(proc)):
-                        log("WARNING: it was killed and does not end: it waits for a drive or a disk that does not answer")
+                        log(
+                            "WARNING: it was killed and does not end: it waits for a drive or a disk that does not answer (HFC-309)"
+                        )
                     self.pid = None
-                log(f"Exited with code {self.last_exit}")
+                log(f"Exited with code {self.last_exit} (HFC-308)")
                 self.state = STATE_RESTARTING
             if self._on_exit is not None:
                 try:
                     self._on_exit()
                 except Exception as err:  # the restart loop must go on
-                    log(f"ERROR: {err!r}")
+                    log(f"ERROR: after its end (HFC-904): {err!r}")
             if time.monotonic() - began >= RESTART_RESET_AFTER:
                 delay = RESTART_DELAY_MIN
             log(f"Starting again in {delay:g} s")
@@ -620,7 +622,7 @@ class Supervisor:
         if given:
             self._log(
                 "These fans were still in manual mode (the last run was killed, or their chip was gone for a while) "
-                "and got their mode back: " + ", ".join(given)
+                "and got their mode back (HFC-212): " + ", ".join(given)
             )
 
     async def _keep_place(self, before: Settings, settings: Settings) -> None:
@@ -636,7 +638,7 @@ class Supervisor:
             await asyncio.to_thread(self.store.save if self.source == SOURCE_FILE else self.store.keep_places, settings)
         except Exception as err:  # a full disk, no thread for it: the fans come first
             self._log(
-                f"ERROR: cannot save the settings with the new place of the fans and sensors, they are used anyway: {err}"
+                f"ERROR: cannot save the settings with the new place of the fans and sensors, they are used anyway (HFC-103): {err}"
             )
 
     @property
@@ -756,19 +758,20 @@ class Supervisor:
         if back:
             self._log("The chip of these fans came back, they are controlled again: " + ", ".join(back))
         if gone:
-            self._log("WARNING: the chip of these fans is gone, they are not controlled: " + ", ".join(gone))
+            self._log("WARNING: the chip of these fans is gone, they are not controlled (HFC-201): " + ", ".join(gone))
         if found:
             self._log("These extra sensors are back, they are measured again: " + ", ".join(found))
         if left:
             self._log(
-                "WARNING: these extra sensors are gone or give no temperature, they are not measured: " + ", ".join(left)
+                "WARNING: these extra sensors are gone or give no temperature, they are not measured (HFC-306): "
+                + ", ".join(left)
             )
         if returned:
             self._log("These drives came back, they are measured again: " + ", ".join(returned))
         if went:
-            self._log("WARNING: these drives are gone, they are not measured: " + ", ".join(went))
+            self._log("WARNING: these drives are gone, they are not measured (HFC-302): " + ", ".join(went))
         if mute:
-            self._log("WARNING: these drives do not answer any more, they are not measured: " + ", ".join(mute))
+            self._log("WARNING: these drives do not answer any more, they are not measured (HFC-303): " + ", ".join(mute))
         return True
 
     def _put_in_force(
@@ -808,7 +811,9 @@ class Supervisor:
             except Exception as err:  # the watch must outlive any failure of one look
                 if repr(err) != failed:
                     failed = repr(err)
-                    self._log(f"ERROR: cannot look for the missing chips or start again, trying until it works: {failed}")
+                    self._log(
+                        f"ERROR: cannot look for the missing chips or start again, trying until it works (HFC-210): {failed}"
+                    )
             else:
                 failed = ""
 
@@ -836,7 +841,7 @@ class Supervisor:
                 self._ask_all_at = self._ask_silent_at = time.monotonic() + ASK_AGAIN_S
                 if repr(err) != failed:
                     failed = repr(err)
-                    self._log(f"ERROR: cannot ask the drives whether they answer, trying again: {failed}")
+                    self._log(f"ERROR: cannot ask the drives whether they answer, trying again (HFC-311): {failed}")
             else:
                 failed = ""
 
@@ -857,7 +862,9 @@ class Supervisor:
             return
         here = [drive for drive in self.settings.drives if drive.startswith("/") and hardware.dev_exists(drive)]
         if everyone:
-            self._log("hddfancontrol does not measure the drives: asking each one alone, to find one that does not answer")
+            self._log(
+                "hddfancontrol does not measure the drives: asking each one alone, to find one that does not answer (HFC-311)"
+            )
         answer, silent = await answers.ask(
             self.hddfancontrol.binary, here if everyone else [drive for drive in here if drive in self._silent], log.parent
         )
@@ -873,7 +880,7 @@ class Supervisor:
                         why = "every drive answers" if answer.issuperset(here) else "every drive that could be asked answers"
                     else:
                         why = "no drive answers" if silent else "no drive could be asked"
-                    self._log(f"Asked alone, {why}: none is left out. Look at the last words of hddfancontrol")
+                    self._log(f"Asked alone, {why}: none is left out. Look at the last words of hddfancontrol (HFC-311)")
                     silent = set()
             self._silent = (before - answer) | silent
             if self._silent:
@@ -1047,7 +1054,7 @@ class Supervisor:
             try:
                 await asyncio.to_thread(self._on_pwm_moved, moves)
             except OSError as err:
-                self._log(f"ERROR: cannot move the labels of {', '.join(moves)}: {err}")
+                self._log(f"ERROR: cannot move the labels (HFC-103) of {', '.join(moves)}: {err}")
         return replace(settings, pwms=tuple(pwms)), missing
 
     async def _host_problems(self, settings: Settings) -> list[dict[str, Any]]:
@@ -1089,9 +1096,9 @@ class Supervisor:
         if not self.fans.active:
             return
         if self.manual:
-            self._log("WARNING: hddfancontrol stopped, so the drives are not watched: every fan goes to full speed")
+            self._log("WARNING: hddfancontrol stopped, so the drives are not watched: every fan goes to full speed (HFC-207)")
         else:
-            self._log("WARNING: hddfancontrol stopped, the fans run at full speed until it measures again")
+            self._log("WARNING: hddfancontrol stopped, the fans run at full speed until it measures again (HFC-207)")
         self.fans.measuring_lost()
 
     def _temp_log(self) -> Path | None:
@@ -1110,7 +1117,7 @@ class Supervisor:
             if not self._unlogged:
                 self._log(
                     f"ERROR: cannot create {self.temp_log.parent}, where hddfancontrol logs the temperatures, "
-                    f"trying again until it works: {err}"
+                    f"trying again until it works (HFC-310): {err}"
                 )
             self._unlogged = True
             return self.temp_log
@@ -1119,7 +1126,7 @@ class Supervisor:
             if dropped := drop_old_logs(self.temp_log):
                 self._log(f"Deleted {dropped} old temperature logs of hddfancontrol in {self.temp_log.parent}")
         except OSError as err:  # they only take room
-            self._log(f"Cannot delete the old temperature logs in {self.temp_log.parent}: {err}")
+            self._log(f"Cannot delete the old temperature logs in {self.temp_log.parent} (HFC-607): {err}")
         return self.temp_log
 
     async def _start_measuring(self, settings: Settings) -> None:
@@ -1159,7 +1166,7 @@ class Supervisor:
         """The work of _start_daemons, which notes that it ended without an error."""
         if self.read_only:
             self._log(
-                "WARNING: /sys is read only (the container is not privileged), so the fans cannot be controlled: "
+                "WARNING: /sys is read only (the container is not privileged), so the fans cannot be controlled (HFC-111): "
                 "hddfancontrol and hd-idle do not run and the web UI only shows data. Run the container with privileged: true."
             )
             return
@@ -1175,20 +1182,21 @@ class Supervisor:
             self._log("hd-idle does not run until the SMART self-tests are over.")
         if self.missing_hwmons:
             self._log(
-                "ERROR: these extra sensors are not on the host or give no temperature, so they are not measured: "
+                "ERROR: these extra sensors are not on the host or give no temperature, so they are not measured (HFC-306): "
                 + ", ".join(self.missing_hwmons)
                 + f". Load the kernel module of their chip (it is looked for every {self._place_period:.0f} s), "
                 "or choose the sensors again in the web UI."
             )
         if self._goes_on:
             self._log(
-                "WARNING: these drives are gone or do not answer, and the fans go on with the others (LEAVE_OUT_DEAD_DRIVES): "
+                "WARNING: these drives are gone or do not answer, and the fans go on with the others "
+                "(LEAVE_OUT_DEAD_DRIVES, HFC-303): "
                 + ", ".join(self.missing_drives)
                 + ". Check them, or take them out of the drives that control the fans, in the web UI."
             )
         elif self.missing_drives:
             self._log(
-                "ERROR: these drives are not on the host, so they are not measured: "
+                "ERROR: these drives are not on the host, so they are not measured (HFC-302): "
                 + ", ".join(self.missing_drives)
                 + f". They are looked for every {self._place_period:.0f} s. One that is gone for good has to be taken out "
                 "of the drives that control the fans, in the web UI."
@@ -1198,7 +1206,7 @@ class Supervisor:
             if settings.drives:
                 await self._start_measuring(settings)
             else:
-                self._log("WARNING: no drive is set, so manual control cannot watch the drive temperatures.")
+                self._log("WARNING: no drive is set, so manual control cannot watch the drive temperatures (HFC-218)")
             if self.closing:
                 return  # release_fans did not wait for this start: the fans were given back meanwhile
             # A missing fan's path may belong to another chip now, or to nothing: never written, even for safety.
@@ -1218,7 +1226,7 @@ class Supervisor:
         if self.missing_pwms:
             # Only those fans: their path may belong to another chip now, or to nothing.
             self._log(
-                "ERROR: the chip of these fans is not on the host, so they are not controlled: "
+                "ERROR: the chip of these fans is not on the host, so they are not controlled (HFC-201): "
                 + ", ".join(self.missing_pwms)
                 + f". Load its kernel module (it is looked for every {self._place_period:.0f} s), "
                 "or choose the fans again in the web UI."
@@ -1468,7 +1476,7 @@ class Supervisor:
                     # A PWM test runs; try again once it is over.
                     continue
                 except Exception as err:  # manual control is over all the same; _watch_place starts what did not start
-                    self._log(f"ERROR: cannot go back to automatic control, trying again: {err!r}")
+                    self._log(f"ERROR: cannot go back to automatic control, trying again (HFC-210): {err!r}")
 
     def set_pwm(self, path: str, value: int) -> None:
         """Set any PWM output of the host in manual control, to find out which fan it drives.
@@ -1533,7 +1541,7 @@ class Supervisor:
             # after the outputs of a test cancelled now were given back.
             self.fans.writer.take(path)
         except OSError as err:
-            log(f"Cannot put {path} in manual mode: {err}")
+            log(f"Cannot put {path} in manual mode (HFC-228): {err}")
             result.update(status="failed", error=str(err))
             return
 
@@ -1564,7 +1572,7 @@ class Supervisor:
                 stderr=subprocess.STDOUT,
             )
         except OSError as err:
-            log(f"Cannot start {self.hddfancontrol.binary}: {err}")
+            log(f"Cannot start {self.hddfancontrol.binary} (HFC-109): {err}")
             result.update(status="failed", error=str(err))
             return
         try:
@@ -1600,10 +1608,10 @@ class Supervisor:
                     async with asyncio.timeout(PWM_TEST_MAX_S):
                         await self._test_one(path, log)
                 except TimeoutError:
-                    log(f"The test of {path} took longer than {PWM_TEST_MAX_S / 60:g} minutes: stopped")
+                    log(f"The test of {path} took longer than {PWM_TEST_MAX_S / 60:g} minutes: stopped (HFC-224)")
                     self.test.results[path].update(status="failed", error="timeout", reason="timeout")
                 except Exception as err:  # one that nobody expects: this output failed, the others are tested
-                    log(f"ERROR: the test of {path} failed: {err!r}")
+                    log(f"ERROR: the test of {path} failed (HFC-228): {err!r}")
                     self.test.results[path].update(status="failed", error=repr(err))
         except asyncio.CancelledError:
             for result in self.test.results.values():
@@ -1616,7 +1624,7 @@ class Supervisor:
                 if watch is not None:
                     await asyncio.shield(cancel_and_wait(watch))
             except Exception as err:  # the outputs must be given back whatever the watch did
-                log(f"ERROR: the watch of the PWM test failed: {err!r}")
+                log(f"ERROR: the watch of the PWM test failed (HFC-227): {err!r}")
             finally:
                 # Also after a cancel that came while waiting for the watch (Cancel, or the stop, as the test ends).
                 await asyncio.shield(self._after_test(log))
@@ -1635,7 +1643,7 @@ class Supervisor:
         # No maximum is over that of an NVMe drive: what is left is the ceiling of each.
         settings = replace(self._measured(self._tested_with()), drive_temp_max=NVME_CEILING, drive_limits={})
         if not settings.drives:
-            log("WARNING: no drive is set, so the drive temperatures are not watched during the test")
+            log("WARNING: no drive is set, so the drive temperatures are not watched during the test (HFC-218)")
             return
         interval = float(settings.interval_s)
         temps = DriveTemps(NULL_HOLD_INTERVALS * interval)
@@ -1646,16 +1654,16 @@ class Supervisor:
             try:
                 reason, hottest = self.fans.watch_drives(settings, temps, started, stale_after)
             except Exception as err:  # when in doubt the test stops: the fans go back to their control
-                log(f"ERROR: the drive temperatures cannot be watched ({err!r}): the PWM test stops")
+                log(f"ERROR: the drive temperatures cannot be watched ({err!r}): the PWM test stops (HFC-227)")
                 self.test.stopped_by = PWM_TEST_STOPPED_ERROR
                 task.cancel()
                 return
             if reason is None:
                 continue
             if reason == SAFETY_HOT:
-                log(f"WARNING: a drive is at {hottest:g} °C: the PWM test stops, the fans go back to their control")
+                log(f"WARNING: a drive is at {hottest:g} °C: the PWM test stops, the fans go back to their control (HFC-225)")
             else:
-                log("WARNING: no recent drive temperature: the PWM test stops, the fans go back to their control")
+                log("WARNING: no recent drive temperature: the PWM test stops, the fans go back to their control (HFC-226)")
             self.test.stopped_by = reason
             task.cancel()
             return
@@ -1689,7 +1697,7 @@ class Supervisor:
                 log("PWM test over, starting again")
                 await self._start_daemons()
         except Exception as err:  # nobody waits for the end of the test, to be told
-            log(f"ERROR: cannot start again after the PWM test, trying again: {err!r}")
+            log(f"ERROR: cannot start again after the PWM test, trying again (HFC-210): {err!r}")
 
     def status(self) -> dict[str, Any]:
         """Return the state of everything as JSON-ready data."""

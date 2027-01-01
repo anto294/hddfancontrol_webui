@@ -16,7 +16,8 @@ async function send(method, url, body) {
   if (response.ok) return data;
   // How far the clock of the NAS is from the one of this device: the codes of the app depend on it.
   const off = Math.round(Math.abs(Date.parse(response.headers.get("Date")) - Date.now()) / 1000);
-  return { ...data, error: data.error || "unknown", off };
+  // Without a word of ours it is the answer of something in between, as of a reverse proxy while the web UI starts again.
+  return { ...data, error: data.error || "network", off };
 }
 
 // Whether the setup is needed, and what the login asks for.
@@ -28,21 +29,19 @@ async function loginState() {
   }
 }
 
-// A text of the page that depends on what it asks for: also when the language changes later.
-function say(id, key) {
-  const node = FIELD(id);
-  node.dataset.i18n = key;
-  node.textContent = t(key);
+// A text that depends on what the page asks for.
+function write(id, key) {
+  FIELD(id).textContent = t(key);
 }
 
 // The setup and the reset: a code of the log, and new credentials where they are not those of the environment.
 function askForCredentials(form, setup, withCredentials = true) {
   const kind = setup ? "setup" : "reset";
-  say("intro-title", `${kind}.title`);
-  say("intro-text", withCredentials ? `${kind}.text` : "reset.text_environment");
-  say("setup-code-label", `${kind}.code`);
-  say("setup-code-help", `${kind}.code_help`);
-  say("login-button", setup ? "setup.create" : withCredentials ? "reset.create" : "reset.only_code");
+  write("intro-title", `${kind}.title`);
+  write("intro-text", withCredentials ? `${kind}.text` : "reset.text_environment");
+  write("setup-code-label", `${kind}.code`);
+  write("setup-code-help", `${kind}.code_help`);
+  write("login-button", setup ? "setup.create" : withCredentials ? "reset.create" : "reset.only_code");
   FIELD("intro").hidden = false;
   FIELD("setup-code-field").hidden = false;
   FIELD("setup-confirm-field").hidden = FIELD("username-field").hidden = FIELD("password-field").hidden = !withCredentials;
@@ -57,9 +56,9 @@ function askForCredentials(form, setup, withCredentials = true) {
 
 // The code of the app, or one of the recovery codes: the phone shows a keyboard of digits for the first.
 function askForCode(form, recovery) {
-  say("otp-label", recovery ? "login.recovery" : "login.code");
-  say("otp-help", recovery ? "login.recovery_help" : "login.code_help");
-  say("otp-other", recovery ? "login.use_app" : "login.use_recovery");
+  write("otp-label", recovery ? "login.recovery" : "login.code");
+  write("otp-help", recovery ? "login.recovery_help" : "login.code_help");
+  write("otp-other", recovery ? "login.use_app" : "login.use_recovery");
   form.otp.inputMode = recovery ? "text" : "numeric";
   form.otp.autocomplete = recovery ? "off" : "one-time-code";
   form.otp.value = "";
@@ -94,10 +93,10 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (!data.error) return data;
       // It was turned on after this page was loaded.
       if (data.error === "code_required" && FIELD("otp-field").hidden) askForCode(form, false);
-      error.textContent = t(`error.${data.error}`);
-      if (data.error === "wrong_code_or_credentials" && data.off > 20) error.textContent += ` ${t("two_factor.clock", { seconds: data.off })}`;
+      const clock = data.error === "wrong_code_or_credentials" && data.off > 20 ? ` ${t("two_factor.clock", { seconds: data.off })}` : "";
+      say(error, t(`error.${data.error}`) + clock);
     } catch {
-      error.textContent = t("error.network");
+      say(error, t("error.network"));
     } finally {
       button.disabled = forgot.disabled = false;
     }
@@ -109,7 +108,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     event.preventDefault();
     const credentials = { username: form.username.value, password: form.password.value };
     if ((mode === "setup" || mode === "reset") && form.password.value !== form.confirm.value) {
-      error.textContent = t("error.password_mismatch");
+      say(error, t("error.password_mismatch"));
       return;
     }
     if (mode === "login") {
@@ -138,7 +137,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const own = state.source !== "environment";
     mode = own ? "reset" : "reset_only_code";
     askForCredentials(form, false, own);
-    say("forgot", "reset.back");
+    write("forgot", "reset.back");
   });
   try {
     await loadI18n();

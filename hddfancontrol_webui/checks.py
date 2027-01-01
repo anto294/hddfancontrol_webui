@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from .codes import with_code
 from .hardware import Hardware
 from .privsep import WebUser, config_open
 from .settings import Settings
@@ -79,8 +80,8 @@ Problem = dict[str, Any]
 #   message
 # ---------------------------
 def message(problem: Problem) -> str:
-    """The English log line of a problem."""
-    return MESSAGES[problem["code"]].format(**problem["params"])
+    """The English log line of a problem, with its code."""
+    return with_code(f"check.{problem['code']}", MESSAGES[problem["code"]].format(**problem["params"]))
 
 
 # ---------------------------
@@ -232,7 +233,7 @@ def run_checks(
             config_dir, hardware, settings, programs, load_modules, time_zone, gateway=gateway, holds_temps=holds_temps
         )
     except Exception as err:  # the checks only report: they must never stop the start
-        log(f"WARNING: the startup checks failed: {err!r}")
+        log(f"WARNING: the startup checks failed (HFC-119): {err!r}")
         return []
     for problem in problems:
         log(f"WARNING: startup check: {message(problem)}")
