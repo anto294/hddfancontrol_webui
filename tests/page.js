@@ -1,7 +1,7 @@
 "use strict";
 
 // As much of a browser as the page needs, for node: index.html as it is, with every script that it loads, in windows whose
-// time goes on only when it is told to, and that ask the real core for everything (tests/test_page.py).
+// time goes on only when it is told to, and that ask the real gateway for everything (tests/test_page.py).
 //
 // It reads commands from its input, one JSON document per line, and writes an answer for each: see COMMANDS.
 
@@ -48,6 +48,7 @@ class PageElement {
       add: (...names) => (this.className = [...new Set([...this.classes, ...names])].join(" ")),
       remove: (...names) => (this.className = this.classes.filter((one) => !names.includes(one)).join(" ")),
       contains: (name) => this.classes.includes(name),
+      toggle: (name, on = !this.classes.includes(name)) => (on ? this.classList.add(name) : this.classList.remove(name)),
     };
   }
 
@@ -272,8 +273,20 @@ function parse(page, html) {
 // --- a window ----------------------------------------------------------------
 
 const SELECTORS = new Map();
-// What the gateway answers by itself: there is none here. A test may write another answer (the command "auth").
-const gateway = { "/api/auth": { enabled: true, source: "file", username: "anto", two_factor: { enabled: false, since: null, recovery: 0 }, token: null } };
+// The cookies of the browser, which all of its windows share.
+const cookies = new Map();
+
+async function ask(url, options = {}) {
+  const headers = { ...options.headers, cookie: [...cookies].map(([name, value]) => `${name}=${value}`).join("; ") };
+  const response = await fetch(SERVER + url, { method: options.method, headers, body: options.body, redirect: "manual" });
+  for (const cookie of response.headers.getSetCookie()) {
+    const [, name, value] = /^([^=]+)=([^;]*)/.exec(cookie);
+    if (value && !/max-age=0/i.test(cookie)) cookies.set(name, value);
+    else cookies.delete(name);
+  }
+  const text = await response.text();
+  return { ok: response.ok, status: response.status, json: async () => JSON.parse(text) };
+}
 
 class Page {
   constructor(storage) {
@@ -283,7 +296,9 @@ class Page {
     this.errors = [];
     this.waiting = 0;
     this.left = "";  // where the page went, away from here
-    this.down = false;
+    this.opened = "";  // what it opened beside itself
+    this.saved = null;  // the file that it made
+    this.down = false;  // whether nothing answers; "api": only the files of the page do
     const root = parse(this, fs.readFileSync(path.join(STATIC, "index.html"), "utf-8"));
     const html = root.children[0];
     this.document = Object.assign(root, {
@@ -322,7 +337,7 @@ class Page {
       innerHeight: 900,
       Event: class { constructor(type) { this.type = type; } },
       AbortSignal: { timeout: () => undefined },
-      URL: { createObjectURL: () => "blob:", revokeObjectURL: () => {} },
+      URL: { createObjectURL: (blob) => ((page.saved = blob), "blob:"), revokeObjectURL: () => {} },
       URLSearchParams, Blob, Intl,
     };
     window.window = window;
@@ -356,17 +371,11 @@ class Page {
   forget(id) { this.timers = this.timers.filter((timer) => timer.id !== id); }
 
   async fetch(url, options = {}) {
-    const [where] = url.split("?");
-    this.asked.push(`${options.method || "GET"} ${where}`);
+    this.asked.push(`${options.method || "GET"} ${url.split("?")[0]}`);
     this.waiting += 1;
     try {
-      if (this.down) throw new TypeError("network down");
-      const answer = (status, data) => ({ ok: status < 400, status, json: async () => data });
-      if (where in gateway) return answer(200, structuredClone(gateway[where]));
-      if (where.startsWith("/static/")) return answer(200, JSON.parse(fs.readFileSync(path.join(STATIC, where.slice(8)), "utf-8")));
-      const response = await fetch(SERVER + url, { method: options.method, headers: options.headers, body: options.body });
-      const text = await response.text();
-      return { ok: response.ok, status: response.status, json: async () => JSON.parse(text) };
+      if (this.down === true || (this.down === "api" && url.startsWith("/api/"))) throw new TypeError("network down");
+      return await ask(url, options);
     } finally {
       this.waiting -= 1;
     }
@@ -430,8 +439,9 @@ process.on("unhandledRejection", (error) => failed.push(String(error && error.st
 
 const COMMANDS = {
   // A window on a tab, as if it had been open there the last time.
-  async open({ page, tab, storage = {} }) {
+  async open({ page, tab, storage = {}, down = false }) {
     const one = new Page(new Map(Object.entries({ tab, setupSkipped: "1", lang: "en", ...storage })));
+    one.down = down;
     pages.set(page, one);
     for (const listener of one.document.listeners.DOMContentLoaded || []) listener({});
     await one.advance(0);
@@ -451,8 +461,14 @@ const COMMANDS = {
   async asked({ page }) { return pages.get(page).asked.splice(0); },
   async errors({ page }) { return [...pages.get(page).errors, ...failed]; },
   async left({ page }) { return pages.get(page).left; },
+  async opened({ page }) { return pages.get(page).opened; },
+  async saved({ page }) { return pages.get(page).saved.text(); },
   async down({ page, on }) { pages.get(page).down = on; },
-  async auth({ data }) { Object.assign(gateway["/api/auth"], data); },
+  // Log in, as the login page does.
+  async login({ username, password }) {
+    const headers = { "Content-Type": "application/json", "X-Requested-With": "fetch" };
+    return (await ask("/api/login", { method: "POST", headers, body: JSON.stringify({ username, password }) })).status;
+  },
 };
 
 (async () => {

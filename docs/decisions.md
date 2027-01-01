@@ -1320,7 +1320,7 @@ as it is with a session. (2027-01-01)
 the rest around them written by hand, and nothing in CI saw the whole: the start, the polls, a page
 left open. `tests/page.js` gives index.html and its scripts a DOM of some 300 lines, in node, which
 the CI machines have, and a clock that the test moves, so that a minute of polls takes a tenth of a
-second and always goes the same way; behind it there is the real core. Rejected: a browser driven by
+second and always goes the same way; behind it there are the real gateway and the real core. Rejected: a browser driven by
 Playwright or Selenium in CI, hundreds of megabytes to download, real seconds to wait and tests that
 fail now and then; jsdom, the npm packages of others where the project has none. What only a browser
 shows, the layout and the colours, is looked at in one before a release. (2027-01-01)

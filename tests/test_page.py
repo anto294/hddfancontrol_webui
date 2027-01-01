@@ -1,27 +1,37 @@
-"""The whole page without a browser: index.html with all its scripts, in the windows of page.js, and the real core behind them."""
+"""The whole page without a browser: index.html with all its scripts in the windows of page.js, and the real gateway and core."""
 
 from __future__ import annotations
 
 import asyncio
+import base64
+import functools
 import json
 import shutil
 import subprocess
 import time
+import types
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import aiohttp
 import pytest
+from aiohttp import web
 from conftest import Client, ClientMaker
 
-from hddfancontrol_webui.web import HISTORY, STATE
+from hddfancontrol_webui.alerts import Alerts
+from hddfancontrol_webui.auth import AuthStore
+from hddfancontrol_webui.gateway import create_gateway
+from hddfancontrol_webui.twofactor import app_code
+from hddfancontrol_webui.web import HISTORY, MONITOR, STATE, SUPERVISOR
 
 NODE = shutil.which("node")
 STATIC = Path(__file__).parent.parent / "hddfancontrol_webui" / "static"
 TEXTS = json.loads((STATIC / "i18n" / "en.json").read_text(encoding="utf-8"))
 FETCH = {"X-Requested-With": "fetch"}
+LOGIN = {"username": "anto", "password": "a-long-password"}
 BY_ID = "/dev/disk/by-id/"
 A, B, N = (BY_ID + name for name in ("wwn-0x5000c500e0000001", "wwn-0x5000c500e0000002", "nvme-Samsung_980_S64"))
 CHIP = "/sys/class/hwmon/hwmon2"
@@ -31,7 +41,7 @@ pytestmark = pytest.mark.skipif(NODE is None, reason="node is not installed")
 
 
 class Windows:
-    """The windows of page.js, and the core that they ask."""
+    """The windows of page.js, and the core behind the gateway that they ask."""
 
     def __init__(self, program: asyncio.subprocess.Process, client: Client, root: Path) -> None:
         """Keep them; root holds the fake /sys, /dev and /config."""
@@ -50,6 +60,22 @@ class Windows:
             answer = json.loads(await self._program.stdout.readline())
         assert "error" not in answer, answer["error"]
         return answer["result"]
+
+    async def click(self, page: str, selector: str) -> list[str]:
+        """Press what a selector finds first; return what the window shows then."""
+        await self("run", page, code=f"document.querySelector({json.dumps(selector)}).click();")
+        return await self.shown_by(page)
+
+    async def fill(self, page: str, selector: str, value: Any) -> None:
+        """Type in a field, or choose in a list, and leave it."""
+        events = "for (const type of ['input', 'change']) field.dispatchEvent({ type });"
+        code = f"const field = document.querySelector({json.dumps(selector)}); field.value = {json.dumps(value)}; {events}"
+        await self("run", page, code=code)
+
+    async def text(self, page: str, name: str) -> str:
+        """The text of a node, by its id."""
+        said: str = await self("run", page, code=f"return $({json.dumps(name)}).textContent;")
+        return said
 
     async def ask(self, method: str, path: str, body: Any = None, status: int = 200) -> Any:
         """Change or read something elsewhere: another window, or a program."""
@@ -80,7 +106,7 @@ def write(path: Path, text: str) -> None:
 
 
 @pytest.fixture
-async def windows(make_client: ClientMaker, tmp_path: Path) -> AsyncIterator[Windows]:
+async def windows(make_client: ClientMaker, aiohttp_client: Any, tmp_path: Path) -> AsyncIterator[Windows]:
     """A host with three drives and a fan chip, all of them in the settings, measured a moment ago."""
     write(tmp_path / "dev/sdb", "")
     (tmp_path / "dev/disk/by-id/wwn-0x5000c500e0000002").symlink_to("../../sdb")
@@ -98,17 +124,24 @@ async def windows(make_client: ClientMaker, tmp_path: Path) -> AsyncIterator[Win
         "measures": [{"device": name, "temp_celcius": value} for name, value in measures],
     }
     (tmp_path / "config/templog/temps.jsonl").write_text(json.dumps(sample) + "\n")
+    auth = AuthStore(tmp_path / "config", {})
+    auth.replace_credentials(*LOGIN.values())
+    socket = str(tmp_path / "core.sock")
+    await web.UnixSite(client.server.runner, socket).start()
+    core = functools.partial(aiohttp.UnixConnector, socket)
+    gateway = await aiohttp_client(create_gateway(lambda: aiohttp.ClientSession(connector=core()), auth, lambda _: None))
     program = await asyncio.create_subprocess_exec(
         NODE or "node",
         str(Path(__file__).parent / "page.js"),
         str(STATIC),
-        f"http://127.0.0.1:{client.port}",
+        f"http://127.0.0.1:{gateway.port}",
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         limit=2**24,
     )
     windows = Windows(program, client, tmp_path)
     windows.smart = smart
+    assert await windows("login", **LOGIN) == 200
     smart[A] = {"model": "ST4000VN006", "temperature": 44, "temp_limit": 60, "power_on_hours": 21034, "time": 1798736400}
     smart[N] = {"model": "Samsung 980", "temperature": 49, "temp_limit": 82, "percentage_used": 4, "time": 1798736400}
     fan = {"path": f"{CHIP}/pwm1", "start": 200, "stop": 75}
@@ -121,7 +154,8 @@ async def windows(make_client: ClientMaker, tmp_path: Path) -> AsyncIterator[Win
         fans = [(kind, f"{CHIP}/pwm1", 50.0) for kind in ("pwm", "rpm")]
         client.app[HISTORY].record(int(time.time()) - 60 * minute, [*drives, *fans])
     yield windows
-    program.terminate()
+    assert program.stdin is not None
+    program.stdin.close()
     await program.wait()
 
 
@@ -373,20 +407,18 @@ async def test_a_web_ui_that_goes_and_comes_back(windows: Windows) -> None:
 
 
 async def test_a_page_that_begins_without_an_answer(windows: Windows) -> None:
-    """Nothing could be read at the start: all of it is there after the first answers."""
-    await windows("open", "good", tab="settings")
-    await windows("open", "late", tab="settings", storage={})
-    await windows(
-        "run",
-        "late",
-        code="for (const key of ['settings', 'settingsRevision', 'labelsRevision', 'bays', 'baysRevision', 'status', 'formRevision', 'formBasis']) state[key] = null; state.labels = {}; state.hardware = { drives: [], hwmons: [], no_driver: [] };",
-    )
+    """The core does not answer just as the page is opened: everything is there after the first answers, on every tab."""
+    await windows("open", "good", tab="overview")
+    await windows("open", "late", tab="settings", down="api")
+    await windows("advance", "late", ms=5_000)
+    assert TEXTS["error.network"] in await windows.shown_by("late")
+    await windows("down", "late", on=False)
     await windows("advance", ms=20_000)
     for tab in TABS:
         for page in ("good", "late"):
             await windows("run", page, code=f"showTab('{tab}');")
-            await windows("advance", page, ms=4_000)
-        assert await windows.shown_by("late") == await windows.shown_by("good"), tab
+        good = await windows.shown_by("good")
+        assert await windows.shown_by("late") == good and (tab == "smart" or any("Front" in text for text in good)), tab
 
 
 async def test_the_guided_setup_from_its_first_page_to_the_fans(windows: Windows) -> None:
@@ -436,6 +468,269 @@ async def test_the_guided_setup_from_its_first_page_to_the_fans(windows: Windows
     assert [drive["path"] if isinstance(drive, dict) else drive for drive in saved["pwms"]] == [f"{CHIP}/pwm1"]
     assert len(saved["drives"]) == 2 and (saved["drive_temp_min"], saved["drive_temp_max"]) == (30, 45)
     assert (await windows.ask("GET", "status"))["mode"] == "running"
+
+
+async def test_the_fans_are_tested_and_the_results_go_in_the_settings(windows: Windows) -> None:
+    """Start, Cancel and Use the results are there when they can do something; the results fill the form, which is saved."""
+    script = windows.root / "bin/hddfancontrol"
+    body = "if 'pwm-test' in sys.argv:\n    time.sleep(0.2)\n    print('INFO start/stop thresholds: 120/60')\nelse:\n    time.sleep(60)\n"
+    script.write_text(script.read_text().replace("time.sleep(60)\n", body))
+    await windows("open", "one", tab="pwmtest")
+    buttons = "return ['start', 'cancel', 'use'].map((name) => !$(`pwmtest-${name}`).disabled);"
+    assert await windows("run", "one", code=buttons) == [True, False, False]
+    await windows.click("one", "#pwmtest-start")  # nothing is ticked: nothing starts
+    assert (await windows.ask("GET", "status"))["pwm_test"]["paths"] == []
+    await windows.click("one", "#pwmtest-list input")
+    await windows.click("one", "#pwmtest-start")
+    assert await windows("run", "one", code=buttons) == [False, True, False]
+    for _ in range(200):
+        if not (await windows.ask("GET", "status"))["pwm_test"]["running"]:
+            break
+        await asyncio.sleep(0.02)
+    await windows("advance", "one", ms=4_000)
+    assert await windows("run", "one", code=buttons) == [True, False, True]
+    seen = await windows.shown_by("one")
+    assert [TEXTS["pwmtest.done"], "120", "60"] == seen[seen.index(TEXTS["pwmtest.done"]) :][:3]
+    await windows.click("one", "#pwmtest-use")
+    assert TEXTS["pwmtest.review"] in await windows.shown_by("one")
+    await windows("run", "one", code="$('settings-form').requestSubmit();")
+    [pwm] = (await windows.ask("GET", "settings"))["settings"]["pwms"]
+    assert (pwm["start"], pwm["stop"]) == (120, 60)
+
+
+async def test_a_drive_from_its_card(windows: Windows) -> None:
+    """Its details with their trend; once it is gone: archived, monitored again, and deleted at the second press only."""
+    attribute = {"id": 5, "name": "Reallocated_Sector_Ct", "value": 99, "worst": 99, "thresh": 10, "raw": "8", "failed": ""}
+    test = {"type": "Extended offline", "result": "Completed: read failure", "passed": False, "hours": 21000, "running": False}
+    windows.smart[N].update(
+        attributes=[attribute], selftest=test, reallocated_sectors=8, status="warning", warnings=["selftest_failed"]
+    )
+    await windows.read_smart()
+    await windows("open", "one", tab="smart")
+    seen = await windows.shown_by("one")
+    assert TEXTS["smart.warn.selftest_failed"] in seen and "{/dev/disk/by-id/nvme-Samsung_980_S64}" in seen
+    card = f"""document.querySelector('#smart-list [title="{N}"]').closest('article')"""
+    await windows("run", "one", code=f"{card}.querySelector('.details-open').click();")
+    dialog = await windows("run", "one", code="return document.querySelector('dialog').textContent;")
+    assert all(text in dialog for text in ("Reallocated_Sector_Ct", "Completed: read failure", TEXTS["smart.trend"]))
+    await windows("run", "one", code="document.querySelector('dialog .dialog-close').click();")
+    assert await windows("run", "one", code="return document.querySelector('dialog');") is None
+    await windows.click("one", "#smart-refresh")
+    await windows("advance", "one", ms=4_000)
+    await windows.ask("PUT", "labels", {"key": N, "label": "System"})
+    await drive_gone(windows)
+    await windows("advance", "one", ms=20_000)
+    assert TEXTS["drive.gone"] in await windows.shown_by("one")
+    press = "[...document.querySelectorAll('{where} button')].find((one) => one.textContent === {text}).click();"
+    await windows("run", "one", code=press.format(where="#smart-list", text=json.dumps(TEXTS["action.archive"])))
+    assert list(await windows.ask("GET", "drives/archived")) == [N]
+    await windows("run", "one", code="$('archived-drives').open = true;")
+    assert "System" in await windows.shown_by("one")
+    await windows("run", "one", code=press.format(where="#archived-list", text=json.dumps(TEXTS["action.restore_drive"])))
+    assert await windows.ask("GET", "drives/archived") == {}
+    delete = press.format(where="#smart-list", text=json.dumps(TEXTS["action.delete_drive"]))
+    await windows("run", "one", code=delete)
+    await windows("advance", "one", ms=6_000)  # nothing more: the button goes back to what it was
+    await windows("run", "one", code=delete)
+    assert N in (await windows.ask("GET", "smart"))
+    await windows("run", "one", code=press.format(where="#smart-list", text=json.dumps(TEXTS["action.delete_confirm"])))
+    assert N not in (await windows.ask("GET", "smart")) and "System" not in (await windows.ask("GET", "labels")).values()
+    assert (await windows.ask("GET", "bays"))["slots"] == [A, "", ""]
+
+
+async def test_the_bays_are_moved_like_blocks(windows: Windows) -> None:
+    """Dragged one onto another, or with two presses; nothing is saved before the button, and an error is said."""
+    await windows("open", "one", tab="smart")
+    await windows("run", "one", code="$('bay-edit').open = true;")
+    await windows("advance", "one", ms=0)
+    chosen = "return [...document.querySelectorAll('#bay-editor select')].map((one) => one.value);"
+    assert await windows("run", "one", code=chosen) == [A, "", N]
+    drag = """const grips = [...document.querySelectorAll('.bay-grip')];
+    grips[0].dispatchEvent({ type: 'pointerdown', button: 0 });
+    for (const over of [0, 1, 2]) {
+      document.elementFromPoint = () => document.querySelectorAll('#bay-editor .bay')[over];
+      grips[0].dispatchEvent({ type: 'pointermove' });
+    }
+    grips[0].dispatchEvent({ type: 'pointerup' });
+    grips[0].click();"""
+    await windows("run", "one", code=drag)
+    assert await windows("run", "one", code=chosen) == [N, "", A]
+    # While a bay is picked nothing is drawn again, whatever changes elsewhere; the second press swaps them.
+    await windows("run", "one", code="document.querySelectorAll('.bay-grip')[1].click();")
+    await windows.ask("PUT", "labels", {"key": A, "label": "Parity"})
+    await windows("advance", "one", ms=4_000)
+    assert await windows("run", "one", code="return document.querySelectorAll('#bay-editor .picked').length;") == 1
+    await windows("run", "one", code="document.querySelectorAll('.bay-grip')[0].click();")
+    assert await windows("run", "one", code=chosen) == ["", N, A]
+    assert (await windows.ask("GET", "bays"))["slots"] == [A, "", N]
+    seen = await windows.click("one", "#bay-save")
+    assert TEXTS["bays.saved"] in seen and (await windows.ask("GET", "bays"))["slots"] == ["", N, A]
+    await windows(
+        "run",
+        "one",
+        code="document.querySelector('#bay-editor select').value = document.querySelectorAll('#bay-editor select')[2].value;",
+    )
+    assert TEXTS["error.duplicate"] in await windows.click("one", "#bay-save")
+    assert (await windows.ask("GET", "bays"))["slots"] == ["", N, A]
+
+
+async def test_the_form_of_the_settings(windows: Windows) -> None:
+    """A schedule made of choices, a limit that the drive recommends, a wrong value, the backup, and the way back."""
+    await windows("open", "one", tab="settings")
+    await windows(
+        "run", "one", code="for (const fold of document.querySelectorAll('#settings-form details')) fold.open = true;"
+    )
+    field = "[data-cron-field=selftest_long]"
+    await windows.click("one", f"{field} .cron-compose")
+    await windows.fill("one", "#cron-builder-selftest_long select", "days")
+    await windows.fill("one", "#cron-builder-selftest_long input[type=time]", "04:30")
+    for day in (0, 1):  # Monday and Tuesday are taken out
+        await windows(
+            "run", "one", code=f"document.querySelectorAll('#cron-builder-selftest_long .chip input')[{day}].click();"
+        )
+    assert await windows("run", "one", code="return $('settings-form').selftest_long.value;") == "30 4 * * 0,3-6"
+    await windows.fill("one", "#cron-builder-selftest_long select", "month")
+    await windows.fill("one", ".cron-month-days", "1, 15")
+    await windows.fill("one", "[name=smart_schedule]", "every day")
+    await windows("advance", "one", ms=1_000)
+    assert TEXTS["error.cron_fields"] in await windows(
+        "run", "one", code="return document.querySelector('[data-error=smart_schedule]').textContent;"
+    )
+    await windows.fill("one", "[name=smart_schedule]", "0 5 * * *")
+    await windows.click("one", "#limit-list button")
+    await windows.fill("one", "[name=drive_temp_min]", "60")
+    await windows("run", "one", code="$('settings-form').requestSubmit();")
+    wrong = "return [...document.querySelectorAll('[data-error]')].map((one) => one.textContent).filter(Boolean).length;"
+    assert await windows("run", "one", code=wrong) >= 1
+    await windows.fill("one", "[name=drive_temp_min]", "34")
+    await windows("run", "one", code="$('settings-form').requestSubmit();")
+    saved = (await windows.ask("GET", "settings"))["settings"]
+    assert (saved["selftest_long"], saved["smart_schedule"], saved["drive_temp_min"]) == ("30 4 1,15 * *", "0 5 * * *", 34)
+    assert saved["drive_limits"] == {A: {"max": 60}}
+    await windows.click("one", "#notify-test")
+    assert await windows.text("one", "notify-result") == TEXTS["error.no_notify_url"]
+    # The backup, then the way back to the environment, at the second press only; then the backup again.
+    await windows.click("one", "#export-settings")
+    backup = await windows("saved", "one")
+    assert json.loads(backup)["settings"]["drive_temp_min"] == 34
+    await windows.click("one", "#reset-settings")
+    await windows("advance", "one", ms=6_000)
+    await windows.click("one", "#reset-settings")
+    assert (await windows.ask("GET", "settings"))["source"] == "file"
+    await windows.click("one", "#reset-settings")
+    assert (await windows.ask("GET", "settings"))["source"] == "environment"
+    await windows("run", "one", code=f"await importSettings({{ text: async () => {json.dumps(backup)} }});")
+    assert (await windows.ask("GET", "settings"))["settings"] == saved
+    assert TEXTS["settings.imported"] in await windows.text("one", "backup-result")
+
+
+async def test_the_login_from_the_security_tab(windows: Windows) -> None:
+    """A token that reads, the two-factor login with a real code, its recovery codes, another password, and the way out."""
+    old, new = LOGIN["password"], "another-long-password"
+    await windows("open", "one", tab="security")
+    await windows("open", "other", tab="security")
+    await windows.fill("one", "#token-form [name=current]", "not this one")
+    await windows("run", "one", code="$('token-form').requestSubmit();")
+    assert await windows.text("one", "token-result") == TEXTS["error.wrong_password"]
+    await windows.fill("one", "#token-form [name=current]", old)
+    await windows("run", "one", code="$('token-form').requestSubmit();")
+    assert (await windows.text("one", "token-value")).startswith("hfc_")
+    await windows("advance", ms=61_000)
+    assert (await windows.text("one", "token-value")).startswith("hfc_")  # shown once: it is not taken away
+    assert await windows.text("other", "token-state") == await windows.text("one", "token-state") != TEXTS["token.none"]
+    assert TEXTS["token.none"] in await windows.click("one", "#token-delete")
+    # The two-factor login, as an app would do it.
+    await windows.fill("one", "#two-factor-form [name=current]", old)
+    await windows("run", "one", code="$('two-factor-form').requestSubmit();")
+    secret = base64.b32decode((await windows.text("one", "two-factor-secret")).replace(" ", ""))
+    assert await windows("run", "one", code="return document.querySelectorAll('#two-factor-qr path').length;") == 1
+    await windows.fill("one", "#two-factor-confirm [name=otp]", app_code(secret, int(time.time() // 30)))
+    await windows("run", "one", code="$('two-factor-confirm').requestSubmit();")
+    codes = await windows("run", "one", code="return [...$('recovery-codes').children].map((one) => one.textContent);")
+    assert len(codes) == 10
+    await windows.click("one", "#recovery-file")
+    saved = await windows("saved", "one")
+    assert all(code in saved for code in codes)
+    await windows("advance", "one", ms=61_000)
+    assert await windows("run", "one", code="return $('recovery').hidden;") is False
+    await windows.click("one", "#recovery-done")
+    assert await windows("run", "one", code="return [$('recovery').hidden, $('recovery-codes').children.length];") == [True, 0]
+    for name, value in {"current": old, "otp": codes[0]}.items():
+        await windows.fill("one", f"#two-factor-form [name={name}]", value)
+    await windows.click("one", "#two-factor-off")
+    assert await windows.text("one", "two-factor-result") == TEXTS["two_factor.off_now"]
+    # Another password: two that differ go nowhere.
+    for name, value in {"current": old, "username": "anto", "password": new, "confirm": "else"}.items():
+        await windows.fill("one", f"#auth-form [name={name}]", value)
+    await windows("run", "one", code="$('auth-form').requestSubmit();")
+    assert await windows.text("one", "auth-result") == TEXTS["error.password_mismatch"]
+    await windows.fill("one", "#auth-form [name=confirm]", new)
+    await windows("run", "one", code="$('auth-form').requestSubmit();")
+    assert await windows.text("one", "auth-result") == TEXTS["security.saved"]
+    await windows("run", "one", code="$('logout').click();")
+    await windows("advance", "other", ms=4_000)
+    assert await windows("left", "one") == await windows("left", "other") == "/login"
+    assert (
+        await windows("login", username="anto", password=old) == 401
+        and await windows("login", username="anto", password=new) == 200
+    )
+
+
+async def test_what_the_page_says_above_the_tabs(windows: Windows) -> None:
+    """An alert that is taken note of, a check that is hidden until it says something else, a newer release, and the report."""
+    app = windows.client.app
+    alerts = Alerts(lambda: app[SUPERVISOR].settings, lambda _: None, app[HISTORY])
+    app[MONITOR].alerts = alerts
+    await alerts.update({f"hot:{A}": ("drive_hot", {"drive": "sda", "temp": "52.5", "max": "50"})})
+    app[STATE]["checks"] = [{"code": "no_drives", "params": {}}]
+    app[STATE]["updates"] = types.SimpleNamespace(available={"version": "9.9.9", "url": "https://example.org/9.9.9"})
+    await windows("open", "one", tab="overview")
+    seen = await windows.shown_by("one")
+    hot, check = (next(text for text in seen if part in text) for part in ("52.5", TEXTS["check.no_drives"]))
+    assert await windows("run", "one", code="return [$('update').hidden, $('update-link').href];") == [
+        False,
+        "https://example.org/9.9.9",
+    ]
+    for what in ("alert.acknowledge", "action.hide"):
+        find = (
+            f"[...document.querySelectorAll('#banners button')].find((one) => one.textContent === {json.dumps(TEXTS[what])})"
+        )
+        await windows("run", "one", code=f"{find}.click();")
+    await windows("advance", "one", ms=4_000)
+    assert not {hot, check} & set(await windows.shown_by("one"))
+    app[STATE]["checks"] = [{"code": "not_root", "params": {"uid": 1000}}]
+    await windows("advance", "one", ms=4_000)
+    assert TEXTS["check.not_root"].replace("{uid}", "1000") in await windows.shown_by("one")
+    # The report for a board that is not known yet: everything is shown before GitHub is opened with it.
+    await windows("run", "one", code="showTab('fans');")
+    await windows.click("one", "#support-prepare")
+    await windows.click("one", "#support-open")
+    assert (await windows("opened", "one")).startswith(
+        "https://github.com/anto294/hddfancontrol_webui/issues/new?template=hardware_support.yml"
+    )
+
+
+async def test_a_line_of_the_charts_is_switched_off(windows: Windows) -> None:
+    """From its name in the legend, and it stays off when the chart is drawn again."""
+    await windows("open", "one", tab="history")
+    lines = "return [...document.querySelectorAll('#chart-temp path')].length;"
+    before = await windows("run", "one", code=lines)
+    await windows.click("one", "#chart-temp button")
+    await windows("advance", "one", ms=61_000)
+    assert await windows("run", "one", code=lines) == before - 1
+    await windows.click("one", "#chart-temp button")
+    assert await windows("run", "one", code=lines) == before
+
+
+async def test_the_language_is_chosen(windows: Windows) -> None:
+    """The page is loaded again in it."""
+    await windows("open", "one", tab="overview")
+    await windows.click("one", ".lang-button")
+    await windows("run", "one", code="document.querySelector('li[data-code=it]').click();")
+    assert (
+        await windows("left", "one") == "reload"
+        and await windows("run", "one", code="return localStorage.getItem('lang');") == "it"
+    )
 
 
 @pytest.mark.parametrize("lang", ["it", "ar"])
