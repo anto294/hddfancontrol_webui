@@ -52,6 +52,10 @@ const state = {
 };
 
 const POLL_STATUS_MS = 3000;
+// The start and stop of a fan that nobody has measured with the PWM test. One that stops above 110 is rare, and with the
+// minimum speed of 20 % it never gets less than about 140.
+const SAFE_START = 200;
+const SAFE_STOP = 110;
 const POLL_HARDWARE_FAST_MS = 2000;
 const POLL_HARDWARE_SLOW_MS = 15000;
 const POLL_LOGS_MS = 2000;

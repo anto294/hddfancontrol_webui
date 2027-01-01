@@ -67,6 +67,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   with nothing chosen.
 - **A drive that is only monitored stays so when it comes back while you change the settings.** The
   page had no line for it, and saving took it out of the monitored ones.
+- **A fan that you tick in Settings without the PWM test can be saved.** The fields of its start and
+  stop showed 200 and 75 in grey, and a save answered **Not a number**. They now get 200 and 110, as
+  in the guided setup: safe for nearly every fan, until the PWM test finds its own.
 - **A screen reader says whether the settings were saved**, or what is wrong with them, and so for the
   test message, the backup, the bay map and the support request. Only the **Security** tab did.
 - **Settings shows the temperatures and the speeds of now.** In a page left open there, the column

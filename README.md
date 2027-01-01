@@ -188,7 +188,7 @@ To set things up by hand instead:
 1. **Security:** the first visit asks for the setup code of the container's log and creates the username and password (or set `WEBUI_USERNAME` and `WEBUI_PASSWORD`). Change them later in the **Security** tab, where you can also turn on the [two-factor login](#two-factor-login).
 2. **Fans:** check that the **Fans** tab lists your fan chip and its PWM outputs. If it does not, see [Troubleshooting](#troubleshooting).
 3. **PWM test:** in **PWM test**, tick the fans that cool the drives and start the test. Each fan stops and starts several times, for a few minutes per fan; then **Use these values in the settings** copies what the test found. The drives stay safe meanwhile: if one reaches its maximum, or the temperatures stop coming in, the test stops and the fans go back under control. The test of one fan never lasts more than 10 minutes.
-4. **Settings:** tick the drives and the fans, choose a mode and its temperatures, and **Save and apply**. The list has the drives alone, not the arrays (mdadm) nor the volumes (LVM, LUKS) made of them. Tick one on USB only if it gives its temperature: a memory stick and many enclosures do not, and hddfancontrol does not start with such a drive.
+4. **Settings:** tick the drives and the fans, choose a mode and its temperatures, and **Save and apply**. A fan that you did not test gets a start of 200 and a stop of 110, which are safe for nearly every fan. The list has the drives alone, not the arrays (mdadm) nor the volumes (LVM, LUKS) made of them. Tick one on USB only if it gives its temperature: a memory stick and many enclosures do not, and hddfancontrol does not start with such a drive.
 
 ## Fan control modes
 

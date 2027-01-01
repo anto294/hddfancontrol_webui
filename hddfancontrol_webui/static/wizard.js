@@ -7,10 +7,6 @@
 
 const WIZARD_SKIP_KEY = "setupSkipped";
 const IDENTIFY_SECONDS = 10;
-// Used when the PWM test is skipped: a fan that stops below 110 is rare, and
-// with the minimum speed of 20 % hddfancontrol never goes under about 140.
-const SAFE_START = 200;
-const SAFE_STOP = 110;
 const PRESETS = {
   quiet: { min: 40, max: 52 },
   balanced: { min: 35, max: 50 },

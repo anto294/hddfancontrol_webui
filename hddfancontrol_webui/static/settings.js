@@ -165,8 +165,8 @@ function renderSettings() {
         { "data-path": item.path },
         el("td", {}, el("input", { type: "checkbox", name: "pwm_use", checked: Boolean(pwm), "aria-label": item.path })),
         el("td", {}, el("strong", { text: item.label }), el("br"), el("small", { class: "muted", text: ltr(item.path) })),
-        el("td", {}, numberInput("pwm_start", pwm ? pwm.start : "", { min: 0, max: 255, placeholder: "200", "aria-label": `${t("settings.start")} · ${item.label}` })),
-        el("td", {}, numberInput("pwm_stop", pwm ? pwm.stop : "", { min: 0, max: 255, placeholder: "75", "aria-label": `${t("settings.stop")} · ${item.label}` })),
+        el("td", {}, numberInput("pwm_start", pwm ? pwm.start : "", { min: 0, max: 255, placeholder: SAFE_START, "aria-label": `${t("settings.start")} · ${item.label}` })),
+        el("td", {}, numberInput("pwm_stop", pwm ? pwm.stop : "", { min: 0, max: 255, placeholder: SAFE_STOP, "aria-label": `${t("settings.stop")} · ${item.label}` })),
         el("td", { class: "reading" }),
       ),
     );
@@ -930,8 +930,21 @@ function toggleComposer(name) {
   if (!box.hidden) renderComposer(name);
 }
 
+// A fan that is ticked by hand and was never measured gets the values that the guided setup uses for it, in sight: the
+// server takes none without.
+function fillFans() {
+  for (const line of $("pwm-list").querySelectorAll("tr[data-path]")) {
+    if (!line.querySelector("[name=pwm_use]").checked) continue;
+    for (const [name, safe] of [["pwm_start", SAFE_START], ["pwm_stop", SAFE_STOP]]) {
+      const field = line.querySelector(`[name=${name}]`);
+      if (field.value === "") field.value = safe;
+    }
+  }
+}
+
 // The groups and the limits follow the drives and fans ticked above.
 document.addEventListener("DOMContentLoaded", () => {
+  $("pwm-list").addEventListener("change", fillFans);
   // The browser cannot show a field it refuses (a number out of range) in a folded section.
   $("settings-form").addEventListener(
     "invalid",

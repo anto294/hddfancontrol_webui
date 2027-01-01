@@ -257,6 +257,9 @@ that are not found too, and the paths under **Other drives** (`chosenDrives`), s
 while a drive is away keeps its group and its own limits. An interface name (`ata`) is many
 drives and has neither; `from_dict` refuses it there too.
 
+A fan that is ticked without values gets `SAFE_START` (200) and `SAFE_STOP` (110), in sight, as
+in the guided setup when the PWM test is skipped (`fillFans`): the server takes no fan without.
+
 The **guided setup** opens by itself while the settings come from the environment with
 no drive and no fan, until it is closed once (`localStorage` `setupSkipped`). It builds
 a settings document from the answers and saves it through `PUT /api/settings`, like the

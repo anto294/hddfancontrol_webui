@@ -476,6 +476,25 @@ async def test_what_the_form_says_of_this_moment(windows: Windows) -> None:
     assert await windows("run", "one", code=chart) == dot
 
 
+async def test_a_fan_ticked_by_hand_has_safe_values(windows: Windows) -> None:
+    """Nobody has measured it: it gets those of the guided setup, in sight, and can be saved. What was typed stays."""
+    await windows("open", "one", tab="settings")
+    row = f'#pwm-list tr[data-path="{CHIP}/pwm2"]'
+    line = f"document.querySelector({json.dumps(row)})"
+    values = f"return ['pwm_start', 'pwm_stop'].map((name) => {line}.querySelector(`[name=${{name}}]`).value);"
+    assert await windows("run", "one", code=values) == ["", ""]
+    await windows.fill("one", f"{row} [name=pwm_stop]", "90")
+    assert await windows("run", "one", code=values) == ["", "90"]  # it is not ticked
+    await windows.click("one", f"{row} [name=pwm_use]")
+    assert await windows("run", "one", code=values) == ["200", "90"]
+    await windows.fill("one", f"{row} [name=pwm_stop]", "")
+    assert await windows("run", "one", code=values) == ["200", "110"]
+    await windows("run", "one", code="$('settings-form').requestSubmit();")
+    assert TEXTS["settings.saved"] in await windows.shown_by("one")
+    saved = (await windows.ask("GET", "settings"))["settings"]["pwms"]
+    assert [(pwm["start"], pwm["stop"]) for pwm in saved] == [(200, 75), (200, 110)]
+
+
 async def test_a_fan_and_a_sensor_that_are_gone_can_be_taken_out(windows: Windows) -> None:
     """They have a line of their own, ticked, which says that they are not found; those of the host have none of it."""
     sensor = f"{CHIP}/temp1_input"
