@@ -708,10 +708,11 @@ async def test_config_is_kept(tmp_path: Path) -> None:
     assert data["config"]["model"] == "dell-r730" and data["models"]
     await first.close()
     assert Bmc(str(fake.program), fake.device, config_dir=config_dir).config.min_percent == 30
-    (config_dir / "bmc.json").write_text("{bad")
     logged: list[str] = []
-    assert Bmc(str(fake.program), fake.device, logged.append, config_dir=config_dir).config.control == "bmc"
-    assert "cannot read" in logged[0]
+    for bad in (b"{bad", b'{"control": "webui"}\xff'):
+        (config_dir / "bmc.json").write_bytes(bad)
+        assert Bmc(str(fake.program), fake.device, logged.append, config_dir=config_dir).config.control == "bmc"
+    assert len(logged) == 2 and all("cannot read" in line for line in logged) and "webui" not in "".join(logged)
 
 
 def test_config_of_the_wrong_type() -> None:

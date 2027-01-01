@@ -58,7 +58,7 @@ from typing import Any
 from .aio import cancel_and_wait, in_daemon_thread
 from .const import BMC_PWM, BMC_TEMP_PREFIX
 from .hardware import HwmonDevice, PwmOutput, TempInput
-from .storage import write_atomic
+from .storage import reason, write_atomic
 
 IPMI_DEVICE = Path("/dev/ipmi0")
 IPMITOOL_BIN = "ipmitool"
@@ -501,7 +501,7 @@ class Bmc:
         except FileNotFoundError:
             return BmcConfig()
         except Exception as err:  # unreadable or refused: never a failed start, the iDRAC keeps its fans
-            self._log(f"ERROR: cannot read {self._path}, the BMC keeps its fans: {err!r}")
+            self._log(f"ERROR: cannot read {self._path}, the BMC keeps its fans: {reason(err)}")
             return BmcConfig()
 
     @property
