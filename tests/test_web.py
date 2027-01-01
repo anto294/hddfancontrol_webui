@@ -1184,8 +1184,15 @@ async def test_support_begins_with_the_codes_of_now(make_client: ClientMaker, fa
     supervisor.missing_pwms = ["/sys/class/hwmon/hwmon9/pwm1"]
     supervisor.store.unusable = ("file",)
     assert await codes() == "HFC-201 HFC-601"
-    supervisor.missing_pwms, supervisor.store.unusable = [], ()
+    # Two alerts have a banner of their own, and the one of a safety measure says which it is.
+    alerts = client.app[MONITOR].alerts = Alerts(client.app[MONITOR]._settings, lambda _: None)
+    await alerts.update({"safety": ("safety", {}), "fans_missing": ("fans_missing", {"fans": "Front"})})
+    supervisor.store.unusable, supervisor.fans.auto.failsafe = (), True
+    assert await codes() == "HFC-201 HFC-207"
+    client.app[MONITOR].alerts, supervisor.missing_pwms, supervisor.fans.auto.failsafe = None, [], False
     shutil.rmtree(fake_sys / "class/hwmon/hwmon2")
+    assert await codes() == "HFC-113"
+    state["sensors"] = SensorReport()  # LOAD_SENSOR_MODULES=false: the Fans tab says the same
     assert await codes() == "HFC-113"
     state["sensors"] = SensorReport(state="running")  # nobody knows yet
     assert await codes() == "none"
