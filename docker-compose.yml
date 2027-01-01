@@ -32,7 +32,7 @@ services:
       # in the log of the container (docker logs hddfancontrol), then for a
       # username and a password. These variables, when set, win over them.
       # - WEBUI_USERNAME=admin
-      # - WEBUI_PASSWORD=a-long-password
+      # - WEBUI_PASSWORD=a-long-password  # write a $ in it twice: $$
       # The networks allowed to connect: private ones by default.
       # - WEBUI_ALLOW=192.168.1.0/24  # or "private 2a02:…::/64" to add a network to the default ones
       # The host names the browser may use besides IP addresses and names of the

@@ -347,7 +347,7 @@ The variables of **Web UI and access**, the advanced ones and `TZ` are read only
 | Variable | Default | Meaning |
 |---|---|---|
 | `WEBUI_USERNAME` | `admin` | Username, when `WEBUI_PASSWORD` is set |
-| `WEBUI_PASSWORD` | — | Password of the web UI; without it, the first visit creates the credentials with the setup code of the log |
+| `WEBUI_PASSWORD` | — | Password of the web UI; without it, the first visit creates the credentials with the setup code of the log. In the YAML, write a `$` in it twice (`$$`): Docker Compose takes what follows a single one for the name of a variable |
 | `WEBUI_PORT` | `28462` | Port of the web UI (8080 before 0.9.0) |
 | `WEBUI_HOST` | `0.0.0.0` | Address to listen on: `0.0.0.0` is every IPv4 address, `::` every address, IPv4 and IPv6 |
 | `WEBUI_ALLOW` | private networks | Networks allowed to connect, as CIDRs separated by commas or spaces; `private` stands for the default networks, `all` for every address; loopback is always allowed. See [Security](#security) |
