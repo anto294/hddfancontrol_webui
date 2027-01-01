@@ -65,6 +65,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   word. Beside **Save and apply** the page now says that there are changes not saved, and **Discard**
   takes them away. The guided setup goes on where you left it too: it began again at its first page,
   with nothing chosen.
+- **A drive that is only monitored stays so when it comes back while you change the settings.** The
+  page had no line for it, and saving took it out of the monitored ones.
 - **Settings shows the temperatures and the speeds of now.** In a page left open there, the column
   **Now** of the sensors, the speed of each fan and the hottest drive on the curve stayed those of when
   the tab was opened, for hours. So did the speeds of the fans in the guided setup.

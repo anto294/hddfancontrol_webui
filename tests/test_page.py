@@ -449,6 +449,18 @@ async def test_a_mistake_in_a_part_of_the_page_shows(windows: Windows) -> None:
         await windows("close", "one")
 
 
+async def test_a_drive_that_comes_back_stays_monitored(windows: Windows) -> None:
+    """One that is only monitored was away when the form was drawn: there is no tick for it, and a save leaves it as it was."""
+    await drive_gone(windows)
+    await windows("open", "one", tab="settings")
+    await windows.fill("one", "#settings-form [name=drive_temp_max]", "49")
+    await drive_back(windows)
+    await windows("advance", "one", ms=20_000)
+    await windows("run", "one", code="$('settings-form').requestSubmit();")
+    saved = (await windows.ask("GET", "settings"))["settings"]
+    assert saved["drive_temp_max"] == 49 and sorted(saved["monitor_drives"]) == sorted([A, B, N])
+
+
 async def test_what_is_typed_in_settings_waits_for_a_save(windows: Windows) -> None:
     """A look at another tab takes nothing away; the page says that there are changes not saved, and can discard them."""
     await windows("open", "one", tab="settings")

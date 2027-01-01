@@ -392,9 +392,10 @@ function collectSettings() {
 
   doc.drives = [];
   doc.spin_down_drives = {};
-  // Monitored drives that are neither on the host now nor in the table stay monitored.
+  // Monitored drives that are not in the table stay monitored. Not "on the host": one may have come back since the form was
+  // drawn, and there is no tick for it here.
   const lines = [...$("drive-list").querySelectorAll("tr[data-drive]")];
-  const found = new Set([...state.hardware.drives.flatMap((drive) => drive.ids), ...lines.map((line) => line.querySelector("[name=drive_id]").value)]);
+  const found = new Set(lines.flatMap((line) => [...line.querySelector("[name=drive_id]").options].map((option) => option.value)));
   doc.monitor_drives = (state.settings ? state.settings.monitor_drives : []).filter((id) => !found.has(id));
   for (const line of lines) {
     const id = line.querySelector("[name=drive_id]").value;

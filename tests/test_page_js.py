@@ -728,7 +728,7 @@ const rows = driveRows(settings);
 const empty = { querySelectorAll: () => [] };
 const save = (use, monitor) => {
   const line = (drive) => {
-    const cells = { drive_id: { value: drive.ids[0] }, drive_use: { checked: use || !drive.gone }, drive_monitor: { checked: monitor || !drive.gone }, drive_spin: { value: drive.gone ? "900" : "" } };
+    const cells = { drive_id: { value: drive.ids[0], options: drive.ids.map((value) => ({ value })) }, drive_use: { checked: use || !drive.gone }, drive_monitor: { checked: monitor || !drive.gone }, drive_spin: { value: drive.gone ? "900" : "" } };
     return { dataset: { drive: drive.name }, querySelector: (query) => cells[query.slice(6, -1)] };
   };
   const nodes = { "drive-list": { querySelectorAll: () => rows.map(line) }, "other-drives": { value: "ata" }, "settings-form": new Proxy({}, { get: () => ({ value: "" }) }) };
