@@ -30,7 +30,7 @@ With Docker Compose (for TrueNAS SCALE, Proxmox VE and the others, see [Installa
 ```bash
 mkdir hddfancontrol && cd hddfancontrol
 curl -fsSLO https://raw.githubusercontent.com/anto294/hddfancontrol_webui/main/docker-compose.yml
-docker compose up -d
+docker compose up -d && sleep 10
 docker compose logs | grep 'FIRST SETUP' | tail -n 1
 ```
 
@@ -133,7 +133,7 @@ If the web UI says it cannot load a kernel module (for example `nct6775`), TrueN
 ```bash
 mkdir hddfancontrol && cd hddfancontrol
 curl -fsSLO https://raw.githubusercontent.com/anto294/hddfancontrol_webui/main/docker-compose.yml
-docker compose up -d
+docker compose up -d && sleep 10
 docker compose logs | grep 'FIRST SETUP' | tail -n 1   # the setup code the first visit asks for
 ```
 
@@ -158,7 +158,7 @@ Download `hddfancontrol-webui-<version>-linux-<arch>.tar.gz` from the [latest re
 ```bash
 tar xzf hddfancontrol-webui-*-linux-amd64.tar.gz
 cd hddfancontrol-webui-*-linux-amd64
-sudo ./install.sh
+sudo ./install.sh && sleep 10
 sudo journalctl -u hddfancontrol-webui | grep 'FIRST SETUP' | tail -n 1   # the setup code the first visit asks for
 ```
 
