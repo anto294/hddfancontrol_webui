@@ -217,6 +217,8 @@ async def running_core(
         "MODPROBE_BIN": make_script("modprobe", "sys.exit(1)"),
         **variables,
     }
+    # The chip has its fan still: whatever speed is seen from here on is of this run, and not of the files or of a run before.
+    (tmp_path / "sys/class/hwmon/hwmon2/pwm1").write_text("0\n")
     log = tmp_path / "log"
     with log.open("w") as out:
         core = subprocess.Popen(  # noqa: ASYNC220  # it starts at once
@@ -309,7 +311,7 @@ async def test_the_fans_are_given_back_when_the_terminal_is_closed(
     async with running_core(tmp_path, make_script, short_path, signal.SIGHUP):
         await until(lambda: 0 < speed(fan) < 255)
     async with running_core(tmp_path, make_script, short_path, signal.SIGQUIT, nohup=True) as (_ask, _log, core):
-        await until(lambda: 0 < speed(fan) < 255 and fan.with_name("pwm1_enable").read_text() == "1\n")
+        await until(lambda: 0 < speed(fan) < 255)
         core.send_signal(signal.SIGHUP)
         await asyncio.sleep(0.5)
         assert core.poll() is None and 0 < speed(fan) < 255
