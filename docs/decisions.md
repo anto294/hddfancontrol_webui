@@ -992,17 +992,19 @@ so a drive could never spin down. The drive temperatures come from hddfancontrol
 checks first whether a drive sleeps. The inputs stay in the list, so a setting that
 names one is still shown. (2026-11-21)
 
-**The values of a device that the kernel has put to sleep are not read either.** Before the
-fans and the temperatures of a hwmon chip, `hwmons()` reads `power/runtime_status` of its
-device, and lists them without a value while that says `suspended` or `suspending`
-(`_ASLEEP`). Why: an AMD graphics card that nothing uses is put to sleep after a few seconds,
+**The values of a card that the kernel has put to sleep are not read either.** Before the
+fans and the temperatures of a hwmon device on PCI, `hwmons()` reads `power/runtime_status` of
+the card, and lists them without a value while that says `suspended` or `suspending`
+(`_asleep`). Why: an AMD graphics card that nothing uses is put to sleep after a few seconds,
 and up to Linux 6.12 (the kernel of TrueNAS 25 and Debian 13) a read of its `pwm1`,
 `fan1_input` or `temp1_input` wakes it up (`pm_runtime_get_sync` in `amdgpu_pm.c`; from 6.13
 on it answers `EPERM` instead). The monitor reads the fans of every chip every
 `RECORD_PERIOD` (30 s), so such a card was woken thousands of times a day: more power, and as
-many wake-ups in the log of the kernel. The fan chips of a motherboard and the fan controllers
-on USB know no such sleep (they say `unsupported`), and are read as before. Read in the source,
-and tried on fake files: we have no such card. (2027-01-01)
+many wake-ups in the log of the kernel. Only cards on PCI count. The fan chips of a motherboard
+and the fan controllers on USB know no such sleep (they say `unsupported`), and for other drivers
+the word means something else: to `gpio-fan`, the fan of many small boards, `suspended` is a fan at
+speed 0, which would have shown no value just when it stands still. Read in the source, and tried
+on fake files: we have no such card. (2027-01-01)
 
 **The temperature limits a drive reports (SCT) are a hint, never applied.** Why: some
 drives (Seagate Exos) report 40 °C, far under their datasheet; applying it would run the

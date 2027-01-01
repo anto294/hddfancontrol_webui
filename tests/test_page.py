@@ -242,8 +242,11 @@ async def warmer(windows: Windows) -> None:
 
 
 async def chip_asleep(windows: Windows) -> None:
-    """The kernel puts the new one to sleep, as it does with a graphics card: nobody reads it then."""
-    write(windows.root / "sys/devices/platform/it87.2624/power/runtime_status", "suspended\n")
+    """In its place there is a graphics card that the kernel has put to sleep: nobody reads it then."""
+    link, card = windows.root / "sys/class/hwmon/hwmon1/device", "devices/pci0000:00/0000:00:01.0/0000:01:00.0"
+    write(windows.root / "sys" / card / "power/runtime_status", "suspended\n")
+    link.unlink()
+    link.symlink_to(f"../../../{card}")
 
 
 async def chip_only_shown(windows: Windows) -> None:

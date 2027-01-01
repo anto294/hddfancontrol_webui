@@ -11,7 +11,7 @@ a user's point of view, is in the [README](../README.md#alerts).
 - every new temperature sample, once per sample, each drive under a stable
   `/dev/disk/by-id` name (`wwn-` first, never `sdX`, which can change at a reboot);
 - the PWM value and RPM of every output every `RECORD_PERIOD` (30 s), but for those of a
-  device that sleeps, such as a graphics card: a read could wake it up
+  card on PCI that sleeps, such as a graphics card: a read could wake it up
   ([why](decisions.md#data)).
 
 **Written together.** `History.record` keeps the samples in memory, and `flush` writes those

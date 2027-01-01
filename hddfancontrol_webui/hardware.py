@@ -7,7 +7,7 @@ That is why the temperature of a drivetemp chip is never read
 (_NO_READ_CHIPS): the kernel sends the drive a SMART command for each read
 of its temp*_input, whether the drive sleeps or not, and that may keep it
 from spinning down (Documentation/hwmon/drivetemp.rst). Nor are the values
-of a device that the kernel has put to sleep (_ASLEEP), such as a graphics
+of a card that the kernel has put to sleep (_asleep), such as a graphics
 card that nothing uses: a read can wake it up.
 
 The paths returned are always the real ones (/dev/..., /sys/...), the ones
@@ -57,7 +57,7 @@ _I2C_BUS = re.compile(r"i2c-[0-9]+\Z")
 _HID_DEVICE = re.compile(r"(/[0-9A-F]{4}:[0-9A-F]{4}:[0-9A-F]{4})\.[0-9A-F]{4,}\Z")
 # hwmon drivers whose temperature inputs reach the drive itself: listed, never read.
 _NO_READ_CHIPS = frozenset({"drivetemp"})
-# What power/runtime_status says of a device that the kernel has put to sleep, or is putting to sleep.
+# What power/runtime_status says of a card that the kernel has put to sleep, or is putting to sleep (_asleep).
 _ASLEEP = frozenset({"suspended", "suspending"})
 # The hwmon drivers of processors, and the input of each that stands for the
 # whole package (the first input when none of them is there).
@@ -194,6 +194,20 @@ def _read(path: str | os.PathLike[str]) -> str | None:
         return None
     text = b"".join(chunks).decode("utf-8", errors="replace")
     return text.replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
+# ---------------------------
+#   _asleep
+# ---------------------------
+def _asleep(directory: str) -> bool:
+    """Whether a hwmon device is of a card on PCI that the kernel has put to sleep.
+
+    Only these: elsewhere it is for the driver to say what the state means,
+    and its files can be read. To gpio-fan, the fan of many small boards, it
+    means a fan at speed 0.
+    """
+    device = os.path.realpath(f"{directory}/device")
+    return _PCI_ADDRESS.match(os.path.basename(device)) is not None and _read(f"{device}/power/runtime_status") in _ASLEEP
 
 
 # ---------------------------
@@ -466,7 +480,7 @@ class Hardware:
         """Read one hwmon device: directory is its folder in the tree read, hwmon its name (hwmonN); temps as hwmons()."""
         real = f"/sys/class/hwmon/{hwmon}"
         device = HwmonDevice(hwmon=hwmon, name=_read(f"{directory}/name") or "")
-        asleep = _read(f"{directory}/device/power/runtime_status") in _ASLEEP
+        asleep = _asleep(directory)
         read_temps = not asleep and device.name not in _NO_READ_CHIPS
         try:
             files = sorted(os.listdir(directory), key=_natural_key)

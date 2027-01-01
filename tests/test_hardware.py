@@ -574,12 +574,21 @@ def test_an_output_that_takes_a_value_only_in_manual_mode(fake_sys: Path, fake_d
     assert hardware.only_shown("/sys/class/hwmon/hwmon2/pwm1") is locked
 
 
-@pytest.mark.parametrize("status", ["suspended", "suspending", "active", "unsupported"])
+CARD = "pci0000:00/0000:00:01.1/0000:03:00.0"
+
+
+@pytest.mark.parametrize(
+    ("where", "status"),
+    [*((CARD, one) for one in ("suspended", "suspending", "active", "unsupported")), ("platform/gpio-fan", "suspended")],
+)
 def test_a_graphics_card_that_sleeps_is_not_read(
-    fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch, status: str
+    fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch, where: str, status: str
 ) -> None:
-    """Its fan and its sensor are listed without a value, and no value of it is opened: up to Linux 6.12 that wakes an AMD card."""
-    card = fake_sys / "devices/pci0000:00/0000:00:01.1/0000:03:00.0"
+    """Its fan and its sensor are listed without a value, and no value of it is opened: up to Linux 6.12 that wakes an AMD card.
+
+    To gpio-fan "suspended" means that the fan is at speed 0: that one is read.
+    """
+    card = fake_sys / "devices" / where
     (card / "power").mkdir(parents=True)
     (card / "power/runtime_status").write_text(status + "\n")
     chip = fake_sys / "class/hwmon/hwmon4"
@@ -600,7 +609,7 @@ def test_a_graphics_card_that_sleeps_is_not_read(
     for read in (hardware.hwmons, hardware.snapshot, hardware.pwm_paths, hardware.cpu):
         read()
     device = next(d for d in hardware.hwmons() if d.hwmon == "hwmon4")
-    asleep = status.startswith("suspend")
+    asleep = where == CARD and status.startswith("suspend")
     fan, sensor = "/sys/class/hwmon/hwmon4/pwm1", "/sys/class/hwmon/hwmon4/temp1_input"
     assert device == HwmonDevice(
         hwmon="hwmon4",
