@@ -83,7 +83,7 @@ def test_the_revision_counts_the_changes(tmp_path: Path) -> None:
         lambda: bays.set({"rows": 1, "cols": 2, "slots": [A, B]}),
         lambda: bays.clear({A}),
         lambda: bays.clear({A}),
-        lambda: bays.get(),
+        bays.get,
     ):
         change()
         seen.append(bays.revision)

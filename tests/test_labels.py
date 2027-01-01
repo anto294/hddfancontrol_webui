@@ -85,7 +85,7 @@ def test_the_revision_counts_the_changes(tmp_path: Path) -> None:
         lambda: labels.remove({DRIVE}),
         lambda: labels.remove({DRIVE}),
         lambda: labels.check({DRIVE: "New"}),
-        lambda: labels.all(),
+        labels.all,
     ):
         change()
         seen.append(labels.revision)
