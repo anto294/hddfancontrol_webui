@@ -388,6 +388,39 @@ async def test_pwm_test_cancel(setup: tuple[Supervisor, Path], make_script: Scri
     await supervisor.stop()
 
 
+@pytest.mark.parametrize(
+    ("said", "code", "result"),
+    [
+        (
+            "ERROR [hddfancontrol] Fan device/1 test failed: Fan is not moving at maximum speed",
+            0,
+            {"error": "Fan is not moving at maximum speed", "reason": "not_moving"},
+        ),
+        (
+            "ERROR [hddfancontrol] Fan device/1 test failed: Fan still moves at minimum speed",
+            0,
+            {"error": "Fan still moves at minimum speed", "reason": "never_stops"},
+        ),
+        (
+            "Error: Failed to resolve fan rpm filepath\n\nCaused by:\n    Unable to find any fan RPM sysfs path",
+            1,
+            {"error": "exit code 1", "reason": "no_speed"},
+        ),
+        ("ERROR [hddfancontrol] Fan device/1 test failed: Something else", 0, {"error": "Something else"}),
+    ],
+)
+async def test_why_the_test_of_a_fan_failed(
+    setup: tuple[Supervisor, Path], make_script: ScriptMaker, said: str, code: int, result: dict[str, str]
+) -> None:
+    """The words of hddfancontrol 2.1.2 for what happens with many fans have a code, which the page explains."""
+    supervisor, _ = setup
+    supervisor.hddfancontrol.binary = make_script("hddfancontrol", f"print({said!r}, flush=True)\nsys.exit({code})")
+    await supervisor.start_pwm_test([PWM1])
+    await wait_for(lambda: not supervisor.test.running)
+    assert supervisor.test.results[PWM1] == {"status": "failed", **result}
+    await supervisor.stop()
+
+
 async def test_pwm_test_failures(setup: tuple[Supervisor, Path], make_script: ScriptMaker) -> None:
     """A missing program or a silent exit is a failed test."""
     supervisor, _ = setup
@@ -1411,7 +1444,7 @@ async def test_each_output_has_a_time_limit(
     monkeypatch.setattr(supervisor_module, "PWM_TEST_MAX_S", 0.5)
     await supervisor.start_pwm_test([PWM1])
     await wait_for(lambda: not supervisor.test.running, 4)
-    assert supervisor.test.results[PWM1] == {"status": "failed", "error": "timeout"}
+    assert supervisor.test.results[PWM1] == {"status": "failed", "error": "timeout", "reason": "timeout"}
     await supervisor.stop()
 
 

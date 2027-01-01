@@ -332,7 +332,7 @@ function stepMeasure(body) {
     const status = measured ? t("pwmtest.done") : result ? t(`pwmtest.${result.status}`) + (test.current === path ? " …" : "") : t(fanInForce(path) ? "fans.configured" : "wizard.not_measured");
     table.append(row(pwmLabel(path), status, String(start), String(stop)));
   }
-  body.append(table);
+  body.append(table, ...testFailures([...wizard.pwms]));
   const all = [...wizard.pwms].every((path) => wizard.measured[path]);
   const safe = [...wizard.pwms].some((path) => !wizard.measured[path] && !fanInForce(path));
   if (test.running) {

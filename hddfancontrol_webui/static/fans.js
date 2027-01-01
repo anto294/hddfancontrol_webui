@@ -186,6 +186,17 @@ function renderPwmTestList() {
   renderChoiceNotes("pwmtest-notes");
 }
 
+// Why the test of these fans failed, a line each: in words for what happens with many fans (the reason), else as
+// hddfancontrol says it.
+function testFailures(paths) {
+  const results = state.status.pwm_test.results;
+  const failed = paths.filter((path) => results[path] && results[path].status === "failed");
+  return failed.map((path) => {
+    const { reason, error } = results[path];
+    return el("p", { class: "small", text: `${pwmLabel(path)}: ${reason ? t(`pwmtest.reason_${reason}`, { start: SAFE_START, stop: SAFE_STOP }) : error}` });
+  });
+}
+
 function renderPwmTest() {
   const test = state.status.pwm_test;
   $("pwmtest-start").disabled = test.running || state.status.read_only || !pwmChoices().length;
@@ -195,10 +206,11 @@ function renderPwmTest() {
   const rows = [headRow(t("fans.output"), t("pwmtest.status"), t("settings.start"), t("settings.stop"))];
   for (const path of test.paths) {
     const result = test.results[path] || { status: "pending" };
-    const status = t(`pwmtest.${result.status}`) + (result.error ? ` (${result.error})` : "") + (test.current === path ? " …" : "");
+    const status = t(`pwmtest.${result.status}`) + (test.current === path ? " …" : "");
     rows.push(row(pwmLabel(path), status, String(result.start ?? "–"), String(result.stop ?? "–")));
   }
   putNodes($("pwmtest-results"), rows);
+  putNodes($("pwmtest-reasons"), testFailures(test.paths));
   $("pwmtest-use").disabled = !Object.values(test.results).some((r) => r.status === "done");
   const stopped = $("pwmtest-stopped");
   stopped.hidden = !test.stopped_by;

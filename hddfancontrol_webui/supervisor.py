@@ -67,6 +67,13 @@ from .templog import drop_old_logs
 
 _THRESHOLDS = re.compile(r"start/stop thresholds: (\d+)/(\d+)")
 _TEST_FAILED = re.compile(r"test failed: (.*)$")
+# What hddfancontrol says of a fan that it cannot measure, and the code of it: the page says what can be done with the fan
+# (pwmtest.reason_<code>). Check them on an update of hddfancontrol.
+_TEST_REASONS = {
+    "Fan is not moving at maximum speed": "not_moving",
+    "Fan still moves at minimum speed": "never_stops",
+    "Unable to find any fan RPM sysfs path": "no_speed",
+}
 _HWMON_NUMBER = re.compile(r"/hwmon([0-9]+)/")
 
 MODE_RUNNING = "running"
@@ -1492,6 +1499,9 @@ class Supervisor:
                 result.update(status="done", start=int(match.group(1)), stop=int(match.group(2)))
             elif match := _TEST_FAILED.search(text):
                 result.update(status="failed", error=match.group(1))
+            for said, code in _TEST_REASONS.items():
+                if said in text:
+                    result["reason"] = code
 
         try:
             proc = await start_program(
@@ -1532,7 +1542,7 @@ class Supervisor:
                         await self._test_one(path, log)
                 except TimeoutError:
                     log(f"The test of {path} took longer than {PWM_TEST_MAX_S / 60:g} minutes: stopped")
-                    self.test.results[path].update(status="failed", error="timeout")
+                    self.test.results[path].update(status="failed", error="timeout", reason="timeout")
                 except Exception as err:  # one that nobody expects: this output failed, the others are tested
                     log(f"ERROR: the test of {path} failed: {err!r}")
                     self.test.results[path].update(status="failed", error=repr(err))

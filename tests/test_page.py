@@ -476,6 +476,23 @@ async def test_what_the_form_says_of_this_moment(windows: Windows) -> None:
     assert await windows("run", "one", code=chart) == dot
 
 
+async def test_why_the_test_of_a_fan_failed(windows: Windows) -> None:
+    """In words, with what can be done with the fan, in the PWM test and in the guided setup; else as hddfancontrol says it."""
+    test = windows.client.app[SUPERVISOR].test
+    test.paths = [f"{CHIP}/pwm1", f"{CHIP}/pwm2"]
+    test.results = {
+        test.paths[0]: {"status": "failed", "error": "Fan is not moving at maximum speed", "reason": "not_moving"},
+        test.paths[1]: {"status": "failed", "error": "Something else"},
+    }
+    why = TEXTS["pwmtest.reason_not_moving"].replace("{start}", "200").replace("{stop}", "110")
+    told = {f"Front: {why}", "nct6798 · pwm2: Something else"}
+    await windows("open", "one", tab="pwmtest")
+    seen = await windows.shown_by("one")
+    assert told <= set(seen) and seen.count(TEXTS["pwmtest.failed"]) == 2
+    await windows("run", "one", code=f"startWizard(); wizard.pwms.add('{CHIP}/pwm2'); goTo(3);")
+    assert told <= set(await windows.shown_by("one"))
+
+
 async def test_a_drive_takes_the_place_of_one_that_died(windows: Windows) -> None:
     """The bay says by its name which one to pull. The new one, ticked for the fans, is monitored too; or not, if one wants."""
     await windows.ask("PUT", "labels", {"key": A, "label": "Parity"})

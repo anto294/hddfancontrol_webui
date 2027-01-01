@@ -1990,7 +1990,8 @@ process.stdout.write(JSON.stringify(out));
 @pytest.mark.skipif(NODE is None, reason="needs node")
 def test_the_results_of_a_pwm_test_show_once_there_are_some() -> None:
     """Before the first test there is no empty table, with a button that does nothing."""
-    program = written_source() + function_source("app.js", "setText") + function_source("fans.js", "renderPwmTest") + """
+    names = (("app.js", "setText"), ("fans.js", "testFailures"), ("fans.js", "renderPwmTest"))
+    program = written_source() + "".join(function_source(script, name) for script, name in names) + """
 const nodes = {};
 globalThis.$ = (id) => (nodes[id] ||= {});
 globalThis.putNodes = () => {};

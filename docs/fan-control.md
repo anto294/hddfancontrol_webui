@@ -426,7 +426,10 @@ rules are checked as well ([monitoring.md](monitoring.md#the-simulated-host)).
 `hddfancontrol pwm-test` finds the start and stop values of each fan. The supervisor
 runs it per output, with the outputs taken in manual mode first (`PwmWriter.take`:
 some drivers, such as nct6775, refuse a value while the chip drives the output), and
-reads the result from its output (`_THRESHOLDS`). Meanwhile hddfancontrol keeps
+reads the result from its output (`_THRESHOLDS`). Many fans cannot be measured: one without
+a speed wire, one that never stops, a connector without a speed sensor. What hddfancontrol
+says of them has a code (`_TEST_REASONS`, `reason` of the result), and the page explains it,
+with the values that such a fan can be used with. Meanwhile hddfancontrol keeps
 measuring and `_watch_test` cancels the test when a drive reaches its maximum or the
 temperatures stop coming (`test.stopped_by`: `hot`, `stale`). The drives are those of the
 settings, or the ones that the start of the test names (`drives` of `POST /api/pwm-test`):
