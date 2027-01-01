@@ -968,6 +968,11 @@ async def _basic_right(request: web.Request, header: str) -> bool | None:
     proxy that of everybody, from logging in. So the same wrong password
     counts once (LoginLimiter.repeated), and is told in the log once an
     hour; a token never does, since nobody guesses 256 bits.
+
+    Nor does a program that is right say anything of who else is at its
+    address: the wrong passwords from there are not forgotten, as they
+    are after a login, or whoever guesses behind the same reverse proxy
+    would have ten new tries at every request of it.
     """
     logins, checks = request.app[LOGINS], request.app[BASIC_CHECKS]
     address = request.remote or ""
@@ -980,9 +985,7 @@ async def _basic_right(request: web.Request, header: str) -> bool | None:
             right = await _password_work(request, address, request.app[AUTH].check_basic, header)
         except TooManyAttempts:
             return None
-        if right:
-            logins.succeeded(address)
-        elif not AccessToken.tried(header):
+        if not right and not AccessToken.tried(header):
             new = not logins.repeated(address, header)
             if new:
                 _failed_login(request, address)

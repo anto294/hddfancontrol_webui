@@ -1198,6 +1198,13 @@ since it may be right by now. Only for programs: whoever types a password in the
 do so all day. As the password of HTTP Basic a token is known by its shape, `hfc_` and 43 characters,
 and looked at as a password all the same, should it be one. (2027-01-01)
 
+**The right password of a program forgives no wrong one.** A login forgets the failures of its
+address: whoever made them was let in. So did every request of a program with HTTP Basic, and one
+that reads every ten seconds gave whoever guesses at the same address ten new tries each time.
+Behind a reverse proxy that is not in `WEBUI_TRUSTED_PROXIES` that is everybody, and the limit of
+each address was none: only the one over all of them slowed the guesses down. Now they add up, and
+stop the address, the program too; one with the access token goes on. (2027-01-01)
+
 **The self-signed certificate lasts ten years** (`CERT_DAYS`). Why: with each new one every
 browser warns again. Apple wants 825 days at most, but its systems do not check that of a
 certificate that the user has trusted, and of any other they add it to the reasons of a warning

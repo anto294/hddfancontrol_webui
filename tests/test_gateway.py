@@ -665,12 +665,12 @@ async def test_basic_auth_and_metrics(make_gateway: GatewayMaker, monkeypatch: p
     bad, worse, worst = ("Basic " + base64.b64encode(f"anto:{x}".encode()).decode() for x in "xyz")
     assert (await gw.client.get("/metrics")).status == 401
     assert (await gw.client.get("/metrics", headers={"Authorization": good})).status == 200
-    monkeypatch.setattr(gw.client.app[LOGINS], "_max", 2)
-    for header, status in ((bad, 401), (good, 200), (worse, 401), (good, 200)):  # a right one resets the count
+    monkeypatch.setattr(gw.client.app[LOGINS], "_max", 3)
+    # A right one in between forgives nothing: whoever guesses may have the address of a program, behind a proxy.
+    for header, status in ((bad, 401), (good, 200), (worse, 401), (good, 200), ("Basic !", 401), (good, 429), (worst, 429)):
         assert (await gw.client.get("/api/status", headers={"Authorization": header})).status == status
-    for header in (worst, "Basic !"):
-        assert (await gw.client.get("/api/status", headers={"Authorization": header})).status == 401
-    assert (await gw.client.get("/metrics", headers={"Authorization": good})).status == 429
+    gw.client.app[LOGINS].succeeded("127.0.0.1")  # as a login does
+    assert (await gw.client.get("/metrics", headers={"Authorization": good})).status == 200
 
 
 async def test_an_old_token_keeps_nobody_from_logging_in(make_gateway: GatewayMaker, monkeypatch: pytest.MonkeyPatch) -> None:

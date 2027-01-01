@@ -103,7 +103,8 @@ The gateway's middlewares run in this order:
    allows one check at a time per address, which the requests that come meanwhile with the
    same HTTP Basic credentials share (`_basic_right`). A program that goes on with the password
    of before makes one guess, however often: it counts once (`repeated`,
-   [why](decisions.md#security)). An IPv6 /64 that sent as many is only slowed
+   [why](decisions.md#security)). A login forgets the failures of its address; the right password
+   of a program does not. An IPv6 /64 that sent as many is only slowed
    down (every address of it waits 2 s, doubled for every 10 more failures, at most
    30 s): a LAN often shares one /64, and a host that takes a new address for each try
    still cannot guess at full speed. The clients behind one trusted proxy are slowed down

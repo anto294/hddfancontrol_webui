@@ -43,6 +43,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   from its address.** Each of its requests counted as a guess. Ten of them, and nobody could log in
   from there, or from anywhere behind the same reverse proxy, for as long as it went on. The log
   says once an hour that its password, or its token, is wrong.
+- **A program with the right password no longer gives whoever guesses at its address new tries.**
+  Each of its requests forgot the wrong passwords that had come from there. Behind a reverse proxy
+  that is not in `WEBUI_TRUSTED_PROXIES`, where all have one address, nobody was ever stopped then,
+  only slowed down after a hundred wrong ones.
 - **A page left open shows what is there now.** Names given on another page, the bay map, and the
   drives and fan chips that came, went or changed place showed only once the page was loaded again,
   or hours later; an access token made elsewhere, once the **Security** tab was opened again. A
