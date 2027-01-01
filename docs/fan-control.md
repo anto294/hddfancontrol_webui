@@ -208,9 +208,11 @@ after **Restart**. A drive given by the name of an interface (`ata`) cannot be l
   mode gets 255: its old value may be one a killed run left, and full speed is the safe
   one. So does an output whose `pwmN_enable` exists but cannot be read: its mode is
   unknown, and its old value alone would leave it in manual mode at the speed of that
-  moment. And so does one whose chip refuses the old mode (adt7475 refuses the automatic
-  one when its module was loaded again with the output in manual mode): nobody would
-  drive it at its last value. But a mode that can only ever be written (no read bit in its
+  moment. And so does one whose chip refuses the old mode: nobody would drive it at its
+  last value. adt7475 refuses the automatic one when its module was loaded again with the
+  output in manual mode, w83795 does in every kernel built without its experimental fan
+  control (`SENSORS_W83795_FANCTRL`), and adt7462 always: there the fan stays at full speed
+  until the next start of the web UI, or of the host. But a mode that can only ever be written (no read bit in its
   permissions) is that of `dell_smm`, on some Dell laptops: 2 gives the fans back to the
   BIOS, as the documentation of the driver says.
 - At the final stop with `RESTORE_FAN_SETTINGS=false`, the fans stay at full speed

@@ -217,7 +217,7 @@ These hold in every mode, whatever the settings:
 - **A drive that is gone, full speed.** When a drive that the fans follow is no longer on the host, every fan goes to full speed within a minute, until it is back or you take it out in **Settings**: a drive that was only dropped may still be getting hot. The other drives are measured all the same. If you would rather have the fans go on with those, set `LEAVE_OUT_DEAD_DRIVES=true`: an alert tells you about the drive all the same, and a fan that follows no other one runs at full speed. It holds for a drive that is still there and no longer answers, too.
 - **A web UI that hangs, full speed.** If the program itself hangs, because of a disk that does not answer or an error of its own, a part of it that does nothing else puts the fans it controls at full speed within 40 seconds.
 - **A missing reading is held.** A drive whose temperature turns empty (asleep, or a failed probe during heavy I/O) keeps its last temperature for five checks.
-- **The fans go back.** When control ends, every PWM output gets its previous mode back, or stays at full speed with `RESTORE_FAN_SETTINGS=false`.
+- **The fans go back.** When control ends, every PWM output gets its previous mode back, or stays at full speed with `RESTORE_FAN_SETTINGS=false`. So does one that its driver cannot give back to the motherboard, until the host starts again: with a Winbond W83795 (HP MicroServer N36L, N40L and N54L, some Supermicro boards) that is so at every stop.
 
 ## Spin-down
 
