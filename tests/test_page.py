@@ -703,11 +703,13 @@ async def test_fans_that_their_driver_only_shows(windows: Windows) -> None:
     assert TEXTS["pwmtest.unwatched"] in await windows.shown_by("five")
 
 
-# The fields and the buttons in sight that have no name for a screen reader.
+# The fields and the buttons in sight that have no name for a screen reader, or one without the words that are on them: who
+# speaks to the browser says those.
 NAMELESS = """
 const text = (node) => (node ? node.textContent.trim() : "");
 const label = (one) => one.closest("label") || [...document.querySelectorAll("label[for]")].find((other) => other.getAttribute("for") === one.id);
-const name = (one) => one.getAttribute("aria-label") || one.title || text(label(one)) || (["BUTTON", "A", "SUMMARY"].includes(one.tagName) && text(one));
+const says = (one) => (["BUTTON", "A", "SUMMARY"].includes(one.tagName) ? text(one) : "");
+const name = (one) => (one.getAttribute("aria-label") ? one.getAttribute("aria-label").includes(says(one)) : one.title || text(label(one)) || says(one));
 const fields = [...document.querySelectorAll("input, select, button, a, summary")].filter((one) => !one.closest("[hidden]"));
 return fields.filter((one) => !name(one)).map((one) => `${one.tagName} ${one.id || one.name || one.type} in ${one.parentElement.id || one.parentElement.className}`);
 """

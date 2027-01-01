@@ -157,11 +157,12 @@ function setupLanguagePicker() {
     button.className = "lang-button";
     button.setAttribute("aria-haspopup", "listbox");
     button.setAttribute("aria-expanded", "false");
-    button.setAttribute("aria-label", `${t("lang.label")}: ${names[current]}`);
     button.title = t("lang.label");
     const name = document.createElement("span");
     name.className = "lang-name";
     name.textContent = current ? current.toUpperCase() : names[""];
+    // With what is written on it, EN: whoever speaks to the browser asks for what they see.
+    button.setAttribute("aria-label", `${t("lang.label")}: ${name.textContent}${current ? `, ${names[current]}` : ""}`);
     button.append(flag(current), name);
     const list = document.createElement("ul");
     list.className = "lang-list";

@@ -92,7 +92,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **A screen reader says whether the settings were saved**, or what is wrong with them, and so for the
   test message, the backup, the bay map and the support request. Only the **Security** tab did. In the
   guided setup it also says which fan a tick is for, and pressing the name of a fan ticks it, as for
-  the drives.
+  the drives. And whoever speaks to the browser can press the button of the language by what is
+  written on it, such as **EN**.
 - **Settings shows the temperatures and the speeds of now.** In a page left open there, the column
   **Now** of the sensors, the speed of each fan and the hottest drive on the curve stayed those of when
   the tab was opened, for hours. So did the speeds of the fans in the guided setup.
