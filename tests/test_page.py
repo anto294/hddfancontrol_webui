@@ -961,8 +961,8 @@ async def test_the_guided_setup_from_its_first_page_to_the_fans(windows: Windows
     await windows("run", "one", code=focus)
     await windows("advance", "one", ms=10_000)
     assert await windows("run", "one", code="return document.activeElement.tagName;") == "BUTTON"
-    await press("wizard.measure_start")
-    assert TEXTS["wizard.measure_running"] in await windows.shown_by("one")
+    seen = await press("wizard.measure_start")
+    assert TEXTS["wizard.measure_running"] in seen and f"{TEXTS['pwmtest.running']} …" in seen  # the one that it tests now
     # The drives that were ticked are watched, though they are not in the settings yet.
     supervisor = windows.client.app[SUPERVISOR]
     hard = (f"{BY_ID}ata-ST4000VN006-3CW104_ZW627CWW", B, f"{BY_ID}ata-WDC_WD40EFRX_1")
