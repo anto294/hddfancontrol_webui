@@ -36,7 +36,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   Minisforum N5 and on the ZimaCube the fans belong to an ITE IT8528, IT5571 or IT5570, which no
   driver of the Linux kernel reads, and the web UI only said that it found no fan output. Now the
   **Fans** tab names the controller, and the README has the drivers that others have written for
-  these machines.
+  these machines. Nor do the guided setup, **Settings** and **PWM test** advise to load a module any
+  more, where there is no fan to choose because the kernel has no driver for the chip, whatever it
+  is: they say so.
 - **A SAS drive with errors is no longer said to be OK.** The web UI went by the verdict of the drive
   alone, which comes late or never: one with hundreds of defects, or with data that it could not
   read, was OK, and a self-test that had failed was told nowhere. Now it gives the same warnings and

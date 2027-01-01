@@ -973,7 +973,7 @@ process.stdout.write(JSON.stringify(out));
 def test_the_fans_tab_names_a_chip_without_driver() -> None:
     """One note for each fan chip that no driver reads, or whose driver only reads it; drawn again only when the chips change."""
     program = language_source("en") + function_source("fans.js", "renderFanNotes")
-    program += function_source("app.js", "allPwms") + function_source("app.js", "readOnlyNotes") + """
+    program += "".join(function_source("app.js", name) for name in ("allPwms", "noDriverNotes", "readOnlyNotes")) + """
 let drawn = 0;
 const box = { children: [], replaceChildren(...notes) { drawn += 1; this.children = notes; } };
 const $ = () => box;

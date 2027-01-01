@@ -216,8 +216,7 @@ function stepWelcome(body) {
   if (state.status && state.status.read_only) {
     body.append(banner("error", t("wizard.read_only")), wizardNav(false));
   } else if (!pwmChoices().length) {
-    const notes = readOnlyNotes();
-    body.append(...(notes.length ? notes : [t("wizard.no_pwm")]).map((text) => banner("warning", text)), wizardNav(false));
+    body.append(...choiceNotes("wizard.no_pwm").map((text) => banner("warning", text)), wizardNav(false));
   } else {
     body.append(el("p", { class: "muted small", text: t("wizard.welcome_safe") }), wizardNav(true, t("wizard.start")));
   }

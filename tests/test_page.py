@@ -26,6 +26,7 @@ from hddfancontrol_webui.alerts import Alerts
 from hddfancontrol_webui.auth import AuthStore
 from hddfancontrol_webui.const import LOGIN_CODE
 from hddfancontrol_webui.gateway import SETUP, TWO_FACTOR, create_gateway
+from hddfancontrol_webui.sensors import NO_DRIVER, DetectedChip, SensorReport
 from hddfancontrol_webui.smart import summarize
 from hddfancontrol_webui.twofactor import app_code
 from hddfancontrol_webui.web import HISTORY, MONITOR, STATE, SUPERVISOR
@@ -713,6 +714,34 @@ async def test_fans_that_their_driver_only_shows(windows: Windows) -> None:
     assert TEXTS["banner.waiting"] in await windows.shown_by("five")
     await windows("run", "five", code="showTab('pwmtest');")
     assert TEXTS["pwmtest.unwatched"] in await windows.shown_by("five")
+
+
+async def test_a_host_whose_fans_have_no_driver(windows: Windows) -> None:
+    """As on a Minisforum N5: wherever a fan could be chosen the page says so, and not that a module may be missing."""
+    unknown = {TEXTS["banner.no_pwm"], TEXTS["wizard.no_pwm"]}
+    note = TEXTS["fans.no_driver"].replace("{chip}", "ITE IT5571")
+    shutil.rmtree(windows.root / "sys/class/hwmon/hwmon2")
+    lists = {"fans": "#tab-fans", "pwmtest": "#pwmtest-notes", "settings": "#pwm-notes"}
+    said = "return [...document.querySelectorAll('{where} p')].filter((one) => !one.closest('[hidden]')).map((one) => one.textContent);"
+    for tab in lists:
+        await windows("open", tab, tab=tab)
+        assert TEXTS["banner.no_pwm"] in await windows("run", tab, code=said.format(where=lists[tab]))
+    await windows("open", "setup", tab="overview")
+    await windows("run", "setup", code="startWizard();")
+    assert TEXTS["wizard.no_pwm"] in await windows.shown_by("setup")
+    # The scan that ends now finds the controller: the pages that are open follow.
+    chip = DetectedChip(name="ITE IT5571", driver=NO_DRIVER, chip_id=0x5571, family="National Semiconductor/ITE")
+    windows.client.app[STATE]["sensors"] = SensorReport(state="done", chips=[chip])
+    for tab in lists:
+        await windows("advance", tab, ms=31_000)
+        await windows("open", "new", tab=tab)
+        for page in (tab, "new"):
+            shown = await windows("run", page, code=said.format(where=lists[tab]))
+            assert note in shown and not unknown & set(shown), (tab, page)
+    await windows("open", "setup", tab="overview")
+    await windows("run", "setup", code="startWizard();")
+    seen = await windows.shown_by("setup")
+    assert note in seen and TEXTS["wizard.no_pwm"] not in seen and TEXTS["wizard.start"] not in seen
 
 
 # The fields and the buttons in sight that have no name for a screen reader, or one without the words that are on them: who
