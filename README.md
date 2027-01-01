@@ -106,7 +106,7 @@ Tried it on other hardware? Please send a [hardware report](https://github.com/a
 |---|---|
 | TrueNAS SCALE | [Custom App](#truenas-scale) (Docker): TrueNAS does not let you install packages on the host |
 | Proxmox VE | [Bare metal](#bare-metal) on the Proxmox host, or [Docker](#docker-compose) installed on the host. Not in a VM, nor in an unprivileged LXC container |
-| Unraid | [Docker](#docker-compose): a container with **Privileged** on, `/config` on `appdata`. Its **WebUI** entry and its icon come with the image |
+| Unraid | [Docker](#docker-compose): a container with **Privileged** on, the port 28462 and three paths: `/config` on `appdata`, `/dev` and `/lib/modules` on the same folders of the host, read only. Its **WebUI** entry and its icon come with the image |
 | OpenMediaVault | [Docker](#docker-compose) (the compose plugin) or [bare metal](#bare-metal) |
 | Debian, Ubuntu, Fedora, Arch, … | [Bare metal](#bare-metal) or [Docker](#docker-compose) |
 

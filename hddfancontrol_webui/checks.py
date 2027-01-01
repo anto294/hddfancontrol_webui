@@ -50,8 +50,8 @@ MESSAGES = {
     "as usual. Free some space on its disk, or mount a writable volume there.",
     "config_open": "{path} is on a file system without permissions (a Windows share, a FAT drive): the gateway, which is open "
     "to the network, can write the files there too. For full protection keep it on ext4, XFS, Btrfs or ZFS.",
-    "no_drives": "/dev/disk/by-id lists no drive: the drives cannot be found. Give the container /dev "
-    "(privileged: true, or a /dev:/dev volume).",
+    "no_drives": "/dev/disk/by-id lists no drive: the drives cannot be found. Give the container the /dev of the host as a "
+    "volume (/dev:/dev:ro): privileged: true alone is not enough.",
     "drive_not_readable": "{drive} cannot be opened ({error}): its temperature and SMART data cannot be read. "
     "Give the container the device (privileged: true).",
     "pwm_not_writable": "{path} cannot be written: this fan cannot be controlled. Run the container with privileged: true.",

@@ -7,6 +7,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from hddfancontrol_webui.checks import MESSAGES
 from hddfancontrol_webui.const import DEFAULT_PORT
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -272,3 +273,13 @@ def test_the_button_of_the_app_opens_the_web_ui() -> None:
     assert portal == [("name", "Web UI"), ("scheme", "https"), ("host", "0.0.0.0"), ("port", f"{DEFAULT_PORT}"), ("path", "/")]
     assert f'"{DEFAULT_PORT}:{DEFAULT_PORT}"' in compose
     assert f'net.unraid.docker.webui="https://[IP]:[PORT:{DEFAULT_PORT}]/"' in dockerfile
+
+
+def test_a_container_made_by_hand_is_told_all_it_needs() -> None:
+    """Unraid reads no docker-compose.yml: the README names its port and its folders, and without /dev the log does."""
+    compose, readme = ((ROOT / name).read_text(encoding="utf-8") for name in ("docker-compose.yml", "README.md"))
+    volumes = re.findall(r"^      - (\S+) +#", compose.split("\n    volumes:\n")[1].split("\n    tmpfs:")[0], re.MULTILINE)
+    assert volumes == ["./config:/config", "/lib/modules:/lib/modules:ro", "/dev:/dev:ro"]
+    (row,) = (line for line in readme.splitlines() if line.startswith("| Unraid |"))
+    assert all(f"`{volume.split(':')[1]}`" in row for volume in volumes) and f"port {DEFAULT_PORT}" in row
+    assert volumes[-1] in MESSAGES["no_drives"]

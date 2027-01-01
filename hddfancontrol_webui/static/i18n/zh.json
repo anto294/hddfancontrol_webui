@@ -508,7 +508,7 @@
   "check.config_not_writable": "无法写入 {path}（{error}）：设置、名称和历史不会被保存；硬盘温度也记录在那里，因此风扇会全速运转。请在其所在的硬盘上腾出空间，或在此挂载一个可写的卷。",
   "check.config_unsaved": "无法写入 {path}（{error}）：设置、名称和历史不会被保存。风扇控制不受影响。请在其所在的硬盘上腾出空间，或在此挂载一个可写的卷。",
   "check.config_open": "{path} 所在的文件系统没有权限机制（例如 Windows 共享或 FAT 磁盘），因此其中的文件不受保护，程序中面向网络的部分（Web 服务器）也能改动它们。风扇控制不受影响。要获得完整保护，请把 {path} 放在 ext4、XFS、Btrfs 或 ZFS 上。",
-  "check.no_drives": "/dev/disk/by-id 中没有任何硬盘，因此找不到硬盘。请将 /dev 传入容器（privileged: true，或 /dev:/dev 卷）。",
+  "check.no_drives": "/dev/disk/by-id 中没有任何硬盘，因此找不到硬盘。请将主机的 /dev 作为卷挂载到容器中（/dev:/dev:ro）：仅有 privileged: true 是不够的。",
   "check.drive_not_readable": "无法打开 {drive}（{error}）：无法读取其温度和 SMART 数据。请将该设备传入容器（privileged: true）。",
   "check.pwm_not_writable": "无法写入 {path}：无法控制该风扇。请以 privileged: true 运行容器。",
   "check.missing_capabilities": "网页界面缺少权限（{caps}）：读取 SMART（CAP_SYS_RAWIO，NVMe 需 CAP_SYS_ADMIN）或加载传感器模块（CAP_SYS_MODULE）将失败。请以 privileged: true 运行容器。",
