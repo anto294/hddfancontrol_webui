@@ -36,7 +36,7 @@ READ_BLOCK = 65536
 _IS_DRIVE_NODE = stat.S_ISBLK
 # Several names point at the same drive. These say less than the model and
 # serial names, and only show when a drive has no other one.
-_LOW_PRIORITY = ("wwn-", "nvme-eui.", "nvme-nvme.", "eui.")
+_LOW_PRIORITY = ("wwn-", "nvme-eui.", "nvme-nvme.", "nvme-uuid.", "eui.")
 # This one is of the LVM volume on the whole drive, and goes with it: to another drive, or away.
 LVM_NAME = "lvm-pv-uuid-"
 _PWM = re.compile(r"^pwm(\d+)$")
@@ -49,6 +49,7 @@ _BRIDGE_PORT = re.compile(r"^(usb|fw)\d")
 _PCI_ADDRESS = re.compile(r"^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-9a-f]$")
 # The end of the chip path of an NVMe drive's sensor: the number of the controller (Hardware.locate).
 _NVME_CONTROLLER = re.compile(r"/nvme/nvme[0-9]+\Z")
+_NVME = re.compile(r"nvme[0-9]+\Z")
 # The end of the chip path of one on an I2C bus, such as i2c-1/1-002e: the number of the bus, twice, and the address there.
 _I2C_CHIP = re.compile(r"/i2c-([0-9]+)/\1-([0-9a-f]{4})\Z")
 _I2C_BUS = re.compile(r"i2c-[0-9]+\Z")
@@ -437,9 +438,17 @@ class Hardware:
         /sys/class/block/sda points at its place in the device tree, for example
         /sys/devices/pci0000:00/0000:00:17.0/ata3/host2/... (a SATA port of the
         board) or .../0000:01:00.0/host0/port-0:0/end_device-0:0/... (an HBA).
+        An NVMe drive that can have more than one path, as some of those for
+        servers, is under its subsystem, in no place of the device tree: there
+        the first of its controllers stands for it.
         """
+        device = block / "device"
         try:
             parts = block.resolve(strict=True).parts
+            if "nvme-subsystem" in parts:
+                controllers = (path for path in device.iterdir() if _NVME.match(path.name))
+                device = min(controllers, key=lambda path: _natural_key(path.name), default=device)
+                parts = device.resolve(strict=True).parts
         except OSError:
             return "", "", ""
         if any(part.startswith("usb") for part in parts):
@@ -459,8 +468,8 @@ class Hardware:
                 controller = (Path(*parts[: pci[-1] + 1]) / "driver").resolve(strict=True).name
         link = ""
         if bus == "nvme":
-            speed = _read(block / "device" / "device" / "current_link_speed")
-            width = _read(block / "device" / "device" / "current_link_width")
+            speed = _read(device / "device" / "current_link_speed")
+            width = _read(device / "device" / "current_link_width")
             if speed:
                 link = f"{speed} x{width}" if width else speed
         return bus, controller, link

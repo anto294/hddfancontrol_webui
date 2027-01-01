@@ -203,6 +203,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   up to Linux 6.12 whoever reads its fan or its temperature wakes it up. The web UI did so every 30
   seconds, even if that fan is not among yours: the card used more power, and each wake-up left its
   lines in the log of the kernel. Now a card that sleeps shows without a speed or a temperature.
+- **An NVMe drive that can have more than one path shows its PCIe link** in the **Drives** tab, as
+  the others do. Linux lists such a drive, as some of those for servers are, apart from its
+  controller, and the tab said only "NVMe".
 - **Two web UIs at the same address, on two ports, no longer log each other out**, such as two NAS
   reached through SSH tunnels at `localhost`. Browsers do not tell the cookies of two ports apart.
 - **The page says when it is the environment variables that have an invalid value.** It said that the

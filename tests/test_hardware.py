@@ -48,11 +48,11 @@ def test_the_name_with_the_model_comes_first(tmp_path: Path) -> None:
     by_id = tmp_path / "dev/disk/by-id"
     by_id.mkdir(parents=True)
     (tmp_path / "dev/nvme0n1").touch()
-    names = ["nvme-eui.0025385b", "nvme-nvme.144d-53", "nvme-samsung_980_S64", "nvme-samsung_980_S64_1"]
+    names = ["nvme-eui.0025385b", "nvme-nvme.144d-53", "nvme-uuid.c238be55-a1c4", "nvme-xpg_s70_2K1", "nvme-xpg_s70_2K1_1"]
     for name in names:
         (by_id / name).symlink_to("../../nvme0n1")
     drive = Hardware(tmp_path / "dev", tmp_path / "sys").drives()[0]
-    assert [path.rsplit("/", 1)[-1] for path in drive.ids] == [*names[2:], *names[:2]]
+    assert [path.rsplit("/", 1)[-1] for path in drive.ids] == [*names[3:], *names[:3]]
 
 
 def test_what_has_a_name_and_is_no_drive(tmp_path: Path) -> None:
@@ -357,6 +357,22 @@ def test_drive_connection(tmp_path: Path) -> None:
     (nvme / "current_link_width").write_text("4\n")
     (nvme / "nvme" / "nvme0" / "nvme0n1" / "device").symlink_to(nvme / "nvme" / "nvme0")
     (nvme / "nvme" / "nvme0" / "device").symlink_to(nvme)
+    # Two that can have more than one path: under their subsystem, with a link to each controller; the second has lost its own.
+    for name, addresses in {"nvme10n1": ("0000:04:00.0", "0000:05:00.0"), "nvme11n1": ()}.items():
+        subsystem = sys_root / "devices/virtual/nvme-subsystem" / f"nvme-subsys{name[4:6]}"
+        (subsystem / name).mkdir(parents=True)
+        (subsystem / name / "device").symlink_to(subsystem)
+        for number, address in enumerate(addresses, 9):  # nvme9 and nvme10: the first as people count
+            pci = sys_root / "devices/pci0000:00" / address
+            (pci / "nvme" / f"nvme{number}").mkdir(parents=True)
+            (pci / "nvme" / f"nvme{number}" / "device").symlink_to(pci)
+            (pci / "driver").symlink_to(drivers / "nvme")
+            (pci / "current_link_speed").write_text(f"{number}.0 GT/s PCIe\n")
+            (pci / "current_link_width").write_text("4\n")
+            (subsystem / f"nvme{number}").symlink_to(pci / "nvme" / f"nvme{number}")
+        (sys_root / "class" / "block" / name).symlink_to(subsystem / name)
+        (dev_root / name).write_text("")
+        (by_id / f"id-{name}").symlink_to(f"../../{name}")
     drives = {d.name: (d.bus, d.controller, d.link) for d in Hardware(dev_root, sys_root).drives()}
     assert drives == {
         "sda": ("sata", "ahci", ""),
@@ -365,6 +381,8 @@ def test_drive_connection(tmp_path: Path) -> None:
         "sdd": ("sas", "mpt3sas", ""),
         "sde": ("", "megaraid_sas", ""),
         "nvme0n1": ("nvme", "nvme", "8.0 GT/s PCIe x4"),
+        "nvme10n1": ("nvme", "nvme", "9.0 GT/s PCIe x4"),
+        "nvme11n1": ("nvme", "", ""),
     }
     # Those that speak SCSI themselves: not a SATA drive on the same controller, nor one behind a USB bridge.
     for name, vendor in {
