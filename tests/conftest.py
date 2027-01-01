@@ -3,17 +3,23 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import stat
 import sys
 import threading
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestClient
 
 ScriptMaker = Callable[[str, str], str]
+Client = TestClient[Any, Any]
+ClientMaker = Callable[..., Awaitable[Client]]
 HangThreads = Callable[[], threading.Event]
 
 
@@ -95,6 +101,89 @@ def make_script(tmp_path: Path) -> ScriptMaker:
         path.write_text(f"#!{sys.executable}\nimport sys, time, os\n{body}\n")
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
         return str(path)
+
+    return make
+
+
+@pytest.fixture
+def make_client(aiohttp_client: Any, tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker) -> ClientMaker:
+    """Build a client on the core API, with fake hardware and programs."""
+    from hddfancontrol_webui.fancontrol import FanController, PwmWriter
+    from hddfancontrol_webui.hardware import Hardware
+    from hddfancontrol_webui.history import History
+    from hddfancontrol_webui.labels import Labels
+    from hddfancontrol_webui.monitor import Monitor
+    from hddfancontrol_webui.sensors import SensorReport
+    from hddfancontrol_webui.settings import SettingsStore
+    from hddfancontrol_webui.supervisor import LogBuffer, Supervisor
+    from hddfancontrol_webui.templog import TempLog
+    from hddfancontrol_webui.web import create_app
+
+    async def make(
+        peers: frozenset[int] | None = None,
+        load_modules: bool = True,
+        sensor_scan: Any = None,
+        smart_reader: Any = None,
+        env: dict[str, str] | None = None,
+    ) -> Client:
+        config = tmp_path / "config"
+        logs = LogBuffer(echo=False)
+        log_path = config / "templog" / "temps.jsonl"
+        log_path.parent.mkdir(parents=True)
+        log_path.write_text(
+            json.dumps({"time_utc": "2026-11-16T10:00:00Z", "measures": [{"device": "sda", "temp_celcius": 41.0}]}) + "\n"
+        )
+        temp_log = TempLog(log_path)
+        fans = FanController(PwmWriter(fake_sys), temp_log.latest, lambda _: None)
+        labels = Labels(config)
+        supervisor = Supervisor(
+            SettingsStore(config, env or {}),
+            logs,
+            log_path,
+            fans,
+            hddfancontrol=make_script("hddfancontrol", "time.sleep(60)"),
+            hdidle=make_script("hd-idle", "time.sleep(60)"),
+            hardware=Hardware(fake_dev, fake_sys),
+            on_pwm_moved=labels.move,
+        )
+        hardware = supervisor.hardware
+        assert hardware is not None
+        history = History(config / "history.db")
+
+        async def read(device: str) -> dict[str, Any]:
+            return {"status": "ok", "model": "M"}
+
+        monitor = Monitor(
+            history,
+            temp_log,
+            hardware,
+            lambda: supervisor.settings,
+            smart_reader or read,
+            sensors=lambda: len(supervisor.sensors),
+        )
+
+        async def scan() -> SensorReport:
+            return SensorReport(state="done")
+
+        app = create_app(
+            supervisor,
+            hardware,
+            temp_log,
+            history,
+            monitor,
+            labels,
+            sensor_scan or scan,
+            peers=peers,
+            load_modules=load_modules,
+        )
+
+        async def stop(app: web.Application) -> None:
+            await supervisor.stop()
+            history.close()
+
+        app.on_cleanup.append(stop)
+        client: Client = await aiohttp_client(app)
+        return client
 
     return make
 

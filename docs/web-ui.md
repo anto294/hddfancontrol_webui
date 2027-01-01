@@ -101,7 +101,8 @@ The footer shows the running version and, when `status.update` names a newer rel
   editor of the bays waits while it is in use, and keeps the choices that were not saved. The
   charts and the Security tab, which the status says nothing about, are read again every minute
   (`POLL_HISTORY_MS`), the latter not while something is typed there, or shown that is shown only
-  once (`followAuth`).
+  once (`followAuth`). `tests/test_page.py` compares the two after each change that can be made
+  elsewhere.
 - **A page does not outlive its web UI.** All it knows is of one run: its scripts, the revisions,
   the last line of the log that it has. A session ends with the run, and the page goes to the
   login. Where a proxy logs in with a header of its own the page would go on: when the status

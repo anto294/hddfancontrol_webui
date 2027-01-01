@@ -12,30 +12,26 @@ import re
 import sqlite3
 import threading
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 from aiohttp import ClientPayloadError, web
-from aiohttp.test_utils import TestClient, make_mocked_request
-from conftest import HangThreads, ScriptMaker
+from aiohttp.test_utils import make_mocked_request
+from conftest import Client, ClientMaker, HangThreads
 
 from hddfancontrol_webui import web as web_module
 from hddfancontrol_webui.alerts import Alerts
 from hddfancontrol_webui.bays import Bays
 from hddfancontrol_webui.const import HEADER_PROGRAM, HISTORY_MAX_HOURS, VERSION
-from hddfancontrol_webui.fancontrol import FanController, PwmWriter
-from hddfancontrol_webui.hardware import Hardware
 from hddfancontrol_webui.history import History
 from hddfancontrol_webui.labels import Labels
-from hddfancontrol_webui.monitor import Monitor
 from hddfancontrol_webui.notify import NotifyError
 from hddfancontrol_webui.sensors import DetectedChip, SensorReport
 from hddfancontrol_webui.settings import NOTIFY_MASK, Hwmon, SettingsError, SettingsStore
-from hddfancontrol_webui.supervisor import Busy, LogBuffer, SettingsBroken, Supervisor
-from hddfancontrol_webui.templog import TempLog
+from hddfancontrol_webui.supervisor import Busy, SettingsBroken, Supervisor
 from hddfancontrol_webui.updates import RELEASE_PAGE, UpdateCheck
 from hddfancontrol_webui.web import (
     CHANGES,
@@ -55,9 +51,6 @@ PWM1 = "/sys/class/hwmon/hwmon2/pwm1"
 DRIVE = "/dev/disk/by-id/ata-ST4000VN006-3CW104_ZW627CWW"
 FETCH = {"X-Requested-With": "fetch"}
 
-Client = TestClient[Any, Any]
-ClientMaker = Callable[..., Awaitable[Client]]
-
 
 async def settled(client: Client) -> dict[str, Any]:
     """Wait until no SMART reading and no sensor scan runs in the background; return the status."""
@@ -67,77 +60,6 @@ async def settled(client: Client) -> dict[str, Any]:
             return status
         await asyncio.sleep(0.02)
     raise AssertionError("still running")
-
-
-@pytest.fixture
-def make_client(aiohttp_client: Any, tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker) -> ClientMaker:
-    """Build a client on an app with fake hardware and programs."""
-
-    async def make(
-        peers: frozenset[int] | None = None,
-        load_modules: bool = True,
-        sensor_scan: Any = None,
-        smart_reader: Any = None,
-        env: dict[str, str] | None = None,
-    ) -> Client:
-        config = tmp_path / "config"
-        logs = LogBuffer(echo=False)
-        log_path = config / "templog" / "temps.jsonl"
-        log_path.parent.mkdir(parents=True)
-        log_path.write_text(
-            json.dumps({"time_utc": "2026-11-16T10:00:00Z", "measures": [{"device": "sda", "temp_celcius": 41.0}]}) + "\n"
-        )
-        temp_log = TempLog(log_path)
-        fans = FanController(PwmWriter(fake_sys), temp_log.latest, lambda _: None)
-        supervisor = Supervisor(
-            SettingsStore(config, env or {}),
-            logs,
-            log_path,
-            fans,
-            hddfancontrol=make_script("hddfancontrol", "time.sleep(60)"),
-            hdidle=make_script("hd-idle", "time.sleep(60)"),
-            hardware=Hardware(fake_dev, fake_sys),
-        )
-        hardware = supervisor.hardware
-        assert hardware is not None
-        history = History(config / "history.db")
-
-        async def read(device: str) -> dict[str, Any]:
-            return {"status": "ok", "model": "M"}
-
-        monitor = Monitor(
-            history,
-            temp_log,
-            hardware,
-            lambda: supervisor.settings,
-            smart_reader or read,
-            sensors=lambda: len(supervisor.sensors),
-        )
-
-        async def scan() -> SensorReport:
-            return SensorReport(state="done")
-
-        app = create_app(
-            supervisor,
-            hardware,
-            temp_log,
-            history,
-            monitor,
-            Labels(config),
-            sensor_scan or scan,
-            peers=peers,
-            load_modules=load_modules,
-        )
-
-        async def stop(app: web.Application) -> None:
-            await supervisor.stop()
-            history.close()
-
-        app.on_cleanup.append(stop)
-        client: Client = await aiohttp_client(app)
-        return client
-
-    return make
 
 
 async def test_status_and_health(make_client: ClientMaker) -> None:

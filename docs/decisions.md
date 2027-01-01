@@ -1316,6 +1316,15 @@ new log had not reached. Rejected: numbers that go on from one run to the next, 
 every count of the status, which would leave the old scripts where they are. What is typed is lost,
 as it is with a session. (2027-01-01)
 
+**The page is tested in a small browser of our own.** Its functions were tested one by one, with
+the rest around them written by hand, and nothing in CI saw the whole: the start, the polls, a page
+left open. `tests/page.js` gives index.html and its scripts a DOM of some 300 lines, in node, which
+the CI machines have, and a clock that the test moves, so that a minute of polls takes a tenth of a
+second and always goes the same way; behind it there is the real core. Rejected: a browser driven by
+Playwright or Selenium in CI, hundreds of megabytes to download, real seconds to wait and tests that
+fail now and then; jsdom, the npm packages of others where the project has none. What only a browser
+shows, the layout and the colours, is looked at in one before a release. (2027-01-01)
+
 **What hddfancontrol repeats at every measure stays out of the log.** With an interval of 20
 seconds it was a line every time, "Fan /bin/true speed set to 33.3%", and one more for each
 extra sensor: 42 of the 59 lines of the first minute, tried with 2.1.2 and an interval of 2
