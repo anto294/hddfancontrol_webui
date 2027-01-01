@@ -359,7 +359,7 @@ These hold in every mode, whatever the settings. They must never be weakened.
 | Rule | What happens |
 | --- | --- |
 | A drive at its maximum (its last reading, never the average) | Its fans at 255; in manual control, every fan |
-| A drive at `DRIVE_CEILING` 65 °C (`NVME_CEILING` 80 °C for NVMe), whatever its maximum | The same; the hot alert uses the same ceiling |
+| A drive at `DRIVE_CEILING` 65 °C (`NVME_CEILING` 80 °C for NVMe), whatever its maximum | The same; the hot alert uses the same ceiling, and a [PWM test](#the-pwm-test) stops at it, not at the maximum |
 | No sample newer than `max(3 × interval, 120 s)`, by its own time (one more than `FUTURE_TOLERANCE_S`, 60 s, ahead is no sample either) and by how long it has been the newest | Every fan at 255 (manual control: only when drives are chosen). In the curve and auto modes the log warns of it, and an alert goes out, once no sample has come for that long: one that is old by its own time alone means that the host slept, or that its clock was set, and the next one is on its way |
 | hddfancontrol stops | Full speed until another sample; in manual control, every fan at 255 until it ends |
 | An unexpected error in the control or manual loop | Every fan at 255, `error` in the status, the loop goes on |
@@ -448,9 +448,11 @@ as on nearly every motherboard, it looks for the one that stops and starts with 
 of all these fans it says only that none does: then the speed of the fan itself tells which it is
 (`_why_none_fits`, by the sensor of the same number). Any other error shows with its last words,
 which are the cause. Meanwhile hddfancontrol keeps
-measuring and `_watch_test` cancels the test when a drive reaches its maximum or the
-temperatures stop coming (`test.stopped_by`: `hot`, `stale`). The drives are those of the
-settings, or the ones that the start of the test names (`drives` of `POST /api/pwm-test`):
+measuring and `_watch_test` cancels the test when a drive reaches its ceiling (65 °C, 80 °C for
+NVMe) or the temperatures stop coming (`test.stopped_by`: `hot`, `stale`). The maximum of the
+settings does not count: with drives that are warm because nothing controls the fans yet, no fan
+could be measured ([why](decisions.md#fan-control)). The drives are those of the settings, or the
+ones that the start of the test names (`drives` of `POST /api/pwm-test`):
 the guided setup names those that are ticked in it, since at a first setup none is saved
 yet ([why](decisions.md#fan-control)). With none at all nobody watches: the page and the
 log say so, and only the limit of time holds. An unexpected error of the

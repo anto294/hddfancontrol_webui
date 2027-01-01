@@ -8,6 +8,7 @@ from pathlib import Path
 
 from hddfancontrol_webui import drivedb
 from hddfancontrol_webui.alerts import KINDS
+from hddfancontrol_webui.fancontrol import DRIVE_CEILING, NVME_CEILING
 from hddfancontrol_webui.settings import NOTIFY_LANGUAGES
 from hddfancontrol_webui.supervisor import _TEST_REASONS
 
@@ -60,6 +61,14 @@ def test_french_typography() -> None:
     """Every French text has the curved apostrophe, and a no-break space inside the quotes and before : ; ? and !."""
     for key, text in load("fr").items():
         assert not re.search(r"\w'\w| [:;?!»](?:\s|$)|« ", text), key
+
+
+def test_the_pwm_test_says_what_stops_it() -> None:
+    """The ceilings of the code, in every language: the maximum of the settings does not count during a test."""
+    for lang in NOTIFY_LANGUAGES:
+        for key in ("warning", "stopped_hot"):
+            said = [float(number) for number in re.findall(r"(\d+)\s°C", load(lang)[f"pwmtest.{key}"])]
+            assert said == [DRIVE_CEILING, NVME_CEILING], (lang, key)
 
 
 def test_labels_come_from_the_translations() -> None:

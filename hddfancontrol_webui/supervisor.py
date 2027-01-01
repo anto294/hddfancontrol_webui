@@ -49,7 +49,7 @@ from .const import (
     STOP_TIMEOUT,
 )
 from .echo import Echo
-from .fancontrol import NULL_HOLD_INTERVALS, SAFETY_HOT, DriveTemps, FanController, NotManual
+from .fancontrol import NULL_HOLD_INTERVALS, NVME_CEILING, SAFETY_HOT, DriveTemps, FanController, NotManual
 from .hardware import Hardware
 from .settings import (
     SOURCE_FILE,
@@ -376,7 +376,7 @@ class PwmTestState:
     results: dict[str, dict[str, Any]] = field(default_factory=dict)
     started_at: str | None = None
     finished_at: str | None = None
-    # Why the watch stopped it: "hot" (a drive at its maximum) or "stale" (no recent temperature).
+    # Why the watch stopped it: "hot" (a drive at its ceiling) or "stale" (no recent temperature).
     stopped_by: str | None = None
 
 
@@ -1622,14 +1622,18 @@ class Supervisor:
                 await asyncio.shield(self._after_test(log))
 
     async def _watch_test(self, task: asyncio.Task[Any], log: Callable[[str], None]) -> None:
-        """Cancel the PWM test when a drive reaches its maximum or the temperatures stop coming in.
+        """Cancel the PWM test when a drive reaches its ceiling (drive_ceiling) or the temperatures stop coming in.
 
         The test stops and starts the fans for minutes. hddfancontrol keeps
         measuring meanwhile, and this reads its samples every interval, with
-        the checks of manual control. Without drives there is nothing to
-        watch: only the time limit of each output holds.
+        the checks of manual control. But the maximum of the settings does
+        not count: drives that are over it, for want of a control of the
+        fans, are a reason to measure these, and no drive gets much warmer
+        in the minutes of a test. Without drives there is nothing to watch:
+        only the time limit of each output holds.
         """
-        settings = self._measured(self._tested_with())
+        # No maximum is over that of an NVMe drive: what is left is the ceiling of each.
+        settings = replace(self._measured(self._tested_with()), drive_temp_max=NVME_CEILING, drive_limits={})
         if not settings.drives:
             log("WARNING: no drive is set, so the drive temperatures are not watched during the test")
             return

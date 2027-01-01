@@ -173,11 +173,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   with what is in force, and what you do not change stays: temperatures, mode and sleep that are none
   of its choices are one more, **As it is now**, and a drive or a fan that is not there at the moment
   is in the list, marked, as in **Settings**.
-- **The PWM test watches the drives also in the guided setup.** It stops when a drive reaches its
-  maximum, but only the drives that were saved were watched, and the guided setup saves at its last
-  step, after the test. Now it watches the ones that you ticked there, and says why a test was
-  stopped. In **PWM test** a warning says when no drive is chosen yet, so that nobody watches, and
-  the README has the drives chosen first.
+- **The PWM test can be done with warm drives.** It stopped as soon as one was at the maximum of the
+  settings, 50 °C unless you changed it: with drives that are warm because nothing controls the fans
+  yet, the values of the fans could not be found. Now the test stops only for a drive at 65 °C
+  (80 °C for an NVMe drive), or when the temperatures stop coming in.
+- **The PWM test watches the drives also in the guided setup.** It stops when a drive gets too hot,
+  but only the drives that were saved were watched, and the guided setup saves at its last step,
+  after the test. Now it watches the ones that you ticked there, and says why a test was stopped. In
+  **PWM test** a warning says when no drive is chosen yet, so that nobody watches, and the README has
+  the drives chosen first.
 - **The fans of older chips are found.** The HP MicroServer N36L, N40L and N54L and many Supermicro
   motherboards of those years (Winbond W83795), boards with a Fintek F71882FG or its like, a Winbond
   W83627HF or an SMSC DME1737: their drivers keep the files of the chip in another folder,

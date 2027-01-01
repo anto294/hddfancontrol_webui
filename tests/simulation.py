@@ -50,7 +50,7 @@ import types
 from collections import Counter, deque
 from collections.abc import Callable, Coroutine, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime
 from functools import partial
 from pathlib import Path
@@ -979,6 +979,8 @@ class Rules:
         self.now = self.host.clock.now  # the time of the look
         self._down: float | None = None  # since when hddfancontrol has not been running
         self._testing: float | None = None  # since when a PWM test runs
+        self._test_began = 0.0  # when the last one began
+        self._stopped: tuple[str | None, str] = (None, "")  # the start of the last one, and what stopped it
         self._tested: tuple[tuple[str | None, str | None], float] = ((None, None), 0.0)  # its output and its start; since when
         self._trouble = 0.0  # when a safety rule could last want full speed
         self._pid: int | None = None  # that of hddfancontrol at the last look
@@ -1026,6 +1028,7 @@ class Rules:
         """Note since when hddfancontrol is down and a PWM test runs, and when there last was trouble, or no sample."""
         self._down = None if self.sup.hddfancontrol.pid is not None else self._down or self.now
         self._testing = (self._testing or self.now) if self.sup.test.running else None
+        self._test_began = self._testing or self._test_began
         if (tested := (self.sup.test.current, self.sup.test.started_at)) != self._tested[0]:
             self._tested = (tested, self.now)
         pid, self._pid = self._pid, self.sup.hddfancontrol.pid
@@ -1331,11 +1334,19 @@ class Rules:
         return chosen or self.host.path(output) in test or self.sup._lock.locked() or output.chip not in self.host.here()
 
     def pwm_test(self) -> Iterator[str | None]:
-        """A PWM test does not go on next to a hot drive, without temperatures, or for ever."""
+        """A PWM test does not go on next to a drive at its ceiling, without temperatures, or for ever; nor does less stop it."""
         settings, since = self.sup.settings, self._testing
         (path, _), since_when = self._tested
         if path is not None and since_when < self.now - supervisor.PWM_TEST_MAX_S - STOP_TIMEOUT - 10:
             yield f"the PWM test of {path} has no end"
+        ceilings = replace(settings, drive_temp_max=fancontrol.NVME_CEILING, drive_limits={})  # whatever the maximum is
+        if (stopped := (self.sup.test.started_at, self.sup.test.stopped_by)) != self._stopped:
+            self._stopped = stopped
+            if stopped[1] == fancontrol.SAFETY_HOT:
+                samples = [sample.drives for sample in self.programs.samples if sample.at > self._test_began - LOOK_PERIOD]
+                read = [(kernel, temp) for drives in samples for kernel, temp in drives.items() if temp is not None]
+                right = any(temp >= _limit(ceilings, kernel) for kernel, temp in read)
+                yield None if right else "a PWM test was stopped for a drive that was not at its ceiling"
         reaction = settings.interval_s + 2 * STOP_TIMEOUT + 10
         if since is None or not settings.drives or since > self.now - reaction:
             return
@@ -1343,7 +1354,7 @@ class Rules:
             return  # over, but for the start that follows, or not begun
         limit = max(3 * settings.interval_s, supervisor.PWM_TEST_STALE_MIN_S) + fancontrol.FUTURE_TOLERANCE_S + reaction
         newest = max((s.at for s in self.programs.samples), default=0.0)
-        hot = self._hot_drives(settings, since, reaction)
+        hot = self._hot_drives(ceilings, since, reaction)
         if hot:
             yield f"a PWM test goes on with {sorted(hot)} hot"
         else:
