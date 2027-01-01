@@ -66,7 +66,7 @@ body:
         {
         echo "== board"; for f in sys_vendor product_name board_vendor board_name bios_version; do printf '%s: ' "$f"; cat "/sys/class/dmi/id/$f" 2>/dev/null || echo; done
         echo "== kernel"; uname -r
-        echo "== hwmon"; for d in /sys/class/hwmon/hwmon*; do echo "$(basename "$d") $(cat "$d/name"): $(cd "$d" && ls | grep -E '^(pwm[0-9]+|fan[0-9]+_input|temp[0-9]+_input)$' | tr '\n' ' ')"; done
+        echo "== hwmon"; for d in /sys/class/hwmon/hwmon*; do f="$d"; [ -e "$d/name" ] || f="$d/device"; echo "$(basename "$d") $(cat "$f/name"): $(cd "$f" && ls | grep -E '^(pwm[0-9]+|fan[0-9]+_input|temp[0-9]+_input)$' | tr '\n' ' ')"; done
         echo "== modules"; lsmod | grep -Ei '^(nct|it87|f71|w83|asus|dell|hp|coretemp|k10temp|drivetemp|ipmi)' || echo "none of the usual ones"
         echo "== drives"; lsblk -d -o NAME,TRAN,MODEL
         echo "== bmc"; ls /dev/ipmi* 2>/dev/null || echo "no /dev/ipmi0"

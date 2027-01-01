@@ -76,6 +76,13 @@ def only_shown(output: Path) -> None:
     output.with_name(f"{output.name}_enable").unlink()
 
 
+def old_driver(hwmon: Path) -> None:
+    """Have a chip of the fake tree be of a driver that registers in the old way, as w83795: its files are where its device is."""
+    for file in hwmon.iterdir():
+        if file.name != "device":
+            file.rename((hwmon / "device").resolve() / file.name)
+
+
 @pytest.fixture
 def fake_dev(tmp_path: Path) -> Path:
     """A /dev with stable names for two drives and a partition."""

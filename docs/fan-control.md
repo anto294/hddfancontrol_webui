@@ -162,7 +162,8 @@ after **Restart**. A drive given by the name of an interface (`ata`) cannot be l
   With `RESTORE_FAN_SETTINGS=false` an output at full speed then stays there: the stop of
   the run before may have left it so.
 - It sets `pwmN_enable` to 1 (manual), then the value. It writes only paths that pass
-  `is_pwm_path` (`/sys/class/hwmon/hwmonN/pwmN`) and that are there: nothing is saved
+  `is_pwm_path` (`/sys/class/hwmon/hwmonN/pwmN`, and `…/hwmonN/device/pwmN` of an
+  [old driver](decisions.md#fan-control)) and that are there: nothing is saved
   for an output that is not. An output that is always in manual mode, whose `pwmN_enable`
   says 1 and can only be read (`pwm5` and `pwm6` of `dme1737`), gets the value alone.
 - An output is one of a chip, not a path. The hwmon numbers can change while the web UI

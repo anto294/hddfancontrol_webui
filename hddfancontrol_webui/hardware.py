@@ -346,11 +346,12 @@ class Hardware:
         except OSError:
             chips = []
         for chip in chips:
+            folder = base / self._folder(chip.name)
             try:
-                files = sorted((p.name for p in chip.iterdir() if _REPORT_FILES.match(p.name)), key=_natural_key)
+                files = sorted((p.name for p in folder.iterdir() if _REPORT_FILES.match(p.name)), key=_natural_key)
             except OSError:
                 files = []
-            lines.append(f"{chip.name} {_read(chip / 'name') or ''}: {' '.join(files)}")
+            lines.append(f"{chip.name} {_read(folder / 'name') or ''}: {' '.join(files)}")
         modules = [line.split()[0] for line in (_read(self._proc / "modules") or "").splitlines() if line.strip()]
         lines += ["== modules", " ".join(m for m in modules if _REPORT_MODULES.match(m)) or "none of the usual ones"]
         lines.append("== drives")
@@ -468,19 +469,30 @@ class Hardware:
         temps=False leaves the temperature inputs out (temps stays empty), for
         a reader that needs only the fans: their files are not even read.
         """
-        base = f"{self._sys}/class/hwmon"
         try:
-            names = sorted((name for name in os.listdir(base) if _HWMON.match(name)), key=_natural_key)
+            names = sorted((name for name in os.listdir(f"{self._sys}/class/hwmon") if _HWMON.match(name)), key=_natural_key)
         except OSError:
             return []
-        return [self._hwmon(f"{base}/{name}", name, temps) for name in names]
+        return [self._hwmon(name, temps) for name in names]
 
-    @staticmethod
-    def _hwmon(directory: str, hwmon: str, temps: bool = True) -> HwmonDevice:
-        """Read one hwmon device: directory is its folder in the tree read, hwmon its name (hwmonN); temps as hwmons()."""
-        real = f"/sys/class/hwmon/{hwmon}"
+    def _folder(self, hwmon: str) -> str:
+        """The folder with the files of a hwmon device, under /sys/class/hwmon: its own (hwmon3), or that of its device.
+
+        A driver that registers in the old way of the kernel, as some 30
+        still do (w83795, f71882fg, w83627hf, dme1737), leaves its files
+        where its device is, with the name of the chip: hwmon3/device. They
+        are told apart as libsensors does, by that name.
+        """
+        base = f"{self._sys}/class/hwmon/{hwmon}"
+        old = not os.path.exists(f"{base}/name") and os.path.exists(f"{base}/device/name")
+        return f"{hwmon}/device" if old else hwmon
+
+    def _hwmon(self, hwmon: str, temps: bool = True) -> HwmonDevice:
+        """Read one hwmon device, by its name (hwmonN); temps as hwmons()."""
+        folder = self._folder(hwmon)
+        directory, real = f"{self._sys}/class/hwmon/{folder}", f"/sys/class/hwmon/{folder}"
         device = HwmonDevice(hwmon=hwmon, name=_read(f"{directory}/name") or "")
-        asleep = _asleep(directory)
+        asleep = _asleep(f"{self._sys}/class/hwmon/{hwmon}")
         read_temps = not asleep and device.name not in _NO_READ_CHIPS
         try:
             files = sorted(os.listdir(directory), key=_natural_key)
@@ -528,7 +540,7 @@ class Hardware:
                 device = os.path.basename(os.readlink(f"{base}/{name}/device"))
             except OSError:
                 device = ""
-            chips.append((_read(f"{base}/{name}/name") or "", device))
+            chips.append((_read(f"{base}/{self._folder(name)}/name") or "", device))
         return chips
 
     def read_only(self) -> bool:
@@ -547,11 +559,12 @@ class Hardware:
         /sys/class/hwmon/hwmonN numbers follow the order in which drivers
         appear and can change at a reboot; the device link of the hwmon folder
         (/sys/devices/platform/nct6775.656 for example) does not, but for the
-        number of an HID device, which is left out (stable_chip).
+        number of an HID device, which is left out (stable_chip). The files
+        of an old driver are behind that link already (_folder).
         """
         folder = self._sys / os.path.dirname(path.removeprefix("/sys/"))
         try:
-            real = (folder / "device").resolve(strict=True)
+            real = (folder if folder.name == "device" else folder / "device").resolve(strict=True)
             return stable_chip("/sys/" + str(real.relative_to(self._sys.resolve())))
         except (OSError, ValueError):
             return None
@@ -582,7 +595,7 @@ class Hardware:
             folders = sorted((p.name for p in base.iterdir() if _HWMON.match(p.name)), key=_natural_key)
         except OSError:
             return None
-        candidates = [f"/sys/class/hwmon/{folder}/{name}" for folder in folders if (base / folder / name).exists()]
+        candidates = [f"/sys/class/hwmon/{it}/{name}" for it in map(self._folder, folders) if (base / it / name).exists()]
         chips = {candidate: self.chip_of(candidate) for candidate in candidates}
         for candidate, owner in chips.items():
             if owner == chip:
@@ -629,7 +642,7 @@ class Hardware:
             folders = [name for name in os.listdir(base) if _HWMON.match(name)]
         except OSError:
             return found
-        for folder in folders:
+        for folder in map(self._folder, folders):
             with contextlib.suppress(OSError):
                 found.update(
                     f"/sys/class/hwmon/{folder}/{name}" for name in os.listdir(f"{base}/{folder}") if _TEMP.match(name)

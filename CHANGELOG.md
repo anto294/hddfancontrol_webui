@@ -177,6 +177,12 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   step, after the test. Now it watches the ones that you ticked there, and says why a test was
   stopped. In **PWM test** a warning says when no drive is chosen yet, so that nobody watches, and
   the README has the drives chosen first.
+- **The fans of older chips are found.** The HP MicroServer N36L, N40L and N54L and many Supermicro
+  motherboards of those years (Winbond W83795), boards with a Fintek F71882FG or its like, a Winbond
+  W83627HF or an SMSC DME1737: their drivers keep the files of the chip in another folder,
+  `/sys/class/hwmon/hwmon1/device/`, and the web UI said that there was no fan. With such a path in
+  `PWM`, as the guide of hddfancontrol has it, no variable was used at all. Now these fans and
+  their temperatures are there like all the others.
 - **The fans on the outputs `pwm5` and `pwm6` of an SMSC DME1737** (or Asus A8000) can be controlled.
   These outputs are always in manual mode, which the driver lets nobody write: the web UI wrote it all
   the same, and stopped there with **Permission denied**.

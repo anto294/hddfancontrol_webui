@@ -331,7 +331,7 @@
   "error.invalid_drive": "ドライブではありません：/dev/disk/by-id/…、/dev/disk/by-path/…、/dev/sdX、/dev/nvmeNnN、またはインターフェース名を使ってください。",
   "error.invalid_dev_path": "ドライブではありません：/dev/disk/by-id/…、/dev/disk/by-path/…、/dev/sdX、または /dev/nvmeNnN を使ってください。",
   "error.duplicate": "重複しています。",
-  "error.invalid_pwm_path": "PWM出力ではありません：/sys/class/hwmon/hwmonN/pwmN の形式にしてください。",
+  "error.invalid_pwm_path": "PWM出力ではありません：/sys/class/hwmon/hwmonN/pwmN または /sys/class/hwmon/hwmonN/device/pwmN の形式にしてください。",
   "error.invalid_temp_path": "温度センサーではありません：/tempN_input で終わる /sys のパスにしてください。",
   "error.temp_path_colon": "hddfancontrolはこのパスを「:」で区切ってしまうため読み取れません。同じセンサーを /sys/class/hwmon/hwmonN/tempN_input で指定してください。",
   "error.invalid_chip": "チップではありません：/sys/devices 以下のパスにしてください。",

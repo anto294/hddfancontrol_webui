@@ -331,7 +331,7 @@
   "error.invalid_drive": "Kein Laufwerk: Verwende /dev/disk/by-id/…, /dev/disk/by-path/…, /dev/sdX, /dev/nvmeNnN oder einen Schnittstellennamen.",
   "error.invalid_dev_path": "Kein Laufwerk: Verwende /dev/disk/by-id/…, /dev/disk/by-path/…, /dev/sdX oder /dev/nvmeNnN.",
   "error.duplicate": "Doppelt aufgeführt.",
-  "error.invalid_pwm_path": "Kein PWM-Ausgang: Es muss /sys/class/hwmon/hwmonN/pwmN sein.",
+  "error.invalid_pwm_path": "Kein PWM-Ausgang: Es muss /sys/class/hwmon/hwmonN/pwmN oder /sys/class/hwmon/hwmonN/device/pwmN sein.",
   "error.invalid_temp_path": "Kein Temperatursensor: Es muss ein /sys-Pfad sein, der auf /tempN_input endet.",
   "error.temp_path_colon": "hddfancontrol schneidet diesen Pfad am „:“ ab und kann ihn nicht lesen: Verwende denselben Sensor unter /sys/class/hwmon/hwmonN/tempN_input.",
   "error.invalid_chip": "Kein Chip: Es muss ein Pfad unter /sys/devices sein.",

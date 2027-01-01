@@ -60,7 +60,7 @@ _SYS_PATH = re.compile(rf"/sys(/{_COMPONENT})+")
 _INTERFACE = re.compile(r"[a-z0-9]+")
 # What the fan controller writes as root: only a PWM output of a hwmon chip,
 # never another /sys file (/sys/block/sda/device/delete removes a drive).
-_PWM_PATH = re.compile(r"/sys/class/hwmon/hwmon[0-9]+/pwm[0-9]+")
+_PWM_PATH = re.compile(r"/sys/class/hwmon/hwmon[0-9]+/(?:device/)?pwm[0-9]+")
 # A drive: its stable names (by-id, by-path) or the kernel's name of a
 # whole SATA/SAS or NVMe drive. They go to smartctl, hddfancontrol (hdparm)
 # and hd-idle as root: no other /dev node (a partition table, /dev/mem).
@@ -358,7 +358,7 @@ def is_drive_path(value: str) -> bool:
 #   is_pwm_path
 # ---------------------------
 def is_pwm_path(value: str) -> bool:
-    """Whether the value is a PWM output of a hwmon chip: /sys/class/hwmon/hwmonN/pwmN."""
+    """Whether the value is a PWM output of a hwmon chip: /sys/class/hwmon/hwmonN/pwmN, or hwmonN/device/pwmN (Hardware._folder)."""
     return bool(_PWM_PATH.fullmatch(value))
 
 

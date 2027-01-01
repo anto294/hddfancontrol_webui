@@ -331,7 +331,7 @@
   "error.invalid_drive": "No es un disco: usa /dev/disk/by-id/…, /dev/disk/by-path/…, /dev/sdX, /dev/nvmeNnN o un nombre de interfaz.",
   "error.invalid_dev_path": "No es un disco: usa /dev/disk/by-id/…, /dev/disk/by-path/…, /dev/sdX o /dev/nvmeNnN.",
   "error.duplicate": "Aparece dos veces.",
-  "error.invalid_pwm_path": "No es una salida PWM: debe ser /sys/class/hwmon/hwmonN/pwmN.",
+  "error.invalid_pwm_path": "No es una salida PWM: debe ser /sys/class/hwmon/hwmonN/pwmN o /sys/class/hwmon/hwmonN/device/pwmN.",
   "error.invalid_temp_path": "No es un sensor de temperatura: debe ser una ruta de /sys que termine en /tempN_input.",
   "error.temp_path_colon": "hddfancontrol corta esta ruta en el carácter «:» y no puede leerla: usa el mismo sensor en /sys/class/hwmon/hwmonN/tempN_input.",
   "error.invalid_chip": "No es un chip: debe ser una ruta dentro de /sys/devices.",

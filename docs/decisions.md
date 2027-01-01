@@ -626,6 +626,23 @@ that it cannot be set. And not by `os.access`, which says yes to root: it goes b
 capabilities, while sysfs goes by the mode (tried on Linux 7.3, in a privileged container too).
 Read in the source: we have no such motherboard. (2027-01-01)
 
+**The files of a chip are looked for where its driver leaves them.** Most are in
+`/sys/class/hwmon/hwmonN`. But some 30 drivers still register in the old way of the kernel
+(`hwmon_device_register`, which warns in its log that it is deprecated): their `hwmonN` has only
+the link `device`, and all the rest, the name of the chip first, is in the folder that it leads
+to. Of fan chips, these are w83795 (the HP MicroServer N36L, N40L and N54L, Supermicro boards),
+f71882fg, f71805f, w83627hf, w83792d, dme1737 and a few more: for the web UI they were chips
+without a name and without a fan, and it said that a module might be missing. The guide of
+hddfancontrol has such a path as its example (`/sys/class/hwmon/hwmon1/device/pwm2`), and with one
+in `PWM` every variable was refused. `Hardware._folder` tells the two by the file `name`, as
+libsensors does, and the path is the one that hddfancontrol knows, with `device/` in it. The chip
+is the same by either path, so when a newer kernel registers its driver in the new way the fan is
+found at its new path, like after a change of number. Rejected: the path of the device itself
+(`/sys/devices/…/pwm1`), since only names of this shape may be written (`is_pwm_path`). Found with
+the kernel's own dme1737 on a chip made by `i2c-stub` (Linux 7.3), and tried there with the image:
+the fan was driven, tested and given back. The first chip of the simulated host is of such a driver.
+(2027-01-01)
+
 **Read only when `/sys` is read only.** Nothing starts, and a red banner says so. Why:
 an unprivileged container cannot write the fans; pretending it controls them would be
 dangerous. (2026-11-16)

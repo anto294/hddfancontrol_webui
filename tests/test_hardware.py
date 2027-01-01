@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import only_shown
+from conftest import old_driver, only_shown
 
 from hddfancontrol_webui import hardware as hardware_module
 from hddfancontrol_webui.hardware import DriveIo, Hardware, HwmonDevice, PwmOutput, TempInput, _read, _read_int, stable_chip
@@ -572,6 +572,34 @@ def test_an_output_that_takes_a_value_only_in_manual_mode(fake_sys: Path, fake_d
     [device] = [device for device in hardware.hwmons() if device.pwms]
     assert [pwm.read_only for pwm in device.pwms] == [locked, False]
     assert hardware.only_shown("/sys/class/hwmon/hwmon2/pwm1") is locked
+
+
+def test_a_driver_that_registers_in_the_old_way(fake_sys: Path, fake_dev: Path, tmp_path: Path) -> None:
+    """w83795, f71882fg, dme1737: the files of the chip, its name too, are not in hwmonN but where its device is."""
+    hardware, base = Hardware(fake_dev, fake_sys, tmp_path / "noproc"), fake_sys / "class/hwmon"
+    chip, before, lines = "/sys/devices/platform/nct6775.656", hardware.hwmons(), hardware.report().splitlines()
+    old_driver(base / "hwmon2")
+    assert sorted(file.name for file in (base / "hwmon2").iterdir()) == ["device"]
+    old, other = hardware.hwmons()
+    for part in (*old.pwms, *old.temps):  # the same chip, with the files where they are now
+        assert "/sys/class/hwmon/hwmon2/device/" in part.path and hardware.chip_of(part.path) == chip
+        part.path = part.path.replace("/device/", "/")
+    assert [old, other] == before and hardware.report().splitlines() == lines
+    fan, sensor = (f"/sys/class/hwmon/hwmon2/device/{name}" for name in ("pwm1", "temp1_input"))
+    assert fan in hardware.pwm_paths() and sensor in hardware.temp_paths() and hardware.measurable(sensor)
+    assert ("nct6798", "nct6775.656") in hardware.hwmon_chips()
+    # The chip gets another number; then a newer kernel registers it in the new way. It is the same one.
+    assert hardware.locate(fan, chip) == fan
+    (base / "hwmon2").rename(base / "hwmon7")
+    assert hardware.locate(fan, chip) == "/sys/class/hwmon/hwmon7/device/pwm1" and hardware.chip_of(fan) is None
+    for file in (fake_sys / "devices/platform/nct6775.656").iterdir():
+        file.rename(base / "hwmon7" / file.name)
+    assert hardware.locate(fan, chip) == "/sys/class/hwmon/hwmon7/pwm1"
+    # Without a name anywhere it is no chip, and nothing of its device is listed.
+    (base / "hwmon7/name").unlink()
+    (fake_sys / "devices/platform/nct6775.656/pwm9").write_text("1")
+    assert [device.name for device in hardware.hwmons()] == ["", "acpitz"]
+    assert "/sys/class/hwmon/hwmon7/device/pwm9" not in hardware.pwm_paths()
 
 
 CARD = "pci0000:00/0000:00:01.1/0000:03:00.0"

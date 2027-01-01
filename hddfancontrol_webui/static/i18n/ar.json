@@ -331,7 +331,7 @@
   "error.invalid_drive": "ليس قرصًا: استخدم \u2066/dev/disk/by-id/…\u2069 أو \u2066/dev/disk/by-path/…\u2069 أو \u2066/dev/sdX\u2069 أو \u2066/dev/nvmeNnN\u2069 أو اسم واجهة.",
   "error.invalid_dev_path": "ليس قرصًا: استخدم \u2066/dev/disk/by-id/…\u2069 أو \u2066/dev/disk/by-path/…\u2069 أو \u2066/dev/sdX\u2069 أو \u2066/dev/nvmeNnN\u2069.",
   "error.duplicate": "مُدرَج مرتين.",
-  "error.invalid_pwm_path": "ليس مخرج PWM: يجب أن يكون \u2066/sys/class/hwmon/hwmonN/pwmN\u2069.",
+  "error.invalid_pwm_path": "ليس مخرج PWM: يجب أن يكون \u2066/sys/class/hwmon/hwmonN/pwmN\u2069 أو \u2066/sys/class/hwmon/hwmonN/device/pwmN\u2069.",
   "error.invalid_temp_path": "ليس مستشعر حرارة: يجب أن يكون مسارًا تحت \u2066/sys\u2069 ينتهي بـ \u2066/tempN_input\u2069.",
   "error.temp_path_colon": "يقطع hddfancontrol هذا المسار عند «:» ولا يستطيع قراءته: استخدم المستشعر نفسه تحت \u2066/sys/class/hwmon/hwmonN/tempN_input\u2069.",
   "error.invalid_chip": "ليست شريحة: يجب أن يكون مسارًا تحت \u2066/sys/devices\u2069.",

@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import HangThreads, ScriptMaker
+from conftest import HangThreads, ScriptMaker, old_driver
 
 from hddfancontrol_webui import aio as aio_module
 from hddfancontrol_webui import answers
@@ -692,6 +692,52 @@ async def test_fans_follow_their_chip(
     assert store.load()[0].pwms[0].path == back
     await wait_for(lambda: back in supervisor.fans.writer.values)
     assert any("came back" in line["text"] for line in supervisor.logs.since(0))
+    await supervisor.stop()
+
+
+async def test_a_chip_whose_driver_registers_in_the_old_way(
+    tmp_path: Path, fake_sys: Path, fake_dev: Path, make_script: ScriptMaker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its files are in hwmon2/device, as the guide of hddfancontrol has written them for years. A newer kernel moves them."""
+    calls, device = tmp_path / "calls.log", fake_sys / "devices/platform/nct6775.656"
+    monkeypatch.setenv("FAKE_LOG", str(calls))
+    hwmon = fake_sys / "class/hwmon/hwmon2"
+    old_driver(hwmon)
+    fan, sensor = (f"/sys/class/hwmon/hwmon2/device/{name}" for name in ("pwm1", "temp1_input"))
+    moved: list[dict[str, str]] = []
+
+    async def start() -> Supervisor:
+        """A start of the web UI with them in its variables."""
+        variables = {"DRIVES": CONFIG["drives"][0], "PWM": f"{fan}:200:75", "HWMONS": f"{sensor}:30:90"}
+        supervisor = Supervisor(
+            SettingsStore(tmp_path / "config", variables),
+            LogBuffer(echo=False),
+            None,
+            FanController(PwmWriter(fake_sys, tmp_path / "config/pwm-state.json"), lambda: None, lambda text: None),
+            hddfancontrol=make_script("hddfancontrol", FAKE_HDDFANCONTROL),
+            hdidle=make_script("hd-idle", "time.sleep(60)"),
+            hardware=Hardware(fake_dev, fake_sys),
+            on_pwm_moved=moved.append,
+        )
+        await supervisor.start()
+        await wait_for(lambda: supervisor.fans.writer.values)
+        assert supervisor.store.error is None and not supervisor.missing_pwms and not supervisor.missing_hwmons
+        return supervisor
+
+    supervisor = await start()
+    assert supervisor.fans.writer.values == {fan: 255} and (device / "pwm1_enable").read_text() == "1\n"
+    await wait_for(lambda: f"--hwmons {sensor}:30:90" in read(calls))
+    await supervisor.start_pwm_test([fan])
+    await wait_for(lambda: not supervisor.test.running and supervisor.fans.writer.values)
+    assert supervisor.test.results[fan]["status"] == "done" and f"pwm-test --pwm {fan}" in read(calls)
+    await supervisor.stop()
+    assert (device / "pwm1_enable").read_text() == "5\n" and sorted(file.name for file in hwmon.iterdir()) == ["device"]
+    for file in device.iterdir():
+        file.rename(hwmon / file.name)
+    supervisor = await start()
+    assert supervisor.settings.pwms[0].path == PWM1 and moved == [{fan: PWM1}]
+    assert supervisor.settings.hwmons[0].path == sensor.replace("/device/", "/")
+    assert (hwmon / "pwm1_enable").read_text() == "1\n"
     await supervisor.stop()
 
 

@@ -96,7 +96,7 @@ BY_ID = {kernel: f"/dev/disk/by-id/{name}" for kernel, name in DRIVES.items()}
 # found in: automatic (2, 5), manual (1), full speed without control (0), and one whose driver has no pwmN_enable. What
 # their drivers do with a value and with a mode is in DriverFile. The first is on an I2C bus, as on some server boards, and
 # the second on USB, as a fan controller that one adds: the kernel gives the bus, and the device on USB, another number each
-# time that they come (Host.move).
+# time that they come (Host.move). The first has its files where its device is, as the driver w83795 of such boards (OLD).
 CHIPS: dict[str, tuple[str, dict[str, str]]] = {
     "nct": (
         "pci0000:00/0000:00:1f.4/i2c-0/0-002d",
@@ -117,12 +117,14 @@ CHIPS: dict[str, tuple[str, dict[str, str]]] = {
     "core": ("platform/coretemp.0", {"name": "coretemp", "temp1_input": "45000", "temp2_input": "44000"}),
     "nvme": ("pci0000:00/0000:01:00.0/nvme/nvme0", {"name": "nvme", "temp1_input": "39000"}),
 }
+# The chips whose driver registers in the old way of the kernel: hwmonN has the link to their device, and nothing else.
+OLD = frozenset({"nct"})
 
 
 # A web UI that is set with the variables of its container, written at the first boot: the chips have the numbers 0 to 3.
 VARIABLES = {
     "DRIVES": f"{BY_ID['sda']} {BY_ID['sdb']}",
-    "PWM": "/sys/class/hwmon/hwmon0/pwm1:100:60 /sys/class/hwmon/hwmon1/pwm2:120:50",
+    "PWM": "/sys/class/hwmon/hwmon0/device/pwm1:100:60 /sys/class/hwmon/hwmon1/pwm2:120:50",
     "HWMONS": "/sys/class/hwmon/hwmon2/temp1_input:50:90",
     "INTERVAL": "30s",
 }
@@ -335,27 +337,37 @@ class Host:
         self.meddled.clear()  # the web UI had none
         self.move(dict(zip(CHIPS, numbers, strict=True)))
 
+    def _hwmon(self, name: str) -> str:
+        """The folder of a chip that is on the host, as its paths in /sys have it."""
+        return f"/class/hwmon/hwmon{self.chips[name].number}{'/device' if name in OLD else ''}"
+
     def folder(self, name: str) -> str:
         """The folder with the files of a chip: in hwmon, or aside while the chip is gone."""
-        number = self.chips[name].number
-        return f"{self._aside}/{name}" if number is None else f"{self.sys}/class/hwmon/hwmon{number}"
+        return f"{self._aside}/{name}" if self.chips[name].number is None else f"{self.sys}{self._hwmon(name)}"
 
     def move(self, numbers: Mapping[str, int | None]) -> None:
         """Give these chips other hwmon numbers, all at once. None takes a chip off the host, its outputs as they are."""
         for name in numbers:
-            if self.chips[name].number is not None:
-                folder = self.folder(name)
+            if (number := self.chips[name].number) is not None:
+                files = Path(self.folder(name)).resolve()
                 self.chips[name].number = None
-                os.rename(folder, self.folder(name))
+                os.rename(files, self.folder(name))
+                shutil.rmtree(self.sys / "class" / "hwmon" / f"hwmon{number}", ignore_errors=True)  # only there for an OLD one
         for name, number in numbers.items():
-            aside = self.folder(name)
+            aside = Path(self.folder(name))
             self.chips[name].number, self.chips[name].since = number, self.clock.now
             if number is not None:
-                self._arrive(name, Path(aside, "device"))
-                os.rename(aside, self.folder(name))
+                device, hwmon = self._device(name), self.sys / "class" / "hwmon" / f"hwmon{number}"
+                if name in OLD:
+                    hwmon.mkdir()
+                    os.rename(aside, device)
+                else:
+                    os.rename(aside, hwmon)
+                (hwmon / "device").unlink(missing_ok=True)
+                (hwmon / "device").symlink_to(device)
 
-    def _arrive(self, name: str, link: Path) -> None:
-        """Make the device of a chip that comes to the host, and the link to it."""
+    def _device(self, name: str) -> Path:
+        """Make the device of a chip that comes to the host."""
         device = self.sys / "devices" / CHIPS[name][0]
         if "/usb1/" in CHIPS[name][0]:
             self._met += 1
@@ -366,8 +378,7 @@ class Host:
             shutil.rmtree(bus.parent, ignore_errors=True)  # the bus went with the chip: its device has one
             device = bus.with_name(f"i2c-{self._met}") / device.name.replace("0-", f"{self._met}-", 1)
         device.mkdir(parents=True, exist_ok=True)
-        link.unlink(missing_ok=True)
-        link.symlink_to(device)
+        return device
 
     def reset(self, name: str) -> None:
         """The outputs of a chip as they were at the boot: what some drivers do when they are loaded again."""
@@ -475,8 +486,7 @@ class Host:
 
     def path(self, output: Output) -> str | None:
         """The /sys path of an output now, or None while its chip is gone."""
-        number = self.chips[output.chip].number
-        return None if number is None else f"/sys/class/hwmon/hwmon{number}/{output.file}"
+        return f"/sys{self._hwmon(output.chip)}/{output.file}" if output.chip in self.here() else None
 
     def owner(self, path: str) -> str | None:
         """The chip that has the hwmon folder of this /sys path now."""

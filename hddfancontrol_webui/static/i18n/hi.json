@@ -331,7 +331,7 @@
   "error.invalid_drive": "यह ड्राइव नहीं है: /dev/disk/by-id/…, /dev/disk/by-path/…, /dev/sdX, /dev/nvmeNnN या कोई इंटरफ़ेस नाम इस्तेमाल करें।",
   "error.invalid_dev_path": "यह ड्राइव नहीं है: /dev/disk/by-id/…, /dev/disk/by-path/…, /dev/sdX या /dev/nvmeNnN इस्तेमाल करें।",
   "error.duplicate": "दो बार लिखा गया है।",
-  "error.invalid_pwm_path": "यह PWM आउटपुट नहीं है: यह /sys/class/hwmon/hwmonN/pwmN होना चाहिए।",
+  "error.invalid_pwm_path": "यह PWM आउटपुट नहीं है: यह /sys/class/hwmon/hwmonN/pwmN या /sys/class/hwmon/hwmonN/device/pwmN होना चाहिए।",
   "error.invalid_temp_path": "यह तापमान सेंसर नहीं है: यह /tempN_input पर खत्म होने वाला /sys पाथ होना चाहिए।",
   "error.temp_path_colon": "hddfancontrol इस पाथ को “:” पर काट देता है और इसे पढ़ नहीं सकता: /sys/class/hwmon/hwmonN/tempN_input के तहत वही सेंसर इस्तेमाल करें।",
   "error.invalid_chip": "यह चिप नहीं है: यह /sys/devices के अंदर का पाथ होना चाहिए।",

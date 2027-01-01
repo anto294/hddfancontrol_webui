@@ -331,7 +331,7 @@
   "error.invalid_drive": "Это не диск: используйте /dev/disk/by-id/…, /dev/disk/by-path/…, /dev/sdX, /dev/nvmeNnN или имя интерфейса.",
   "error.invalid_dev_path": "Это не диск: используйте /dev/disk/by-id/…, /dev/disk/by-path/…, /dev/sdX или /dev/nvmeNnN.",
   "error.duplicate": "Указан дважды.",
-  "error.invalid_pwm_path": "Это не выход ШИМ: путь должен быть /sys/class/hwmon/hwmonN/pwmN.",
+  "error.invalid_pwm_path": "Это не выход ШИМ: путь должен быть /sys/class/hwmon/hwmonN/pwmN или /sys/class/hwmon/hwmonN/device/pwmN.",
   "error.invalid_temp_path": "Это не датчик температуры: нужен путь в /sys, оканчивающийся на /tempN_input.",
   "error.temp_path_colon": "hddfancontrol обрезает этот путь на символе «:» и не может его прочитать: используйте тот же датчик по пути /sys/class/hwmon/hwmonN/tempN_input.",
   "error.invalid_chip": "Это не микросхема: нужен путь внутри /sys/devices.",
