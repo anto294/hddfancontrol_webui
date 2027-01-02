@@ -486,9 +486,9 @@ def test_every_variable_that_the_gateway_reads_reaches_it() -> None:
 def test_a_config_folder_the_gateway_can_write_is_closed(
     tmp_path: Path, as_root: list[tuple[str, int, int]], mode: int, owner_is_gateway: bool, group_is_gateway: bool
 ) -> None:
-    """A /config the gateway could write (everyone's even with the sticky bit, its group's, its own) is closed and given to root.
+    """A /config the gateway could write (everyone's even with the sticky bit, its group's) is closed; its own goes to root.
 
-    The sticky bit only keeps others' names from being removed or renamed:
+    The log says which. The sticky bit only keeps others' names from being removed or renamed:
     the gateway could still create pwm-state.json or templog/ before root.
     """
     config = tmp_path / "config"
@@ -501,9 +501,9 @@ def test_a_config_folder_the_gateway_can_write_is_closed(
     log.addHandler(_ListHandler(lines))
     assert prepare_web_dir(config, user, log) == config / "web"
     assert stat.S_IMODE(config.stat().st_mode) & 0o022 == 0
-    assert any("the gateway could write" in line for line in lines)
-    if owner_is_gateway:
-        assert (str(config), 0, -1) in as_root
+    said = "): giving it to root and closing it to others" if owner_is_gateway else "): closing it to others"
+    assert len(lines) == 1 and "the gateway could write it" in lines[0] and lines[0].endswith(f"{said} (HFC-121)")
+    assert ((str(config), 0, -1) in as_root) is owner_is_gateway
 
 
 def test_a_config_folder_of_another_group_stays_as_it_is(tmp_path: Path, as_root: list[tuple[str, int, int]]) -> None:

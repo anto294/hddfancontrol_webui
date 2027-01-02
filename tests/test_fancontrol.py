@@ -1640,7 +1640,8 @@ def test_a_chip_whose_bus_is_busy_for_a_moment(
         asked = 0
         writer, had = PwmWriter(fake_sys, tmp_path / "pwm-state.json", boot(tmp_path, "boot-1")), []
         for value in (60, 255, 80):
-            assert writer.write(PWM1, value) is False
+            taken_back = writer.write(PWM1, value)
+            assert taken_back is False
             had.append(held())
         writer.restore()
         assert not writer.owed

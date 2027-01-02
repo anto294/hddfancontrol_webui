@@ -29,7 +29,9 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   link to [the list of the codes](docs/errors.md), which says what has happened and what to do. In
   the **Logs** tab **Only problems** shows the lines that have one, and a support request begins
   with the codes of the moment. Some lines of the log are worded a little differently, to make room
-  for the code: whoever looks for a certain one had better look for its code.
+  for the code: whoever looks for a certain one had better look for its code. A program that sends a
+  wrong password, or an access token that is gone, is told which (`wrong_credentials` or
+  `wrong_token`, and no more `unauthorized`).
 - **The address of the browser behind a reverse proxy.** Every browser behind one has the address
   of the proxy for the web UI: the log cannot tell who logged in, and ten wrong passwords of
   anybody stop the logins of everybody. Write the address of the proxy in the new variable
@@ -46,7 +48,10 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   there was no fan, until you loaded `nct6775` on the host yourself. Now it loads the driver. So it
   does for the NCT6686D of MSI and ASRock, for three chips of Fintek, and for the ITE IT8613E of
   small NAS such as the UGREEN DXP4800 and the TerraMaster F4-424 Pro, which Linux drives since
-  version 7.4.
+  version 7.4. On bare metal, where the web UI looks for the chips only with
+  `LOAD_SENSOR_MODULES=true`, most distributions have an older `sensors-detect`, which misses two
+  more: the NCT6687D of many MSI boards, and the NCT6775F of boards of 2010 to 2012, for which it
+  names a driver that no longer has it. They get theirs too.
 - **The page says why a NAS with an embedded controller shows no fan.** On many QNAP NAS, on the
   Minisforum N5 and on the ZimaCube the fans belong to an ITE IT8528, IT5571 or IT5570, which no
   driver of the Linux kernel reads, and the web UI only said that it found no fan output. Now the
@@ -69,6 +74,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   problem, as that of an NVMe drive does.
 - The card of some SSDs no longer says that the highest temperature that they have seen is 0 °C, or
   -127 °C: they do not keep it.
+- When `sensors-detect` gives up before it looks at the chips, the log says so, and why. It said that
+  there was no chip, and so did a support request.
 - **No SMART warnings for nothing with some SSDs and some old drives.** A Crucial MX500 shows one
   pending sector now and then, and none a moment later: a quirk of the drive, and each time an alert
   came and went. The OCZ Vector and Vertex 450 keep the gigabytes that they have read and written
@@ -295,6 +302,8 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   403 where the page is there.
 - **The log says when the saved password or access token cannot be read**, because its file is
   damaged. The web UI asked for the first setup again, or refused the token, without a reason.
+- The dark theme can be chosen also in a browser that lets the page keep nothing. The button stayed on
+  the light one.
 - **The label with the version of the Docker image is whole.** `docker inspect` showed `0.19` for
   0.19.0 and for 0.19.1 alike (`org.opencontainers.image.version`); from this release on it shows
   the full version, like the tag. The images already published keep the label they have. The

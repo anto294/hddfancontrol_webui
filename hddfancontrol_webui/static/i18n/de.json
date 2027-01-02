@@ -611,6 +611,7 @@
   "error.two_factor_off": "Die Zwei-Faktor-Anmeldung ist ausgeschaltet.",
   "error.token_required": "Mit der Zwei-Faktor-Anmeldung braucht ein Programm das Zugriffstoken: Ein Passwort allein wird abgelehnt.",
   "error.token_read_only": "Das Zugriffstoken darf nur lesen.",
+  "error.wrong_token": "Falsches Zugriffstoken: Es wurde ersetzt oder gelöscht.",
   "error.already_set_up": "Benutzername und Passwort sind bereits festgelegt: Melde dich an.",
   "error.core_unavailable": "Der Dienst der Lüftersteuerung hat nicht geantwortet. Versuche es gleich noch einmal; wenn es so bleibt, sieh im Protokoll des Containers nach.",
   "error.history_unavailable": "Verlauf und SMART-Daten in /config lassen sich nicht lesen: Möglicherweise ist das Laufwerk voll oder antwortet nicht. Näheres steht im Protokoll.",

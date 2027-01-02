@@ -201,13 +201,13 @@ async def test_a_drive_that_sleeps_at_every_run_is_read_once_it_works(
     tmp_path: Path, fake_sys: Path, fake_dev: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """One that is used for an hour a night would never be read again, and fail unseen. Nothing is asked while it sleeps."""
-    stat, read = fake_sys / "class/block/sda/stat", 0
+    stat = fake_sys / "class/block/sda/stat"
+    read: list[str] = []
     answer: dict[str, Any] = {"status": "ok", "reallocated_sectors": 0}
 
     async def reader(device: str) -> dict[str, Any]:
-        nonlocal read
         assert device == DRIVE
-        read += 1
+        read.append(device)
         return dict(answer)
 
     def used(sectors: int) -> None:
@@ -219,51 +219,51 @@ async def test_a_drive_that_sleeps_at_every_run_is_read_once_it_works(
     used(1000)
     await monitor.refresh_smart()
     await monitor.read_woken_drives()
-    assert read == 1  # it was awake
+    assert len(read) == 1  # it was awake
     answer = {"status": "standby"}
     await monitor.refresh_smart()
     for sectors, readings in ((1000, 2), (1063, 2), (1064, 3), (1127, 3), (5000, 4)):  # awake for a moment, twice
         used(sectors)
         await monitor.read_woken_drives()
-        assert read == readings, sectors
+        assert len(read) == readings, sectors
     assert monitor.smart()[DRIVE]["asleep"] is True
     answer = {"status": "warning", "reallocated_sectors": 8, "warnings": ["reallocated_sectors"]}
     used(9000)
     await monitor.read_woken_drives()
     data = monitor.smart()[DRIVE]
-    assert read == 5 and data["reallocated_sectors"] == 8 and "asleep" not in data
+    assert len(read) == 5 and data["reallocated_sectors"] == 8 and "asleep" not in data
     used(99000)
     await monitor.read_woken_drives()
-    assert read == 5  # the next time is that of the schedule
+    assert len(read) == 5  # the next time is that of the schedule
     # Put back after it was taken out, it counts from 0 again. One that is gone, or not monitored any more, is not read.
     answer = {"status": "standby"}
     await monitor.refresh_smart()
     stat.unlink()
     await monitor.read_woken_drives()
-    assert read == 6
+    assert len(read) == 6
     used(500)
     await monitor.read_woken_drives()
-    assert read == 7
+    assert len(read) == 7
     # Nobody knows what it had read by then: it is read as soon as the kernel counts.
     stat.unlink()
     await monitor.refresh_smart()
     await monitor.read_woken_drives()
-    assert read == 8
+    assert len(read) == 8
     used(1)
     await monitor.read_woken_drives()
-    assert read == 9
+    assert len(read) == 9
     used(9000)
     monitored["now"] = ()
     await monitor.read_woken_drives()
     monitored["now"] = (DRIVE,)
     await monitor.read_woken_drives()
-    assert read == 9
+    assert len(read) == 9
     # The loop looks every minute.
     await monitor.refresh_smart()
     looks: list[int] = []
 
     async def next_look(_: float) -> None:
-        looks.append(read)
+        looks.append(len(read))
         used(9000 + 1000 * len(looks))
         if len(looks) == 4:
             raise asyncio.CancelledError

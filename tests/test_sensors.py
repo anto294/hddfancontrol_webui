@@ -282,6 +282,8 @@ async def test_scan_looks_at_the_chips_after_loading_the_modules(fake_sys: Path,
         (unknown_chip("d802", WINBOND), "Nuvoton NCT6799D", "Nuvoton NCT6799D (ID 0xd802): driver to-be-written"),
         (unknown_chip("d807", WINBOND), "Nuvoton NCT6799D", "Nuvoton NCT6799D (ID 0xd807): driver to-be-written"),
         (unknown_chip("d441", WINBOND), "Nuvoton NCT6686D", "Nuvoton NCT6686D (ID 0xd441): driver to-be-written"),
+        (unknown_chip("d592", WINBOND), "Nuvoton NCT6687D", "Nuvoton NCT6687D (ID 0xd592): driver to-be-written"),
+        (unknown_chip("d59f", WINBOND), "Nuvoton NCT6687D", "Nuvoton NCT6687D (ID 0xd59f): driver to-be-written"),
         (unknown_chip("0903", WINBOND), "Fintek F71858AD", "Fintek F71858AD (ID 0x903): driver to-be-written"),
         (unknown_chip("1502", WINBOND), "Fintek F81966", "Fintek F81966 (ID 0x1502): driver to-be-written"),
         (unknown_chip("1806", WINBOND), "Fintek F81968", "Fintek F81968 (ID 0x1806): driver to-be-written"),
@@ -329,6 +331,7 @@ async def scan_board(
     [
         (B850_OUTPUT, "nct6775", ("nct6799", "nct6775.656")),
         (unknown_chip("d441", WINBOND), "nct6683", ("nct6686", "nct6683.2592")),
+        (unknown_chip("d592", WINBOND), "nct6683", ("nct6687", "nct6683.2592")),  # sensors-detect 3.6.0
         (unknown_chip("1502", WINBOND, "290"), "f71882fg", ("f81866a", "f71882fg.656")),
         # Linux 7.4, or the driver from outside the kernel.
         (known_chip("ITE IT8613E Super IO Sensors", 0xA30), "it87", ("it8613", "it87.2608")),
@@ -346,6 +349,20 @@ async def test_the_driver_that_knows_a_chip_is_loaded(
     # The chip is there now: at the next scan there is nothing to try.
     report, lines, notes = await scan_board(fake_sys, make_script, output, driver, "never asked")
     assert len(report.modules) == 1 and notes == [] and not any("trying" in line for line in lines)
+
+
+async def test_a_chip_whose_driver_is_another_one_now(fake_sys: Path, make_script: ScriptMaker) -> None:
+    """sensors-detect 3.6.0 names the driver of before Linux 5.6, which answers "No such device": a banner asked to load it."""
+    name = "Nuvoton W83677HG-I (NCT5572D/NCT6771F/NCT6772F/NCT6775F) Super IO Sensors"
+    output = known_chip(name, 0x290, "w83627ehf") + "\n# Chip drivers\nmodprobe w83627ehf\n#----cut here----\n"
+    report, lines, notes = await scan_board(fake_sys, make_script, output, "nct6775", ("nct6775", "nct6775.656"))
+    assert [(m.module, m.status) for m in report.modules[1:]] == [("nct6775", STATUS_LOADED)] and notes == []
+    assert report.chips == [DetectedChip(name, "nct6775", 0x290)] and not any("w83627ehf" in line for line in lines)
+    # That driver is right for the chips that it still has.
+    output = output.replace(name, "Winbond W83667HG-B Super IO Sensors")
+    shutil.rmtree(fake_sys / "class/hwmon/hwmon20")
+    report, _, _ = await scan_board(fake_sys, make_script, output, "w83627ehf", ("w83667hg", "w83627ehf.656"))
+    assert [(m.module, m.status) for m in report.modules[1:]] == [("w83627ehf", STATUS_LOADED)]
 
 
 @pytest.mark.parametrize(
@@ -605,11 +622,30 @@ async def test_scan_without_programs(tmp_path: Path) -> None:
 
 async def test_scan_finds_nothing(fake_sys: Path, make_script: ScriptMaker) -> None:
     """No chip driver is not an error."""
-    detect = make_script("sensors-detect", "print('Sorry, no sensors were detected.'); sys.exit(1)")
+    detect = make_script("sensors-detect", "print('Sorry, no sensors were detected.')")
     lines: list[str] = []
     report = await scan_sensor_modules(lines.append, detect, make_script("modprobe", ""), fake_sys)
-    assert report.failed == []
-    assert any("found no chip driver" in line for line in lines)
+    assert report.failed == [] and report.detect_error == "" and report.describe_chips() == "no chip found"
+    assert lines[-1] == "sensors-detect found no chip driver to load"
+
+
+@pytest.mark.parametrize(
+    ("does", "error"),
+    [
+        (
+            "print('Some Super I/O chips.\\nNo i2c device files found.'); sys.exit(-1)",
+            "exit code 255: No i2c device files found.",
+        ),
+        ("sys.exit(2)", "exit code 2: no output"),
+    ],
+)
+async def test_a_sensors_detect_that_gives_up(fake_sys: Path, make_script: ScriptMaker, does: str, error: str) -> None:
+    """It looked at no chip: "no chip found" would send whoever reads a support request the wrong way."""
+    lines: list[str] = []
+    detect = make_script("sensors-detect", does)
+    report = await scan_sensor_modules(lines.append, detect, make_script("modprobe", ""), fake_sys)
+    assert report.state == "done" and report.detect_error == error and report.describe_chips() == f"failed: {error}"
+    assert lines[-1] == f"ERROR: sensors-detect failed (HFC-117): {error}"
 
 
 async def test_run_kills_a_program_that_hangs(make_script: ScriptMaker) -> None:

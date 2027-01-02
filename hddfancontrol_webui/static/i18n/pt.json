@@ -611,6 +611,7 @@
   "error.two_factor_off": "O login em duas etapas está desativado.",
   "error.token_required": "Com o login em duas etapas, um programa precisa do token de acesso: só a senha é recusada.",
   "error.token_read_only": "O token de acesso só permite ler.",
+  "error.wrong_token": "Token de acesso incorreto: ele foi substituído ou excluído.",
   "error.already_set_up": "O usuário e a senha já foram definidos: entre.",
   "error.core_unavailable": "O serviço de controle das ventoinhas não respondeu. Tente de novo em instantes; se continuar, veja os logs do contêiner.",
   "error.history_unavailable": "Não foi possível ler o histórico e os dados SMART em /config: talvez o disco esteja cheio ou não esteja respondendo. Veja os detalhes nos logs.",

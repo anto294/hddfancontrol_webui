@@ -36,10 +36,11 @@ state (`pwm-state.json`) it finds there. The temperature log is as sensitive, si
 samples would turn the safety rules off: in memory it has a folder that only root can enter,
 never in a place where another user could swap it (`storage.memory_dir`). A `/config` the
 gateway could write (its own, its group's, or everyone's, even with the sticky bit,
-which protects only names that already exist) is given to root and closed at start
-(`_close_config`). When the host refuses (NFS with `root_squash`, an ACL), there is no
-gateway at all: the core drives the fans alone, as with a missing `WEBUI_USER`, and
-the log says why. A file system without owners and modes of its own may take the change
+which protects only names that already exist) is closed at start to writes by others, and
+given to root when the gateway owns it (`_close_config`); another owner keeps it, as the
+user of a NAS whose dataset it is. When the host refuses (NFS with `root_squash`, an ACL),
+there is no gateway at all: the core drives the fans alone, as with a missing `WEBUI_USER`,
+and the log says why. A file system without owners and modes of its own may take the change
 and ignore it (a Windows share mounted with `dir_mode=0777`, FAT with `umask=0`): the
 folder stays open to the gateway then, and the log and a banner of the page say so (the
 startup check `config_open`; [why](decisions.md#security)). In any case `PwmWriter` reads
@@ -230,8 +231,8 @@ guesses it, and shown only when it is made. A new password does not end it: a ne
 **Delete it**. The core is told that the request is a program's (`X-Webui-Program`): it is no open
 page, and does not keep manual control alive.
 
-A program that goes on with an old one gets 401, and the log says so, once an hour for each
-address. It is no wrong password, and does not count as one (`AccessToken.tried`,
+A program that goes on with an old one gets 401 `wrong_token`, and the log says so, once an hour
+for each address. It is no wrong password, and does not count as one (`AccessToken.tried`,
 [why](decisions.md#security)). An `Authorization` that is neither a token nor HTTP Basic, such as
 the `Negotiate` that a proxy may pass on, is let alone, as if it were not there.
 

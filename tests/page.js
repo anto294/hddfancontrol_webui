@@ -347,6 +347,7 @@ class Page {
       open: (where) => (page.opened = where),
       innerHeight: 900,
       Event: class { constructor(type) { this.type = type; } },
+      CustomEvent: class { constructor(type, { detail }) { Object.assign(this, { type, detail }); } },
       AbortSignal: { timeout: () => undefined },
       URL: { createObjectURL: (blob) => ((page.saved = blob), "blob:"), revokeObjectURL: () => {} },
       URLSearchParams, Blob, Intl, Response, structuredClone,

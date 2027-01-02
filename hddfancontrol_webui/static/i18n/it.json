@@ -611,6 +611,7 @@
   "error.two_factor_off": "L'accesso in due passaggi è disattivato.",
   "error.token_required": "Con l'accesso in due passaggi un programma ha bisogno del token di accesso: la sola password viene rifiutata.",
   "error.token_read_only": "Il token di accesso può solo leggere.",
+  "error.wrong_token": "Token di accesso sbagliato: è stato sostituito o eliminato.",
   "error.already_set_up": "Nome utente e password sono già impostati: accedi.",
   "error.core_unavailable": "Il servizio di controllo ventole non ha risposto. Riprova tra poco; se continua, guarda i log del container.",
   "error.history_unavailable": "Impossibile leggere lo storico e i dati SMART in /config: forse il disco è pieno o non risponde. I dettagli sono nei log.",

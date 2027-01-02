@@ -34,6 +34,7 @@ from typing import Any
 from aiohttp import web
 
 from .aio import cancel_and_wait
+from .alerts import KIND_FANS_MISSING, KIND_SAFETY
 from .backup import BackupError, make_backup, place_labels, read_backup
 from .bays import BayError, Bays
 from .bmc import Bmc, BmcConfigError
@@ -704,13 +705,14 @@ async def _codes_now(app: web.Application) -> list[str]:
     sensors, hardware, fans = state["sensors"], app[HARDWARE], status["fans"]
     keys = [f"check.{problem['code']}" for problem in state["checks"]]
     for alert in alerts.status() if alerts is not None else []:
-        keys += [f"alert.{alert['kind']}", *(f"smart.warn.{code}" for code in alert["params"].get("warnings", []))]
+        if alert["kind"] not in (KIND_SAFETY, KIND_FANS_MISSING):  # these have a banner of their own, which says why
+            keys += [f"alert.{alert['kind']}", *(f"smart.warn.{code}" for code in alert["params"].get("warnings", []))]
     outputs = await asyncio.to_thread(hardware.pwm_paths)
     shown = {
         "banner.settings_error": "file" in status["settings_unusable"],
         "banner.environment_error": "environment" in status["settings_unusable"],
         "banner.module_failed": sensors.failed,
-        "banner.no_pwm": sensors.state == "done" and not outputs,
+        "banner.no_pwm": sensors.state != "running" and not outputs,
         "fans.no_driver": await asyncio.to_thread(without_driver, sensors.chips, hardware),
         "banner.read_only": status["read_only"],
         "banner.missing_pwms": status["missing_pwms"],
@@ -725,7 +727,10 @@ async def _codes_now(app: web.Application) -> list[str]:
         keys += ["bmc.error"] if bmc["error"] else []
         back = {None: "", "stale": "bmc.stale", "no_cpu_temp": "bmc.no_cpu_temp"}
         keys.append(back.get(bmc["handback"], "bmc.handback"))
-    return sorted({code for key in keys if (code := code_of(key))})
+    codes = {code for key in keys if (code := code_of(key))}
+    if sensors.detect_error:
+        codes.add("HFC-117")  # no text of the page has it, only the log
+    return sorted(codes)
 
 
 # ---------------------------

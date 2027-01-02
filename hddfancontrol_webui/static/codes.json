@@ -137,6 +137,7 @@
   "error.two_factor_off": 715,
   "error.token_required": 716,
   "error.token_read_only": 717,
+  "error.wrong_token": 718,
   "two_factor.state_broken": 719,
   "error.csrf": 721,
   "error.https_required": 723,

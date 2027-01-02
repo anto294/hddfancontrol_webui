@@ -30,7 +30,7 @@ With Docker Compose (for TrueNAS SCALE, Proxmox VE and the others, see [Installa
 ```bash
 mkdir hddfancontrol && cd hddfancontrol
 curl -fsSLO https://raw.githubusercontent.com/anto294/hddfancontrol_webui/main/docker-compose.yml
-docker compose up -d
+docker compose up -d && sleep 10
 docker compose logs | grep 'FIRST SETUP' | tail -n 1
 ```
 
@@ -133,7 +133,7 @@ If the web UI says it cannot load a kernel module (for example `nct6775`), TrueN
 ```bash
 mkdir hddfancontrol && cd hddfancontrol
 curl -fsSLO https://raw.githubusercontent.com/anto294/hddfancontrol_webui/main/docker-compose.yml
-docker compose up -d
+docker compose up -d && sleep 10
 docker compose logs | grep 'FIRST SETUP' | tail -n 1   # the setup code the first visit asks for
 ```
 
@@ -158,7 +158,7 @@ Download `hddfancontrol-webui-<version>-linux-<arch>.tar.gz` from the [latest re
 ```bash
 tar xzf hddfancontrol-webui-*-linux-amd64.tar.gz
 cd hddfancontrol-webui-*-linux-amd64
-sudo ./install.sh
+sudo ./install.sh && sleep 10
 sudo journalctl -u hddfancontrol-webui | grep 'FIRST SETUP' | tail -n 1   # the setup code the first visit asks for
 ```
 
@@ -175,7 +175,7 @@ The tarball carries static builds of hddfancontrol 2, hd-idle and sdparm, so the
 - Remove, keeping settings, history and the `hddfancontrol-webui` user that owns the login data: `sudo ./install.sh --uninstall`
 - Remove everything, the user too: `sudo ./install.sh --purge`
 
-On bare metal, `sensors-detect --auto` does not run at start, because on a real host it can change `/etc/modules`. Run `sudo sensors-detect` once instead, or set `LOAD_SENSOR_MODULES=true` in `/etc/hddfancontrol-webui/env`. **On a Gigabyte motherboard do not run `sensors-detect`**: it can block the second fan chip (see [Troubleshooting](#troubleshooting)). Load the driver with `sudo modprobe it87` instead, and write `it87` in `/etc/modules-load.d/it87.conf` to have it at every boot.
+On bare metal, `sensors-detect --auto` does not run at start, because on a real host it can change `/etc/modules`. Run `sudo sensors-detect` once instead, or set `LOAD_SENSOR_MODULES=true` in `/etc/hddfancontrol-webui/env` and restart the service. Do that also when `sensors-detect` names no driver for the fan chip: it does not know those of many ASUS, ASRock and MSI motherboards, and the web UI loads their drivers all the same. **On a Gigabyte motherboard do not run `sensors-detect`**: it can block the second fan chip (see [Troubleshooting](#troubleshooting)). Load the driver with `sudo modprobe it87` instead, and write `it87` in `/etc/modules-load.d/it87.conf` to have it at every boot.
 
 ## First setup
 
@@ -426,9 +426,9 @@ The web UI is two Python processes with aiohttp, the core and the gateway, which
 
 Every problem that the web UI tells of has a code, such as `HFC-201`. **[The list of the codes](docs/errors.md)** says for each one what has happened and what to do: in the page the code is a link to it. In the log, `docker logs hddfancontrol 2>&1 | grep HFC-` shows every problem, and so does **Only problems** in the **Logs** tab.
 
-**The Fans tab shows no PWM output.** The kernel module of the fan chip is not loaded. The web UI names the module it found and could not load; on TrueNAS, load it on the host as shown in [Installation](#truenas-scale). If `dmesg` then shows a resource conflict with ACPI, the chip also needs the kernel option `acpi_enforce_resources=lax`; on TrueNAS SCALE, run `midclt call system.advanced.update '{"kernel_extra_options": "acpi_enforce_resources=lax"}'` in the shell and reboot. For the driver `it87` (Gigabyte motherboards among others) its own option is enough from Linux 6.2, and changes nothing else: `modprobe it87 ignore_resource_conflict=1`.
+**The Fans tab shows no PWM output.** The kernel module of the fan chip is not loaded. The web UI names the module it found and could not load; on TrueNAS, load it on the host as shown in [Installation](#truenas-scale). On bare metal it looks for the chip only when you tell it to: see [Bare metal](#bare-metal). If `dmesg` then shows a resource conflict with ACPI, the chip also needs the kernel option `acpi_enforce_resources=lax`; on TrueNAS SCALE, run `midclt call system.advanced.update '{"kernel_extra_options": "acpi_enforce_resources=lax"}'` in the shell and reboot. For the driver `it87` (Gigabyte motherboards among others) its own option is enough from Linux 6.2, and changes nothing else: `modprobe it87 ignore_resource_conflict=1`.
 
-**The log says the gateway could write `/config`.** The settings folder must be writable by root only, since the core trusts what it finds there. The web UI gives it to root and removes the write permission of group and others by itself (also from a folder with the sticky bit, such as mode 1777); when the host refuses (an ACL, NFS with root squash), the web UI does not start at all: the fans are still controlled, but the page is not served until the folder is fixed. Fix the permissions of the dataset (owner root, no write for others) and restart. Where the file system has no permissions at all (a Windows share open to everyone, a FAT or exFAT drive), the page is served, and a yellow banner says that the files are not protected: move `/config` to ext4, XFS, Btrfs or ZFS.
+**The log says the gateway could write `/config`.** The settings folder must be writable by root only, since the core trusts what it finds there. The web UI removes the write permission of group and others by itself (also from a folder with the sticky bit, such as mode 1777), and gives the folder to root if the gateway owned it; when the host refuses (an ACL, NFS with root squash), the web UI does not start at all: the fans are still controlled, but the page is not served until the folder is fixed. Fix the permissions of the dataset (owner root, no write for others) and restart. Where the file system has no permissions at all (a Windows share open to everyone, a FAT or exFAT drive), the page is served, and a yellow banner says that the files are not protected: move `/config` to ext4, XFS, Btrfs or ZFS.
 
 **You cannot log in any more.** Reset the login with a code from the log of the container: see [Two-factor login](#two-factor-login). If the code of your app is refused and the password is right, the clock of the NAS may be wrong: use a recovery code.
 

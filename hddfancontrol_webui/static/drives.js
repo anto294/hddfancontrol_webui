@@ -36,8 +36,9 @@ function selftestResult(test) {
 // the test did not pass, and the power-on time it ran at. smartctl calls the kinds "Short offline", "Extended captive"
 // (ATA), "Short", "Extended" (NVMe) or "Background short", "Background long" (SAS); any other is shown as it is.
 function selftestText(test) {
-  const type = test.type || "";
-  const kind = /^Short| short$/.test(type) ? t("smart.selftest_short") : /^Extended| long$/.test(type) ? t("smart.selftest_long") : type;
+  const type = String(test.type || "");
+  const named = (first, last) => type.startsWith(first) || type.endsWith(last);
+  const kind = named("Short", " short") ? t("smart.selftest_short") : named("Extended", " long") ? t("smart.selftest_long") : type;
   const result = selftestResult(test);
   const reason = test.passed === true || test.result === result ? "" : test.result;
   return [kind, result, reason, present(test.hours) ? fmtUnit(test.hours, "hour") : ""].filter(Boolean).join(" · ");

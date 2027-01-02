@@ -61,14 +61,18 @@ _ITE_NAMES = {0x8695: "it87952"}
 # ITE chips without sensors: the IT8883 is a bridge between two buses, on some boards at the second Super I/O address.
 _ITE_WITHOUT_SENSORS = frozenset({0x8883})
 # Chips of other makers that sensors-detect does not know and Linux does: the bits of the ID that count, their value, the
-# chip and its driver, from the source of the driver (docs/decisions.md says since when).
+# chip and its driver, from the source of the driver (docs/decisions.md says since when). The image has sensors-detect
+# 3.6.2, which knows the NCT6687D; most distributions have 3.6.0 still, which does not.
 _NEWER_CHIPS = (
     (0xFFF8, 0xD800, "Nuvoton NCT6799D", "nct6775"),
     (0xFFF0, 0xD440, "Nuvoton NCT6686D", "nct6683"),
+    (0xFFF0, 0xD590, "Nuvoton NCT6687D", "nct6683"),
     (0xFFFF, 0x0903, "Fintek F71858AD", "f71882fg"),
     (0xFFFF, 0x1502, "Fintek F81966", "f71882fg"),
     (0xFFFF, 0x1806, "Fintek F81968", "f71882fg"),
 )
+# A chip for which sensors-detect 3.6.0 names a driver that gave it up in Linux 5.6, and the one that has it since 3.10.
+_MOVED_CHIP, _OLD_DRIVER, _ITS_DRIVER = "NCT6775F) Super IO Sensors", "w83627ehf", "nct6775"
 # Embedded controllers that sensors-detect does not know either. On some NAS and mini PCs one drives the fans in the place of
 # a fan chip, in a way of that machine alone (Minisforum N5, ZimaCube, QNAP): no driver of Linux reads them, and those from
 # outside the kernel have names of their own.
@@ -435,9 +439,15 @@ async def _detect(report: SensorReport, log: Log, sensors_detect: str, modprobe:
         log(f"Cannot run sensors-detect (HFC-117): {err}")
         report.detect_error = str(err)
         return
+    if _MOVED_CHIP in output:
+        output = output.replace(_OLD_DRIVER, _ITS_DRIVER)
     modules = chip_modules(output)
-    if not modules:
-        log(f"sensors-detect (exit code {code}) found no chip driver to load")
+    if code != 0:
+        # It gave up before it looked at the chips: it is not root, or finds no /sys or no I2C device. Its last words say it.
+        report.detect_error = f"exit code {code}: {output.splitlines()[-1] if output else 'no output'}"
+        log(f"ERROR: sensors-detect failed (HFC-117): {report.detect_error}")
+    elif not modules:
+        log("sensors-detect found no chip driver to load")
     for module in modules:
         report.modules.append(await _ensure(module, log, modprobe, sys_root))
     report.chips = detected_chips(output)
